@@ -1,5 +1,5 @@
-//! Settings that the whole mixer shares: monitor, talkback, oscillator and
-//! USB player.
+//! Settings that the whole mixer shares: monitor, talkback, oscillator, USB
+//! player and the switches of the automix groups.
 //!
 //! A provider names its settings and reads and writes them. This part keeps
 //! what was read, guards a change, and turns a signal off that was turned on
@@ -16,6 +16,9 @@ use std::{
 
 /// The surface of these settings, which needs the guard of its whole block.
 pub const SURFACE: &str = "global";
+/// Target and surface of the switches that turn automix groups on.
+pub const AUTOMIX: &str = "automix";
+pub const AUTOMIX_SURFACE: &str = "automix_settings";
 /// A switch that is heard until it goes off. It goes off with the client that
 /// turned it on.
 pub const SIGNAL: &str = "signal";
@@ -148,7 +151,11 @@ impl Setting {
                 target_label: target_label.into(),
                 target_name: None,
                 send_slot: None,
-                surface: SURFACE.into(),
+                surface: if target == AUTOMIX {
+                    AUTOMIX_SURFACE.into()
+                } else {
+                    SURFACE.into()
+                },
                 description: "Changes a setting of the whole mixer.".into(),
                 id: id.into(),
                 label: label.into(),

@@ -37,20 +37,28 @@ class _UndoStep {
   final String part;
   final List<_UndoValue> values;
   final Object? press;
-  _UndoStep(this.part, this.values, [this.press]);
+
+  /// What it did as a whole, where that says more than its parts.
+  final String? name;
+  _UndoStep(this.part, this.values, [this.press, this.name]);
 }
 
 abstract interface class _AppStoreUndoContract {
   void _noteUndoWrite(Map command);
   void _noteUndoMaster(String output, String field, Object? before);
+  void _noteUndoSends(
+    String name,
+    List<({String key, String field, Object before, Object after})> sends,
+  );
   void _pollUndo(double now);
   void _dropClosedUndo();
   void _clearUndo();
 }
 
-/// Takes back what was changed on this device, the last change first. Presets,
-/// groups and recalls have their own commands and are not kept here. What they
-/// change is seen as a change since, and stays.
+/// Takes back what was changed on this device, the last change first. A change
+/// of a whole mix is one step. Presets, groups and recalls have their own
+/// commands and are not kept here. What they change is seen as a change since,
+/// and stays.
 mixin _AppStoreUndo on _AppStoreContext {
   static const _mostSteps = 50, _restMs = 500.0, _echoMs = 200.0;
 
@@ -177,6 +185,30 @@ mixin _AppStoreUndo on _AppStoreContext {
       ..at = _nowMs()
       ..values = null;
     _openChanges[id] = change;
+  }
+
+  /// Sends that the mixer confirmed to have changed in one go. They are put back
+  /// in the order given here.
+  @override
+  void _noteUndoSends(
+    String name,
+    List<({String key, String field, Object before, Object after})> sends,
+  ) {
+    final channels = {for (final strip in engine.strips) strip.key: strip.ch};
+    final values = <_UndoValue>[
+      for (final send in sends)
+        if (channels[send.key] case final ch?)
+          (
+            key: (ch: ch, output: '', field: send.field),
+            before: send.before,
+            after: send.after,
+            moved: _undoMoves((ch: ch, output: '', field: send.field)),
+          ),
+    ];
+    if (values.isEmpty) return;
+    _undoSteps.add(_UndoStep('sends', values, null, name));
+    if (_undoSteps.length > _mostSteps) _undoSteps.removeAt(0);
+    _nameUndo();
   }
 
   List<int>? _undoMoves(_UndoKey key) =>
@@ -339,6 +371,7 @@ mixin _AppStoreUndo on _AppStoreContext {
   }
 
   String _stepName(_UndoStep step) {
+    if (step.name case final name?) return name;
     final key = step.values.first.key;
     final places = {for (final v in step.values) (v.key.ch, v.key.output)};
     final who = places.length > 1
@@ -375,6 +408,7 @@ mixin _AppStoreUndo on _AppStoreContext {
       return switch (send[2]) {
         'pan' => 'pan to $mix',
         'on' => 'mute to $mix',
+        'tap' => 'pre/post to $mix',
         _ => 'send to $mix',
       };
     }

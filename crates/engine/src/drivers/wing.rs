@@ -1,6 +1,16 @@
 //! WING capability projection into the shared engine contracts.
 use super::*;
 
+fn mix_sends() -> send_mix::Sends {
+    use openfader_proto_wing::sends;
+    send_mix::Sends {
+        parts: sends::mix_parts(),
+        level: sends::LEVEL_DB,
+        pan: sends::PAN,
+        group_tap: sends::GROUP_TAP,
+    }
+}
+
 impl_dyn_driver!(openfader_proto_wing::WingDriver {
     // ---- Identity and connection ----
     async fn identify(&self, ip: IpAddr, budget: std::time::Duration) -> Option<openfader_transport::discovery::DiscoveredDevice> {
@@ -102,6 +112,14 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
         "lr_assign" => &["send25_on"], "send25_on" => &["lr_assign"], _ => &[],
     } }
     async fn set_param_guarded(&self, strip: StripId, param: &str, value: ParamValue, expected: &BTreeMap<String, ParamValue>) -> anyhow::Result<()> { self.set_guarded(strip, param, value, expected).await }
+    async fn set_param_guarded_checked(&self, strip: StripId, param: &str, value: ParamValue, expected: &BTreeMap<String, ParamValue>, check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync)) -> anyhow::Result<()> {
+        if matches!(param, "gain" | "phantom") {
+            return self.set_preamp_checked(strip, param, value, expected, check).await;
+        }
+        check(&[strip])?;
+        self.set_guarded(strip, param, value, expected).await
+    }
+    fn guarded_preamp_writes(&self) -> bool { true }
 
     // ---- Sends and mixes ----
     fn send_destination(&self, slot: u16) -> Option<SendDestination> {
@@ -113,6 +131,24 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
             key: openfader_core::strip_key_for_index(&topology, index)?,
             label: format!("{prefix} {local}"), stereo: true, allow_self: false,
         })
+    }
+    fn mix_copy_capabilities(&self) -> Option<openfader_core::mix_copy::Capabilities> {
+        Some(send_mix::copy_capabilities(self, mix_sends()))
+    }
+    async fn mix_copy_preview(&self, selection: &openfader_core::mix_copy::Selection, check: openfader_core::mix_copy::Check<'_>) -> anyhow::Result<openfader_core::mix_copy::Plan> {
+        send_mix::copy_preview(self, &mix_sends(), selection, check).await
+    }
+    async fn mix_copy_apply(&self, selection: &openfader_core::mix_copy::Selection, plan: &openfader_core::mix_copy::Plan, _mute_destination: bool, check: openfader_core::mix_copy::Check<'_>, progress: &mut openfader_core::mix_copy::CopyProgress) -> anyhow::Result<()> {
+        send_mix::copy_apply(self, &mix_sends(), selection, plan, check, progress).await
+    }
+    fn send_tap_batch_capabilities(&self) -> Option<openfader_core::send_tap_batch::Capabilities> {
+        send_mix::tap_capabilities(self, mix_sends())
+    }
+    async fn send_tap_batch_preview(&self, selection: &openfader_core::send_tap_batch::Selection, check: openfader_core::mix_copy::Check<'_>) -> anyhow::Result<openfader_core::send_tap_batch::Review> {
+        send_mix::tap_preview(self, &mix_sends(), selection, check).await
+    }
+    async fn send_tap_batch_apply(&self, selection: &openfader_core::send_tap_batch::Selection, review: &openfader_core::send_tap_batch::Review, _mute_destination: bool, check: openfader_core::mix_copy::Check<'_>, progress: &mut openfader_core::mix_copy::CopyProgress) -> anyhow::Result<()> {
+        send_mix::tap_apply(self, &mix_sends(), selection, &review.plan, check, progress).await
     }
 
     // ---- Groups ----

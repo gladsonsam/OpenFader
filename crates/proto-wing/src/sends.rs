@@ -74,6 +74,26 @@ pub fn target(slot: u16) -> Option<(&'static str, usize, &'static str)> {
     }
 }
 
+/// Send level of an input in dB. The lowest one is off.
+pub const LEVEL_DB: [f32; 2] = [-144., 10.];
+pub const PAN: [f32; 2] = [-100., 100.];
+/// The send mode that takes the signal from a group.
+pub const GROUP_TAP: u16 = 5;
+
+/// How an input feeds each bus. Every send has all of its settings alone.
+pub fn mix_parts() -> Vec<openfader_core::mix_copy::SendParts> {
+    let buses = IDS.iter().filter(|id| id.slot <= 16);
+    let parts = |id: &SendIds| openfader_core::mix_copy::SendParts {
+        key: format!("bus/{:02}", id.slot),
+        level: id.level.into(),
+        on: Some(id.on.into()),
+        pan: Some(id.pan.into()),
+        tap: Some(id.tap.into()),
+        tap_with: Vec::new(),
+    };
+    buses.map(parts).collect()
+}
+
 pub fn definitions() -> &'static [ParamDef] {
     static DEFS: OnceLock<Vec<ParamDef>> = OnceLock::new();
     DEFS.get_or_init(|| {

@@ -111,9 +111,28 @@ mixin _AppStoreMixCopy on _AppStoreContext {
         return const [];
       }
       if (control.value == 1) return control.members;
-      if (control.value != 0) return const [];
+      return control.value == 0 ? [key] : const [];
     }
-    return [key];
+    // Other mixers have a link of their own for each pair of buses.
+    final ch = engine.strips.where((s) => s.key == key).firstOrNull?.ch;
+    final pair = engine.stereoPairs.where((p) => p.contains(ch)).firstOrNull;
+    if (pair == null ||
+        !engine.supportedParams.contains('link') ||
+        !_stripParamApplies(pair.first, 'link')) {
+      return [key];
+    }
+    if (pair.any((member) => ps.isPending(_maps, member, 'link'))) {
+      return const [];
+    }
+    return switch (settingOf(pair.first, 'link')) {
+      true => [
+        for (final member in pair)
+          for (final strip in engine.strips)
+            if (strip.ch == member) strip.key,
+      ],
+      false => [key],
+      _ => const [],
+    };
   }
 
   String _mixLabel(String key) {
@@ -143,17 +162,36 @@ mixin _AppStoreMixCopy on _AppStoreContext {
         : '$id  $name';
   }
 
-  MixCopyFields? _mixFields(String key) {
-    final route = _routes[key];
-    if (route == null ||
-        route.target != key ||
-        !engine.supportedParams.contains(route.level)) {
-      return null;
-    }
-    return (
-      level: route.level,
-      pan: engine.supportedParams.contains(route.pan) ? route.pan : null,
+  /// The sends to a mix as the provider describes them, or null where they are
+  /// not the ones that the faders of this mix move.
+  MixCopyFields? _mixFields(String key, Map parts) {
+    String? part(String leaf) => switch (parts[leaf]) {
+      final String field when engine.supportedParams.contains(field) => field,
+      _ => null,
+    };
+    final level = part('level');
+    if (level == null) return null;
+    final fields = (
+      level: level,
+      on: part('on'),
+      pan: part('pan'),
+      tap: part('tap'),
     );
+    return _mixFieldsCurrent(key, fields) ? fields : null;
+  }
+
+  bool _mixFieldsCurrent(String key, MixCopyFields? fields) {
+    final route = _routes[key];
+    return fields != null &&
+        route != null &&
+        route.target == key &&
+        route.level == fields.level &&
+        [
+          fields.level,
+          ?fields.on,
+          ?fields.pan,
+          ?fields.tap,
+        ].every(engine.supportedParams.contains);
   }
 
   @override
@@ -169,7 +207,11 @@ mixin _AppStoreMixCopy on _AppStoreContext {
     final result = await _requestMix(scope, 'inspect');
     if (scope != _mixScope || result['status'] != 'available') return null;
     final caps = result['capabilities'];
-    if (caps is! Map || caps['destination_mute'] != true) return null;
+    if (caps is! Map) return null;
+    final live = caps['live'] == true, parts = caps['parts'];
+    if (parts is! List || !live && caps['destination_mute'] != true) {
+      return null;
+    }
     List<String>? keys(Object? value) =>
         value is List &&
             value.isNotEmpty &&
@@ -228,7 +270,9 @@ mixin _AppStoreMixCopy on _AppStoreContext {
     final from = _mixMembers(scope.source);
     if (from.isEmpty || !from.every(labels.containsKey)) return null;
     final fields = <String, MixCopyFields>{
-      for (final key in targets) key: ?_mixFields(key),
+      for (final row in parts)
+        if (row is Map && targets.contains(row['key']))
+          row['key'] as String: ?_mixFields(row['key'] as String, row),
     };
     final destinations = <String>[];
     final mixes = <String, List<String>>{scope.source: List.unmodifiable(from)};
@@ -273,6 +317,7 @@ mixin _AppStoreMixCopy on _AppStoreContext {
       offDb: off.toDouble(),
       fields: Map.unmodifiable(fields),
       panRange: panRange,
+      live: live,
       presetLayout: presetLayout,
       presetStereo: presetLayout == null ? null : stereo,
     );
@@ -291,7 +336,9 @@ mixin _AppStoreMixCopy on _AppStoreContext {
       for (final key in outputs)
         if (menu.fields[key] case final fields?) ...[
           fields.level,
+          ?fields.on,
           ?fields.pan,
+          ?fields.tap,
         ] else ...[
           'fader',
           'pan',
@@ -383,7 +430,9 @@ mixin _AppStoreMixCopy on _AppStoreContext {
                   ])
             : !listEquals(_mixMembers(preview.menu.source), preview.from)) ||
         !listEquals(_mixMembers(preview.destination), preview.to) ||
-        preview.to.any((key) => _mixFields(key) != preview.menu.fields[key]) ||
+        preview.to.any(
+          (key) => !_mixFieldsCurrent(key, preview.menu.fields[key]),
+        ) ||
         ![
           ...preview.from,
           ...preview.to,
@@ -394,7 +443,7 @@ mixin _AppStoreMixCopy on _AppStoreContext {
       );
     }
     if (preview.isPreset) _checkPresetControls(preview.menu);
-    for (final key in preview.to) {
+    for (final key in preview.menu.live ? const <String>[] : preview.to) {
       final ch = engine.strips.firstWhere((s) => s.key == key).ch;
       if (_maps.pending.containsKey(ps.pendingKey(ch, 'mute'))) {
         throw const MixCopyException('Destination mute pending. Read again.');
@@ -407,14 +456,19 @@ mixin _AppStoreMixCopy on _AppStoreContext {
     }
     for (final row in preview.rows) {
       final ch = engine.strips.firstWhere((s) => s.key == row.key).ch;
-      final fields = preview.menu.fields;
-      if (row.levelChanged &&
-              preview.to.any(
-                (key) => ps.isPending(_maps, ch, fields[key]!.level),
-              ) ||
-          row.panChanged &&
-              ps.isPending(_maps, ch, fields[preview.to.first]!.pan!)) {
-        throw const MixCopyException('Send edit pending. Read again.');
+      for (final leaf in MixCopyLeaf.values.where(row.changed)) {
+        final fields = {
+          for (final key in preview.to) ?leaf.of(preview.menu.fields[key]!),
+        };
+        if (fields.any((id) => ps.isPending(_maps, ch, id))) {
+          throw const MixCopyException('Send edit pending. Read again.');
+        }
+        if (leaf == MixCopyLeaf.tap &&
+            !fields.every((id) => _accessParamAllowed(ch, id))) {
+          throw const MixCopyException(
+            'This device may not change pre/post here.',
+          );
+        }
       }
     }
     if (preview.rows.any((row) => row.panChanged) &&
@@ -551,15 +605,19 @@ mixin _AppStoreMixCopy on _AppStoreContext {
             : 'Review changed. Read again.',
       );
     }
-    const unconfirmed = 'Unconfirmed. Check the mix mute and sends.';
+    final unconfirmed = preview.menu.live
+        ? 'Unconfirmed. Check the sends of the mix.'
+        : 'Unconfirmed. Check the mix mute and sends.';
     try {
       _checkMixPreview(preview);
     } on MixCopyException {
-      throw const MixCopyException(unconfirmed);
+      throw MixCopyException(unconfirmed);
     }
     final progress = result['progress'];
     if (result['status'] == 'verified' &&
         preview.matchesProgress(progress, complete: true)) {
+      final to = preview.menu.shortTitle(preview.to);
+      if (!preview.isPreset) _noteUndoSends('copy to $to', preview.undoSends);
       return;
     }
     if (result['status'] == 'uncertain') {
@@ -567,12 +625,13 @@ mixin _AppStoreMixCopy on _AppStoreContext {
       if (observations.isNotEmpty) {
         final count = observations.where((entry) => entry.verified).length;
         throw MixCopyException(
-          '$count/${preview.changes} read back. Check mute and sends.',
+          '$count/${preview.changes} read back. Check '
+          '${preview.menu.live ? 'the sends' : 'mute and sends'}.',
           observations: observations,
         );
       }
     }
-    throw const MixCopyException(unconfirmed);
+    throw MixCopyException(unconfirmed);
   }
 
   Future<Map<String, dynamic>> _requestMix(

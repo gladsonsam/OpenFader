@@ -9,6 +9,32 @@ pub use preset::{Preset, Source};
 
 pub type Check<'a> = &'a (dyn Fn() -> anyhow::Result<()> + Send + Sync);
 
+/// The settings of the sends to one mix, by the names of the provider. What
+/// is missing here, its sends do not have.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct SendParts {
+    pub key: String,
+    pub level: String,
+    pub on: Option<String>,
+    pub pan: Option<String>,
+    pub tap: Option<String>,
+    /// Other mixes that always have the same tap.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tap_with: Vec<String>,
+}
+
+impl SendParts {
+    pub fn field(&self, leaf: &str) -> Option<&str> {
+        match leaf {
+            "level" => Some(&self.level),
+            "on" => self.on.as_deref(),
+            "pan" => self.pan.as_deref(),
+            "tap" => self.tap.as_deref(),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Capabilities {
     pub sources: Vec<String>,
@@ -22,9 +48,20 @@ pub struct Capabilities {
     /// always verify the entire destination is muted, even without a write.
     pub destination_mute: bool,
     pub pan_range: Option<[f32; 2]>,
+    /// The destination stays open during a copy, because its sends have a
+    /// switch that is closed first and opened last. No mute is needed then.
+    pub live: bool,
+    /// One for each destination.
+    pub parts: Vec<SendParts>,
     /// Only providers with a complete capture and recall contract opt in.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub preset_layout: Option<&'static str>,
+}
+
+impl Capabilities {
+    pub fn parts_of(&self, key: &str) -> Option<&SendParts> {
+        self.parts.iter().find(|parts| parts.key == key)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -42,7 +79,7 @@ pub struct Endpoint {
     pub members: Vec<String>,
     pub stereo: bool,
     /// Uniform local master state, required for copy destinations. Group
-    /// moves use their normal, independent live monitor contract.
+    /// moves and live copies use their normal, independent live contract.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub muted: Option<bool>,
     #[serde(skip)]
@@ -55,6 +92,10 @@ pub struct Contribution {
     pub level_db: Option<f32>,
     pub pan: Option<f32>,
     pub tap: Option<String>,
+    /// The native choice behind the name of the tap.
+    pub tap_value: Option<u16>,
+    /// The switch of the send, where it has one of its own.
+    pub on: Option<bool>,
     pub subgroup: Option<bool>,
     /// The provider's actual normalized gain for role limits.
     #[serde(skip)]
@@ -64,8 +105,8 @@ pub struct Contribution {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Row {
     pub key: String,
-    /// Ordered contributors sharing one physical level write. The first
-    /// member controls the level. Pan remains independent on every strip.
+    /// Ordered contributors sharing the level, the switch and the tap. The
+    /// first member controls them. Pan remains independent on every strip.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub level_members: Vec<String>,
     pub name: String,
@@ -93,15 +134,33 @@ impl Row {
         }
     }
 
+    pub fn changed(&self, leaf: &str) -> bool {
+        match leaf {
+            "level" => self.before.level_db != self.after.level_db,
+            "on" => self.before.on != self.after.on,
+            "pan" => self.before.pan != self.after.pan,
+            "tap" => self.before.tap_value != self.after.tap_value,
+            _ => false,
+        }
+    }
+
+    /// The parts that linked inputs share.
+    fn shared_changes(&self) -> usize {
+        let changed = ["level", "on", "tap"].into_iter();
+        changed.filter(|leaf| self.changed(leaf)).count()
+    }
+
     pub fn changes(&self) -> usize {
-        usize::from(self.before.level_db != self.after.level_db)
-            + usize::from(self.before.pan != self.after.pan)
+        self.shared_changes() + usize::from(self.changed("pan"))
     }
 
     pub fn writes(&self) -> usize {
-        usize::from(
-            self.level_scope()[0] == self.key && self.before.level_db != self.after.level_db,
-        ) + usize::from(self.before.pan != self.after.pan)
+        let shared = if self.level_scope()[0] == self.key {
+            self.shared_changes()
+        } else {
+            0
+        };
+        shared + usize::from(self.changed("pan"))
     }
 }
 

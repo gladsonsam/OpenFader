@@ -54,11 +54,23 @@ mixin _AppStoreChannel on _AppStoreContext {
 
   @override
   List<DestinationControlVm> get automixSettings =>
-      _leafApplies('automix_group')
+      _leafApplies('automix_group') || _leafApplies('automix_weight')
           ? List.unmodifiable(engine.destinationControls
               .where((row) =>
                   row.surface == 'automix_settings' && _destinationOpen(row)))
           : const [];
+
+  @override
+  ({String label, DestinationControlVm control})? get automixSwitch {
+    final group = mixerProviderPolicy(engine.driver).automixGroup(paramNum);
+    if (group == null) return null;
+    for (final row in automixSettings) {
+      if (row.target == 'automix' && row.id == group.id) {
+        return (label: group.label, control: row);
+      }
+    }
+    return null;
+  }
 
   @override
   AutomixGainState get automixGainState {

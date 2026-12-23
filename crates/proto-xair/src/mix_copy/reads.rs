@@ -168,6 +168,8 @@ pub(super) async fn monitor(
             normalized: level,
             pan,
             tap: Some(TAP_LABELS[tap as usize].to_owned()),
+            tap_value: Some(u16::try_from(tap)?),
+            on: None,
             subgroup: Some(group),
         },
         u16::try_from(tap)?,

@@ -3,7 +3,26 @@ import 'package:flutter/foundation.dart' show Listenable, listEquals;
 import 'plain_key.dart';
 import 'send_receipt.dart';
 
-typedef MixCopyFields = ({String level, String? pan});
+/// The settings of the sends to one mix. What is null, its sends do not have.
+typedef MixCopyFields = ({String level, String? on, String? pan, String? tap});
+
+/// One setting of a send.
+enum MixCopyLeaf {
+  level,
+  on,
+  tap,
+  pan;
+
+  String? of(MixCopyFields fields) => switch (this) {
+    level => fields.level,
+    on => fields.on,
+    tap => fields.tap,
+    pan => fields.pan,
+  };
+
+  /// Whether linked inputs have it together.
+  bool get shared => this != pan;
+}
 
 /// The provider supplies the complete roster and dB range. The selected mix
 /// and participant identities stay fixed while a preview is being reviewed.
@@ -22,13 +41,15 @@ abstract interface class MixCopyStore implements Listenable {
   void closeMixCopy(MixCopyMenu menu);
 }
 
-/// Each physical write has one observation. A level may represent a
-/// linked pair. An independent pan belongs to exactly one strip.
+/// Each physical write has one observation. Level, switch and tap may stand
+/// for a linked pair. An independent pan belongs to exactly one strip.
 typedef MixCopyObservation = ({
   List<MixCopyRow> inputs,
-  bool pan,
+  MixCopyLeaf leaf,
   bool verified,
 });
+
+typedef MixCopyUndo = ({String key, String field, Object before, Object after});
 
 class MixCopyException implements Exception {
   final String message;
@@ -46,6 +67,9 @@ class MixCopyMenu {
   final double minDb, maxDb, offDb;
   final Map<String, MixCopyFields> fields;
   final (double, double)? panRange;
+
+  /// The destination stays open. Its sends are switched off first and on last.
+  final bool live;
   final String? presetLayout;
   final bool? presetStereo;
   const MixCopyMenu({
@@ -60,6 +84,7 @@ class MixCopyMenu {
     required this.offDb,
     required this.fields,
     required this.panRange,
+    this.live = false,
     this.presetLayout,
     this.presetStereo,
   });
@@ -84,7 +109,9 @@ class MixCopyMenu {
 typedef MixContribution = ({
   double? db,
   double? pan,
+  bool? on,
   String? tap,
+  int? tapValue,
   bool? subgroup,
 });
 
@@ -93,7 +120,7 @@ class MixCopyRow {
   final bool muted, quantized;
   final MixContribution source, before, after;
 
-  /// The first member owns a shared level write. Each pan is independent.
+  /// The first member owns a shared write. Each pan is independent.
   final List<String> levelMembers;
   final List<String> omissions;
   const MixCopyRow({
@@ -109,18 +136,28 @@ class MixCopyRow {
     required this.omissions,
   });
 
-  bool get levelChanged => before.db != after.db;
-  bool get panChanged => before.pan != after.pan;
-  int get changes => (levelChanged ? 1 : 0) + (panChanged ? 1 : 0);
-  int get writes =>
-      (levelChanged && levelMembers.first == key ? 1 : 0) +
-      (panChanged ? 1 : 0);
+  bool get levelChanged => changed(MixCopyLeaf.level);
+  bool get panChanged => changed(MixCopyLeaf.pan);
+  bool changed(MixCopyLeaf leaf) => switch (leaf) {
+    MixCopyLeaf.level => before.db != after.db,
+    MixCopyLeaf.on => before.on != after.on,
+    MixCopyLeaf.tap => before.tapValue != after.tapValue,
+    MixCopyLeaf.pan => before.pan != after.pan,
+  };
+
+  /// Whether this strip is the one that writes the change.
+  bool _writes(MixCopyLeaf leaf) =>
+      changed(leaf) && (!leaf.shared || levelMembers.first == key);
+  int get changes => MixCopyLeaf.values.where(changed).length;
+  int get writes => MixCopyLeaf.values.where(_writes).length;
 }
 
 class MixCopyPreview {
   final MixCopyMenu menu;
   final String destination;
-  final bool destinationMuted;
+
+  /// Null for a mix that stays open.
+  final bool? destinationMuted;
   final List<String> from, to;
   final List<MixCopyRow> rows;
   const MixCopyPreview({
@@ -132,34 +169,82 @@ class MixCopyPreview {
     required this.rows,
   });
   int get changes => rows.fold(0, (n, row) => n + row.writes);
-  bool get needsMute => changes > 0 && !destinationMuted;
+  bool get needsMute => changes > 0 && destinationMuted == false;
   bool get isPreset => from.isEmpty;
 
-  /// The receipt counts physical writes. A level spans every linked input
-  /// and output, while a pan only belongs to its own input and control bus.
+  /// Before and after the copy, as the mixer has them. A send that is off has
+  /// the lowest level.
+  (Object, Object) values(MixCopyRow row, MixCopyLeaf leaf) => switch (leaf) {
+    MixCopyLeaf.level => (
+      row.before.db ?? menu.offDb,
+      row.after.db ?? menu.offDb,
+    ),
+    MixCopyLeaf.on => (row.before.on!, row.after.on!),
+    MixCopyLeaf.tap => (row.before.tapValue!, row.after.tapValue!),
+    MixCopyLeaf.pan => (row.before.pan!, row.after.pan!),
+  };
+
+  /// Both sides of a stereo mix can share a setting.
+  Set<String> _fields(MixCopyLeaf leaf) => {
+    for (final member in leaf.shared ? to : [to.first])
+      leaf.of(menu.fields[member]!)!,
+  };
+
+  /// What was changed, in the order that takes it back. What goes off is first
+  /// and what goes on is last, so that nothing is loud in between.
+  List<MixCopyUndo> get undoSends {
+    final goesOff = <MixCopyUndo>[], goesOn = <MixCopyUndo>[];
+    final rest = <MixCopyUndo>[];
+    for (final row in rows) {
+      final softer =
+          (row.before.db ?? menu.offDb) < (row.after.db ?? menu.offDb);
+      for (final leaf in [
+        if (softer) MixCopyLeaf.level,
+        MixCopyLeaf.on,
+        MixCopyLeaf.tap,
+        MixCopyLeaf.pan,
+        if (!softer) MixCopyLeaf.level,
+      ]) {
+        if (!row._writes(leaf)) continue;
+        final (before, after) = values(row, leaf);
+        final list = switch (before) {
+          true => goesOn,
+          false => goesOff,
+          _ => rest,
+        };
+        for (final field in _fields(leaf)) {
+          list.add((key: row.key, field: field, before: before, after: after));
+        }
+      }
+    }
+    return [...goesOff, ...rest, ...goesOn];
+  }
+
+  /// The receipt counts physical writes. All but the pan span every linked
+  /// input and output, while a pan belongs to its own input and control bus.
   bool matchesProgress(Object? progress, {required bool complete}) {
     if (progress is! Map ||
         progress['mute_attempted'] != needsMute ||
         !progress.containsKey('destination_muted') ||
-        progress['destination_muted'] != (complete ? true : null)) {
+        progress['destination_muted'] !=
+            (complete && !menu.live ? true : null)) {
       return false;
     }
     final receipt = SendReceipt();
     final leader = menu.fields[to.first]!;
     for (final row in rows) {
-      if (row.levelChanged) {
-        final owner = (row.levelMembers.first, leader.level);
-        for (final member in to) {
-          receipt.expect(
-            (row.key, menu.fields[member]!.level),
-            owner,
-            row.after.db ?? menu.offDb,
-          );
+      for (final leaf in MixCopyLeaf.values.where(row.changed)) {
+        final owner = (
+          leaf.shared ? row.levelMembers.first : row.key,
+          leaf.of(leader)!,
+        );
+        final after = switch (values(row, leaf).$2) {
+          final num value => value.toDouble(),
+          final value => value == true ? 1.0 : 0.0,
+        };
+        for (final field in _fields(leaf)) {
+          receipt.expect((row.key, field), owner, after);
         }
-      }
-      if (row.panChanged) {
-        final owner = (row.key, leader.pan!);
-        receipt.expect(owner, owner, row.after.pan!);
       }
     }
     return receipt.matches(progress, complete: complete, changes: changes);
@@ -179,7 +264,8 @@ class MixCopyPreview {
     final leader = menu.fields[to.first]!;
     final byKey = {for (final row in rows) row.key: row};
     final result = <MixCopyObservation>[];
-    void add(MixCopyRow row, String field, {required bool pan}) {
+    void add(MixCopyRow row, MixCopyLeaf leaf) {
+      final field = leaf.of(leader)!;
       final verified = observed.contains((row.key, field));
       if (!verified &&
           (pending == null ||
@@ -189,20 +275,29 @@ class MixCopyPreview {
       }
       result.add((
         inputs: List.unmodifiable(
-          pan ? [row] : row.levelMembers.map((key) => byKey[key]!),
+          leaf.shared ? row.levelMembers.map((key) => byKey[key]!) : [row],
         ),
-        pan: pan,
+        leaf: leaf,
         verified: verified,
       ));
     }
 
     for (final row in rows) {
-      if (row.levelChanged && row.levelMembers.first == row.key) {
-        add(row, leader.level, pan: false);
+      for (final leaf in MixCopyLeaf.values.where(row._writes)) {
+        add(row, leaf);
       }
-      if (row.panChanged) add(row, leader.pan!, pan: true);
     }
     return List.unmodifiable(result);
+  }
+
+  static bool _sameLeaf(MixCopyRow a, MixCopyRow b, MixCopyLeaf leaf) {
+    bool same(MixContribution a, MixContribution b) => switch (leaf) {
+      MixCopyLeaf.level => a.db == b.db,
+      MixCopyLeaf.on => a.on == b.on,
+      MixCopyLeaf.tap => a.tapValue == b.tapValue,
+      MixCopyLeaf.pan => a.pan == b.pan,
+    };
+    return same(a.before, b.before) && same(a.after, b.after);
   }
 
   factory MixCopyPreview.parse(
@@ -236,7 +331,10 @@ class MixCopyPreview {
     }
 
     final target = plan['destination'];
-    if (target is! Map || target['muted'] is! bool) throw invalid;
+    if (target is! Map ||
+        (menu.live ? target['muted'] != null : target['muted'] is! bool)) {
+      throw invalid;
+    }
     final List<String> from;
     if (presetStereo == null) {
       from = members(plan['source'], menu.source);
@@ -263,7 +361,15 @@ class MixCopyPreview {
         throw invalid;
       }
     }
-    final panField = menu.fields[to.first]!.pan;
+    final lead = menu.fields[to.first]!;
+    final panField = lead.pan, onField = lead.on, tapField = lead.tap;
+    if (to.any((key) {
+      final fields = menu.fields[key]!;
+      return (fields.on == null) != (onField == null) ||
+          (fields.tap == null) != (tapField == null);
+    })) {
+      throw invalid;
+    }
 
     MixContribution contribution(Object? value) {
       if (value is! Map ||
@@ -284,13 +390,17 @@ class MixCopyPreview {
                   pan < range.$1 ||
                   pan > range.$2) ||
           value['tap'] is! String? ||
+          value['on'] is! bool? ||
+          value['tap_value'] is! int? ||
           value['subgroup'] is! bool?) {
         throw invalid;
       }
       return (
         db: (db as num?)?.toDouble(),
         pan: (pan as num?)?.toDouble(),
+        on: value['on'] as bool?,
         tap: value['tap'] as String?,
+        tapValue: value['tap_value'] as int?,
         subgroup: value['subgroup'] as bool?,
       );
     }
@@ -321,7 +431,19 @@ class MixCopyPreview {
               !group.every(strips.contains))) {
         throw invalid;
       }
-      if (before.tap != after.tap ||
+      final tapChanged = before.tapValue != after.tapValue;
+      final onChanged = before.on != after.on;
+      if ((before.tap != after.tap) != tapChanged ||
+          tapChanged &&
+              (presetStereo != null ||
+                  tapField == null ||
+                  before.tapValue == null ||
+                  after.tapValue == null) ||
+          onChanged &&
+              (presetStereo != null ||
+                  onField == null ||
+                  before.on == null ||
+                  after.on == null) ||
           before.subgroup != after.subgroup ||
           after.db != null &&
               (after.db! < menu.minDb || after.db! > menu.maxDb) ||
@@ -356,8 +478,9 @@ class MixCopyPreview {
         final peer = byKey[member];
         if (peer == null ||
             !listEquals(peer.levelMembers, row.levelMembers) ||
-            peer.before.db != row.before.db ||
-            peer.after.db != row.after.db) {
+            MixCopyLeaf.values.any(
+              (leaf) => leaf.shared && !_sameLeaf(peer, row, leaf),
+            )) {
           throw invalid;
         }
       }
@@ -365,7 +488,7 @@ class MixCopyPreview {
     final preview = MixCopyPreview(
       menu: menu,
       destination: destination,
-      destinationMuted: target['muted'] as bool,
+      destinationMuted: target['muted'] as bool?,
       from: from,
       to: to,
       rows: List.unmodifiable(parsed),

@@ -14,3 +14,27 @@ pub fn send_destination(slot: u16) -> Option<(String, String)> {
     }
     None
 }
+
+/// Send level of an input in dB. The lowest one is off.
+pub const LEVEL_DB: [f32; 2] = [-90., 10.];
+pub const PAN: [f32; 2] = [-100., 100.];
+/// The tap that takes the signal from a group, see [`crate::addrs::SEND_TYPES`].
+pub const GROUP_TAP: u16 = 5;
+
+/// How an input feeds each bus. Pan and tap belong to a pair of buses, and are
+/// kept with its first one.
+pub fn mix_parts() -> Vec<openfader_core::mix_copy::SendParts> {
+    let mix = |n: u16| {
+        let first = (n - 1) / 2 * 2 + 1;
+        let other = if n == first { n + 1 } else { first };
+        openfader_core::mix_copy::SendParts {
+            key: format!("bus/{n:02}"),
+            level: format!("send{n}_level"),
+            on: Some(format!("send{n}_on")),
+            pan: (n == first).then(|| format!("send{n}_pan")),
+            tap: Some(format!("send{first}_tap")),
+            tap_with: vec![format!("bus/{other:02}")],
+        }
+    };
+    (1..=16).map(mix).collect()
+}

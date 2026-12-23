@@ -14,6 +14,9 @@ pub struct Destination {
     pub key: String,
     pub field: String,
     pub choices: Vec<Choice>,
+    /// Other mixes that always have the same tap.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -21,6 +24,8 @@ pub struct Capabilities {
     pub destinations: Vec<Destination>,
     pub strips: Vec<String>,
     pub destination_mute: bool,
+    /// The destination stays open while its sends change.
+    pub live: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

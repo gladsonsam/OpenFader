@@ -246,6 +246,12 @@ impl MixerDriver for WingDriver {
         let at = self.meter_sample().map(|s| s.received);
         Some((at, at))
     }
+    async fn control_members(&self, strip: StripId, param: &str) -> anyhow::Result<Vec<StripId>> {
+        if matches!(param, "gain" | "phantom") {
+            return self.preamp_members(strip).await;
+        }
+        Ok(vec![strip])
+    }
     async fn connect(&self, addr: &str) -> anyhow::Result<()> {
         self.connect_session(addr, openfader_transport::read_only::Access::Full)
             .await

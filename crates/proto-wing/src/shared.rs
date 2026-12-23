@@ -1,4 +1,4 @@
-//! Monitor, talkback, oscillator and USB player of a WING. The mixer describes
+//! Monitor, talkback, oscillator, USB player and automix groups of a WING. The mixer describes
 //! each of these settings itself, so only what it has is offered, with its own
 //! range.
 use crate::{
@@ -9,7 +9,7 @@ use crate::{
 use anyhow::Context;
 use openfader_core::{
     destinations::{DestinationChoice, DestinationControl, DestinationRange, DestinationSwitch},
-    shared_controls::{log_law, Desk, MonitorPage, Part, Setting},
+    shared_controls::{log_law, Desk, MonitorPage, Part, Setting, AUTOMIX},
 };
 use openfader_transport::OscSession;
 use rosc::{OscMessage, OscType};
@@ -73,6 +73,15 @@ const GROUPS: &[Group] = &[
         PLAYER.0,
         PLAYER.1,
         &[(&["repeat"], "repeat", "Repeat")],
+    ),
+    (
+        "/cfg/amix",
+        AUTOMIX,
+        "Automix",
+        &[
+            (&["x"], "enable_x", "Enable X"),
+            (&["y"], "enable_y", "Enable Y"),
+        ],
     ),
 ];
 

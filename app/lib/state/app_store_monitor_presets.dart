@@ -21,8 +21,7 @@ mixin _AppStoreMonitorPresets
           (key) =>
               _mixMemberAvailable(key) &&
               _sendStereoMode(_routes[key]?.destination) == menu.presetStereo &&
-              menu.fields[key] != null &&
-              menu.fields[key] == _mixFields(key),
+              _mixFieldsCurrent(key, menu.fields[key]),
         ) &&
         menu.participants.every(_mixMemberAvailable);
   }

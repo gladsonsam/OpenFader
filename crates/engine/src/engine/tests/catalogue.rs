@@ -470,6 +470,15 @@ async fn wing_scoped_scene_recall_writes_only_the_selected_send_family() {
             let (n, peer) = socket.recv_from(&mut data).await.unwrap();
             let packet = openfader_transport::osc::decode_packet(&data[..n]).unwrap();
             for msg in openfader_transport::osc::flatten(packet) {
+                // A question for all sources of an input.
+                if msg.addr.ends_with("/in/conn") {
+                    let mut reply = Vec::new();
+                    osc_string(&mut reply, &msg.addr);
+                    osc_string(&mut reply, ",s");
+                    osc_string(&mut reply, "grp=LCL,in=3,altgrp=LCL,altin=3,");
+                    socket.send_to(&reply, peer).await.unwrap();
+                    continue;
+                }
                 if !msg.args.is_empty() {
                     log.lock().unwrap().push(msg.addr.clone());
                     written.insert(msg.addr, msg.args);

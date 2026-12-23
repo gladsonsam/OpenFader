@@ -24,6 +24,7 @@ mod prepared;
 mod registry;
 pub mod routing;
 mod send_destinations;
+mod send_mix;
 mod sim;
 mod wing;
 mod x32;

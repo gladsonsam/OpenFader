@@ -1,6 +1,6 @@
-//! Monitor, talkback, oscillator and USB recorder of an X32 (remote protocol
-//! v4.09-02, `/config/solo`, `/config/talk`, `/config/osc`, `/config/tape`,
-//! `/-stat/talk`, `/-stat/osc`, `/-stat/tape`).
+//! Monitor, talkback, oscillator, USB recorder and automix groups of an X32
+//! (remote protocol v4.09-02, `/config/solo`, `/config/talk`, `/config/osc`,
+//! `/config/tape`, `/config/amixenable`, `/-stat/talk`, `/-stat/osc`, `/-stat/tape`).
 use super::{
     codecs::{agrees, encode, mapping},
     specs::{control, ConsoleControl, ConsoleControlKind, NumberScale, CONTROLS},
@@ -8,7 +8,7 @@ use super::{
 use crate::{X32Driver, QUERY_TIMEOUT};
 use openfader_core::{
     destinations::{DestinationChoice, DestinationControl, DestinationRange, DestinationSwitch},
-    shared_controls::{log_law, Desk, MonitorPage, Part, Setting, SIGNAL},
+    shared_controls::{log_law, Desk, MonitorPage, Part, Setting, AUTOMIX, SIGNAL},
     ParamValue,
 };
 use openfader_transport::OscSession;
@@ -22,6 +22,7 @@ const TALK_B: (&str, &str) = ("talkback_b", "Talkback B");
 const OSCILLATOR: (&str, &str) = ("oscillator", "Oscillator");
 
 const PLAYER: (&str, &str) = ("player", "USB recorder");
+const GROUPS: (&str, &str) = (AUTOMIX, "Automix");
 
 /// What the recorder does now. Writing it starts and stops the recorder.
 const TRANSPORT: &str = "/-stat/tape/state";
@@ -76,6 +77,8 @@ const SETTINGS: &[(&str, (&str, &str), &str, &str)] = &[
     ("osc.f2", OSCILLATOR, "frequency_2", "Frequency 2"),
     ("osc.destination", OSCILLATOR, "destination", "Destination"),
     ("tape.autoplay", PLAYER, "folder", "Play folder"),
+    ("automix.x", GROUPS, "enable_x", "Enable X"),
+    ("automix.y", GROUPS, "enable_y", "Enable Y"),
 ];
 
 fn choices<'a>(labels: impl IntoIterator<Item = &'a str>) -> Vec<DestinationChoice> {
@@ -233,7 +236,7 @@ fn typed(row: &ConsoleControl, value: f32) -> ParamValue {
     }
 }
 
-const SETTINGS_ROOTS: [&str; 7] = [
+const SETTINGS_ROOTS: [&str; 8] = [
     "/config/solo/",
     "/config/talk/",
     "/config/osc/",
@@ -241,6 +244,7 @@ const SETTINGS_ROOTS: [&str; 7] = [
     "/-stat/osc/",
     "/config/tape/",
     "/-stat/tape/",
+    "/config/amixenable/",
 ];
 
 /// The value of a reported setting that is shown here.

@@ -166,6 +166,15 @@ class _InputAssignments extends StatelessWidget {
       if (store.paramApplies('automix_group')) _AutomixGroups(store: store),
       if (store.paramApplies('automix_weight'))
         _AutomixWeight(store: store, onFocus: onFocus),
+      if (store.paramApplies('automix_weight') && store.automixSwitch != null)
+        _AutomixSwitch(
+          key: ValueKey((
+            store.connectionEpoch,
+            store.stripKey,
+            store.automixSwitch!.control.id,
+          )),
+          store: store,
+        ),
       // Says nothing without the controls it belongs to.
       if (store.paramApplies('provider:automix_gain') &&
           (store.paramApplies('automix_group') ||
@@ -538,6 +547,85 @@ class _AutomixWeight extends StatelessWidget {
           onChanged: release ? (_) {} : commit,
           onChangeEnd: release ? commit : null,
         );
+  }
+}
+
+/// The weight does nothing while its group is off. Without a group of its own
+/// here, the channel shows the switch at all times.
+class _AutomixSwitch extends StatefulWidget {
+  final ChannelStore store;
+  const _AutomixSwitch({super.key, required this.store});
+
+  @override
+  State<_AutomixSwitch> createState() => _AutomixSwitchState();
+}
+
+class _AutomixSwitchState extends State<_AutomixSwitch> {
+  bool _sending = false;
+  String? _error;
+
+  Future<void> _set(DestinationControlVm control, bool on) async {
+    setState(() {
+      _sending = true;
+      _error = null;
+    });
+    String? error;
+    try {
+      error = await widget.store.setDestinationControl(control, on ? 1 : 0);
+    } catch (failure) {
+      error = 'Could not change the automix group. ${plainError(failure)}';
+    }
+    if (!mounted) return;
+    setState(() {
+      _sending = false;
+      _error = error;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = widget.store;
+    final group = store.automixSwitch;
+    if (group == null) return const SizedBox.shrink();
+    final control = group.control;
+    final name = 'Automix ${group.label}';
+    final open = !_sending && store.destinationControlIsCurrent(control);
+    final off = control.authority == 'verified' && control.value == 0;
+    final own = !store.paramApplies('automix_group');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: AppDesign.spaceXs,
+      children: [
+        if (own)
+          _InputToggleRow(
+            label: name,
+            active: control.value == 1,
+            enabled: open && control.value != null,
+            onTap: () => _set(control, control.value != 1),
+          ),
+        if (off)
+          Row(
+            spacing: AppDesign.spaceSm,
+            children: [
+              Expanded(
+                child: ConsoleText(
+                  '$name is off, so the weight does nothing.',
+                  role: ConsoleTextRole.caption,
+                  tone: ConsoleTextTone.muted,
+                ),
+              ),
+              if (!own)
+                ConsoleKey(
+                  label: 'Turn on',
+                  semanticLabel: 'Turn on $name',
+                  outlined: true,
+                  onPressed: open ? () => _set(control, true) : null,
+                ),
+            ],
+          ),
+        ConsoleFeedback(message: _error),
+      ],
+    );
   }
 }
 

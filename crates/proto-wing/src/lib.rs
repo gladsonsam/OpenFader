@@ -23,6 +23,7 @@ mod meters;
 pub mod models;
 pub mod native;
 pub mod outputs;
+mod preamp_users;
 mod presentation;
 mod processors;
 mod routing;
@@ -62,6 +63,7 @@ pub struct WingDriver {
     lifecycle: tokio::sync::Mutex<()>,
     shared_reads: shared_reads::SharedReads,
     changes: changes::Changes,
+    preamp_users: Arc<preamp_users::PreampUsers>,
     outputs: outputs::Outputs,
     key_listen: key_listen::KeyListen,
     shared: Arc<openfader_core::shared_controls::SharedControls>,
@@ -93,6 +95,7 @@ impl WingDriver {
             lifecycle: tokio::sync::Mutex::new(()),
             shared_reads: Default::default(),
             changes: Default::default(),
+            preamp_users: Default::default(),
             outputs: Default::default(),
             key_listen: Default::default(),
             shared: Default::default(),

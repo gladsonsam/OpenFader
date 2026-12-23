@@ -94,6 +94,7 @@ fn displayed(rows: &[Row], destination: &Endpoint) -> Result<BTreeMap<String, Pa
 fn change(row: &mut Row, tap: u16) {
     row.tap = tap;
     row.before.tap = Some(TAP_LABELS[usize::from(tap)].to_owned());
+    row.before.tap_value = Some(tap);
 }
 
 /// Raw membership and meter renewals can fill a broadcast buffer during
@@ -148,6 +149,7 @@ impl XAirDriver {
                     key,
                     field: format!("send{slot}_tap"),
                     choices: choices.clone(),
+                    also: vec![],
                 })
             })
             .collect::<Option<Vec<_>>>()?;
@@ -155,6 +157,7 @@ impl XAirDriver {
             destinations,
             strips: caps.strips,
             destination_mute: caps.destination_mute,
+            live: false,
         })
     }
 
