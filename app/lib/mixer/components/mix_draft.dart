@@ -521,6 +521,7 @@ class _DraftViewState extends State<_DraftView> {
             onChanged: move,
           ),
           ConsoleKeys(
+            fill: true,
             leastWidth: AppDesign.touchTarget * 1.5,
             children: [
               step(-1),

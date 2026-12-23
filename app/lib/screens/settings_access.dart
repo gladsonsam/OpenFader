@@ -80,7 +80,7 @@ class _AccessLimitsDetailState extends State<AccessLimitsDetail> {
           ),
           children: [
             if (!locked && widget.store.accessHasPasscode)
-              ConsoleKeys(children: [
+              ConsoleKeys(fill: true, children: [
                 key('Change passcode',
                     () => _passcode(AccessPasscodeAction.change)),
                 key('Remove passcode',
@@ -90,7 +90,7 @@ class _AccessLimitsDetailState extends State<AccessLimitsDetail> {
         ),
         ConsoleGroup(title: 'Restrict controls', children: [
           if (_error != null) ConsoleFeedback(message: _error),
-          ConsoleKeys(children: [
+          ConsoleKeys(fill: true, children: [
             key(
                 'Restrict all',
                 locked

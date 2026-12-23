@@ -113,6 +113,7 @@ class ConsoleToolPanelBody extends StatelessWidget {
               ...children,
               if (keys.isNotEmpty)
                 ConsoleKeys(
+                  fill: true,
                   leastWidth: AppDesign.touchTarget * 2,
                   children: keys,
                 ),

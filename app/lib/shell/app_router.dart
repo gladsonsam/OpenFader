@@ -35,6 +35,7 @@ import '../ffi_engine.dart';
 import '../mixer/components/custom_button.dart'
     show buttonActionOn, runButtonAction;
 import '../mixer/components/midi_sheet.dart';
+import '../mixer/components/nameplate.dart' show OpenMixName;
 import '../mixer/components/talkback_key.dart';
 import '../mixer/components/meter.dart';
 import '../mixer/components/bar_keys.dart';
@@ -2500,6 +2501,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           embedded: true,
           stacked: side,
           controlFocus: _channelFocus,
+          sendFocus: _sendFocus(),
           onHome: () => _go(AppTab.mixer),
           onTool: _channelTool,
           onLock: _toggleLock,
@@ -2541,6 +2543,49 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       );
     },
   );
+
+  ChannelFocus? _shownSend;
+  Object? _shownSendOf;
+
+  /// The level of the open channel in the open mix, as the strip beside its
+  /// page has it. The same one until another channel or mix is open, so that a
+  /// value being typed stays.
+  ChannelFocus? _sendFocus() {
+    final mix = _mixer.sendsOnFadersBusName;
+    final ch = mix == null ? null : _mixer.selectedProcessing;
+    final index = ch?.channel;
+    if (mix == null || ch == null || ch.master || index == null) {
+      _shownSendOf = null;
+      return _shownSend = null;
+    }
+    final store = widget.store;
+    final of = (ch.key, store.mixerFaderDestination, mix, store.connectionEpoch);
+    if (of == _shownSendOf) return _shownSend;
+    _shownSendOf = of;
+    final level = store.mixerFaderOf(index);
+    return _shownSend = ChannelFocus(
+      title: 'Send to $mix',
+      label: 'Level',
+      fullLabel: 'Send to $mix',
+      compactLabel: 'Send to $mix',
+      text: () => level.value.isFinite ? '${fmtDb(level.value)} dB' : '-',
+      entryText: () => fmtDb(level.value),
+      valueListenable: Listenable.merge([level, store.controlReadyNote(index)]),
+      editIdentity: () => (
+        store.controlAccessEpoch,
+        store.mixerFaderIdentity(index),
+        level.value,
+      ),
+      min: 0,
+      max: 1,
+      resolveRange: () => of == _shownSendOf && level.value.isFinite
+          ? store.mixerEntryRange(index)
+          : null,
+      apply: (db) {
+        if (of == _shownSendOf) _mixer.setLevelDb(ch, db);
+      },
+    );
+  }
 
   void _editLayout([BarItem? key]) {
     _settingsSection = null;
@@ -3006,13 +3051,16 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                 : _mixer.panNoteOf(ch.channel!);
             final scale = pan == null ? null : store.mixerPanScale(ch.channel!);
             bool Function()? current;
+            final mix = _mixer.sendsOnFadersBusName;
+            final panName = mix == null ? 'Pan' : 'Pan to $mix';
             final panFocus = pan == null || scale == null
                 ? null
                 : ChannelFocus(
-                    title: 'Pan',
+                    title: panName,
                     label: 'L/R',
-                    fullLabel: 'Pan',
-                    compactLabel: 'Pan',
+                    fullLabel: panName,
+                    compactLabel: panName,
+                    matchesTarget: () => _mixer.sendsOnFadersBusName == mix,
                     text: () =>
                         store.controlReadyNote(ch.channel!).value & 4 != 0
                         ? panText(pan.value)
@@ -3037,7 +3085,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                       }
                     },
                   );
-            return MixerStrip(
+            final strip = MixerStrip(
               alone: true,
               channel: ch,
               controller: _mixer,
@@ -3055,6 +3103,14 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                 return null;
               },
               onOpen: () {},
+            );
+            if (ch.master) return strip;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                OpenMixName(_mixer),
+                Expanded(child: strip),
+              ],
             );
           }
 
