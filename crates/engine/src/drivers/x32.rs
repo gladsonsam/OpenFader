@@ -187,6 +187,9 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
             .map(|(key, label, count)| RoutingGroup { key, label, count: *count })
             .collect()
     }
+    fn source_sockets(&self) -> BTreeMap<String, Vec<String>> {
+        openfader_proto_x32::X32Driver::source_sockets(self)
+    }
     fn routing_control(&self, _target: &str) -> &str { "source" }
     fn output_destination_ids(&self) -> Vec<String> {
         openfader_proto_x32::routing::all_route_ids(self.model_facts())
@@ -200,7 +203,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
                 key: g.key.into(),
                 label: g.label.into(),
                 count: g.count,
-                options: Vec::new(),
+                options: x32_routing::input_source_names(g.key, g.count),
                 mode: false,
                 unavailable: Vec::new(),
             })
@@ -370,6 +373,18 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
     }
     fn fx_flavor(&self) -> FxFlavor { FxFlavor::Numbered }
     fn fx_slot_count(&self) -> usize { 8 }
+    fn fx_control_target(&self, slot: u8) -> Option<String> {
+        openfader_proto_x32::fx_target(slot)
+    }
+    fn fx_return_meters(&self) -> BTreeMap<u8, FxReturnMeter> {
+        self.fx_return_levels()
+            .into_iter()
+            .filter_map(|(slot, level)| {
+                let key = format!("{}/output", self.fx_control_target(slot)?);
+                Some((slot, FxReturnMeter { key, label: format!("FX {slot} out"), level }))
+            })
+            .collect()
+    }
     fn fx_insert_supported(&self) -> bool { false }
     async fn fx_set_type(&self, slot: u8, fx_type: &str) -> anyhow::Result<()> {
         let index = openfader_proto_x32::fx::fx_type_index(slot, fx_type)
@@ -473,9 +488,8 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
             for (position, name) in table.iter().enumerate() {
                 // Full documented catalogue: actual counts, names, wire
                 // types, ranges and options from the Effects Parameters
-                // tables (no raw-`parNN`-only rows). Units are absent from
-                // the doc, so none are advertised; tap targets are not
-                // documented either. Defaults are neutral UI midpoints
+                // tables (no raw-`parNN`-only rows). A unit is empty where
+                // it is not known; tap targets are not documented. Defaults are neutral UI midpoints
                 // (0.5 continuous, first option), never desk defaults.
                 let effect = xfx::catalogue::effect_by_code(name);
                 let count = effect
@@ -509,7 +523,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
                         position: None,
                         id: format!("par{par:02}"),
                         label: info.label,
-                        unit: String::new(),
+                        unit: info.unit.into(),
                         min: info.min,
                         max: info.max,
                         default: if is_enum { 0.0 } else { 0.5 },
@@ -520,6 +534,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
                         } else {
                             "lin".to_string()
                         },
+                        whole: false,
                     });
                 }
                 out.push(crate::protocol::FxTypeCaps {

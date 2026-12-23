@@ -209,7 +209,7 @@ Future<void> _showMixTools(
           if (shown.isEmpty)
             const ConsoleText('No tools for this mix',
                 tone: ConsoleTextTone.muted),
-          ConsoleKeyGrid(columns: 2, children: [
+          ConsoleKeys(columns: 2, children: [
             for (final (label, icon, action) in shown)
               ConsoleKey(
                   expand: true,
@@ -588,7 +588,7 @@ Future<void> showMixerMuteGroups(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 const ConsolePopoverTitle('Mute groups'),
-                ConsoleKeyGrid(
+                ConsoleKeys(
                   columns: columns,
                   children: [
                     for (final g in controller.openMuteGroups)

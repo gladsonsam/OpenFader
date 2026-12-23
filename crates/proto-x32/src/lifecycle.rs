@@ -170,6 +170,8 @@ impl X32Driver {
             tokio::sync::mpsc::unbounded_channel::<crate::solo::SoloRefresh>();
         let solo_push_tx = solo_dirty_tx.clone();
         self.shared.begin(route_generation, &info.addr);
+        let (scene_tx, scene_rx) = tokio::sync::mpsc::unbounded_channel();
+        self.scene_names.lock().unwrap().begin(&session, scene_tx.clone());
         let note_shared = self.note_shared();
         let updates = tokio::spawn(async move {
             // After lost messages no route and no solo is known any more.
@@ -213,6 +215,9 @@ impl X32Driver {
                     // The console loaded a scene, snippet or cue.
                     if msg.addr.starts_with("/-show/") || msg.addr.starts_with("/-action/") {
                         reported_links.unsettle();
+                    }
+                    if let Some(slot) = crate::native::scene_slot_of(&msg.addr) {
+                        let _ = scene_tx.send(slot);
                     }
                     let _ = crate::input_processors::observe(route_generation, &msg);
                     let source_changed = msg.addr.starts_with("/-ha/")
@@ -278,6 +283,11 @@ impl X32Driver {
             let desk = crate::console_controls::shared::SharedDesk(session.clone());
             let shared = self.shared.clone();
             tasks.push(tokio::spawn(shared.follow(desk, route_generation)));
+            tasks.push(tokio::spawn(crate::native::follow_scene_names(
+                session.clone(),
+                self.scene_names.clone(),
+                scene_rx,
+            )));
         }
         *self.link.write().unwrap() = Some(Link {
             session: session.clone(),

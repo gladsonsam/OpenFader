@@ -171,11 +171,12 @@ mixin _AppStoreInput on _AppStoreContext {
 
   String _inputSourceLabel(Map group, int index) {
     final options = _routingList(group['options']);
-    if (index > 0 && index <= options.length && options[index - 1] is String) {
-      return options[index - 1] as String;
-    }
     final label = group['label'] as String;
-    return group['count'] == 1 ? label : '$label $index';
+    final name = index > 0 &&
+            index <= options.length && options[index - 1] is String
+        ? options[index - 1] as String
+        : group['count'] == 1 ? label : '$label $index';
+    return engine.withSocket(name, group['key'] as String, index);
   }
 
   @override

@@ -111,6 +111,24 @@ impl FxParameter {
         anyhow::ensure!(unit.is_finite(), "invalid WING FX range");
         Ok(unit.clamp(0., 1.))
     }
+    /// The unit as it is written behind a value.
+    pub fn unit_symbol(self) -> &'static str {
+        match self.unit {
+            "seconds" => "s",
+            "meters" => "m",
+            unit => unit,
+        }
+    }
+    pub fn is_whole(self) -> bool {
+        matches!(self.kind, FxKind::Int)
+    }
+    /// What there is to choose from. A whole number from 0 to 1 is a switch.
+    pub fn choice_labels(self) -> Vec<&'static str> {
+        if self.is_whole() && self.min == 0.0 && self.max == 1.0 {
+            return vec!["Off", "On"];
+        }
+        self.choices.iter().map(|(_, label)| *label).collect()
+    }
     pub fn scale(self) -> &'static str {
         match self.kind {
             FxKind::Log => "log",

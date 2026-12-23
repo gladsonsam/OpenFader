@@ -29,6 +29,7 @@ pub(crate) mod telemetry;
 pub use addrs::{X32_STRIPS, X32_TOPOLOGY};
 pub use driver::send_level_agrees;
 pub use stereo_link::STEREO_PAIRS;
+pub use telemetry::fx_target;
 
 use lifecycle::Link;
 use openfader_core::ParamUpdate;
@@ -56,6 +57,7 @@ pub struct X32Driver {
     rta_loan: rta::SharedLoan,
     shared: Arc<openfader_core::shared_controls::SharedControls>,
     pub(crate) native: std::sync::Mutex<native::NativeState>,
+    scene_names: Arc<Mutex<native::SceneNames>>,
 }
 
 impl Default for X32Driver {
@@ -80,6 +82,7 @@ impl X32Driver {
             rta_loan: rta::SharedLoan::default(),
             shared: Default::default(),
             native: std::sync::Mutex::new(native::NativeState::default()),
+            scene_names: Default::default(),
         }
     }
 

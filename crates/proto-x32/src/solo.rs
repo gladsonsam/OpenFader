@@ -151,6 +151,19 @@ pub(crate) fn note_solo_push(
     if !(1..=80).contains(&index) {
         return;
     }
+    // The mixer repeats what was read already, as it does after our own write.
+    // That is no change.
+    let repeated = crate::mapping::strict_int(msg).is_ok_and(|on| {
+        let cache = SOLO_CACHE.lock();
+        cache.is_ok_and(|cache| {
+            cache
+                .get(&(generation, index))
+                .is_some_and(|hit| hit.seen.proven(SOLO_CACHE_TTL) && i32::from(hit.value) == on)
+        })
+    });
+    if repeated {
+        return;
+    }
     // A push can have been queued before a console-wide mutation; re-read
     // the leaf before treating it as current proof.
     invalidate_one(generation, index);

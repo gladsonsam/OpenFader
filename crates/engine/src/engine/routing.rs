@@ -363,6 +363,7 @@ impl Engine {
         Event::Routing {
             patches,
             destinations,
+            sockets: drv.source_sockets(),
         }
     }
 

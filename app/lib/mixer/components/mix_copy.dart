@@ -301,7 +301,7 @@ class _CopyState extends State<_CopyDialog> {
                 Flexible(
                   child: ConsoleMoreBelow(
                     child: SingleChildScrollView(
-                      child: ConsoleKeyGrid(
+                      child: ConsoleKeys(
                         columns: 2,
                         children: [
                           for (final key in menu.destinations)

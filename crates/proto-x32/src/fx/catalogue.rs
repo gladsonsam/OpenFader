@@ -1,7 +1,8 @@
 //! The 61 effects and their parameters (protocol reference v4.09-02, Effects
 //! Parameters pp88-118). Which slot takes which effect is in `super`.
 //!
-//! Labels, ranges and lists are those of the document, which gives no units.
+//! Labels, ranges and lists are those of the document, which gives no units; those
+//! are in `units`.
 //! Where it has a gap, so has this table: two parameters of RPLT, ROOM and CHAM
 //! share a label, and parameter 08 of FAC1M and FAC2 has none. The wave designer
 //! is WAVD, as in the lists of types.
@@ -1266,6 +1267,8 @@ pub struct FxParamInfo {
     pub kind: FxParamKind,
     pub min: f32,
     pub max: f32,
+    /// Empty where the unit is not known.
+    pub unit: &'static str,
     pub options: Option<&'static [&'static str]>,
 }
 
@@ -1300,6 +1303,7 @@ pub fn param_info(code: &str, par: u8) -> Option<FxParamInfo> {
                     kind: row.kind,
                     min: row.min,
                     max: row.max,
+                    unit: super::units::unit(code, row.label, row.kind, row.min, row.max),
                     options: row.options,
                 })
         }
@@ -1308,6 +1312,7 @@ pub fn param_info(code: &str, par: u8) -> Option<FxParamInfo> {
             kind: FxParamKind::Lin,
             min: -15.0,
             max: 15.0,
+            unit: "dB",
             options: None,
         }),
     }

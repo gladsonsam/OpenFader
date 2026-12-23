@@ -165,6 +165,7 @@ List<_Found> _findSettings(
             (row != 'Go back to previous layout' ||
                 store.layouts.hasPrevious) &&
             (row != 'Earlier layouts' || store.layouts.backups.isNotEmpty) &&
+            (row != 'Saved mixers' || store.recents.items.isNotEmpty) &&
             (row != 'Stored LAN settings' || store.storedLan.lanOffered) &&
             (row != 'Exclusive solo' || store.exclusiveSoloScope != null))
           (section: section, row: row, words: words, link: null),
@@ -267,8 +268,11 @@ class _SettingsTarget extends InheritedNotifier<ValueNotifier<String?>> {
 /// Scrolls to its row and lights it up when search opened it.
 class _Findable extends StatefulWidget {
   final String label;
+
+  /// How far the light goes out to each side of a row without an inset.
+  final double reach;
   final Widget child;
-  const _Findable({required this.label, required this.child});
+  const _Findable({required this.label, this.reach = 0, required this.child});
 
   @override
   State<_Findable> createState() => _FindableState();
@@ -290,8 +294,8 @@ class _FindableState extends State<_Findable>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || target!.value != widget.label) return;
       target.value = null;
-      // A tall group starts at the top, with room for its title.
-      const title = AppDesign.settingsRowHeight;
+      // A tall group starts at the top.
+      const title = AppDesign.spaceMd;
       final room =
           (Scrollable.maybeOf(context)?.position.viewportDimension ?? 0) -
           context.size!.height;
@@ -313,18 +317,31 @@ class _FindableState extends State<_Findable>
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: _light,
     child: widget.child,
-    builder: (context, child) => DecoratedBox(
-      position: DecorationPosition.foreground,
-      decoration: BoxDecoration(
-        borderRadius: AppDesign.radius,
-        border: Border.all(
-          width: 2,
-          color: ConsolePalette.of(context).accent.withValues(
-            alpha: 1 - Curves.easeInQuint.transform(_light.value),
+    builder: (context, child) => Stack(
+      clipBehavior: Clip.none,
+      fit: StackFit.passthrough,
+      children: [
+        child!,
+        Positioned(
+          left: -widget.reach,
+          right: -widget.reach,
+          top: 0,
+          bottom: 0,
+          child: IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                borderRadius: AppDesign.radius,
+                border: Border.all(
+                  width: 2,
+                  color: ConsolePalette.of(context).accent.withValues(
+                    alpha: 1 - Curves.easeInQuint.transform(_light.value),
+                  ),
+                ),
+              ),
+            ),
           ),
         ),
-      ),
-      child: child,
+      ],
     ),
   );
 }

@@ -221,22 +221,36 @@ Future<List<String>> chooseGroupMembers(
     (_) => SingleChildScrollView(
       primary: false,
       child: StatefulBuilder(
-        builder: (context, setState) => ConsoleChoiceGrid<String>(
-          options: [
-            for (final channel in channels) (channel.key, channel.name),
+        builder: (context, setState) => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(
+                AppDesign.spaceMd,
+                AppDesign.spaceMd,
+                AppDesign.spaceMd,
+                0,
+              ),
+              child: ConsoleGroupTitle('Channels of this fader'),
+            ),
+            ConsoleChoiceGrid<String>(
+              options: [
+                for (final channel in channels) (channel.key, channel.name),
+              ],
+              isOn: (strip) => chosen.any((key) => stripOf(key) == strip),
+              onTap: (strip) => setState(() {
+                final before = chosen.length;
+                chosen.removeWhere((key) => stripOf(key) == strip);
+                // The last one stays: a group is never empty.
+                if (chosen.isEmpty) {
+                  chosen.add(strip);
+                } else if (chosen.length == before &&
+                    before < PageLayout.maxActions) {
+                  chosen.add(strip);
+                }
+              }),
+            ),
           ],
-          isOn: (strip) => chosen.any((key) => stripOf(key) == strip),
-          onTap: (strip) => setState(() {
-            final before = chosen.length;
-            chosen.removeWhere((key) => stripOf(key) == strip);
-            // The last one stays: a group is never empty.
-            if (chosen.isEmpty) {
-              chosen.add(strip);
-            } else if (chosen.length == before &&
-                before < PageLayout.maxActions) {
-              chosen.add(strip);
-            }
-          }),
         ),
       ),
     ),

@@ -105,87 +105,128 @@ class RemoteClientAccess extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
-    final rows = [
-      ConsoleSelectRow<RemoteRole>(
-        label: view.persistent ? 'New devices' : 'New this session',
-        labelWidth: AppDesign.touchTarget * 3 + AppDesign.spaceSm,
-        value: view.defaultRole,
-        options: [
-          for (final role in [RemoteRole.readOnly, RemoteRole.full])
-            (role, role.label),
-        ],
-        onChanged: busy ? null : (role) => _default(context, role),
-      ),
+    final fresh = view.persistent ? 'New devices' : 'New this session';
+    final clients = [
       if (view.clients.isEmpty) const ConsolePanelNote('No joined devices'),
-      for (final client in view.clients)
-        ConsoleSectionRow(
-          height: _rowHeight,
-          children: [
-            Expanded(
-              child: InkWell(
-                onTap: busy ? null : () => _client(context, client),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppDesign.spaceMd,
-                  ),
-                  child: Row(
-                    spacing: AppDesign.spaceMd,
+      for (final client in view.clients) _row(context, client, p),
+    ];
+    const starting = [RemoteRole.readOnly, RemoteRole.full];
+    if (!section) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: AppDesign.spaceMd,
+        children: [
+          ConsoleGroup(
+            title: fresh,
+            children: [
+              ConsoleKeys(
+                columns: starting.length,
+                children: [
+                  for (final role in starting)
+                    ConsoleKey(
+                      expand: true,
+                      label: role.label,
+                      semanticLabel: '$fresh, ${role.label}',
+                      toggle: true,
+                      on: role == view.defaultRole,
+                      onPressed: busy ? null : () => _default(context, role),
+                    ),
+                ],
+              ),
+            ],
+          ),
+          ConsoleSections(
+            children: [
+              const Padding(
+                padding: AppDesign.panelPadding,
+                child: ConsoleGroupTitle('Joined devices'),
+              ),
+              ...clients,
+            ],
+          ),
+        ],
+      );
+    }
+    return ConsoleSectionColumn(
+      children: [
+        ConsoleSelectRow<RemoteRole>(
+          label: fresh,
+          labelWidth: AppDesign.touchTarget * 3 + AppDesign.spaceSm,
+          value: view.defaultRole,
+          options: [for (final role in starting) (role, role.label)],
+          onChanged: busy ? null : (role) => _default(context, role),
+        ),
+        ...clients,
+      ],
+    );
+  }
+
+  /// One joined device.
+  Widget _row(
+    BuildContext context,
+    RemoteClientGrant client,
+    ConsolePalette p,
+  ) => ConsoleSectionRow(
+    height: _rowHeight,
+    children: [
+      Expanded(
+        child: InkWell(
+          onTap: busy ? null : () => _client(context, client),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
+            child: Row(
+              spacing: AppDesign.spaceMd,
+              children: [
+                Icon(
+                  client.device == null
+                      ? Icons.person_outline
+                      : Icons.phonelink,
+                  size: AppDesign.iconSize,
+                  color: p.mutedText,
+                ),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Icon(
-                        client.device == null
-                            ? Icons.person_outline
-                            : Icons.phonelink,
-                        size: AppDesign.iconSize,
-                        color: p.mutedText,
+                      ConsoleText(
+                        client.name,
+                        role: ConsoleTextRole.controlLabel,
+                        weight: FontWeight.w600,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
-                      Expanded(
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            ConsoleText(
-                              client.name,
-                              role: ConsoleTextRole.controlLabel,
-                              weight: FontWeight.w600,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            ConsoleText(
-                              client.hold != null
-                                  ? 'Read only · ${client.hold!.label}'
-                                  : [
-                                      client.role.label,
-                                      if (client.connections == 0) 'Offline',
-                                      if (client.connections > 1)
-                                        '${client.connections} connections',
-                                    ].join(' · '),
-                              role: ConsoleTextRole.caption,
-                              tone: ConsoleTextTone.muted,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ],
-                        ),
+                      ConsoleText(
+                        client.hold != null
+                            ? 'Read only · ${client.hold!.label}'
+                            : [
+                                client.role.label,
+                                if (client.connections == 0) 'Offline',
+                                if (client.connections > 1)
+                                  '${client.connections} connections',
+                              ].join(' · '),
+                        role: ConsoleTextRole.caption,
+                        tone: ConsoleTextTone.muted,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
-                      ConsoleEndIcon(Icons.chevron_right, color: p.mutedText),
                     ],
                   ),
                 ),
-              ),
+                ConsoleEndIcon(Icons.chevron_right, color: p.mutedText),
+              ],
             ),
-            ConsoleIconKey(
-              label: 'Remove ${client.name}',
-              icon: Icons.delete_outline,
-              height: _rowHeight,
-              onPressed: busy ? null : () => _remove(context, client),
-            ),
-          ],
+          ),
         ),
-    ];
-    return section
-        ? ConsoleSectionColumn(children: rows)
-        : ConsoleSections(children: rows);
-  }
+      ),
+      ConsoleIconKey(
+        label: 'Remove ${client.name}',
+        icon: Icons.delete_outline,
+        height: _rowHeight,
+        onPressed: busy ? null : () => _remove(context, client),
+      ),
+    ],
+  );
 
   static const _rowHeight = AppDesign.touchTarget + AppDesign.spaceMd;
 }
@@ -259,9 +300,11 @@ class _RoleEditorState extends State<_RoleEditor> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            ConsoleSections(
+            ConsoleGroup(
+              title: 'Access',
               children: [
                 ConsoleChoiceGrid<RemoteRole>(
+                  inset: 0,
                   options: [
                     for (final choice in RemoteRole.values)
                       (choice, choice.label),
@@ -271,28 +314,26 @@ class _RoleEditorState extends State<_RoleEditor> {
                 ),
               ],
             ),
+            const SizedBox(height: AppDesign.spaceMd),
             // Stays in place for the other roles, so nothing moves.
             Visibility.maintain(
               visible: musician,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: AppDesign.spaceMd,
                 children: [
-                  Padding(
-                    padding: AppDesign.fieldPadding,
-                    child: Text(
-                      view.targets.any((t) => t.source)
-                          ? view.targets.any(
-                                  (t) => t.mix && selected.contains(t.key),
-                                )
-                                ? 'Controls its own mix. Channel settings stay locked.'
-                                : 'Allows mutes, processing and selected sends. The main mix stays locked.'
-                          : 'No inputs available for this mixer.',
-                      style: TextStyle(color: p.mutedText),
-                    ),
-                  ),
-                  ConsoleSections(
+                  ConsoleGroup(
+                    title: 'Main mix',
+                    note: view.targets.any((t) => t.source)
+                        ? view.targets.any(
+                                (t) => t.mix && selected.contains(t.key),
+                              )
+                              ? 'Controls its own mix. Channel settings stay locked.'
+                              : 'Allows mutes, processing and selected sends. The main mix stays locked.'
+                        : 'No inputs available for this mixer.',
                     children: [
                       ConsolePreferenceRow(
+                        inset: 0,
                         label: 'Move main-mix faders',
                         description: 'Selected inputs, up to -10 dB',
                         trailing: ConsoleSwitch(
@@ -305,18 +346,21 @@ class _RoleEditorState extends State<_RoleEditor> {
                     ],
                   ),
                   for (final source in [true, false])
-                    if (view.targets.any((t) => t.source == source)) ...[
-                      ConsoleSectionTitle(
-                        source ? 'Inputs & returns' : 'Sends',
-                      ),
-                      ConsoleSections(
+                    if (view.targets.any((t) => t.source == source))
+                      ConsoleGroup(
+                        title: source ? 'Inputs & returns' : 'Sends',
                         children: [
                           if (source && widget.onStrips)
                             ConsoleKey(
-                              section: true,
                               width: double.infinity,
-                              label:
-                                  '${view.targets.where((t) => t.source && selected.contains(t.key)).length}',
+                              label: switch (view.targets
+                                  .where(
+                                    (t) => t.source && selected.contains(t.key),
+                                  )
+                                  .length) {
+                                1 => '1 channel',
+                                final count => '$count channels',
+                              },
                               semanticLabel: 'Choose channels on the mixer',
                               icon: Icons.mic_none,
                               trailing: ConsoleEndIcon(
@@ -327,6 +371,7 @@ class _RoleEditorState extends State<_RoleEditor> {
                             )
                           else
                             ConsoleChoiceGrid<String>(
+                              inset: 0,
                               options: [
                                 for (final target in view.targets)
                                   if (target.source == source)
@@ -339,7 +384,6 @@ class _RoleEditorState extends State<_RoleEditor> {
                             ),
                         ],
                       ),
-                    ],
                 ],
               ),
             ),

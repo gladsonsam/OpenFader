@@ -100,42 +100,48 @@ pub(super) static OUTPUT_CTL_CACHE: std::sync::LazyLock<
     std::sync::Mutex<std::collections::HashMap<OutputCtlKey, CachedOutputControl>>,
 > = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
 
-pub(super) fn remember_output_control(
+/// Keep what was read of one output. All of it appears at once, because a change
+/// is checked against every row of the output. What was read before `begun` may be
+/// older than what is kept meanwhile, so that stays.
+pub(super) fn remember_output_controls(
     id: &str,
-    control: &str,
     generation: u64,
-    value: f32,
-) -> anyhow::Result<u64> {
+    begun: std::time::Instant,
+    values: &[(&str, f32)],
+) -> anyhow::Result<()> {
     let mut cache = OUTPUT_CTL_CACHE
         .lock()
         .map_err(|_| anyhow::anyhow!("x32: output control cache unavailable"))?;
     if cache.len() > 512 {
         cache.retain(|_, entry| entry.seen.shown(ROUTE_CACHE_TTL));
     }
-    let key = (generation, id.to_string(), control.to_string());
-    let revision = match cache.get(&key) {
-        // Float-bit equality: delay readback agrees within a step, but the
-        // cached descriptor value is the exact observed float, so only a
-        // bitwise-identical observation keeps the revision.
-        Some(previous)
-            if previous.value.to_bits() == value.to_bits()
-                && previous.generation == generation
-                && !previous.seen.is_doubted() =>
-        {
-            previous.revision
-        }
-        _ => next_counter(&NEXT_ROUTE_REVISION)?,
-    };
-    cache.insert(
-        key,
-        CachedOutputControl {
-            value,
-            revision,
-            generation,
-            seen: Observed::now(),
-        },
-    );
-    Ok(revision)
+    for (control, value) in values {
+        let key = (generation, id.to_string(), control.to_string());
+        let revision = match cache.get(&key) {
+            Some(previous) if previous.seen.newer_than(begun) => continue,
+            // Float-bit equality: delay readback agrees within a step, but the
+            // cached descriptor value is the exact observed float, so only a
+            // bitwise-identical observation keeps the revision.
+            Some(previous)
+                if previous.value.to_bits() == value.to_bits()
+                    && previous.generation == generation
+                    && !previous.seen.is_doubted() =>
+            {
+                previous.revision
+            }
+            _ => next_counter(&NEXT_ROUTE_REVISION)?,
+        };
+        cache.insert(
+            key,
+            CachedOutputControl {
+                value: *value,
+                revision,
+                generation,
+                seen: Observed::now(),
+            },
+        );
+    }
+    Ok(())
 }
 
 pub(super) fn cached_output_control_value(generation: u64, id: &str, control: &str) -> Option<(f32, u64)> {
@@ -178,6 +184,27 @@ fn next_counter(counter: &std::sync::atomic::AtomicU64) -> anyhow::Result<u64> {
 
 /// How long a verified route state stays servable to sync readers.
 pub const ROUTE_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Keep a route that was read in the background since `begun`. A write or a report
+/// of the mixer meanwhile is newer than that reading and stays.
+pub(super) fn renew_route(
+    id: &str,
+    generation: u64,
+    begun: std::time::Instant,
+    (src, tap, invert): (i32, i32, i32),
+    source: &str,
+) -> anyhow::Result<RouteState> {
+    let newer = ROUTE_CACHE.lock().ok().and_then(|cache| {
+        cache
+            .get(&(generation, id.to_string()))
+            .filter(|entry| entry.seen.newer_than(begun))
+            .map(|entry| entry.state.clone())
+    });
+    match newer {
+        Some(state) => Ok(state),
+        None => remember_route(id, generation, src, tap, invert, source),
+    }
+}
 
 pub(super) fn remember_route(
     id: &str,
@@ -286,6 +313,16 @@ pub(crate) fn note_route_push(
     }
     for id in route_ids_for_addr(&msg.addr) {
         if is_single_leaf_id(&id) {
+            // The mixer repeats what was read back already, as it does after our
+            // own write. That is no change.
+            if let (Ok((src, _, _)), Ok(value)) = (
+                cached_route_raws(Some(generation), &id),
+                crate::mapping::strict_int(msg),
+            ) {
+                if value == src {
+                    continue;
+                }
+            }
             // A queued push may predate a console-wide write. Retire the row
             // and perform a correlated read instead of promoting the push to
             // fresh proof on receipt.
@@ -391,18 +428,21 @@ pub(crate) fn invalidate_all_routes(generation: u64) {
     }
 }
 
-/// Cached ids older than `older_than` on one session (TTL renewal set).
+/// Cached ids older than `older_than` on one session (TTL renewal set). A write
+/// may have read the route again but not the other settings of the output, so
+/// those count by themselves.
 pub(crate) fn stale_route_ids(generation: u64, older_than: std::time::Duration) -> Vec<String> {
-    ROUTE_CACHE
-        .lock()
-        .map(|cache| {
-            cache
-                .iter()
-                .filter(|((gen, _), entry)| *gen == generation && entry.seen.age() > older_than)
-                .map(|((_, id), _)| id.clone())
-                .collect()
-        })
-        .unwrap_or_default()
+    let old = |gen: &u64, seen: &Observed| *gen == generation && seen.age() > older_than;
+    let mut ids = std::collections::BTreeSet::new();
+    if let Ok(cache) = ROUTE_CACHE.lock() {
+        let stale = cache.iter().filter(|((gen, _), entry)| old(gen, &entry.seen));
+        ids.extend(stale.map(|((_, id), _)| id.clone()));
+    }
+    if let Ok(cache) = OUTPUT_CTL_CACHE.lock() {
+        let stale = cache.iter().filter(|((gen, _, _), entry)| old(gen, &entry.seen));
+        ids.extend(stale.map(|((_, id, _), _)| id.clone()));
+    }
+    ids.into_iter().collect()
 }
 
 /// Generation bound to one exact session [`Arc`], without borrowing the

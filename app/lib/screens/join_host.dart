@@ -130,37 +130,28 @@ class _JoinHostPageState extends State<JoinHostPage> {
                   double around(double side) =>
                       side.floorToDouble() + _CodeLine.height + 1;
                   if (beside) {
-                    // Both panels are as high as the code needs.
-                    final height = math.max(
-                      _choicesHeight(context, _choiceHeight),
-                      math.min(
-                        room.floorToDouble(),
-                        around(math.min(_widest, (box.maxWidth - 3 * gap) / 2)),
-                      ),
-                    );
                     return SingleChildScrollView(
                       padding: const EdgeInsets.all(gap),
-                      child: SizedBox(
-                        height: height,
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          spacing: gap,
-                          children: [
-                            Expanded(child: code),
-                            Expanded(
-                              child: _choices(
-                                context,
-                                _choiceHeight +
-                                    (height -
-                                            _choicesHeight(
-                                              context,
-                                              _choiceHeight,
-                                            )) /
-                                        _rows,
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        spacing: gap,
+                        children: [
+                          Expanded(
+                            child: SizedBox(
+                              height: math.min(
+                                room.floorToDouble(),
+                                around(
+                                  math.min(
+                                    _widest,
+                                    (box.maxWidth - 3 * gap) / 2,
+                                  ),
+                                ),
                               ),
+                              child: code,
                             ),
-                          ],
-                        ),
+                          ),
+                          Expanded(child: _choices(context)),
+                        ],
                       ),
                     );
                   }
@@ -176,7 +167,7 @@ class _JoinHostPageState extends State<JoinHostPage> {
                           ),
                           child: code,
                         ),
-                        _choices(context, _choiceHeight),
+                        _choices(context),
                       ],
                     ),
                   );
@@ -241,17 +232,7 @@ class _JoinHostPageState extends State<JoinHostPage> {
   /// Whether this computer can also be joined from a browser.
   bool get _web => _browser || store.access == null || store.webReason == null;
 
-  /// How many rows of choices there are.
-  int get _rows => _web ? 2 : 1;
-
-  /// Of the panel with choices that are [row] high.
-  double _choicesHeight(BuildContext context, double row) {
-    final low = ConsoleSectionRow.heightOf(context);
-    return _rows * (row + 1) - 1 + (_guards ? 2 : 1) * (low + 1);
-  }
-
-  /// [row] is the height of a row of choices.
-  Widget _choices(BuildContext context, double row) {
+  Widget _choices(BuildContext context) {
     final p = ConsolePalette.of(context);
     final targets = store.access?.targets ?? const <RemoteControlTarget>[];
     final musician = store.role == RemoteRole.musician;
@@ -261,164 +242,169 @@ class _JoinHostPageState extends State<JoinHostPage> {
     ];
     final mixes = store.mixes;
     Widget big(String label, IconData icon, bool on, VoidCallback onTap) =>
-        Expanded(
-          child: ConsoleKey(
-            section: true,
-            label: label,
-            toggle: true,
-            on: on,
-            tone: ConsoleKeyTone.accent,
-            horizontalPadding: AppDesign.spaceSm,
-            height: row,
-            onPressed: onTap,
-            glyph: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              spacing: AppDesign.spaceXs,
-              children: [
-                Icon(icon, size: AppDesign.iconSize),
-                ConsoleFitText(
-                  [label],
-                  style: AppDesign.type(
-                    AppDesign.body,
-                    weight: FontWeight.w600,
-                  ),
-                ),
-              ],
-            ),
+        ConsoleKey(
+          width: double.infinity,
+          label: label,
+          toggle: true,
+          on: on,
+          tone: ConsoleKeyTone.accent,
+          horizontalPadding: AppDesign.spaceSm,
+          height: _choiceHeight,
+          onPressed: onTap,
+          glyph: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            spacing: AppDesign.spaceXs,
+            children: [
+              Icon(icon, size: AppDesign.iconSize),
+              ConsoleFitText(
+                [label],
+                style: AppDesign.type(AppDesign.body, weight: FontWeight.w600),
+              ),
+            ],
           ),
         );
-    Widget note(IconData icon, String text) => ConsoleSectionRow(
-      children: [
-        Expanded(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
-            child: Row(
-              spacing: AppDesign.spaceSm,
-              children: [
-                Icon(icon, size: AppDesign.iconSize, color: p.mutedText),
-                Expanded(
-                  child: ConsoleFitText(
-                    [text],
-                    wrap: true,
-                    textAlign: TextAlign.start,
-                    style: consoleTextStyle(
-                      context,
-                      ConsoleTextRole.body,
-                      tone: ConsoleTextTone.muted,
-                    ),
-                  ),
-                ),
-              ],
+    Widget note(IconData icon, String text) => SizedBox(
+      height: ConsoleSectionRow.heightOf(context),
+      child: Row(
+        spacing: AppDesign.spaceSm,
+        children: [
+          Icon(icon, size: AppDesign.iconSize, color: p.mutedText),
+          Expanded(
+            child: ConsoleFitText(
+              [text],
+              wrap: true,
+              textAlign: TextAlign.start,
+              style: consoleTextStyle(
+                context,
+                ConsoleTextRole.body,
+                tone: ConsoleTextTone.muted,
+              ),
             ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
+    final roles = [
+      (RemoteRole.readOnly, Icons.visibility_outlined, true),
+      (
+        RemoteRole.musician,
+        Icons.headphones,
+        musician || store.access == null || sources.isNotEmpty,
+      ),
+      // Only the app can be given that.
+      (RemoteRole.full, Icons.tune, !_browser),
+    ];
     final mix = _mixLabel;
     final chosen = _sources.length;
-    return ConsoleSections(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: AppDesign.spaceMd,
       children: [
         if (_web)
-          ConsoleSectionRow(
-            height: row,
+          ConsoleGroup(
+            title: 'Opens in',
             children: [
-              big('App', Icons.phone_android, !_browser, () {
-                setState(() => _browser = false);
-              }),
-              big('Browser', Icons.language, _browser, () {
-                setState(() => _browser = true);
-                if (store.role == RemoteRole.full) {
-                  store.choose(RemoteRole.readOnly);
-                }
-              }),
+              ConsoleKeys(
+                columns: 2,
+                children: [
+                  big('App', Icons.phone_android, !_browser, () {
+                    setState(() => _browser = false);
+                  }),
+                  big('Browser', Icons.language, _browser, () {
+                    setState(() => _browser = true);
+                    if (store.role == RemoteRole.full) {
+                      store.choose(RemoteRole.readOnly);
+                    }
+                  }),
+                ],
+              ),
             ],
           ),
-        ConsoleSectionRow(
-          height: row,
+        ConsoleGroup(
+          title: 'Access',
           children: [
-            for (final (role, icon, offered) in [
-              (RemoteRole.readOnly, Icons.visibility_outlined, true),
-              (
-                RemoteRole.musician,
-                Icons.headphones,
-                musician || store.access == null || sources.isNotEmpty,
+            ConsoleKeys(
+              columns: roles.where((role) => role.$3).length,
+              children: [
+                for (final (role, icon, offered) in roles)
+                  if (offered)
+                    big(
+                      role.label,
+                      icon,
+                      store.role == role,
+                      () => _chooseRole(role),
+                    ),
+              ],
+            ),
+            // One row for every role, so nothing moves.
+            if (!musician)
+              store.role == RemoteRole.full
+                  ? note(Icons.edit_outlined, 'Can change everything')
+                  : note(Icons.edit_off_outlined, 'Can look, not change')
+            else
+              Row(
+                spacing: AppDesign.spaceSm,
+                children: [
+                  if (mixes.isNotEmpty)
+                    Expanded(
+                      flex: 2,
+                      child: Builder(
+                        builder: (anchor) => ConsoleKey(
+                          width: double.infinity,
+                          height: ConsoleSectionRow.heightOf(context),
+                          label: mix ?? 'Mix',
+                          semanticLabel: 'Mix, ${mix ?? 'none'}',
+                          icon: Icons.speaker_outlined,
+                          trailing: ConsoleEndIcon(
+                            Icons.expand_more,
+                            color: p.mutedText,
+                          ),
+                          onPressed: () => _pickMix(anchor, mixes),
+                        ),
+                      ),
+                    ),
+                  Expanded(
+                    child: Builder(
+                      builder: (anchor) => ConsoleKey(
+                        width: double.infinity,
+                        height: ConsoleSectionRow.heightOf(context),
+                        label: '$chosen',
+                        semanticLabel: '$chosen channels',
+                        icon: Icons.mic_none,
+                        trailing: ConsoleEndIcon(
+                          widget.onStrips
+                              ? Icons.chevron_right
+                              : Icons.expand_more,
+                          color: p.mutedText,
+                        ),
+                        unavailableReason: 'No channels on this mixer',
+                        onPressed: sources.isEmpty
+                            ? null
+                            : widget.onStrips
+                            ? () => Navigator.pop(
+                                context,
+                                StripsAsked({
+                                  for (final t in sources) t.key,
+                                }, _sources),
+                              )
+                            : () => _pickChannels(anchor),
+                      ),
+                    ),
+                  ),
+                ],
               ),
-              // Only the app can be given that.
-              (RemoteRole.full, Icons.tune, !_browser),
-            ])
-              if (offered)
-                big(
-                  role.label,
-                  icon,
-                  store.role == role,
-                  () => _chooseRole(role),
-                ),
+            if (_guards)
+              store.protectsNew
+                  ? note(
+                      Icons.lock_outline,
+                      'Other new devices will start read only',
+                    )
+                  : note(
+                      Icons.lock_open_outlined,
+                      'Other new devices keep full access',
+                    ),
           ],
         ),
-        // One row for every role, so nothing moves.
-        if (!musician)
-          store.role == RemoteRole.full
-              ? note(Icons.edit_outlined, 'Can change everything')
-              : note(Icons.edit_off_outlined, 'Can look, not change')
-        else
-          ConsoleSectionRow(
-            children: [
-              if (mixes.isNotEmpty)
-                Expanded(
-                  flex: 2,
-                  child: Builder(
-                    builder: (anchor) => ConsoleKey(
-                      section: true,
-                      width: double.infinity,
-                      label: mix ?? 'Mix',
-                      semanticLabel: 'Mix, ${mix ?? 'none'}',
-                      icon: Icons.speaker_outlined,
-                      trailing: ConsoleEndIcon(
-                        Icons.expand_more,
-                        color: p.mutedText,
-                      ),
-                      onPressed: () => _pickMix(anchor, mixes),
-                    ),
-                  ),
-                ),
-              Expanded(
-                child: Builder(
-                  builder: (anchor) => ConsoleKey(
-                    section: true,
-                    width: double.infinity,
-                    label: '$chosen',
-                    semanticLabel: '$chosen channels',
-                    icon: Icons.mic_none,
-                    trailing: ConsoleEndIcon(
-                      widget.onStrips ? Icons.chevron_right : Icons.expand_more,
-                      color: p.mutedText,
-                    ),
-                    unavailableReason: 'No channels on this mixer',
-                    onPressed: sources.isEmpty
-                        ? null
-                        : widget.onStrips
-                        ? () => Navigator.pop(
-                            context,
-                            StripsAsked({
-                              for (final t in sources) t.key,
-                            }, _sources),
-                          )
-                        : () => _pickChannels(anchor),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        if (_guards)
-          store.protectsNew
-              ? note(
-                  Icons.lock_outline,
-                  'Other new devices will start read only',
-                )
-              : note(
-                  Icons.lock_open_outlined,
-                  'Other new devices keep full access',
-                ),
       ],
     );
   }
@@ -491,19 +477,20 @@ class _JoinHostPageState extends State<JoinHostPage> {
             children: [
               Padding(
                 padding: const EdgeInsets.fromLTRB(
-                  AppDesign.spaceSm,
-                  AppDesign.spaceSm,
+                  AppDesign.spaceMd,
+                  AppDesign.spaceXs,
                   AppDesign.spaceSm,
                   0,
                 ),
-                child: ConsoleKey(
-                  width: double.infinity,
-                  height: ConsoleSectionRow.heightOf(context),
-                  label: all ? 'None' : 'All',
-                  onPressed: () => change({
-                    if (!all)
-                      for (final t in sources) t.key,
-                  }),
+                child: ConsoleGroupTitle(
+                  'Channels',
+                  end: ConsoleKey(
+                    label: all ? 'None' : 'All',
+                    onPressed: () => change({
+                      if (!all)
+                        for (final t in sources) t.key,
+                    }),
+                  ),
                 ),
               ),
               ConsoleChoiceGrid<String>(

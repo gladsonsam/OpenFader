@@ -51,94 +51,80 @@ class _AccessLimitsDetailState extends State<AccessLimitsDetail> {
         color: palette.text);
     final detailStyle = AppDesign.text(
         family: AppDesign.font, size: AppDesign.body, color: palette.mutedText, height: 1.4);
+    Widget key(String label, VoidCallback? onPressed) => ConsoleKey(
+        label: label, expand: true, onPressed: _saving ? null : onPressed);
     return DefaultTextStyle(
       style: AppDesign.text(family: AppDesign.font, color: palette.text, size: AppDesign.controlLabel),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        if (widget.store.serverAccessSummary case final summary?) ...[
-          Padding(
-              padding: const EdgeInsets.fromLTRB(
-                  AppDesign.spaceMd, 0, AppDesign.spaceMd, AppDesign.spaceMd),
-              child:
-                  Text(summary, style: detailStyle.copyWith(color: palette.text))),
-        ],
-        ConsoleSections(children: [
-          ConsolePreferenceRow(
-            label: locked ? 'Limits locked' : 'Limits unlocked',
-            trailing: ConsoleKey(
-              label: locked ? 'Unlock' : 'Lock',
-              icon: locked ? Icons.lock_open_outlined : Icons.lock_outline,
-              onPressed: _saving
-                  ? null
-                  : () {
-                      if (locked) {
-                        _passcode(AccessPasscodeAction.unlock);
-                      } else if (widget.store.accessHasPasscode) {
-                        _run(widget.store.lockAccess);
-                      } else {
-                        _passcode(AccessPasscodeAction.set);
-                      }
-                    },
-            ),
+      child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: AppDesign.spaceMd,
+          children: [
+        if (widget.store.serverAccessSummary case final summary?)
+          Text(summary, style: detailStyle.copyWith(color: palette.text)),
+        ConsoleGroup(
+          title: locked ? 'Limits locked' : 'Limits unlocked',
+          end: ConsoleKey(
+            label: locked ? 'Unlock' : 'Lock',
+            icon: locked ? Icons.lock_open_outlined : Icons.lock_outline,
+            onPressed: _saving
+                ? null
+                : () {
+                    if (locked) {
+                      _passcode(AccessPasscodeAction.unlock);
+                    } else if (widget.store.accessHasPasscode) {
+                      _run(widget.store.lockAccess);
+                    } else {
+                      _passcode(AccessPasscodeAction.set);
+                    }
+                  },
           ),
-          if (!locked && widget.store.accessHasPasscode)
-            ConsoleSectionRow(children: [
-              Expanded(
-                  child: ConsoleKey(
-                      section: true,
-                      label: 'Change passcode',
-                      onPressed: _saving
-                          ? null
-                          : () => _passcode(AccessPasscodeAction.change))),
-              Expanded(
-                  child: ConsoleKey(
-                      section: true,
-                      label: 'Remove passcode',
-                      onPressed: _saving
-                          ? null
-                          : () => _passcode(AccessPasscodeAction.remove))),
-            ]),
-        ]),
-        const ConsoleSectionTitle('Restrict controls'),
-        ConsoleFeedback(message: _error),
-        ConsoleSections(children: [
-          ConsoleSectionRow(children: [
-            Expanded(
-                child: ConsoleKey(
-                    section: true,
-                    label: 'Restrict all',
-                    onPressed: _saving || locked
-                        ? null
-                        : () =>
-                            _run(() => widget.store.setAllAccessBlocked(true)))),
-            Expanded(
-                child: ConsoleKey(
-                    section: true,
-                    label: 'Clear all',
-                    onPressed: _saving || locked
-                        ? null
-                        : () => _run(
-                            () => widget.store.setAllAccessBlocked(false)))),
+          children: [
+            if (!locked && widget.store.accessHasPasscode)
+              ConsoleKeys(children: [
+                key('Change passcode',
+                    () => _passcode(AccessPasscodeAction.change)),
+                key('Remove passcode',
+                    () => _passcode(AccessPasscodeAction.remove)),
+              ]),
+          ],
+        ),
+        ConsoleGroup(title: 'Restrict controls', children: [
+          if (_error != null) ConsoleFeedback(message: _error),
+          ConsoleKeys(children: [
+            key(
+                'Restrict all',
+                locked
+                    ? null
+                    : () => _run(() => widget.store.setAllAccessBlocked(true))),
+            key(
+                'Clear all',
+                locked
+                    ? null
+                    : () => _run(() => widget.store.setAllAccessBlocked(false))),
           ]),
-          for (final option in options)
-            Tooltip(
-              message: option.coverage,
-              child: ConsolePreferenceRow(
-                label: option.label,
-                description: option.available ? null : 'Not currently available',
-                trailing: ConsoleSwitch(
+          ConsoleSectionColumn(children: [
+            for (final option in options)
+              Tooltip(
+                message: option.coverage,
+                child: ConsolePreferenceRow(
+                  inset: 0,
                   label: option.label,
-                  value: blocked.contains(option.key),
-                  onChanged: _saving ||
-                          locked ||
-                          (!option.available && !blocked.contains(option.key))
-                      ? null
-                      : (value) => _run(() =>
-                          widget.store.setAccessBlocked(option.key, value)),
+                  description:
+                      option.available ? null : 'Not currently available',
+                  trailing: ConsoleSwitch(
+                    label: option.label,
+                    value: blocked.contains(option.key),
+                    onChanged: _saving ||
+                            locked ||
+                            (!option.available && !blocked.contains(option.key))
+                        ? null
+                        : (value) => _run(() =>
+                            widget.store.setAccessBlocked(option.key, value)),
+                  ),
                 ),
               ),
-            ),
+          ]),
         ]),
-        const SizedBox(height: AppDesign.spaceLg),
         ConsoleSections(children: [ExpansionTile(
           tilePadding:
               const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),

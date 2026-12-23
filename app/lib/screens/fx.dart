@@ -846,7 +846,9 @@ class _FxSignalPath extends StatelessWidget {
           FxMeterTap.input => 'In',
           FxMeterTap.output => 'Out',
         }: entry.value,
-      'Return': ?slot.meter,
+      // Some mixers report what comes back and what goes out as one level.
+      if (!slot.processorMeters.containsValue(slot.meter))
+        'Return': ?slot.meter,
     };
     return Row(
       children: [

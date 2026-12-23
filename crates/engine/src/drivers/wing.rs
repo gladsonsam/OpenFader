@@ -215,10 +215,10 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
             params: model.params.iter().enumerate().map(|(index, p)| crate::protocol::FxParamCaps {
                 bank: None,
                             position: None,
-                id: format!("par{:02}", index+1), label: p.label.into(), unit: p.unit.into(), min: p.min, max: p.max,
-                default: 0., scale: p.scale().into(),
-                choices: p.choices.iter().enumerate().map(|(i, (_, label))| crate::protocol::FxChoiceCaps {
-                    value: if p.choices.len()>1 { i as f32 / (p.choices.len()-1) as f32 } else { 0. }, label: (*label).into(),
+                id: format!("par{:02}", index+1), label: p.label.into(), unit: p.unit_symbol().into(), min: p.min, max: p.max,
+                default: 0., scale: p.scale().into(), whole: p.is_whole(),
+                choices: p.choice_labels().iter().enumerate().map(|(i, label)| crate::protocol::FxChoiceCaps {
+                    value: if i == 0 { 0. } else { i as f32 / (p.choice_labels().len() - 1) as f32 }, label: (*label).into(),
                 }).collect(),
             }).collect(),
         }).collect()

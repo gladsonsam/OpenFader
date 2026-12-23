@@ -171,9 +171,10 @@ impl X32Driver {
         state: &Mutex<NativeState>,
         check: Check<'_>,
     ) -> anyhow::Result<Value> {
+        // Reading takes seconds, and the controls of the mixer must not wait for
+        // it. A change of the library meanwhile shows in the revision.
         let session = self.session()?;
-        let _guard = self.writes.write().await;
-        self.ensure_current(&session)?;
+        let begun = state.lock().map_or(0, |cache| cache.revision);
         anyhow::ensure!(check(), "x32 native: session changed before refresh");
 
         // Require native show support before launching the full inventory scan.
@@ -372,6 +373,13 @@ impl X32Driver {
         let mut cache = state
             .lock()
             .map_err(|_| anyhow::anyhow!("x32 native: state lock poisoned"))?;
+        anyhow::ensure!(
+            cache.revision == begun,
+            "x32 native: the library changed while it was read"
+        );
+        if failures.is_empty() {
+            self.scene_names.lock().unwrap().take(&session, &scenes);
+        }
         let revision = cache.revision + 1;
         *cache = NativeState {
             owner: Some(Arc::downgrade(&session)),
