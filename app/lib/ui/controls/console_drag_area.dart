@@ -11,10 +11,16 @@ class ConsoleDragArea extends StatefulWidget {
   /// How long a finger rests before it changes a value on a scrolling page.
   static const rest = Duration(milliseconds: 180);
 
+  /// A drag that the system takes away this soon was meant for the system.
+  static const taken = Duration(seconds: 1);
+
   final Axis axis;
   final GestureDragStartCallback? onStart;
   final GestureDragUpdateCallback? onUpdate;
   final GestureDragEndCallback? onEnd;
+
+  /// Called instead of [onEnd] for a drag that the system took away early.
+  /// The value goes back to where it was.
   final GestureDragCancelCallback? onCancel;
   final Widget child;
   const ConsoleDragArea({
@@ -54,11 +60,13 @@ class _ConsoleDragAreaState extends State<ConsoleDragArea> {
     return on ? page.extentAfter > .5 : page.extentBefore > .5;
   }
 
-  void _bind(DragGestureRecognizer drag) => drag
+  void _bind(DragGestureRecognizer drag, _Patient finger) => drag
     ..onStart = widget.onStart
     ..onUpdate = widget.onUpdate
-    ..onEnd = widget.onEnd
-    ..onCancel = widget.onCancel
+    ..onEnd = ((end) {
+      final cancel = widget.onCancel;
+      finger.taken && cancel != null ? cancel() : widget.onEnd?.call(end);
+    })
     ..gestureSettings = MediaQuery.maybeGestureSettingsOf(context);
 
   @override
@@ -70,37 +78,22 @@ class _ConsoleDragAreaState extends State<ConsoleDragArea> {
         if (widget.axis == Axis.horizontal)
           _Horizontal: GestureRecognizerFactoryWithHandlers<_Horizontal>(
             () => _Horizontal(this),
-            _bind,
+            (drag) => _bind(drag, drag),
           )
         else
           _Vertical: GestureRecognizerFactoryWithHandlers<_Vertical>(
             () => _Vertical(this),
-            _bind,
+            (drag) => _bind(drag, drag),
           ),
     },
     child: widget.child,
   );
 }
 
-class _Horizontal extends HorizontalDragGestureRecognizer {
-  final _ConsoleDragAreaState area;
+class _Horizontal extends HorizontalDragGestureRecognizer with _Patient {
   _Horizontal(this.area);
-  Duration _down = Duration.zero, _now = Duration.zero;
-  bool _touch = false;
-
   @override
-  void addAllowedPointer(PointerDownEvent event) {
-    if (!area._allowed(event)) return;
-    _down = _now = event.timeStamp;
-    _touch = event.kind == PointerDeviceKind.touch;
-    super.addAllowedPointer(event);
-  }
-
-  @override
-  void handleEvent(PointerEvent event) {
-    _now = event.timeStamp;
-    super.handleEvent(event);
-  }
+  final _ConsoleDragAreaState area;
 
   @override
   bool hasSufficientGlobalDistanceToAccept(
@@ -111,30 +104,13 @@ class _Horizontal extends HorizontalDragGestureRecognizer {
         pointerDeviceKind,
         deviceTouchSlop,
       ) &&
-      (!_touch ||
-          _now - _down >= ConsoleDragArea.rest ||
-          !area._scrolls(globalDistanceMoved));
+      _may(globalDistanceMoved);
 }
 
-class _Vertical extends VerticalDragGestureRecognizer {
-  final _ConsoleDragAreaState area;
+class _Vertical extends VerticalDragGestureRecognizer with _Patient {
   _Vertical(this.area);
-  Duration _down = Duration.zero, _now = Duration.zero;
-  bool _touch = false;
-
   @override
-  void addAllowedPointer(PointerDownEvent event) {
-    if (!area._allowed(event)) return;
-    _down = _now = event.timeStamp;
-    _touch = event.kind == PointerDeviceKind.touch;
-    super.addAllowedPointer(event);
-  }
-
-  @override
-  void handleEvent(PointerEvent event) {
-    _now = event.timeStamp;
-    super.handleEvent(event);
-  }
+  final _ConsoleDragAreaState area;
 
   @override
   bool hasSufficientGlobalDistanceToAccept(
@@ -145,7 +121,34 @@ class _Vertical extends VerticalDragGestureRecognizer {
         pointerDeviceKind,
         deviceTouchSlop,
       ) &&
-      (!_touch ||
-          _now - _down >= ConsoleDragArea.rest ||
-          !area._scrolls(globalDistanceMoved));
+      _may(globalDistanceMoved);
+}
+
+mixin _Patient on OneSequenceGestureRecognizer {
+  _ConsoleDragAreaState get area;
+  Duration _down = Duration.zero, _now = Duration.zero;
+  bool _touch = false, _cancelled = false;
+
+  /// The drag that ends was taken away by the system.
+  bool get taken => _cancelled && _now - _down < ConsoleDragArea.taken;
+
+  @override
+  void addAllowedPointer(PointerDownEvent event) {
+    if (!area._allowed(event)) return;
+    _down = _now = event.timeStamp;
+    _cancelled = false;
+    _touch = event.kind == PointerDeviceKind.touch;
+    super.addAllowedPointer(event);
+  }
+
+  @override
+  void handleEvent(PointerEvent event) {
+    _now = event.timeStamp;
+    _cancelled = event is PointerCancelEvent;
+    super.handleEvent(event);
+  }
+
+  /// Whether a finger that went [by] may take the value along.
+  bool _may(double by) =>
+      !_touch || _now - _down >= ConsoleDragArea.rest || !area._scrolls(by);
 }
