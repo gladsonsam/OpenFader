@@ -430,8 +430,10 @@ const Set<String> _gatePresetFields = {
   'gate_rel',
   'gate_mode',
   'gate_key_src',
+  'gate_key_tap',
   'gate_filter_type',
   'gate_filter_freq',
+  'gate_filter_q',
 };
 
 /// Compressor block: timing + modes + detector + key + filter voice + mix.
@@ -451,8 +453,10 @@ const Set<String> _compPresetFields = {
   'comp_mix',
   'comp_auto',
   'comp_key_src',
+  'comp_key_tap',
   'comp_filter_type',
   'comp_filter_freq',
+  'comp_filter_q',
 };
 
 /// True when [field] is a storable preset field for [kind], per the

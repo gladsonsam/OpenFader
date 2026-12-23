@@ -117,6 +117,7 @@ impl WingDriver {
         self.shared.end();
         self.inserts.end();
         self.preamp_users.begin();
+        self.observed.reset();
         *self.last_control.lock().unwrap() = None;
     }
     /// Connect over a session that refuses everything but reads.
@@ -171,6 +172,7 @@ impl WingDriver {
         let note_shared = self.note_shared();
         let note_inserts = self.note_inserts();
         let preamp_users = self.preamp_users.clone();
+        let observed = self.observed.clone();
         session.set_write_observer(move |addr| preamp_users.wrote(addr))?;
         let updates = tokio::spawn(async move {
             let told = crate::told::told_by_address(&firmware);
@@ -181,6 +183,7 @@ impl WingDriver {
                     Err(_) => break,
                 };
                 reported_gates.note(&msg);
+                observed.note(at, &msg);
                 note_shared(at, &msg);
                 note_inserts(at, &msg);
                 for (strip, id, m) in told.get(&msg.addr).into_iter().flatten() {

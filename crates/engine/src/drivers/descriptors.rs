@@ -11,6 +11,24 @@ pub struct FxSlotView {
     pub params: Vec<f32>,
 }
 
+/// The strips whose complete processing blocks can be read and set with a guard.
+pub(super) fn guarded_processors(
+    driver: &impl MixerDriver,
+    applies: impl Fn(StripId, &str) -> bool,
+) -> Vec<openfader_core::input_processors::GuardedProcessorTargets> {
+    let topology = driver.topology();
+    ["eq", "gate", "compressor", "channel_processing"]
+        .into_iter()
+        .map(|processor| openfader_core::input_processors::GuardedProcessorTargets {
+            processor: processor.into(),
+            strip_keys: (0..driver.strip_count())
+                .filter(|index| applies(StripId(*index as u16), processor))
+                .filter_map(|index| openfader_core::strip_key_for_index(&topology, index))
+                .collect(),
+        })
+        .collect()
+}
+
 /// The strip metering a rack slot and its current peak, when sampled.
 pub struct FxReturnMeter {
     pub key: String,

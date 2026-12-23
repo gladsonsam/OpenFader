@@ -32,7 +32,10 @@ pub fn value(value: &ParamValue) -> Value {
 }
 /// Static descriptor domain; providers append native domains/mappings as needed.
 pub fn domain(ids: &[&str]) -> Value {
-    json!(ids.iter().filter_map(|id| crate::params::find(id)).map(|d|
+    describe(ids.iter().filter_map(|id| crate::params::find(id)))
+}
+fn describe<'a>(defs: impl Iterator<Item = &'a crate::params::ParamDef>) -> Value {
+    json!(defs.map(|d|
         json!({"id":d.id,"kind":format!("{:?}",d.kind),"min":d.min,"max":d.max,"scopes":format!("{:?}",d.scopes)})
     ).collect::<Vec<_>>())
 }
@@ -42,7 +45,28 @@ pub fn domain(ids: &[&str]) -> Value {
 /// Every setting, including each bypass switch, belongs to exactly one
 /// selectable segment. Other processors retain their original domains.
 pub fn segmented_domain(processor: &str, ids: &[&str]) -> Value {
-    let mut result = domain(ids);
+    segmented(processor, domain(ids))
+}
+
+/// The same for a provider with settings of its own beside the shared ones.
+/// A setting without a description is an error: its row would have none.
+pub fn segmented_domain_with(
+    processor: &str,
+    ids: &[&str],
+    own: &[crate::params::ParamDef],
+) -> anyhow::Result<Value> {
+    let defs = ids
+        .iter()
+        .map(|id| {
+            crate::params::find(id)
+                .or_else(|| own.iter().find(|def| def.id == *id))
+                .ok_or_else(|| anyhow::anyhow!("Input setting {id} has no description"))
+        })
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    Ok(segmented(processor, describe(defs.into_iter())))
+}
+
+fn segmented(processor: &str, mut result: Value) -> Value {
     if processor == "channel_processing" {
         for row in result.as_array_mut().expect("domain is an array") {
             let Some(id) = row["id"].as_str() else {

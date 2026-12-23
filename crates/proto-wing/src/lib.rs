@@ -15,6 +15,7 @@ pub mod filters;
 pub mod fx;
 mod gain_reduction;
 pub mod groups;
+mod input_processors;
 mod inserts;
 mod key_listen;
 mod lifecycle;
@@ -64,6 +65,7 @@ pub struct WingDriver {
     shared_reads: shared_reads::SharedReads,
     changes: changes::Changes,
     preamp_users: Arc<preamp_users::PreampUsers>,
+    observed: Arc<input_processors::Observed>,
     outputs: outputs::Outputs,
     key_listen: key_listen::KeyListen,
     shared: Arc<openfader_core::shared_controls::SharedControls>,
@@ -96,6 +98,7 @@ impl WingDriver {
             shared_reads: Default::default(),
             changes: Default::default(),
             preamp_users: Default::default(),
+            observed: Default::default(),
             outputs: Default::default(),
             key_listen: Default::default(),
             shared: Default::default(),
