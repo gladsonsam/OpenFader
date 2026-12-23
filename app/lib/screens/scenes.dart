@@ -446,21 +446,16 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
   Widget _head(String title,
       {required bool named, List<Widget> children = const []}) {
     final note = widget.store.libraryDescription;
-    return Padding(
-      padding: AppDesign.panelPadding,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: AppDesign.spaceSm,
-        children: [
-          if (named)
-            ConsoleGroupTitle(title, note: note)
-          else if (note != null)
-            ConsoleText(note,
-                role: ConsoleTextRole.smallLabel,
-                tone: ConsoleTextTone.muted),
-          ...children,
-        ],
-      ),
+    return ConsoleSectionBody(
+      children: [
+        if (named)
+          ConsoleGroupTitle(title, note: note)
+        else if (note != null)
+          ConsoleText(note,
+              role: ConsoleTextRole.smallLabel,
+              tone: ConsoleTextTone.muted),
+        ...children,
+      ],
     );
   }
 
@@ -574,9 +569,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                 shrinkWrap: true,
                 padding: EdgeInsets.zero,
                 itemCount: count + 1,
-                separatorBuilder: (context, _) => ColoredBox(
-                    color: ConsolePalette.of(context).line,
-                    child: const SizedBox(height: 1)),
+                separatorBuilder: (context, _) => const ConsoleSectionLine(),
                 itemBuilder: (context, index) =>
                     index == 0 ? header : item(index - 1))),
       ]));

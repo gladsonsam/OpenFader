@@ -53,6 +53,23 @@ class ConsoleSections extends StatelessWidget {
   }
 }
 
+/// The inside of one section: controls under each other, clear of its edges.
+class ConsoleSectionBody extends StatelessWidget {
+  final List<Widget> children;
+  const ConsoleSectionBody({super.key, required this.children});
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: AppDesign.panelPadding,
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: AppDesign.spaceSm,
+      children: children,
+    ),
+  );
+}
+
 /// The hairline between two sections or two rows of a list in one.
 class ConsoleSectionLine extends StatelessWidget {
   const ConsoleSectionLine({super.key});

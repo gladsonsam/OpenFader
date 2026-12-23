@@ -269,9 +269,9 @@ class _GroupLevelsState extends State<_GroupLevels> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: AppDesign.spaceMd,
       children: [
-        _GroupList(
-          count: capture.members.length,
-          row: (_, index) => _member(index, colors),
+        ConsolePanelList(
+          itemCount: capture.members.length,
+          itemBuilder: (_, index) => _member(index, colors),
         ),
         if (!widget.busy)
           if (receipt == null)

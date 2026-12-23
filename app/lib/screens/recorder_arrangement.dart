@@ -1998,45 +1998,39 @@ class _TrackMixPanel extends StatelessWidget {
   final VoidCallback? onAll;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: AppDesign.panelPadding,
-    child: Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: AppDesign.spaceSm,
-      children: [
-        ConsoleGroupTitle(title),
-        ConsoleKeys(
-          fill: true,
-          columns: 2,
-          children: [
-            ConsoleKey(
-              label: 'Mute',
-              toggle: true,
-              on: muted,
-              tone: ConsoleKeyTone.mute,
-              expand: true,
-              onPressed: onMute,
-            ),
-            ConsoleKey(
-              label: 'Solo',
-              toggle: true,
-              on: solo,
-              tone: ConsoleKeyTone.solo,
-              expand: true,
-              onPressed: onSolo,
-            ),
-          ],
-        ),
-        // Keeps its place, so that the keys above stay under the finger.
-        ConsoleKey(
-          label: 'All on',
-          semanticLabel: 'Hear all tracks',
-          expand: true,
-          unavailableReason: 'All tracks are heard',
-          onPressed: onAll,
-        ),
-      ],
-    ),
+  Widget build(BuildContext context) => ConsoleSectionBody(
+    children: [
+      ConsoleGroupTitle(title),
+      ConsoleKeys(
+        fill: true,
+        columns: 2,
+        children: [
+          ConsoleKey(
+            label: 'Mute',
+            toggle: true,
+            on: muted,
+            tone: ConsoleKeyTone.mute,
+            expand: true,
+            onPressed: onMute,
+          ),
+          ConsoleKey(
+            label: 'Solo',
+            toggle: true,
+            on: solo,
+            tone: ConsoleKeyTone.solo,
+            expand: true,
+            onPressed: onSolo,
+          ),
+        ],
+      ),
+      // Keeps its place, so that the keys above stay under the finger.
+      ConsoleKey(
+        label: 'All on',
+        semanticLabel: 'Hear all tracks',
+        expand: true,
+        unavailableReason: 'All tracks are heard',
+        onPressed: onAll,
+      ),
+    ],
   );
 }

@@ -327,21 +327,16 @@ class _OutputProcessingPageState extends State<OutputProcessingPage> {
                 children: [
                   if (surface != 'output_controls')
                     ConsoleSections(children: [
-                      Padding(
-                        padding: AppDesign.panelPadding,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          spacing: AppDesign.spaceSm,
-                          children: [
-                            name(),
-                            if (OutputProcessingGraph.draws(
-                                processor, surface!))
-                              OutputProcessingGraph(
-                                controls: processor,
-                                surface: surface,
-                              ),
-                          ],
-                        ),
+                      ConsoleSectionBody(
+                        children: [
+                          name(),
+                          if (OutputProcessingGraph.draws(
+                              processor, surface!))
+                            OutputProcessingGraph(
+                              controls: processor,
+                              surface: surface,
+                            ),
+                        ],
                       ),
                     ]),
                   if (values.isNotEmpty)

@@ -174,38 +174,32 @@ class _GroupThresholdsState extends State<_GroupThresholds> {
         if (values.length > 1)
           ConsoleSections(
             children: [
-              Padding(
-                padding: AppDesign.panelPadding,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  spacing: AppDesign.spaceSm,
-                  children: [
-                    ConsoleSlider(
-                      key: ObjectKey(shown),
-                      headed: true,
-                      label: 'Change',
-                      semanticLabel: 'Threshold change',
-                      text: _change(change),
-                      format: (v) => _change(values[v.round()]),
-                      value: position.toDouble(),
-                      min: 0,
-                      max: (values.length - 1).toDouble(),
-                      increment: 1 / (values.length - 1),
-                      fillFromStart: true,
-                      resetValue: values.indexOf(0).toDouble(),
-                      onChanged: (v) => adjust(touching: true, to: v.round()),
-                      onChangeEnd: (_) => adjust(touching: false),
-                    ),
-                    Row(
-                      spacing: AppDesign.spaceSm,
-                      children: [
-                        Expanded(child: nudge(-1)),
-                        Expanded(child: nudge(1)),
-                      ],
-                    ),
-                  ],
-                ),
+              ConsoleSectionBody(
+                children: [
+                  ConsoleSlider(
+                    key: ObjectKey(shown),
+                    headed: true,
+                    label: 'Change',
+                    semanticLabel: 'Threshold change',
+                    text: _change(change),
+                    format: (v) => _change(values[v.round()]),
+                    value: position.toDouble(),
+                    min: 0,
+                    max: (values.length - 1).toDouble(),
+                    increment: 1 / (values.length - 1),
+                    fillFromStart: true,
+                    resetValue: values.indexOf(0).toDouble(),
+                    onChanged: (v) => adjust(touching: true, to: v.round()),
+                    onChangeEnd: (_) => adjust(touching: false),
+                  ),
+                  Row(
+                    spacing: AppDesign.spaceSm,
+                    children: [
+                      Expanded(child: nudge(-1)),
+                      Expanded(child: nudge(1)),
+                    ],
+                  ),
+                ],
               ),
             ],
           ),
@@ -421,9 +415,9 @@ class _GroupThresholdsState extends State<_GroupThresholds> {
         endAir: 0,
         children: [
           ?_selector(),
-          _GroupList(
-            count: widget.inputs.length,
-            row: (context, i) => _member(i, colors),
+          ConsolePanelList(
+            itemCount: widget.inputs.length,
+            itemBuilder: (context, i) => _member(i, colors),
           ),
           if (status != null)
             _GroupNote(
