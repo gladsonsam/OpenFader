@@ -101,7 +101,7 @@ Mixers you connect to are saved and listed under **Your mixers** on the Connecti
 
 To skip the Connections screen entirely, go to **Settings**, **Startup & saved mixers** and set **Start on** to **Last mixer**.
 
-If the connection drops, the app tries again three times. If that fails, tap **Reconnect mixer** to go to Connections and connect again.
+If the connection drops, the page you were on stays, dimmed and with its last values, and the top bar shows **Reconnecting…**. You cannot change anything on it until the mixer is back. Then you go on where you were. If the bar shows **Mixer disconnected**, tap **Reconnect**.
 
 Tapping **Disconnect** stops the app from reconnecting to that mixer at the next launch.
 
@@ -119,4 +119,4 @@ To connect to a real mixer afterwards, tap **Settings**, then **Connections**.
 - Check the mixer's IP address has not changed, then add it by address.
 - On Android, check that OpenFader has the Nearby Wi-Fi devices (or Location) permission.
 - "No supported mixer answered. Check the address." means nothing answered there. Check the address and the mixer type.
-- "Local network permission is required." means the app was not allowed to scan. Allow the permission and try again.
+- "Searching is not allowed" means the app has no permission to look for mixers. Tap **Open app settings**, allow it and tap **Search** again.

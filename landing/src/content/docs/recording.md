@@ -99,7 +99,6 @@ To let someone join by scanning a code, see [Joining with a code](/docs/joining)
 
 ## Limits
 
-- The mute and solo keys on the tracks do not work yet.
 - There are no markers yet.
 - A take marked **Recovery needed** was interrupted, for example because the interface was unplugged. **Recover** in **Takes** keeps the audio up to the last saved point.
 - Recording and playback have not been tested with every interface and mixer.
@@ -111,4 +110,4 @@ To let someone join by scanning a code, see [Joining with a code](/docs/joining)
 | No usable ASIO interfaces found... | Install the interface's 64-bit ASIO driver, connect it, close other audio programs, then tap **Refresh**. |
 | No interface is set to ... Hz, the take's rate. | Set the interface to that sample rate, then press **Play** again. |
 | ...layout changed; refresh and select the interface again | You changed the settings of the interface. Refresh and pick it again. |
-| Recorder host unavailable. | The recorder is not running. Restart OpenFader on the recorder computer. |
+| Recorder host unavailable. Check the recorder computer. | The recorder is not running. Restart OpenFader on the recorder computer. |
