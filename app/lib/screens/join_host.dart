@@ -244,9 +244,14 @@ class _JoinHostPageState extends State<JoinHostPage> {
       );
     }
     if (!store.complete) {
+      final targets = store.access!.targets;
       return _Empty(
         icon: Icons.touch_app_outlined,
-        label: _chosenMixes.isEmpty ? 'Choose a mix' : 'Choose channels',
+        label: store.mixes.isEmpty && targets.any((t) => t.mix)
+            ? 'Mixes not read yet'
+            : _chosenMixes.isEmpty && store.mixes.isNotEmpty
+            ? 'Choose a mix'
+            : 'Choose channels',
       );
     }
     return Stack(
