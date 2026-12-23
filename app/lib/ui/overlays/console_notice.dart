@@ -38,37 +38,12 @@ class ConsoleNotice {
     this.onAction,
   }) : problem = true;
 
-  ConsoleNotice.mixerNotFound(String name, {VoidCallback? retry})
-    : this._problem(
-        '$name did not answer. Check that it is on and on this network.',
-        Icons.search_off,
-        action: retry == null ? null : 'Try again',
-        onAction: retry,
-      );
-
-  const ConsoleNotice.networkLost({VoidCallback? retry})
-    : this._problem(
-        'This device is not on a network. Check Wi-Fi.',
-        Icons.wifi_off,
-        action: retry == null ? null : 'Try again',
-        onAction: retry,
-      );
-
   ConsoleNotice.connectionLost(String name, {VoidCallback? reconnect})
     : this._problem(
         'The connection to $name was lost.',
         Icons.link_off,
         action: reconnect == null ? null : 'Reconnect',
         onAction: reconnect,
-      );
-
-  /// The control is back at the value the mixer has.
-  ConsoleNotice.refused(String control, {String? reason})
-    : this._problem(
-        reason == null
-            ? 'The mixer did not accept $control. Its old value is back.'
-            : '$control went back: $reason',
-        Icons.undo,
       );
 
   ConsoleNotice.noAccess(String control)
@@ -79,14 +54,6 @@ class ConsoleNotice {
 
   ConsoleNotice.unavailable(String control)
     : this._problem('This mixer has no $control.', Icons.block);
-
-  ConsoleNotice.unreadableFile(String name, {VoidCallback? choose})
-    : this._problem(
-        '$name could not be read.',
-        Icons.insert_drive_file_outlined,
-        action: choose == null ? null : 'Choose another',
-        onAction: choose,
-      );
 }
 
 /// Something that lies in the place of the notices for as long as it lasts,

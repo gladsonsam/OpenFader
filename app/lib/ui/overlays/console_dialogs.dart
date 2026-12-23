@@ -228,38 +228,8 @@ class ConsolePanelNote extends StatelessWidget {
   );
 }
 
-/// A panel whose parts stand on surfaces of their own under one [title]. One
-/// of the [children] is [Expanded] and gives way where the panel is lower.
-class ConsolePanelBody extends StatelessWidget {
-  final Widget title;
-  final List<Widget> children;
-  const ConsolePanelBody({
-    super.key,
-    required this.title,
-    required this.children,
-  });
-
-  @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      title,
-      Expanded(
-        child: Padding(
-          padding: AppDesign.panelPadding.copyWith(top: 0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: AppDesign.spaceMd,
-            children: children,
-          ),
-        ),
-      ),
-    ],
-  );
-}
-
-/// A long list on its surface in a [ConsolePanelBody], with an arrow while
-/// there is more of it.
+/// A long list on its surface in a column, with an arrow while there is more
+/// of it.
 class ConsolePanelList extends StatelessWidget {
   final int itemCount;
   final IndexedWidgetBuilder itemBuilder;

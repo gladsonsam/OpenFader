@@ -3,32 +3,6 @@ import 'package:material_ui/material_ui.dart';
 import '../../design.dart';
 import '../text/console_text.dart';
 
-/// Names the panel below it, or says something about it. Starts where the text
-/// inside the panel starts.
-class ConsoleSectionTitle extends StatelessWidget {
-  final String text;
-
-  /// Nothing above it to stand clear of.
-  final bool first;
-  const ConsoleSectionTitle(this.text, {super.key, this.first = false});
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: EdgeInsets.fromLTRB(
-      AppDesign.spaceMd,
-      first ? 0 : AppDesign.spaceLg,
-      AppDesign.spaceMd,
-      AppDesign.spaceSm,
-    ),
-    child: ConsoleText(
-      text,
-      role: ConsoleTextRole.smallLabel,
-      tone: ConsoleTextTone.muted,
-      weight: FontWeight.w600,
-    ),
-  );
-}
-
 /// The name over the keys of a popover, in line with their left edge.
 class ConsolePopoverTitle extends StatelessWidget {
   final String text;

@@ -38,8 +38,7 @@ acyclic and avoid accidentally coupling primitives to the whole library.
   (text, with optional inline `validate`), `showConsoleDialog` + `ConsoleDialog`
   for custom content; `consoleDialogActions` gives its Cancel + primary pair.
 - Messages: `showConsoleNotice` with a `ConsoleNotice`. Use its named forms
-  (`mixerNotFound`, `networkLost`, `connectionLost`, `refused`, `noAccess`,
-  `unavailable`, `unreadableFile`) for what can normally go wrong. It says what
+  (`connectionLost`, `noAccess`, `unavailable`) for what can normally go wrong. It says what
   happened in one short sentence, has at most one button with the next step,
   and lies over the toolbar (`ConsoleNoticeSlot`), so nothing moves and no fader
   is covered. A page without content uses `ConsoleStatus`. Show errors through

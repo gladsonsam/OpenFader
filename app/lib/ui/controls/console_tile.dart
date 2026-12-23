@@ -6,8 +6,7 @@ import '../../design.dart';
 import '../text/console_text.dart';
 
 /// A place to go as a picture with its name below, in the middle of whatever
-/// room it is given. Tiles are the cells of a [ConsoleSectionGrid] with rows
-/// of at least [leastHeight].
+/// room it is given. A row of tiles is at least [leastHeight] high.
 class ConsoleTile extends StatelessWidget {
   final String label;
 
