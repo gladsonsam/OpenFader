@@ -482,9 +482,9 @@ impl XAirDriver {
         })
     }
 
-    /// Only display reads and the first look of a gain edit may reuse a recent
-    /// sweep. The write path always checks uncached membership before dispatch
-    /// and again after the write.
+    /// Only display reads and the first look of a gain edit or a recalled
+    /// preamp setting may reuse a recent sweep. The write path always checks
+    /// uncached membership before dispatch and again after the write.
     pub(super) async fn display_preamp_scope(
         &self,
         strip: StripId,
@@ -540,6 +540,18 @@ impl XAirDriver {
         if self.live_session().await.ok()?.logging_writes() {
             return None;
         }
+        self.kept_preamp_scope(strip).await
+    }
+
+    /// The same for the writes of a recall, which follow each other.
+    pub(super) async fn recalled_preamp_scope(&self, strip: StripId) -> Option<Scope> {
+        if !self.live_session().await.ok()?.logging_writes() {
+            return None;
+        }
+        self.kept_preamp_scope(strip).await
+    }
+
+    async fn kept_preamp_scope(&self, strip: StripId) -> Option<Scope> {
         let cache = self.preamp_scope.sample.lock().await;
         let (at, bank) = cache.as_ref()?;
         let scope = bank.scope(strip).ok()?;
