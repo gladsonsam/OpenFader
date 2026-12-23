@@ -41,6 +41,6 @@ A musician can also hide channels from their own view. Tap **Choose channels** i
 In **Add a device**, tap **Joined devices**.
 
 - Tap a device to change what it can do or which channels it has.
-- Tap **Remove** to disconnect it. It needs a new code to join again.
+- Tap the bin next to it to disconnect it. It needs a new code to join again.
 
 A device that has joined before gets the same rights when it comes back. It does not need another code.

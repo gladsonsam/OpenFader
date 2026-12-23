@@ -83,15 +83,15 @@ Export and import only work on the computer itself, not from a phone.
 On the computer:
 
 1. In the recorder, tap **Tools**, then **Web access**.
-2. For the OpenFader app, tap **Access settings**, then **Enable**. For a browser, tap **Start web access** and note the **Browser address**.
-3. Set a **Server password** in **Access settings** if you want one.
+2. For the OpenFader app, tap **Access settings**, then switch on **App connections**. For a browser, switch on **Browser access** and note the address.
+3. Set a **Password** in **Access settings** if you want one.
 
 On the phone or tablet:
 
 1. Tap the search icon on Connections and connect to the computer, or open the browser address. If the computer does not appear, tap **Add manually** and enter its address.
 2. Enter the server password if asked.
 
-The phone can now record, stop, play and run soundchecks on the computer. To disconnect a device, use **Remove** under **Joined devices** in **Access settings**.
+The phone can now record, stop, play and run soundchecks on the computer. To disconnect a device, tap the bin next to its name in **Access settings**.
 
 To let someone join by scanning a code, see [Joining with a code](/docs/joining).
 

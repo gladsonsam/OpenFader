@@ -64,7 +64,7 @@ Your device and the mixer need to be on the same network and subnet. If your net
 
 **X Air.** Some setups answer on port 10023 instead of 10024. OpenFader tries both.
 
-**DL32S.** Loading the mixer's state after connecting can take up to 90 seconds. **Discover** can miss it the first time, so add it by IP address. A few control ranges come from Mackie's manual rather than testing.
+**DL32S.** Loading the mixer's state after connecting can take up to 90 seconds. **Find mixers** can miss it the first time, so add it by IP address. A few control ranges come from Mackie's manual rather than testing.
 
 **X32 / M32.** The meter analyser (RTA) is not available.
 
