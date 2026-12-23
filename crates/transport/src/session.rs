@@ -1067,7 +1067,12 @@ impl OscSession {
         loop {
             let limit = self.read_limit(begun, timeout);
             let left = limit.checked_sub(begun.elapsed()).filter(|d| !d.is_zero())?;
-            if let Ok(reply) = tokio::time::timeout(interval.min(left), &mut rx).await {
+            let reply = tokio::select! {
+                biased;
+                reply = tokio::time::timeout(interval.min(left), &mut rx) => reply.ok(),
+                () = crate::edit::until_replaced(), if repeated => None,
+            };
+            if let Some(reply) = reply {
                 self.retry.observe(sent.elapsed(), repeated || unclear);
                 if repeated {
                     self.retry.drain(addr);
