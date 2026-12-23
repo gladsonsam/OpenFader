@@ -4,6 +4,7 @@ use capture_signal::{InputSignal, LevelHistory};
 
 use crate::{
     monitor::{MonitorConfig, MonitorRuntime, MonitorStatus},
+    plugin_playback::PluginPlayback,
     read_manifest, recover, ChannelLayout, DeviceInfo, TakeManifest, TakeWriter, MAX_CHANNELS,
 };
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -336,11 +337,11 @@ struct Playback {
     commands: mpsc::Sender<PlaybackCommand>,
 }
 type PlaybackFrame = Option<(u64, [f32; MAX_CHANNELS])>;
-type PlaybackPacket = (u64, PlaybackFrame);
-struct PlaybackCommand {
-    epoch: u64,
-    at: u64,
-    looping: Option<(u64, u64)>,
+pub(crate) type PlaybackPacket = (u64, PlaybackFrame);
+pub(crate) struct PlaybackCommand {
+    pub(crate) epoch: u64,
+    pub(crate) at: u64,
+    pub(crate) looping: Option<(u64, u64)>,
 }
 
 struct PlaybackOutput {
@@ -466,7 +467,23 @@ fn playback_worker(
     playback_worker_inner(producer, dir, manifest, (at, looping), done, ready, None)
 }
 
-fn playback_worker_inner(
+/// Fade the end of a region before wrapping, and the end of the take before
+/// EOF. This avoids discontinuous sample jumps without changing the musical
+/// loop length or dropping source frames.
+pub(crate) fn edge_gain(at: u64, looping: Option<(u64, u64)>, frames: u64) -> f32 {
+    let end = looping.map_or(frames, |(_, end)| end);
+    let fade_frames = looping.map_or(256, |(start, end)| 256.min((end - start) / 2));
+    if fade_frames == 0 {
+        return 1.0;
+    }
+    let outgoing = ((end.saturating_sub(at + 1)) as f32 / fade_frames as f32).min(1.0);
+    let incoming = looping.map_or(1.0, |(start, _)| {
+        (at.saturating_sub(start) as f32 / fade_frames as f32).min(1.0)
+    });
+    outgoing.min(incoming)
+}
+
+pub(crate) fn playback_worker_inner(
     mut producer: rtrb::Producer<PlaybackPacket>,
     dir: PathBuf,
     manifest: TakeManifest,
@@ -476,6 +493,8 @@ fn playback_worker_inner(
     control: Option<(mpsc::Receiver<PlaybackCommand>, Arc<AtomicU64>)>,
 ) -> io::Result<()> {
     let audio_gain = crate::take_gain::linear(&manifest)? as f32;
+    let capacity = producer.buffer().capacity();
+    let mut plugins = PluginPlayback::new(&dir, &manifest, audio_gain, capacity);
     let (mut at, mut looping) = initial;
     let mut buffered = 0usize;
     let mut epoch = 0;
@@ -490,6 +509,7 @@ fn playback_worker_inner(
                     looping = command.looping;
                     buffered = 0;
                     eof = false;
+                    plugins.look();
                 }
             }
             if eof {
@@ -514,7 +534,20 @@ fn playback_worker_inner(
                 thread::sleep(Duration::from_millis(2));
                 continue;
             }
+            if plugins.active() {
+                let (frames, next) = plugins.step(&mut producer, epoch, at, looping, buffered)?;
+                buffered += frames;
+                at = next;
+                if buffered >= plugins.enough() {
+                    ready.store(true, Ordering::Release);
+                    if let Some((_, ready_epoch)) = &control {
+                        ready_epoch.store(epoch, Ordering::Release);
+                    }
+                }
+                continue;
+            }
             if producer.is_full() {
+                plugins.look();
                 thread::sleep(Duration::from_millis(2));
                 continue;
             }
@@ -543,20 +576,7 @@ fn playback_worker_inner(
                 let value = crate::pcm24_sample(b);
                 *sample = (value as f32 / 8_388_608.0 * audio_gain).clamp(-1.0, 1.0);
             }
-            // Fade the end of a region before wrapping, and the end of the
-            // take before EOF. This avoids discontinuous sample jumps without
-            // changing the musical loop length or dropping source frames.
-            let end = looping.map_or(manifest.frames, |(_, end)| end);
-            let fade_frames = looping.map_or(256, |(start, end)| 256.min((end - start) / 2));
-            let gain = if fade_frames == 0 {
-                1.0
-            } else {
-                let outgoing = ((end.saturating_sub(at + 1)) as f32 / fade_frames as f32).min(1.0);
-                let incoming = looping.map_or(1.0, |(start, _)| {
-                    (at.saturating_sub(start) as f32 / fade_frames as f32).min(1.0)
-                });
-                outgoing.min(incoming)
-            };
+            let gain = edge_gain(at, looping, manifest.frames);
             for sample in &mut samples[..manifest.channels as usize] {
                 *sample *= gain;
             }

@@ -1615,6 +1615,7 @@ version = "0.1.6"
 dependencies = [
  "cpal",
  "libc",
+ "openfader-plugins",
  "rtrb",
  "rubato",
  "serde",
