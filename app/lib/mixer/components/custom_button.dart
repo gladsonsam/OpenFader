@@ -9,6 +9,7 @@ import '../controller.dart';
 import '../custom_buttons.dart';
 import '../store.dart';
 import 'banks.dart';
+import 'layout_gestures.dart' show EmptySlot;
 
 /// What a button does now. It reads and changes the same things as the normal
 /// controls, so their limits and questions count here too.
@@ -741,8 +742,12 @@ class CustomButtonStrip extends StatelessWidget {
   final MixerController controller;
   final List<PlacedButton> buttons;
   final Axis axis;
+
+  /// Shows where the next button goes.
+  final bool landing;
   const CustomButtonStrip({
     super.key,
+    this.landing = false,
     required this.controller,
     required this.buttons,
     this.axis = Axis.horizontal,
@@ -767,14 +772,23 @@ class CustomButtonStrip extends StatelessWidget {
         primary: false,
         scrollDirection: axis,
         padding: const EdgeInsets.all(AppDesign.spaceXs),
-        itemCount: buttons.length,
+        itemCount: buttons.length + (landing ? 1 : 0),
         separatorBuilder: (_, _) =>
             const SizedBox.square(dimension: AppDesign.spaceXs),
         itemBuilder: (_, index) {
+          final width = across ? CustomButtonMetrics.width : null;
+          final height = across ? null : AppDesign.touchTarget;
+          if (index == buttons.length) {
+            return SizedBox(
+              width: width,
+              height: height,
+              child: const EmptySlot(),
+            );
+          }
           final (:place, :button) = buttons[index];
           return SizedBox(
-            width: across ? CustomButtonMetrics.width : null,
-            height: across ? null : AppDesign.touchTarget,
+            width: width,
+            height: height,
             child: CustomButtonKey(
               key: ValueKey(button.id),
               controller: controller,
@@ -1236,12 +1250,14 @@ class StripPointOverlay extends StatelessWidget {
     required this.keys,
   });
 
-  void _choose(ButtonKind kind) => controller.edit.choose(
-    ButtonAction(
-      kind,
-      channel.master ? controller.store.masterProcessingTarget : channel.key,
-      channel.name,
-    ),
+  String get _target =>
+      channel.master ? controller.store.masterProcessingTarget : channel.key;
+
+  void _choose(ButtonKind kind) =>
+      controller.edit.choose(ButtonAction(kind, _target, channel.name));
+
+  bool _chosen(ButtonKind kind) => controller.edit.pointed.any(
+    (action) => action.kind == kind && action.target == _target,
   );
 
   Future<void> _menu(BuildContext anchor) async {
@@ -1261,9 +1277,15 @@ class StripPointOverlay extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
-    Widget target(String label, VoidCallback onTap, {Widget? child}) =>
+    Widget target(
+      String label,
+      VoidCallback onTap, {
+      Widget? child,
+      bool selected = false,
+    }) =>
         Semantics(
           button: true,
+          selected: selected,
           label: label,
           excludeSemantics: true,
           onTap: onTap,
@@ -1276,8 +1298,9 @@ class StripPointOverlay extends StatelessWidget {
             ),
           ),
         );
-    DecoratedBox frame({Widget? child}) => DecoratedBox(
+    DecoratedBox frame({Widget? child, bool chosen = false}) => DecoratedBox(
       decoration: BoxDecoration(
+        color: chosen ? p.accent.withValues(alpha: .25) : null,
         borderRadius: AppDesign.radius,
         border: Border.all(color: p.accent, width: 2),
       ),
@@ -1314,9 +1337,22 @@ class StripPointOverlay extends StatelessWidget {
             child: target(
               '${kind.label} ${channel.name}',
               () => _choose(kind),
+              selected: _chosen(kind),
               child: Padding(
                 padding: const EdgeInsets.all(AppDesign.spaceXs / 2),
-                child: frame(),
+                child: frame(
+                  chosen: _chosen(kind),
+                  child: _chosen(kind)
+                      ? Align(
+                          alignment: Alignment.centerRight,
+                          child: Icon(
+                            Icons.check,
+                            size: AppDesign.removeIconSize,
+                            color: p.accent,
+                          ),
+                        )
+                      : null,
+                ),
               ),
             ),
           ),

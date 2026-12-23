@@ -48,6 +48,7 @@ const GUARDED_SURFACES: &[&str] = &[
     "solo_clear",
     "key_listen",
     "fx",
+    openfader_core::effect_inserts::SURFACE,
     "routing",
     "input_insert",
     "automix_settings",
@@ -935,11 +936,15 @@ impl Engine {
                                     )
                                     .await?,
                             )
-                        } else if row.surface == "fx" {
+                        } else if matches!(
+                            row.surface.as_str(),
+                            "fx" | openfader_core::effect_inserts::SURFACE
+                        ) {
                             // Slot changes can affect a provider-declared set
                             // of insert owners as well as the send and return.
+                            // An insert switch only affects its strips.
                             let mut members = row.members.clone();
-                            if !members.contains(&target) {
+                            if row.surface == "fx" && !members.contains(&target) {
                                 members.push(target.clone());
                             }
                             self.check_solo_scope(&members, writer)?;

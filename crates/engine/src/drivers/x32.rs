@@ -550,6 +550,10 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
                     // An effect that is in both tables has the number of the first.
                     number: Some(position as u32 + if slot == 1 { 0 } else { 100 }),
                     tap_target: None,
+                    switches: effect.map_or_else(Vec::new, |e| {
+                        let switches = xfx::catalogue::switches(e.code).into_iter();
+                        switches.map(|par| format!("par{par:02}")).collect()
+                    }),
                     slots: ((slot)..(slot + 4)).collect(),
                     id: (*name).to_string(),
                     label: effect.map_or((*name).to_string(), |e| e.full.to_string()),

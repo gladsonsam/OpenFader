@@ -91,45 +91,6 @@ fn capture_interface_mismatch(
     )
 }
 
-#[cfg(unix)]
-fn available_storage_bytes(path: &std::path::Path) -> std::io::Result<u64> {
-    use std::os::unix::ffi::OsStrExt;
-    let path = std::ffi::CString::new(path.as_os_str().as_bytes())?;
-    let mut info = std::mem::MaybeUninit::<libc::statvfs>::uninit();
-    // SAFETY: path is NUL terminated and info points to valid writable storage.
-    if unsafe { libc::statvfs(path.as_ptr(), info.as_mut_ptr()) } != 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    // SAFETY: statvfs initialized info on the successful call above.
-    let info = unsafe { info.assume_init() };
-    Ok(u64::try_from(u128::from(info.f_bavail) * u128::from(info.f_frsize)).unwrap_or(u64::MAX))
-}
-#[cfg(windows)]
-fn available_storage_bytes(path: &std::path::Path) -> std::io::Result<u64> {
-    use std::os::windows::ffi::OsStrExt;
-    let path: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
-    let mut available = 0u64;
-    // SAFETY: path is NUL terminated; available is writable, other outputs optional.
-    if unsafe {
-        windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
-            path.as_ptr(),
-            &mut available,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-        )
-    } == 0
-    {
-        return Err(std::io::Error::last_os_error());
-    }
-    Ok(available)
-}
-#[cfg(not(any(unix, windows)))]
-fn available_storage_bytes(_: &std::path::Path) -> std::io::Result<u64> {
-    Err(std::io::Error::other(
-        "Available storage is unsupported on this platform",
-    ))
-}
-
 // Permissions travel outside the client-supplied JSON, including in the
 // in-flight and completed-request cache. An ID alone cannot resume a start.
 type Message = (Value, oneshot::Sender<Value>, Option<RecorderPermit>);
@@ -994,7 +955,7 @@ async fn worker_with_config(
         };
         if disk_checked.elapsed() >= Duration::from_secs(2) {
             disk_checked = Instant::now();
-            match available_storage_bytes(&root) {
+            match openfader_audio::available_storage_bytes(&root) {
                 Ok(bytes) => {
                     disk_free_bytes = Some(bytes);
                     disk_space_error = None;
@@ -1208,9 +1169,12 @@ async fn worker_with_config(
                                                 .await
                                             {
                                                 Ok(stopped) => {
-                                                    capture_error = stopped["stop_error"]
-                                                        .as_str()
-                                                        .map(str::to_owned);
+                                                    capture_error = capture_stop_error(&stopped)
+                                                        .or_else(|| {
+                                                            status["error"]
+                                                                .as_str()
+                                                                .map(str::to_owned)
+                                                        });
                                                     capture_status =
                                                         Some(stopped["status"].clone());
                                                 }

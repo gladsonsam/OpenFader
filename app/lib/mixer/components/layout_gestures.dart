@@ -76,6 +76,10 @@ class LayoutGestures with WidgetsBindingObserver {
   /// The list of the open part of the panel.
   final panelList = ScrollController();
 
+  /// The open part of the panel, where a strip or piece is taken off the page.
+  /// The tabs beside it are too near the names of the strips for that.
+  final away = GlobalKey();
+
   /// How far the strips are drawn from where the scroll position puts them,
   /// so the strip being sized stays under the pointer at either end.
   final shift = ValueNotifier<double>(0);
@@ -83,6 +87,9 @@ class LayoutGestures with WidgetsBindingObserver {
   /// How large the strips are drawn. Beside a panel over the lower part they
   /// are smaller, so all of a strip shows.
   double zoom = 1;
+
+  /// Too small to touch a single row.
+  bool get small => zoom < .8;
 
   int? _pointer;
   LayoutDrag? _drag;

@@ -33,6 +33,7 @@ pub mod access;
 pub mod analyzer;
 pub mod console_controls;
 pub mod destinations;
+pub mod effect_inserts;
 pub mod fx;
 pub mod gain_compensation;
 pub mod local_group;

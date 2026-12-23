@@ -77,6 +77,25 @@ class FxKnobVm {
   });
 }
 
+/// What takes an effect out of the sound and brings it back.
+class FxEffectSwitch {
+  /// Null while the mixer has not told it.
+  final bool? on;
+
+  /// The strips whose insert it switches. Null for the switch in the effect.
+  final String? inserts;
+
+  /// Why it cannot be used now.
+  final String? reason;
+  final Future<String?> Function(bool on) set;
+  const FxEffectSwitch({
+    required this.on,
+    this.inserts,
+    this.reason,
+    required this.set,
+  });
+}
+
 class FxSlotVm {
   final int slot;
   final String name; // `FX 1`..
@@ -87,6 +106,9 @@ class FxSlotVm {
   final ValueListenable<OutputMeterVm>? meter;
   final Map<FxMeterTap, ValueListenable<OutputMeterVm>> processorMeters;
   final DestinationControlVm? mode;
+
+  /// Null where the mixer has no such switch for this effect.
+  final FxEffectSwitch? effect;
   final Object? revision;
   final String? presetTarget; // null when the slot takes no presets
 
@@ -100,6 +122,7 @@ class FxSlotVm {
     this.meter,
     this.processorMeters = const {},
     this.mode,
+    this.effect,
     this.revision,
     this.presetTarget,
   });
@@ -600,7 +623,9 @@ class _FxCard extends StatelessWidget {
         : store.typeLabel(slot.type);
     final status = slot != null
         ? !store.stateControlsSupported
-              ? slot.mode?.valueLabel ?? ''
+              ? slot.effect?.on == false
+                    ? 'Bypassed'
+                    : slot.mode?.valueLabel ?? ''
               : slot.bypass
               ? 'Bypassed'
               : slot.on
@@ -1262,12 +1287,13 @@ class _LegacyFxDetail extends StatelessWidget {
         ),
     ];
     final mode = slot.mode;
-    final owners = mode?.description ?? '';
+    final owners = mode?.description ?? slot.effect?.inserts ?? '';
     return _FxGroups(
       children: [
         if (store.typeOptions.isNotEmpty ||
             keys.isNotEmpty ||
             mode != null ||
+            slot.effect != null ||
             store.stateControlsSupported ||
             slot.processorMeters.isNotEmpty)
           ConsoleGroup(
@@ -1294,6 +1320,17 @@ class _LegacyFxDetail extends StatelessWidget {
                   selected: mode.value,
                   onSelected: store.destinationControlIsCurrent(mode)
                       ? (_) => _changeMode(context, mode)
+                      : null,
+                ),
+              if (slot.effect case final effect?)
+                ConsoleChoicesRow<bool>(
+                  label: 'State',
+                  semanticLabel: '${slot.name} state',
+                  options: const [(true, 'On'), (false, 'Bypassed')],
+                  selected: effect.on,
+                  unavailableReason: effect.reason,
+                  onSelected: effect.reason == null && effect.on != null
+                      ? (on) => _reportFxEdit(context, () => effect.set(on))
                       : null,
                 ),
               if (store.stateControlsSupported) ...[

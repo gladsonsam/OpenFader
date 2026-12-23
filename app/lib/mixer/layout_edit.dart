@@ -643,7 +643,16 @@ class LayoutEdit {
   void showChannel(String key, bool on) {
     final group = _withPeer(key);
     final keys = [...pageKeys]..removeWhere(group.contains);
+    if (on && !_trying) _added = key;
     _putKeys(on ? [...keys, ...group] : keys);
+  }
+
+  /// The channel that was just put on the page, for the strips to show.
+  String? _added;
+  String? takeAdded() {
+    final key = _added;
+    _added = null;
+    return key;
   }
 
   /// A new empty place, to put on the page.
@@ -1030,43 +1039,102 @@ class LayoutEdit {
 
   // --- buttons ----------------------------------------------------------------
 
-  ({ButtonPlace? place, CustomButton? replaces, bool adds})? _pointing;
+  /// [id] is the button that changes, [adds] whether the next tap is one more
+  /// thing it does.
+  ({ButtonPlace? place, String? id, bool adds})? _pointing;
+  ({List<_EditState> states, int at})? _pointStart;
 
   /// The next tap on the mixer says what a button does or, without a place,
   /// which strip it goes on.
   bool get pointing => _pointing != null;
   bool get pointsAtStrip => pointing && _pointing!.place == null;
 
-  /// With [adds] the action comes after the ones [replaces] has.
+  /// Where the button goes that is not there yet.
+  ButtonPlace? get newButtonPlace => switch (_pointing) {
+    (:final place?, :final id, adds: _)
+        when !buttonsAt(place).any((button) => button.id == id) =>
+      place,
+    _ => null,
+  };
+
+  /// What the button does so far.
+  List<ButtonAction> get pointed => switch (_pointing) {
+    (:final place?, id: final id?, adds: true) =>
+      buttonsAt(place).where((other) => other.id == id).firstOrNull?.actions ??
+          const [],
+    _ => const [],
+  };
+
+  /// Undo goes back to where the button was begun, and not further.
+  bool get canUndoPoint => canUndo && _at > (_pointStart?.at ?? 0);
+
+  /// With [adds] the action comes after the ones [replaces] has. The taps go on
+  /// until [endPointing] keeps the button or [stopPointing] drops it.
   void point(ButtonPlace? place, {CustomButton? replaces, bool adds = false}) {
     if (!_active || holding) return;
-    _pointing = (place: place, replaces: replaces, adds: adds);
+    // Choosing the strip first is part of the same button.
+    if (!pointing) _pointStart = (states: _states, at: _at);
+    _pointing = (place: place, id: replaces?.id, adds: adds);
+    _mixer._editChanged();
+  }
+
+  void endPointing() {
+    _pointing = null;
     _mixer._editChanged();
   }
 
   void stopPointing() {
+    if (_pointStart case final start? when _active && pointing && !holding) {
+      _states = start.states;
+      _at = start.at;
+    }
     _pointing = null;
-    _mixer._editChanged();
+    _mixer._layersChanged();
   }
 
-  /// The button that is being placed does [action].
+  /// The button that is being placed does [action], after what was chosen for
+  /// it before. Choosing the same again takes it away.
   void choose(ButtonAction action) {
-    final (:place, :replaces, :adds) =
-        _pointing ?? (place: null, replaces: null, adds: false);
+    final (:place, :id, :adds) =
+        _pointing ?? (place: null, id: null, adds: false);
     if (place == null) return;
-    _pointing = null;
     final buttons = buttonsAt(place);
-    if (adds && replaces != null) return addStep(place, replaces.id, action);
+    final replaced = buttons.where((other) => other.id == id).firstOrNull;
+    if (adds && replaced != null) {
+      final actions = replaced.actions;
+      final kept = [
+        for (final other in actions)
+          if (other.kind != action.kind || other.target != action.target) other,
+      ];
+      if (kept.length == actions.length) return addStep(place, id!, action);
+      if (kept.isNotEmpty) {
+        return changeButton(
+          place,
+          id!,
+          (button) => button.copyWith(
+            // A single one switches to and fro again.
+            actions: kept.length == 1 ? [kept.single.withTo(null)] : kept,
+          ),
+        );
+      }
+      // One that is a piece of its page keeps the last thing it does.
+      if (_pieceAt(place) != null) return;
+      _pointing = (place: place, id: null, adds: false);
+      return removeButton(place, replaced);
+    }
     // A strip has room for one.
-    final old = place.strip == pageButtons ? replaces : buttons.firstOrNull;
+    final old = place.strip == pageButtons ? replaced : buttons.firstOrNull;
     final next = CustomButton(old?.id ?? CustomButton.newId(), [
       action,
     ], hold: old != null && old.hold && action.kind.switches);
+    _pointing = (place: place, id: next.id, adds: true);
     _putButtons(place, [
       for (final button in buttons)
         if (button.id == next.id) next else button,
       if (!buttons.any((button) => button.id == next.id)) next,
     ]);
+    // The same as before is no change of the layout, but the taps go on.
+    _mixer._editChanged();
   }
 
   void addStep(ButtonPlace place, String id, ButtonAction action) =>

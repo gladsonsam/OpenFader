@@ -264,6 +264,13 @@ pub fn fx_param_def(index: u8, par: u8) -> Option<FxParamDef> {
     }
 }
 
+/// The parameters that turn the whole effect on and off, one per side where
+/// each side has its own.
+pub fn fx_switches(index: u8) -> Vec<u8> {
+    let is_switch = |par: &u8| fx_param_def(index, *par).is_some_and(|def| def.label == "On");
+    (1..=PARAM_COUNT as u8).filter(is_switch).collect()
+}
+
 /// Editor banks follow the registered control names. Membership describes
 /// display grouping only, never propagation or hardware insert ownership.
 /// A common switch (FAC1M) or the shared Mix and HiCut (PIT2) stays visible.

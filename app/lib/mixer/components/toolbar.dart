@@ -132,7 +132,8 @@ class MixerToolbar extends StatelessWidget {
           // The keys while channels are chosen need two rows here.
           if (controller.choice.active && _items(context).length < 2)
             pair(const _NoKey(), const _NoKey()),
-          ConsoleBarCover.over(context, corners: ConsoleSections.corners, Column(
+          // Notices lie here, so that every key stays free.
+          ConsoleNoticeSlot(corners: ConsoleSections.corners, child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             spacing: AppDesign.spaceXs,
@@ -331,7 +332,7 @@ class MixerToolbar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (status case final status?) {
-      if (side) return ConsoleNoticeSlot(covers: false, child: _sideStatus(context, status));
+      if (side) return _sideStatus(context, status);
       return MixerStatusBar(
         source: status,
         compact: compact,
@@ -358,8 +359,8 @@ class MixerToolbar extends StatelessWidget {
         ? LayoutEditBar(controller: controller, compact: compact, side: side)
         : null;
     if (instead != null) {
-      // Beside its open panel the edit bar has no sidebar under it.
-      if (!side || controller.edit.active && controller.edit.tab != null) {
+      // The parts of the edit take the place of the sidebar under it.
+      if (!side || controller.edit.active && !controller.edit.pointing) {
         return instead;
       }
       // As tall as the keys it lies over, so nothing under them moves.
@@ -510,7 +511,7 @@ class MixerToolbar extends StatelessWidget {
                   ));
       },
     );
-    if (side) return ConsoleNoticeSlot(covers: false, child: _side(context));
+    if (side) return _side(context);
     final leave = _leaveGain();
     return MixerBarFrame(
       compact: compact,

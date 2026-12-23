@@ -351,7 +351,7 @@ class StripEditOverlay extends StatelessWidget {
         );
 
   @override
-  Widget build(BuildContext context) => gestures.zoom < 1 || channel.spacer
+  Widget build(BuildContext context) => gestures.small || channel.spacer
       ? ValueListenableBuilder(
           valueListenable: gestures.menuOf,
           builder: (context, open, strip) => Stack(
@@ -392,7 +392,7 @@ class StripEditOverlay extends StatelessWidget {
                 unawaited(_channelTools(anchor));
               }
             },
-            child: !channel.spacer || gestures.zoom < 1
+            child: !channel.spacer || gestures.small
                 ? null
                 : Center(
                     child: Builder(
