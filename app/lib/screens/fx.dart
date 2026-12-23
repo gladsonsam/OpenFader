@@ -256,7 +256,6 @@ class _U4FxPageState extends State<U4FxPage> {
             });
             return LayoutBuilder(
               builder: (context, bounds) {
-                final palette = ConsolePalette.of(context);
                 final width = math.max(
                   0.0,
                   bounds.maxWidth - 2 * AppDesign.spaceMd,
@@ -315,13 +314,7 @@ class _U4FxPageState extends State<U4FxPage> {
                   );
                 }
                 if (targets.isEmpty) {
-                  return Padding(
-                    padding: const EdgeInsets.all(AppDesign.spaceMd),
-                    child: Text(
-                      'No FX controls are available for this mixer.',
-                      style: TextStyle(color: palette.textSecondary),
-                    ),
-                  );
+                  return const ConsoleStatus(label: 'No effects on this mixer');
                 }
                 return ValueEntry(
                   type: typeValue,
@@ -621,11 +614,12 @@ class _FxCard extends StatelessWidget {
     final type = slot == null
         ? control!.targetName ?? control.targetLabel
         : store.typeLabel(slot.type);
+    final mode = slot?.mode?.valueLabel ?? '';
     final status = slot != null
         ? !store.stateControlsSupported
               ? slot.effect?.on == false
                     ? 'Bypassed'
-                    : slot.mode?.valueLabel ?? ''
+                    : mode
               : slot.bypass
               ? 'Bypassed'
               : slot.on
@@ -679,8 +673,11 @@ class _FxCard extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       style: consoleTextStyle(context, ConsoleTextRole.micro)
                           .copyWith(
+                            // Amber is for what is out of the sound.
                             color: status == 'On' || status == 'Live'
                                 ? palette.success
+                                : status == mode
+                                ? palette.mutedText
                                 : palette.warningInk,
                           ),
                     )),
@@ -808,32 +805,27 @@ class _FxMeter extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
     final source = meter;
-    final style = consoleTextStyle(
-      context,
-      ConsoleTextRole.micro,
-    ).copyWith(color: palette.mutedText);
-    Widget unavailable() => Tooltip(
-      message: '$label has no level yet',
-      child: Text('–', style: style),
-    );
     if (source == null) return const SizedBox.shrink();
     return RepaintBoundary(child: ValueListenableBuilder<OutputMeterVm>(
       valueListenable: source,
       builder: (context, sample, _) {
-        if (!sample.available) return unavailable();
-        final stereo = sample.levels.length == 2;
+        // Empty meters stand where the levels will be.
+        final levels = sample.available ? sample.levels : const [0.0, 0.0];
+        final stereo = levels.length == 2;
         String db(double level) => level > 0
             ? (20 * math.log(level) / math.ln10).toStringAsFixed(1)
             : '−∞';
         return Tooltip(
-          message: sample.inferred
+          message: !sample.available
+              ? '$label has no level yet'
+              : sample.inferred
               ? '$label · Order unverified'
               : '$label · ${sample.levels.map(db).join(" / ")} dBFS',
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              for (final (i, level) in sample.levels.indexed) ...[
+              for (final (i, level) in levels.indexed) ...[
                 const SizedBox(height: 2),
                 // This is a signal level. A progress bar's semantics
                 // accept only a number or percentage, never dBFS.
@@ -841,7 +833,7 @@ class _FxMeter extends StatelessWidget {
                   container: true,
                   excludeSemantics: true,
                   label: stereo ? '$label ${i == 0 ? "left" : "right"}' : label,
-                  value: '${db(level)} dBFS',
+                  value: sample.available ? '${db(level)} dBFS' : 'No level',
                   child: LinearProgressIndicator(
                     value: _meterFraction(level),
                     minHeight: 3,
@@ -1012,75 +1004,77 @@ class _NativeFxDetail extends StatelessWidget {
           ConsoleGroup(
             title: controls.first.targetLabel,
             children: [
-              if (chooses)
-                Builder(
-                  builder: (anchor) => ConsoleChoiceRow(
-                    label: 'Effect',
-                    semanticLabel: 'Effect type',
-                    value: selector.valueLabel ?? 'Choose effect',
-                    onTap: store.destinationControlIsCurrent(selector)
-                        ? () => _choose(anchor, selector)
-                        : null,
+              _FxRows(children: [
+                if (chooses)
+                  Builder(
+                    builder: (anchor) => ConsoleChoiceRow(
+                      label: 'Effect',
+                      semanticLabel: 'Effect type',
+                      value: selector.valueLabel ?? 'Choose effect',
+                      onTap: store.destinationControlIsCurrent(selector)
+                          ? () => _choose(anchor, selector)
+                          : null,
+                    ),
                   ),
-                ),
-              for (final control in switches)
-                Tooltip(
-                  message: control.description,
-                  child: control.isOffOn
-                      ? ConsoleSwitchRow(
-                          label: name(control),
-                          value: control.value == control.choices.last.value,
-                          onChanged: store.destinationControlIsCurrent(control)
-                              ? (on) => _report(
-                                  context,
-                                  store.setDestinationControl(
-                                    control,
-                                    on
-                                        ? control.choices.last.value
-                                        : control.choices.first.value,
-                                  ),
-                                )
-                              : null,
-                        )
-                      : ConsoleChoicesRow<double>(
-                          label: name(control),
-                          options: [
-                            for (final choice in control.choices)
-                              (choice.value, choice.label),
-                          ],
-                          selected: control.value,
-                          onSelected: store.destinationControlIsCurrent(control)
-                              ? (value) => _report(
-                                  context,
-                                  store.setDestinationControl(control, value),
-                                )
-                              : null,
+                for (final control in switches)
+                  Tooltip(
+                    message: control.description,
+                    child: control.isOffOn
+                        ? ConsoleSwitchRow(
+                            label: name(control),
+                            value: control.value == control.choices.last.value,
+                            onChanged: store.destinationControlIsCurrent(control)
+                                ? (on) => _report(
+                                    context,
+                                    store.setDestinationControl(
+                                      control,
+                                      on
+                                          ? control.choices.last.value
+                                          : control.choices.first.value,
+                                    ),
+                                  )
+                                : null,
+                          )
+                        : ConsoleChoicesRow<double>(
+                            label: name(control),
+                            options: [
+                              for (final choice in control.choices)
+                                (choice.value, choice.label),
+                            ],
+                            selected: control.value,
+                            onSelected: store.destinationControlIsCurrent(control)
+                                ? (value) => _report(
+                                    context,
+                                    store.setDestinationControl(control, value),
+                                  )
+                                : null,
+                          ),
+                  ),
+                if (presets || tapControls.isNotEmpty)
+                  ConsoleKeys(
+                    fill: true,
+                    children: [
+                      if (presets)
+                        FxPresetActions(store: store, target: selector.target),
+                      for (final control in tapControls)
+                        Tooltip(
+                          message: 'Tap tempo for ${control.destinationName}',
+                          child: ConsoleKey(
+                            expand: true,
+                            label: tapControls.length == 1
+                                ? 'Tap tempo'
+                                : 'Tap ${control.label}',
+                            onPressed: store.destinationControlIsCurrent(control)
+                                ? () => _report(
+                                    context,
+                                    store.tapDestinationControl(control),
+                                  )
+                                : null,
+                          ),
                         ),
-                ),
-              if (presets || tapControls.isNotEmpty)
-                ConsoleKeys(
-                  fill: true,
-                  children: [
-                    if (presets)
-                      FxPresetActions(store: store, target: selector.target),
-                    for (final control in tapControls)
-                      Tooltip(
-                        message: 'Tap tempo for ${control.destinationName}',
-                        child: ConsoleKey(
-                          expand: true,
-                          label: tapControls.length == 1
-                              ? 'Tap tempo'
-                              : 'Tap ${control.label}',
-                          onPressed: store.destinationControlIsCurrent(control)
-                              ? () => _report(
-                                  context,
-                                  store.tapDestinationControl(control),
-                                )
-                              : null,
-                        ),
-                      ),
-                  ],
-                ),
+                    ],
+                  ),
+              ]),
             ],
           ),
         if (values.isNotEmpty)
@@ -1301,53 +1295,55 @@ class _LegacyFxDetail extends StatelessWidget {
             note: owners.isEmpty ? null : owners,
             children: [
               if (slot.processorMeters.isNotEmpty) _FxSignalPath(slot),
-              if (store.typeOptions.isNotEmpty)
-                Builder(
-                  builder: (anchor) => ConsoleChoiceRow(
-                    label: 'Effect',
-                    semanticLabel: 'Effect type',
-                    value: store.typeLabel(slot.type),
-                    onTap: () => _chooseType(anchor),
+              _FxRows(children: [
+                if (store.typeOptions.isNotEmpty)
+                  Builder(
+                    builder: (anchor) => ConsoleChoiceRow(
+                      label: 'Effect',
+                      semanticLabel: 'Effect type',
+                      value: store.typeLabel(slot.type),
+                      onTap: () => _chooseType(anchor),
+                    ),
                   ),
-                ),
-              if (mode != null && !mode.readOnly && mode.choices.length == 2)
-                ConsoleChoicesRow<double>(
-                  label: mode.label,
-                  options: [
-                    for (final choice in mode.choices)
-                      (choice.value, choice.label),
-                  ],
-                  selected: mode.value,
-                  onSelected: store.destinationControlIsCurrent(mode)
-                      ? (_) => _changeMode(context, mode)
-                      : null,
-                ),
-              if (slot.effect case final effect?)
-                ConsoleChoicesRow<bool>(
-                  label: 'State',
-                  semanticLabel: '${slot.name} state',
-                  options: const [(true, 'On'), (false, 'Bypassed')],
-                  selected: effect.on,
-                  unavailableReason: effect.reason,
-                  onSelected: effect.reason == null && effect.on != null
-                      ? (on) => _reportFxEdit(context, () => effect.set(on))
-                      : null,
-                ),
-              if (store.stateControlsSupported) ...[
-                ConsoleSwitchRow(
-                  label: 'On',
-                  semanticLabel: '${slot.name} on',
-                  value: slot.on,
-                  onChanged: store.setOn,
-                ),
-                ConsoleSwitchRow(
-                  label: 'Bypass',
-                  semanticLabel: 'Bypass ${slot.name}',
-                  value: slot.bypass,
-                  onChanged: store.setBypass,
-                ),
-              ],
-              if (keys.isNotEmpty) ConsoleKeys(fill: true, children: keys),
+                if (mode != null && !mode.readOnly && mode.choices.length == 2)
+                  ConsoleChoicesRow<double>(
+                    label: mode.label,
+                    options: [
+                      for (final choice in mode.choices)
+                        (choice.value, choice.label),
+                    ],
+                    selected: mode.value,
+                    onSelected: store.destinationControlIsCurrent(mode)
+                        ? (_) => _changeMode(context, mode)
+                        : null,
+                  ),
+                if (slot.effect case final effect?)
+                  ConsoleChoicesRow<bool>(
+                    label: 'State',
+                    semanticLabel: '${slot.name} state',
+                    options: const [(true, 'On'), (false, 'Bypassed')],
+                    selected: effect.on,
+                    unavailableReason: effect.reason,
+                    onSelected: effect.reason == null && effect.on != null
+                        ? (on) => _reportFxEdit(context, () => effect.set(on))
+                        : null,
+                  ),
+                if (store.stateControlsSupported) ...[
+                  ConsoleSwitchRow(
+                    label: 'On',
+                    semanticLabel: '${slot.name} on',
+                    value: slot.on,
+                    onChanged: store.setOn,
+                  ),
+                  ConsoleSwitchRow(
+                    label: 'Bypass',
+                    semanticLabel: 'Bypass ${slot.name}',
+                    value: slot.bypass,
+                    onChanged: store.setBypass,
+                  ),
+                ],
+                if (keys.isNotEmpty) ConsoleKeys(fill: true, children: keys),
+              ]),
             ],
           ),
         if (knobs.isNotEmpty || store.banks.isNotEmpty)
@@ -1443,6 +1439,44 @@ class _FxGroups extends StatelessWidget {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     spacing: AppDesign.spaceMd,
     children: children,
+  );
+}
+
+/// The rows above the settings of an effect. Two stand beside each other where
+/// one alone would be too wide.
+class _FxRows extends StatelessWidget {
+  final List<Widget> children;
+  const _FxRows({required this.children});
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      final columns =
+          box.maxWidth >=
+              MediaQuery.textScalerOf(
+                context,
+              ).scale(AppDesign.twoColumnBreakpoint)
+          ? 2
+          : 1;
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        spacing: AppDesign.spaceSm,
+        children: [
+          for (var from = 0; from < children.length; from += columns)
+            Row(
+              spacing: AppDesign.spaceLg,
+              children: [
+                for (var i = from; i < from + columns; i++)
+                  Expanded(
+                    child: i < children.length
+                        ? children[i]
+                        : const SizedBox.shrink(),
+                  ),
+              ],
+            ),
+        ],
+      );
+    },
   );
 }
 
