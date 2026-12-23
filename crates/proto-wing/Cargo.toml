@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+futures = "0.3"
 openfader-core = { path = "../core" }
 openfader-transport = { path = "../transport" }
 anyhow = "1"

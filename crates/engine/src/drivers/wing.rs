@@ -23,11 +23,13 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
     // moved on its surface. Keep most of each tick for faders and mutes even
     // while the long parameter queue drains.
     fn poll_inflight(&self) -> usize { 12 }
+    fn load_inflight(&self) -> usize { self.read_window() }
     fn poll_focus_limit(&self, inflight: usize) -> usize { (inflight / 3).max(1) }
     fn poll_visible_take(&self, rest: usize) -> usize { (rest / 4).max(1).min(rest) }
     // The open channel has to follow the console all the time, and the rest
     // must come around within minutes. Neither adds to the reads per tick.
     fn prio_always_armed(&self) -> bool { true }
+    fn mutation_state_from_observations(&self) -> bool { true }
     fn poll_bg_share(&self, _inflight: usize, _tick: u64, remaining: usize) -> usize { remaining.min(1) }
     fn essentials_extra_ids(&self, _kind: StripKind) -> &'static [&'static str] { &["solo"] }
     fn static_extra_rows(&self, _topo: &[StripFamily]) -> Vec<(u16, &'static str)> { (0..8).map(|n| (n, "_mute_group")).collect() }
@@ -123,22 +125,15 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
         anyhow::ensure!(on && !bypass, "WING: FX slot {slot} has no independent on/bypass control");
         let index = self.fx_type_index_of(model).ok_or_else(|| anyhow::anyhow!("WING: unknown FX model"))?;
         let defs = openfader_proto_wing::fx::MODELS[index as usize].params;
+        let mut values = Vec::new();
         for (id, value) in params {
             let p = parse_par_id(id).ok_or_else(|| anyhow::anyhow!("WING: invalid FX parameter id"))?;
             defs.get(p as usize).ok_or_else(|| anyhow::anyhow!("WING: invalid FX parameter"))?.encode(*value)?;
+            values.push((p as usize, *value));
         }
-        if self.fx_model(slot).await? != index {
-            if let Err(error) = self.set_fx_model(slot, model).await {
-                anyhow::bail!("WING: FX slot {slot} recall may be partial (model write attempted): {error:#}");
-            }
-        }
-        for (applied, (id, value)) in params.iter().enumerate() {
-            let param = parse_par_id(id).expect("FX IDs validated above");
-            if let Err(error) = self.write_fx_checked(slot, param, *value, Some(index)).await {
-                anyhow::bail!("WING: FX slot {slot} recall partial ({applied}/{} parameters applied): {error:#}", params.len());
-            }
-        }
-        Ok(())
+        self.recall_fx(slot, index, &values)
+            .await
+            .map_err(|error| anyhow::anyhow!("FX slot {slot} recall may be partial: {error:#}"))
     }
     fn fx_type_name(&self, index: u8) -> Option<&'static str> { openfader_proto_wing::fx::MODELS.get(index as usize).map(|m| m.id) }
     fn fx_type_param_count(&self, index: u8) -> Option<usize> { openfader_proto_wing::fx::MODELS.get(index as usize).map(|m| m.params.len()) }
@@ -161,6 +156,23 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
     }
 
     // ---- Scenes ----
+    async fn fit_scene(
+        &self,
+        scene: &crate::engine::StoredScene,
+        scope: Option<&crate::engine::RecallScope>,
+        topo: &[StripFamily],
+    ) -> anyhow::Result<Option<FittedScene>> {
+        crate::engine::providers::wing_scene_fit::fit(self, scene, scope, topo).await
+    }
+    fn scene_reads_first(&self) -> bool { true }
+    fn reports_changes(&self) -> bool { false }
+    fn scene_strips_at_once(&self) -> usize { self.blocks_at_once() }
+    async fn scene_link_state(&self) -> anyhow::Result<Option<openfader_core::link_settings::SceneLinkState>> {
+        Ok(Some(openfader_proto_wing::WingDriver::scene_link_state(self)))
+    }
+    async fn log_scene_writes(&self, on: bool) -> anyhow::Result<()> {
+        openfader_proto_wing::WingDriver::log_scene_writes(self, on)
+    }
     async fn capture_param_applicable(&self, strip: StripId, param: &str) -> anyhow::Result<bool> {
         self.capture_applicable(strip, param).await
     }

@@ -153,7 +153,7 @@ impl WingDriver {
             "WING: this model requires a premium FX slot (1–8)"
         );
         let session = self.session()?;
-        let _guard = self.writes.lock().await;
+        let _guard = self.writes.write().await;
         self.ensure_current(&session)?;
         session
             .send(
@@ -192,6 +192,73 @@ impl WingDriver {
         self.ensure_current(&session)?;
         Ok(value)
     }
+    /// Set a whole effect, by position in the model's parameter list. Only
+    /// values that differ are sent, and lost ones are sent again.
+    pub async fn recall_fx(
+        &self,
+        slot: u8,
+        model: u8,
+        values: &[(usize, f32)],
+    ) -> anyhow::Result<()> {
+        const ROUNDS: usize = 5;
+        let row = MODELS
+            .get(usize::from(model))
+            .context("WING: unknown FX model")?;
+        let mut round = 0;
+        while self.fx_model(slot).await? != model {
+            ensure!(round < ROUNDS, "WING: FX model readback did not match");
+            round += 1;
+            // Its own readback may still see the model of before.
+            if let Err(error) = self.set_fx_model(slot, row.id).await {
+                ensure!(round < ROUNDS, error);
+            }
+        }
+        let session = self.session()?;
+        let _guard = self.writes.write().await;
+        let mut open = Vec::new();
+        for &(param, value) in values {
+            let def = row
+                .params
+                .get(param)
+                .context("WING: FX parameter out of range")?;
+            let path = format!("/fx/{slot}/{}", def.name);
+            let arg = def.encode(value)?;
+            let wanted = def.decode(&rosc::OscMessage {
+                addr: path.clone(),
+                args: vec![arg.clone()],
+            })?;
+            open.push((path, def, arg, wanted));
+        }
+        for round in 0..=ROUNDS {
+            let paths: Vec<_> = open.iter().map(|(path, ..)| path.as_str()).collect();
+            let replies = session.query_all(&paths, QUERY_TIMEOUT).await?;
+            ensure!(
+                self.fx_model(slot).await? == model,
+                "WING: FX model changed during recall"
+            );
+            self.ensure_current(&session)?;
+            let mut wrong = Vec::new();
+            for (leaf, (_, reply)) in open.into_iter().zip(&replies) {
+                if (leaf.1.decode(reply)? - leaf.3).abs() > 0.002 {
+                    wrong.push(leaf);
+                }
+            }
+            open = wrong;
+            let Some((_, def, ..)) = open.first() else {
+                break;
+            };
+            ensure!(
+                round < ROUNDS,
+                "WING: FX slot {slot} did not take {} ({} settings)",
+                def.label,
+                open.len()
+            );
+            for (path, _, arg, _) in &open {
+                session.send(path, vec![arg.clone()]).await?;
+            }
+        }
+        Ok(())
+    }
     pub(crate) async fn write_fx(&self, slot: u8, param: u8, value: f32) -> anyhow::Result<()> {
         self.write_fx_checked(slot, param, value, None).await
     }
@@ -204,7 +271,7 @@ impl WingDriver {
         expected: Option<u8>,
     ) -> anyhow::Result<()> {
         let session = self.session()?;
-        let _guard = self.writes.lock().await;
+        let _guard = self.writes.write().await;
         self.ensure_current(&session)?;
         let model = self.fx_model(slot).await?;
         ensure!(

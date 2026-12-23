@@ -150,7 +150,7 @@ impl WingDriver {
         let (token, old, new) =
             tagged(tagged_value).context("WING: source mode requires source-tagged text")?;
         let session = self.session()?;
-        let _guard = self.writes.lock().await;
+        let _guard = self.writes.write().await;
         self.ensure_current(&session)?;
         let target = self.source_mode_target(strip).await?;
         ensure!(

@@ -26,7 +26,7 @@ impl WingDriver {
         path: &str,
     ) -> anyhow::Result<Vec<Definition>> {
         let msg = session
-            .query_with_args_timeout(path, vec![OscType::Blob(vec![0xdd])], QUERY_TIMEOUT, |m| {
+            .read_with_args_timeout(path, vec![OscType::Blob(vec![0xdd])], QUERY_TIMEOUT, |m| {
                 matches!(m.args.as_slice(), [OscType::Blob(_)])
             })
             .await?;
@@ -228,7 +228,7 @@ impl WingDriver {
         );
         let session = self.session()?;
         let generation = self.generation.load(Ordering::Acquire);
-        let _guard = self.writes.lock().await;
+        let _guard = self.writes.write().await;
         ensure!(check(), "access or session changed");
         self.ensure_current(&session)?;
         let (parent, name) = req.path.rsplit_once('/').context("invalid native path")?;

@@ -1683,6 +1683,11 @@ pub trait DynDriver: Send + Sync {
     fn scene_route_feeds_preamp(&self, _target: &str) -> bool {
         false
     }
+    /// The mixer tells every client when somebody changes a setting. False
+    /// when the engine has to read to notice.
+    fn reports_changes(&self) -> bool {
+        true
+    }
     /// Read every saved setting before the recall and write only those that
     /// differ. For a driver that confirms each write with a read of its own.
     fn scene_reads_first(&self) -> bool {

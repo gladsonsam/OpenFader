@@ -147,29 +147,21 @@ impl WingDriver {
     }
     pub async fn routing_source(&self, strip: StripId, target: &str) -> anyhow::Result<String> {
         let prefix = route_prefix(strip, target)?;
-        let group = self
-            .read(&Mapping {
-                path: format!("{prefix}grp"),
-                kind: WireKind::Text(16),
-                model: None,
-            })
-            .await?;
-        let ParamValue::Text(group) = group else {
+        let leaf = |name: &str, kind| Mapping {
+            path: format!("{prefix}{name}"),
+            kind,
+            model: None,
+        };
+        let group = leaf("grp", WireKind::Text(16));
+        let index = leaf("in", WireKind::Int(1, 64));
+        // Together, so that a change cannot fall between the two.
+        let (group, index) = futures::try_join!(self.read(&group), self.read(&index))?;
+        let (ParamValue::Text(group), ParamValue::Float(index)) = (group, index) else {
             unreachable!()
         };
         if group == "OFF" {
             return Ok("-".into());
         }
-        let ParamValue::Float(index) = self
-            .read(&Mapping {
-                path: format!("{prefix}in"),
-                kind: WireKind::Int(1, 64),
-                model: None,
-            })
-            .await?
-        else {
-            unreachable!()
-        };
         Ok(format!("{group} {}", index as u8))
     }
     pub async fn patch(
@@ -184,7 +176,7 @@ impl WingDriver {
             self.check_source(group, index)?;
         }
         let session = self.session()?;
-        let _guard = self.writes.lock().await;
+        let _guard = self.writes.write().await;
         self.ensure_current(&session)?;
         // One documented node update carries both assignments (manual p.21).
         // The protocol does not guarantee atomic application of the pair;
@@ -195,18 +187,24 @@ impl WingDriver {
         } else {
             format!("{alt}grp={group},{alt}in={index}")
         };
-        session
-            .send(
-                &format!("{}/in/conn", root(strip)?.0),
-                vec![OscType::String(node)],
-            )
-            .await?;
-        let actual = self.routing_source(strip, target).await?;
         let expected = if group == "OFF" {
             "-".into()
         } else {
             format!("{group} {index}")
         };
+        let mut actual = String::new();
+        for _ in 0..self.write_rounds(&session) {
+            session
+                .send(
+                    &format!("{}/in/conn", root(strip)?.0),
+                    vec![OscType::String(node.clone())],
+                )
+                .await?;
+            actual = self.routing_source(strip, target).await?;
+            if actual == expected {
+                break;
+            }
+        }
         ensure!(
             actual == expected,
             "WING: routing readback did not match requested source at {}/in/conn ({target:?}): expected {expected:?}, got {actual:?}", root(strip)?.0

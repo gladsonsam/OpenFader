@@ -3,7 +3,7 @@ use crate::{
     capabilities,
     mapping::{mapping, root, Mapping, STRIPS, TOPOLOGY},
     models,
-    WingDriver, QUERY_TIMEOUT,
+    WingDriver,
 };
 use anyhow::{ensure, Context};
 use openfader_core::{MixerInfo, ParamUpdate, ParamValue, StripId};
@@ -59,11 +59,7 @@ impl WingDriver {
         let native_revision = self
             .native_revision
             .load(std::sync::atomic::Ordering::Acquire);
-        let msg = session
-            .query_with_args_timeout(&m.path, vec![], QUERY_TIMEOUT, |msg| {
-                !matches!(msg.args.as_slice(), [OscType::Blob(_)])
-            })
-            .await?;
+        let msg = self.shared_reads.read(&session, &m.path).await?;
         self.ensure_current(&session)?;
         let value = if m.path.ends_with("/col")
             && matches!(m.kind, crate::mapping::WireKind::Int(..))
@@ -159,6 +155,7 @@ impl WingDriver {
         // WING allows ONE global OSC event subscriber, so use query polling
         // by default: connecting must not steal another client's subscription.
         let session = Arc::new(OscSession::connect(peer, None).await?);
+        session.retry_reads();
         let response = session
             .query_timeout("/?", Duration::from_secs(2))
             .await
