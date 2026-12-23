@@ -11,8 +11,7 @@ import '../text/console_text.dart';
 class ConsoleTile extends StatelessWidget {
   final String label;
 
-  /// A line in small letters below the name. Its place is kept while it is
-  /// empty.
+  /// A line in small letters below the name.
   final String? detail;
 
   /// Scaled to the tile.
@@ -52,7 +51,7 @@ class ConsoleTile extends StatelessWidget {
       button: true,
       enabled: onTap != null,
       label: [
-        [label, if (detail?.isNotEmpty == true) detail].join(': '),
+        [label, ?detail].join(': '),
         ?reason,
       ].join('. '),
       excludeSemantics: true,

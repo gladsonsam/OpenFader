@@ -25,8 +25,9 @@ class WorkspaceHome extends StatelessWidget {
   /// The tile of a key that can also be in the toolbar or the sidebar.
   final Widget Function(BarItem item) item;
 
-  /// Takes back the last change of the mix. It comes after the places.
-  final Widget undo;
+  /// Takes back the last change of the mix. It comes after the places, which
+  /// stay where they are. Null while there is nothing to take back.
+  final Widget? undo;
 
   /// The most a tile takes of a large screen.
   static const _widest = AppDesign.touchTarget * 4.5;
@@ -36,15 +37,14 @@ class WorkspaceHome extends StatelessWidget {
     super.key,
     this.absent = const {},
     required this.item,
-    required this.undo,
+    this.undo,
   });
 
   @override
   Widget build(BuildContext context) {
-    final tiles = [
+    final places = [
       for (final place in _places)
         if (!absent.contains(place)) item(place),
-      undo,
     ];
     return LayoutBuilder(
       builder: (context, box) {
@@ -54,7 +54,7 @@ class WorkspaceHome extends StatelessWidget {
             AppDesign.landscapePhone(size);
         const gap = AppDesign.spaceMd;
         final room = box.maxWidth - 2 * gap;
-        final half = math.max(1, (tiles.length / 2).ceil());
+        final half = math.max(1, (places.length / 2).ceil());
         // Two beside each other on an upright phone, else two rows.
         final columns = phone
             ? box.maxHeight > box.maxWidth
@@ -76,7 +76,7 @@ class WorkspaceHome extends StatelessWidget {
             spacing: gap,
             runSpacing: gap,
             children: [
-              for (final tile in tiles)
+              for (final tile in [...places, ?undo])
                 SizedBox(
                   width: width,
                   child: ConsoleSections(
@@ -86,15 +86,17 @@ class WorkspaceHome extends StatelessWidget {
             ],
           ),
         );
+        final rows = (places.length / columns).ceil();
+        final free = box.maxHeight - rows * (height + gap) - gap;
         return SingleChildScrollView(
           primary: false,
           padding: const EdgeInsets.all(gap),
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              minHeight: phone ? 0 : math.max(0, box.maxHeight - 2 * gap),
-            ),
-            child: phone ? grid : Center(child: grid),
-          ),
+          child: phone
+              ? grid
+              : Padding(
+                  padding: EdgeInsets.only(top: math.max(0, free / 2)),
+                  child: Align(alignment: Alignment.topCenter, child: grid),
+                ),
         );
       },
     );
