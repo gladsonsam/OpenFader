@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
@@ -215,6 +216,10 @@ class _NameEditorState extends State<_NameEditor> {
   bool _renamingPreset = false, _libraryLoaded = false;
   List<ProcessorPreset> _library = const [];
   GlobalKey<ChannelPresetPanelState>? _panel;
+
+  /// How high the rows of the first page are. The pages behind them are as high
+  /// as that one, so the title stays where it is.
+  double? _rows;
 
   _ChannelPage get _page => _history.last;
   InputProcessorPresetStore get _presetStore =>
@@ -1066,11 +1071,9 @@ class _NameEditorState extends State<_NameEditor> {
                   : Icon(
                       failed
                           ? Icons.error_outline
-                          : unavailable != null
-                              ? Icons.lock_outline
-                              : selected
-                                  ? Icons.check_circle
-                                  : Icons.circle_outlined,
+                          : selected
+                              ? Icons.check_circle
+                              : Icons.circle_outlined,
                       size: AppDesign.removeIconSize,
                       color: failed
                           ? p.readable(p.mute)
@@ -1185,10 +1188,10 @@ class _NameEditorState extends State<_NameEditor> {
       if (widget.presets.isNotEmpty)
         _option('Presets', Icons.library_music_outlined,
             () => _go(_ChannelPage.presets)),
-      if (selection.kind != ChannelIconKind.followProvider)
+      if (selection.kind != ChannelIconKind.followProvider &&
+          widget.store.nativeIconEditError(target, selection) == null)
         _option('Send icon to mixer', Icons.upload_outlined,
             () => _sendIcon(selection),
-            reason: widget.store.nativeIconEditError(target, selection),
             navigates: false),
       if (partner != null || linkError == null)
         _option(label, Icons.link, () => _link(linked != true),
@@ -1426,15 +1429,25 @@ class _NameEditorState extends State<_NameEditor> {
         final duration = MediaQuery.disableAnimationsOf(context)
             ? Duration.zero
             : const Duration(milliseconds: 180);
+        final overview = _page == _ChannelPage.overview;
+        final rows = _rows;
+        final height = widget.icons || widget.colors
+            ? AppDesign.controlHeight * 7 + AppDesign.space2xl
+            : rows == null
+                ? null
+                : AppDesign.panelPadding.vertical +
+                    AppDesign.controlHeight +
+                    AppDesign.spaceSm +
+                    // A page with keys of its own needs some room for them.
+                    (overview ? rows : math.max(rows, AppDesign.touchTarget * 5));
         return PopScope(
             canPop: !_pending && !_clipboardActive,
             child: SizedBox(
-                height: _page == _ChannelPage.icon || widget.colors
-                    ? AppDesign.controlHeight * 7 + AppDesign.space2xl
-                    : 450,
+                height: height,
                 child: Padding(
                     padding: AppDesign.panelPadding,
                     child: Column(
+                        mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           SizedBox(
@@ -1496,7 +1509,8 @@ class _NameEditorState extends State<_NameEditor> {
                               ])),
                           const SizedBox(height: AppDesign.spaceSm),
                           if (_page == _ChannelPage.icon) _iconSearchField(),
-                          Expanded(
+                          Flexible(
+                              fit: height == null ? FlexFit.loose : FlexFit.tight,
                               child: ClipRect(
                                   child: AnimatedSwitcher(
                             duration: duration,
@@ -1504,7 +1518,9 @@ class _NameEditorState extends State<_NameEditor> {
                             switchInCurve: Curves.easeOutCubic,
                             switchOutCurve: Curves.easeInCubic,
                             layoutBuilder: (current, previous) => Stack(
-                                fit: StackFit.expand,
+                                fit: height == null
+                                    ? StackFit.loose
+                                    : StackFit.expand,
                                 children: [
                                   ...previous,
                                   ?current
@@ -1531,7 +1547,11 @@ class _NameEditorState extends State<_NameEditor> {
                                 scrollKey: _allIcons ? null : _iconSearch.text,
                                 body: _body(),
                                 footer: _footer(),
-                                status: _pending
+                                onRows: overview
+                                    ? (rows) => _rows ??= rows
+                                    : null,
+                                // Rows stay whole while a change is on its way.
+                                status: _pending && !overview
                                     ? (_readingPair
                                         ? 'Checking pair…'
                                         : _page == _ChannelPage.assign
@@ -1556,6 +1576,9 @@ class _ChannelPageContents extends StatefulWidget {
   final String? status;
   final bool statusError;
   final VoidCallback? onCancel;
+
+  /// Told how high the body is, where the panel is made to fit it.
+  final ValueChanged<double>? onRows;
   const _ChannelPageContents({
     super.key,
     required this.body,
@@ -1564,6 +1587,7 @@ class _ChannelPageContents extends StatefulWidget {
     this.status,
     required this.statusError,
     this.onCancel,
+    this.onRows,
   });
   @override
   State<_ChannelPageContents> createState() => _ChannelPageContentsState();
@@ -1588,21 +1612,37 @@ class _ChannelPageContentsState extends State<_ChannelPageContents> {
 
   @override
   Widget build(BuildContext context) {
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Expanded(
+    final status = widget.status;
+    final below = status != null || widget.onCancel != null || widget.footer != null;
+    return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+      Flexible(
+          fit: widget.onRows == null ? FlexFit.tight : FlexFit.loose,
           child: Scrollbar(
               thumbVisibility: true,
               controller: _scroll,
-              child: SingleChildScrollView(
-                  controller: _scroll,
-                  padding: const EdgeInsets.only(
-                      top: AppDesign.spaceSm, bottom: AppDesign.spaceXs),
-                  child: widget.body))),
-      const SizedBox(height: AppDesign.spaceXs),
-      ConsoleStatusLine(widget.status,
-          tone: widget.statusError
-              ? ConsoleTextTone.warning
-              : ConsoleTextTone.muted),
+              child: NotificationListener<ScrollMetricsNotification>(
+                  onNotification: (note) {
+                    if (note.depth == 0) {
+                      widget.onRows?.call(note.metrics.extentTotal);
+                    }
+                    return false;
+                  },
+                  child: SingleChildScrollView(
+                      controller: _scroll,
+                      padding: EdgeInsets.only(
+                          top: AppDesign.spaceSm,
+                          bottom: below ? AppDesign.spaceXs : 0),
+                      child: widget.body)))),
+      if (status != null) ...[
+        const SizedBox(height: AppDesign.spaceXs),
+        ConsoleStatusLine(status,
+            tone: widget.statusError
+                ? ConsoleTextTone.warning
+                : ConsoleTextTone.muted),
+      ],
       if (widget.onCancel != null)
         ConsoleButton(
             label: 'Cancel operation', onPressed: widget.onCancel)
