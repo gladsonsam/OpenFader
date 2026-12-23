@@ -2553,6 +2553,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           onHome: () => _go(AppTab.mixer),
           onTool: _channelTool,
           onLock: _toggleLock,
+          onAllNames: _absentKeys().contains(BarItem.names)
+              ? null
+              : () => _go(AppTab.names),
           trailing: _mixer.demo
               ? null
               : ConsoleButton(
