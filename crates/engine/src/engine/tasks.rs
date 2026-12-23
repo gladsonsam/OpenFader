@@ -702,7 +702,7 @@ impl Engine {
                     engine.watch_silence();
                     if engine.signals_due() {
                         // A mixer that does not answer must not hold up the rest.
-                        tokio::spawn(async move { engine.finish_quiet_signals().await });
+                        tokio::spawn(async move { engine.finish_due_signals().await });
                     }
                 }
             });
