@@ -142,7 +142,16 @@ class _ProcessorFrame extends StatelessWidget {
   /// What the graph cannot show, below everything else.
   final String? note;
   final bool dimmed;
+
+  /// On a phone on its side: [sections] beside the graph, or [rows] high below
+  /// it, and more keys next to the on key.
+  final bool beside;
+  final double rows;
+  final List<Widget> keys;
   const _ProcessorFrame({
+    this.beside = false,
+    this.rows = 0,
+    this.keys = const [],
     required this.store,
     required this.graph,
     required this.power,
@@ -160,9 +169,97 @@ class _ProcessorFrame extends StatelessWidget {
     page * .54 - AppDesign.controlBarMinHeight,
   );
 
+  Widget? _note() => switch (note) {
+    final note? => ConsoleText(
+      note,
+      role: ConsoleTextRole.caption,
+      tone: ConsoleTextTone.muted,
+    ),
+    null => null,
+  };
+
+  Widget _presetsKey(BuildContext context, {required bool short}) => SizedBox(
+    width: AppDesign.touchTarget * (short ? 1.25 : 3),
+    child: ConsoleKey(
+      section: true,
+      label: 'Presets',
+      horizontalPadding: AppDesign.spaceXs,
+      glyph: short
+          ? const Icon(Icons.folder_outlined, size: AppDesign.iconSize)
+          : const Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: Text(
+                    'Presets',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                Icon(Icons.arrow_drop_down, size: AppDesign.iconSize),
+              ],
+            ),
+      onPressed: () => showProcessorPresetLibrary(
+        context,
+        store,
+        presets,
+        store.capturePresetTarget(presets),
+      ),
+    ),
+  );
+
+  /// A phone on its side: all of it in sight, with the height for the graph.
+  Widget _sideways(BuildContext context, double page) {
+    final p = ConsolePalette.of(context);
+    final row = ConsoleSectionRow.heightOf(context) + 1;
+    final panel = ConsoleSections(
+      children: [
+        SizedBox(
+          height: math.max(
+            AppDesign.touchTarget * 3,
+            page - row - (beside ? 0 : rows),
+          ),
+          child: Opacity(opacity: dimmed ? p.dimmed(.55) : 1, child: graph),
+        ),
+        if (!beside) ...sections,
+        ConsoleSectionRow(
+          children: [
+            Expanded(child: power),
+            for (final key in keys) Expanded(child: key),
+            _presetsKey(context, short: true),
+            ?end,
+          ],
+        ),
+      ],
+    );
+    return !beside
+        ? panel
+        : Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: AppDesign.spaceSm,
+            children: [
+              Expanded(child: panel),
+              Expanded(
+                // Both panels end in line.
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: page),
+                  child: ConsoleSections(children: sections),
+                ),
+              ),
+            ],
+          );
+  }
+
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, bounds) {
+      if (AppDesign.landscapePhone(MediaQuery.sizeOf(context))) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: AppDesign.spaceSm,
+          children: [_sideways(context, bounds.minHeight), ?below, ?_note()],
+        );
+      }
       final p = ConsolePalette.of(context);
       final short = bounds.maxWidth < AppDesign.touchTarget * 9;
       return Column(
@@ -184,41 +281,7 @@ class _ProcessorFrame extends StatelessWidget {
                     Expanded(child: power)
                   else
                     SizedBox(width: AppDesign.touchTarget * 4, child: power),
-                  SizedBox(
-                    width: AppDesign.touchTarget * (short ? 1.25 : 3),
-                    child: ConsoleKey(
-                      section: true,
-                      label: 'Presets',
-                      horizontalPadding: AppDesign.spaceXs,
-                      glyph: short
-                          ? const Icon(
-                              Icons.folder_outlined,
-                              size: AppDesign.iconSize,
-                            )
-                          : const Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Flexible(
-                                  child: Text(
-                                    'Presets',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                                Icon(
-                                  Icons.arrow_drop_down,
-                                  size: AppDesign.iconSize,
-                                ),
-                              ],
-                            ),
-                      onPressed: () => showProcessorPresetLibrary(
-                        context,
-                        store,
-                        presets,
-                        store.capturePresetTarget(presets),
-                      ),
-                    ),
-                  ),
+                  _presetsKey(context, short: short),
                   if (!short) const Spacer(),
                   ?end,
                 ],
@@ -227,12 +290,7 @@ class _ProcessorFrame extends StatelessWidget {
             ],
           ),
           ?below,
-          if (note case final note?)
-            ConsoleText(
-              note,
-              role: ConsoleTextRole.caption,
-              tone: ConsoleTextTone.muted,
-            ),
+          ?_note(),
         ],
       );
     },

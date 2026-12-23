@@ -29,9 +29,14 @@ class MixerToolbar extends StatelessWidget {
 
   /// Stacked for the sidebar in place of a bar over the strips.
   final bool side;
+
+  /// What stands under it in the sidebar and has to stay in sight. The keys
+  /// without a place are in Tools.
+  final double below;
   const MixerToolbar({
     super.key,
     this.side = false,
+    this.below = 0,
     required this.controller,
     required this.actions,
     this.onHome,
@@ -58,7 +63,7 @@ class MixerToolbar extends StatelessWidget {
       actions.shown(
         controller.surface.bar(rail: BarMetrics.hasSidebar(size)),
       ),
-      BarMetrics.room(size),
+      BarMetrics.room(size, below: below),
     );
   }
 
@@ -69,7 +74,8 @@ class MixerToolbar extends StatelessWidget {
   Widget _side(BuildContext context) {
     Widget pair(Widget a, Widget b) =>
         Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [a, b]);
-    final page = switch (_page(named: true)) {
+    final away = pageTitle != null || readoutContent != null;
+    final page = switch (away ? null : _page(named: true)) {
       final page? => SizedBox(height: AppDesign.touchTarget, child: page),
       null => null,
     };
@@ -104,10 +110,25 @@ class MixerToolbar extends StatelessWidget {
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    ValueListenableBuilder<MixerReadoutFocus>(
-                      valueListenable: controller.readoutFocus,
-                      builder: (context, focus, _) => _level(context, focus),
-                    ),
+                    if (readoutContent case final content?)
+                      content
+                    else if (pageTitle case final title?)
+                      Center(
+                        child: ConsoleFitText(
+                          [title],
+                          wrap: true,
+                          style: mixerType(
+                            context,
+                            AppDesign.controlLabel,
+                            weight: FontWeight.w600,
+                          ),
+                        ),
+                      )
+                    else
+                      ValueListenableBuilder<MixerReadoutFocus>(
+                        valueListenable: controller.readoutFocus,
+                        builder: (context, focus, _) => _level(context, focus),
+                      ),
                     if (_silent)
                       MixerSilentLane(
                         wide: true,
@@ -742,8 +763,9 @@ Widget _readoutLabels(
   BuildContext context,
   String target,
   String control,
-  bool compact,
-) {
+  bool compact, {
+  bool centered = false,
+}) {
   final style = mixerType(
     context,
     compact ? 12 : 14,
@@ -751,7 +773,9 @@ Widget _readoutLabels(
   );
   return Column(
     mainAxisAlignment: MainAxisAlignment.center,
-    crossAxisAlignment: CrossAxisAlignment.start,
+    crossAxisAlignment: centered
+        ? CrossAxisAlignment.center
+        : CrossAxisAlignment.start,
     children: [
       Text(target, maxLines: 1, overflow: TextOverflow.ellipsis, style: style),
       Text(control, maxLines: 1, overflow: TextOverflow.ellipsis, style: style),
@@ -1331,8 +1355,12 @@ class SelectedControlReadout extends StatelessWidget {
   final String connectionName;
   final VoidCallback? onConnection;
 
+  /// The value under its name, for the sidebar.
+  final bool stacked;
+
   const SelectedControlReadout({
     super.key,
+    this.stacked = false,
     required this.data,
     required this.compact,
     this.connectionName = '',
@@ -1340,10 +1368,20 @@ class SelectedControlReadout extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) => Row(
+  Widget build(BuildContext context) => Flex(
+    direction: stacked ? Axis.vertical : Axis.horizontal,
+    crossAxisAlignment: stacked
+        ? CrossAxisAlignment.stretch
+        : CrossAxisAlignment.center,
     children: [
       Expanded(
-        child: _readoutLabels(context, data.target, data.label, compact),
+        child: _readoutLabels(
+          context,
+          data.target,
+          data.label,
+          compact,
+          centered: stacked,
+        ),
       ),
       Expanded(
         child: Semantics(
@@ -1357,10 +1395,12 @@ class SelectedControlReadout extends StatelessWidget {
           child: InkWell(
             onTap: data.onEdit,
             child: Align(
-              alignment: compact ? Alignment.centerRight : Alignment.center,
+              alignment: compact && !stacked
+                  ? Alignment.centerRight
+                  : Alignment.center,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: compact
+                crossAxisAlignment: compact && !stacked
                     ? CrossAxisAlignment.end
                     : CrossAxisAlignment.center,
                 children: [
@@ -1386,7 +1426,7 @@ class SelectedControlReadout extends StatelessWidget {
           ),
         ),
       ),
-      if (!compact)
+      if (!compact && !stacked)
         Expanded(
           child: connectionName.isEmpty
               ? const SizedBox.shrink()

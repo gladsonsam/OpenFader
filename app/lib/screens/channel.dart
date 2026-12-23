@@ -323,6 +323,10 @@ class ChannelPage extends StatefulWidget {
   final Widget? mixerControls;
   final ValueNotifier<ChannelFocus?>? controlFocus;
 
+  /// The page has its own menu and [mixerControls] a sidebar. Without them a
+  /// [ChannelTabMenu] stands beside the page.
+  final bool rail;
+
   /// Positive steps select the next channel in the shell's bank/layer order.
   final ValueChanged<int>? onChannelStep;
 
@@ -331,6 +335,7 @@ class ChannelPage extends StatefulWidget {
     required this.stripKey,
     required this.store,
     this.mixerControls,
+    this.rail = true,
     this.controlFocus,
     this.onChannelStep,
   });
@@ -390,13 +395,21 @@ class _ChannelPageState extends State<ChannelPage> {
   void _switchTab(ChannelStore store, ChannelTab tab) {
     if (tab == store.tab) return;
     _stopContentScroll();
-    _motionAxis = Axis.vertical;
-    // Advancing brings the next processor in from below on an up swipe.
-    _motionDirection = tab.index >= store.tab.index ? 1 : -1;
-    store.setTab(tab);
-    _focus.value = tab == ChannelTab.eq
-        ? eqFreqFocus(store, store.eq.selectedBand)
-        : null;
+    _openTab(store, _focus, tab);
+  }
+
+  ChannelTab? _shownTab;
+  String? _shownStrip;
+
+  /// The page moves in from the side of the tab it was opened from.
+  void _followTab(ChannelStore store, ChannelTab tab) {
+    final from = _shownTab;
+    if (from != null && from != tab && _shownStrip == store.stripKey) {
+      _motionAxis = Axis.vertical;
+      _motionDirection = tab.index > from.index ? 1 : -1;
+    }
+    _shownTab = tab;
+    _shownStrip = store.stripKey;
   }
 
   ChannelTab _navigationTab(ChannelStore store) =>
@@ -671,10 +684,13 @@ class _ChannelPageState extends State<ChannelPage> {
           listenable: Listenable.merge([widget.store, PrefsService.instance]),
           builder: (context, _) {
             final store = widget.store;
+            final size = MediaQuery.sizeOf(context);
             final wide =
-                MediaQuery.sizeOf(context).width >= AppDesign.phoneBreakpoint;
+                size.width >= AppDesign.phoneBreakpoint ||
+                AppDesign.landscapePhone(size);
             final selectedTab = _navigationTab(store);
             final tabbed = _availableTabs(store).length > 1;
+            _followTab(store, selectedTab);
             final content = ValueEntry(
               type: () => _focus.value = _focus.value?.forTyping,
               child: StripProcessorPanel(
@@ -687,7 +703,9 @@ class _ChannelPageState extends State<ChannelPage> {
             );
             return LayoutBuilder(
               builder: (context, bounds) {
-                final stripWidth = wide
+                final stripWidth = !widget.rail
+                    ? MixerGeometry.stripWidth(bounds.maxWidth, false, 8, 0)
+                    : wide
                     ? MixerGeometry.stripWidth(bounds.maxWidth, false) +
                           MixerGeometry.mixerRailWidth(bounds.maxWidth)
                     : bounds.maxWidth * 104 / 466;
@@ -700,7 +718,7 @@ class _ChannelPageState extends State<ChannelPage> {
                         Row(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            if (wide && tabbed)
+                            if (wide && tabbed && widget.rail)
                               Padding(
                                 padding: const EdgeInsets.fromLTRB(
                                   AppDesign.spaceMd,
@@ -937,6 +955,68 @@ bool _tabOff(ChannelStore store, ChannelTab tab) => switch (tab) {
   ChannelTab.eq => !store.eq.on,
 };
 
+void _openTab(
+  ChannelStore store,
+  ValueNotifier<ChannelFocus?> focus,
+  ChannelTab tab,
+) {
+  store.setTab(tab);
+  focus.value = tab == ChannelTab.eq
+      ? eqFreqFocus(store, store.eq.selectedBand)
+      : null;
+}
+
+/// The parts of a channel under the toolbar of a phone on its side.
+class ChannelTabMenu extends StatelessWidget {
+  final ChannelStore store;
+  final ValueNotifier<ChannelFocus?> focus;
+  const ChannelTabMenu({super.key, required this.store, required this.focus});
+
+  /// What the menu needs under the toolbar.
+  static double heightOf(BuildContext context, ChannelStore store) {
+    final tabs = _availableTabs(store).length;
+    return tabs < 2
+        ? 0
+        : tabs * (ConsoleSectionRow.heightOf(context) + 1) + AppDesign.spaceXs;
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: store,
+    builder: (context, _) {
+      final tabs = _availableTabs(store);
+      if (tabs.length < 2) return const SizedBox.shrink();
+      final open = tabs.contains(store.tab) ? store.tab : ChannelTab.input;
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(
+          AppDesign.spaceXs,
+          0,
+          AppDesign.spaceXs,
+          AppDesign.spaceXs,
+        ),
+        child: ConsoleSections(
+          children: [
+            for (final tab in tabs)
+              SizedBox(
+                height: ConsoleSectionRow.heightOf(context),
+                child: _MenuRow(
+                  store: store,
+                  tab: tab,
+                  active: tab == open,
+                  beside: true,
+                  tight: true,
+                  onTap: () {
+                    if (tab != store.tab) _openTab(store, focus, tab);
+                  },
+                ),
+              ),
+          ],
+        ),
+      );
+    },
+  );
+}
+
 class _SideMenu extends StatelessWidget {
   final ChannelStore store;
   final ChannelTab tab;
@@ -995,8 +1075,12 @@ class _MenuRow extends StatelessWidget {
 
   /// The picture stands beside the name instead of below it.
   final bool beside;
+
+  /// As low as a key, without On and Off in words.
+  final bool tight;
   final VoidCallback onTap;
   const _MenuRow({
+    this.tight = false,
     required this.store,
     required this.tab,
     required this.active,
@@ -1051,7 +1135,12 @@ class _MenuRow extends StatelessWidget {
         onTap: onTap,
         child: Container(
           color: active ? palette.selectionFill : null,
-          padding: beside
+          padding: tight
+              ? const EdgeInsets.symmetric(
+                  horizontal: AppDesign.spaceSm,
+                  vertical: AppDesign.spaceXs,
+                )
+              : beside
               ? const EdgeInsets.symmetric(
                   horizontal: AppDesign.spaceMd,
                   vertical: AppDesign.spaceSm,
@@ -1066,10 +1155,15 @@ class _MenuRow extends StatelessWidget {
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [name, if (status != null) state],
+                        children: [name, if (status != null && !tight) state],
                       ),
                     ),
-                    SizedBox(width: AppDesign.touchTarget, child: picture),
+                    SizedBox(
+                      width: tight
+                          ? AppDesign.controlLabel * 2
+                          : AppDesign.touchTarget,
+                      child: picture,
+                    ),
                   ],
                 )
               : Column(
