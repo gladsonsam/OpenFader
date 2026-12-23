@@ -409,6 +409,11 @@ impl Engine {
                 allow_select: policy.allow_shared_change().is_ok(),
                 max_fader: policy.max_fader.unwrap_or(0.0),
                 own_mixes: policy.own_mixes.iter().copied().collect(),
+                destinations: policy
+                    .allowed_strips
+                    .as_ref()
+                    .map(|_| policy.destinations.iter().cloned().collect()),
+                own_destinations: policy.own_destinations.iter().cloned().collect(),
                 hidden_strips: entry.hidden_strips(),
             }),
         );

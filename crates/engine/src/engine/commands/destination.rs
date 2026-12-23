@@ -200,12 +200,12 @@ impl Engine {
     ) -> anyhow::Result<Option<Event>> {
         let driver = self.drv(driver_id);
         let topology = driver.topology();
+        let key = openfader_core::strip_key("bus", u16::from(bus) + 1);
         let mut members = Vec::new();
         if topology
             .iter()
             .any(|f| f.kind == openfader_core::StripKind::Bus)
         {
-            let key = openfader_core::strip_key("bus", u16::from(bus) + 1);
             let index = openfader_core::strip_index_for_key(&topology, &key)
                 .filter(|&i| i < driver.strip_count() && i <= u16::MAX as usize)
                 .ok_or_else(|| {
@@ -222,7 +222,9 @@ impl Engine {
             "Destination connection changed; reopen the control."
         );
         let policy = self.policy_of(writer);
-        policy.allow_mix_master(&members, value)?;
+        if !members.is_empty() || !policy.owns_destinations(std::slice::from_ref(&key)) {
+            policy.allow_mix_master(&members, value)?;
+        }
         for member in members {
             if let Some(locked) = self.foreign_lock(member.0, writer) {
                 return Ok(Some(locked));
@@ -311,6 +313,11 @@ impl Engine {
             .unwrap_or_default()
     }
 
+    /// Whether all of `targets` are own mixes, with strips or without.
+    fn owns_outputs(&self, policy: &Policy, targets: &[String]) -> bool {
+        policy.owns_mixes(&self.mix_buses(targets)) || policy.owns_destinations(targets)
+    }
+
     pub(super) async fn dispatch_output_master(
         &self,
         target: &str,
@@ -325,13 +332,15 @@ impl Engine {
             .as_ref()
             .map(|r| r.members.clone())
             .unwrap_or_else(|| vec![target.to_owned()]);
+        let moved = relationship
+            .as_ref()
+            .map_or_else(|| members.clone(), |r| r.moved_with(target));
         let check = || -> anyhow::Result<()> {
             anyhow::ensure!(self.session_live(driver_id, epoch), "Mixer session changed");
             self.check_output_relationship_witness(driver_id, target, "master", relationship)?;
             let policy = self.policy_of(writer);
-            let buses = self.mix_buses(&members);
-            if policy.owns_mixes(&buses) {
-                for bus in &buses {
+            if self.owns_outputs(&policy, &moved) {
+                for bus in &self.mix_buses(&moved) {
                     self.ensure_unlocked(bus.0, writer)?;
                 }
                 return Ok(());
@@ -1076,7 +1085,7 @@ impl Engine {
                 // desk's pre-write value; echo the submitted value instead.
                 // This bus display frame does not establish verified proof.
                 let target = openfader_core::strip_key("bus", u16::from(bus) + 1);
-                if !policy.owns_mixes(&self.mix_buses(std::slice::from_ref(&target))) {
+                if !self.owns_outputs(policy, std::slice::from_ref(&target)) {
                     policy.allow_master_fader(value)?;
                 }
                 let (driver_id, epoch, relationship) =
@@ -1143,7 +1152,7 @@ impl Engine {
                 let policy_revision = self.client_policy_revision(writer)
                     .ok_or_else(|| anyhow::anyhow!("Bus master client disconnected"))?;
                 let target = openfader_core::strip_key("bus", u16::from(bus) + 1);
-                if !policy.owns_mixes(&self.mix_buses(std::slice::from_ref(&target))) {
+                if !self.owns_outputs(policy, std::slice::from_ref(&target)) {
                     policy.allow_master_mute()?;
                 }
                 let (driver_id, epoch, relationship) =

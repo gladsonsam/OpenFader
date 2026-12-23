@@ -109,8 +109,12 @@ mixin _AppStoreAccess on _AppStoreContext {
   /// mute are open although masters are not.
   @override
   bool _ownMix(String target) {
-    final own = engine.clientPolicy?.ownMixes ?? const <int>{};
-    if (own.isEmpty || !accessTargetAllowed(target)) return false;
+    final policy = engine.clientPolicy;
+    if (policy == null ||
+        !policy.hasOwnMix ||
+        !accessTargetAllowed(target)) {
+      return false;
+    }
     final linked = _outputRelationship(_targetKey(target));
     return _targetMembers(target)
         .followedBy([
@@ -119,12 +123,22 @@ mixin _AppStoreAccess on _AppStoreContext {
             ...linked.members,
         ])
         .every(
-          (member) => engine.strips.any(
-            (s) =>
-                _targetKey(s.key) == _targetKey(member) && own.contains(s.ch),
-          ),
+          (member) =>
+              policy.ownDestinations.contains(_targetKey(member)) ||
+              engine.strips.any(
+                (s) =>
+                    _targetKey(s.key) == _targetKey(member) &&
+                    policy.ownMixes.contains(s.ch),
+              ),
         );
   }
+
+  /// Whether [key] is a mix or an effect that has no strip on this mixer. The
+  /// host says by its key whether it may be fed.
+  bool _withoutStrip(String key) =>
+      (key.startsWith('bus/') || key.startsWith('fx/')) &&
+      engine.strips.isNotEmpty &&
+      !engine.strips.any((s) => _targetKey(s.key) == key);
 
   static String _targetKey(String target) {
     final parts = target.trim().split('/');
@@ -178,6 +192,12 @@ mixin _AppStoreAccess on _AppStoreContext {
       if (policy?.allowedStrips != null &&
           engine.strips.any((s) =>
               _targetKey(s.key) == member && !policy!.allowsStrip(s.ch))) {
+        return false;
+      }
+      if (policy != null &&
+          !policy.allowMain &&
+          policy.destinations?.contains(member) == false &&
+          _withoutStrip(member)) {
         return false;
       }
     }
@@ -834,7 +854,7 @@ mixin _AppStoreAccess on _AppStoreContext {
   bool isPersonalMix(String target) =>
       busRows.any((row) => personalMixRoute(row.id)?.target == target);
 
-  /// The strips that [target] stands for: itself, and the other side of a
+  /// The keys that [target] stands for: itself, and the other side of a
   /// stereo mix. A link that is not read yet does not count.
   Set<String> mixMembers(String target) {
     final key = _targetKey(target);
@@ -858,18 +878,26 @@ mixin _AppStoreAccess on _AppStoreContext {
     return {
       for (final strip in engine.strips)
         if (keys.contains(_targetKey(strip.key))) strip.key,
+      ...keys.where(_withoutStrip),
+    };
+  }
+
+  /// Every mix that is this device's own, by its key.
+  Set<String> get _ownMixKeys {
+    final policy = engine.clientPolicy;
+    if (policy == null) return const {};
+    return {
+      if (policy.ownMixes.isNotEmpty)
+        for (final strip in engine.strips)
+          if (policy.ownMixes.contains(strip.ch)) strip.key,
+      ...policy.ownDestinations,
     };
   }
 
   /// Whether only one side of a stereo mix is this device's own: [target], or
   /// any of its mixes.
   bool halfMix([String? target]) {
-    final own = engine.clientPolicy?.ownMixes ?? const <int>{};
-    if (own.isEmpty) return false;
-    final sides = {
-      for (final strip in engine.strips)
-        if (own.contains(strip.ch)) strip.key,
-    };
+    final sides = _ownMixKeys;
     return sides.any(
       (key) =>
           (target == null || _targetKey(key) == _targetKey(target)) &&
@@ -879,17 +907,24 @@ mixin _AppStoreAccess on _AppStoreContext {
 
   /// Whether each mix that is this device's own can be opened by now.
   bool get ownMixesRead {
-    final own = engine.clientPolicy?.ownMixes ?? const <int>{};
-    if (own.isEmpty) return false;
+    final policy = engine.clientPolicy;
+    if (policy == null || !policy.hasOwnMix) return false;
     final open = {
       for (final row in busRows)
         if (personalMixRoute(row.id) case final route?)
           ...mixMembers(route.target),
     };
-    return own.every(
-      (ch) => engine.strips.any((s) => s.ch == ch && open.contains(s.key)),
-    );
+    return open.containsAll(policy.ownDestinations) &&
+        policy.ownMixes.every(
+          (ch) => engine.strips.any((s) => s.ch == ch && open.contains(s.key)),
+        );
   }
+
+  /// What a mix is called, also where it has no strip.
+  String? mixName(String key) => busRows
+      .where((row) => personalMixRoute(row.id)?.target == key)
+      .firstOrNull
+      ?.name;
 
   /// Where the sends of this mix go. The same route in another connection to
   /// the same mixer is the same mix.

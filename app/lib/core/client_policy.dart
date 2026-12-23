@@ -11,6 +11,8 @@ class ClientPolicy {
     this.allowFiles,
     this.maxFader,
     this.ownMixes,
+    this.destinations,
+    this.ownDestinations,
   );
 
   static const pending = ClientPolicy._(
@@ -23,6 +25,8 @@ class ClientPolicy {
     false,
     0,
     <int>{},
+    <String>{},
+    <String>{},
   );
 
   final String role;
@@ -34,6 +38,15 @@ class ClientPolicy {
 
   /// Mix buses whose level and mute are open although masters are not.
   final Set<int> ownMixes;
+
+  /// Mixes and effects without a strip that may be fed, by destination key.
+  /// Null when the host sets no limit or, being older, does not say.
+  final Set<String>? destinations;
+
+  /// As [ownMixes], for mixes without a strip.
+  final Set<String> ownDestinations;
+
+  bool get hasOwnMix => ownMixes.isNotEmpty || ownDestinations.isNotEmpty;
 
   /// Only an explicit null allow-list means all strips. An incomplete or
   /// unrecognized projection must not grant permissions.
@@ -73,6 +86,13 @@ class ClientPolicy {
       Set<int>.unmodifiable(
         (frame['own_mixes'] as List? ?? const []).whereType<int>(),
       ),
+      switch (frame['destinations']) {
+        final List keys => Set<String>.unmodifiable(keys.whereType<String>()),
+        _ => null,
+      },
+      Set<String>.unmodifiable(
+        (frame['own_destinations'] as List? ?? const []).whereType<String>(),
+      ),
     );
     // Unrestricted admin and legacy connections share the normal hot path.
     return policy.role == 'admin' &&
@@ -98,6 +118,10 @@ class ClientPolicy {
       maxFader == other.maxFader &&
       ownMixes.length == other.ownMixes.length &&
       ownMixes.containsAll(other.ownMixes) &&
+      destinations?.length == other.destinations?.length &&
+      (destinations?.containsAll(other.destinations ?? const {}) ?? true) &&
+      ownDestinations.length == other.ownDestinations.length &&
+      ownDestinations.containsAll(other.ownDestinations) &&
       allowedStrips?.length == other.allowedStrips?.length &&
       (allowedStrips == null ||
           allowedStrips!.containsAll(other.allowedStrips!));
@@ -113,7 +137,7 @@ class ClientPolicy {
 
   /// Whether the channels themselves are open, such as mute, gain and EQ.
   /// Who was given a mix of their own changes the levels in that mix only.
-  bool get allowsChannels => role != 'musician' || ownMixes.isEmpty;
+  bool get allowsChannels => role != 'musician' || !hasOwnMix;
 
   /// Whether the inputs of the channels can be chosen.
   bool get allowsPatching => role != 'musician';

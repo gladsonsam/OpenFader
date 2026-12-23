@@ -29,6 +29,15 @@ pub struct OutputRelationship {
 }
 
 impl OutputRelationship {
+    /// `target` and what a change to it also changes. Without a known state
+    /// that is the other member too.
+    pub fn moved_with(&self, target: &str) -> Vec<String> {
+        match self.state {
+            OutputRelationshipState::Unlinked => vec![target.to_owned()],
+            _ => self.members.clone(),
+        }
+    }
+
     /// Resolve only explicitly declared family authority. Unknown fails closed.
     pub fn canonical_target<'a>(&'a self, target: &'a str, family: &str) -> Option<&'a str> {
         if !self.members.iter().any(|member| member == target) {

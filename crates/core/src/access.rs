@@ -83,6 +83,11 @@ pub struct Policy {
     /// else of these buses is. With one, only sends and permitted faders of
     /// the allowed strips are open; see [`Self::allow_channel`].
     pub own_mixes: HashSet<u16>,
+    /// Mixes and effects that have no strip on this mixer and may be fed, by
+    /// the key of the send destination.
+    pub destinations: HashSet<String>,
+    /// Those of `destinations` that are an own mix, as in `own_mixes`.
+    pub own_destinations: HashSet<String>,
 }
 
 impl Policy {
@@ -97,6 +102,8 @@ impl Policy {
             allow_files: true,
             max_fader: Some(1.0),
             own_mixes: HashSet::new(),
+            destinations: HashSet::new(),
+            own_destinations: HashSet::new(),
         }
     }
 
@@ -120,6 +127,8 @@ impl Policy {
             allow_files: false,
             max_fader: None,
             own_mixes: HashSet::new(),
+            destinations: HashSet::new(),
+            own_destinations: HashSet::new(),
         }
     }
 
@@ -133,6 +142,28 @@ impl Policy {
     pub fn with_own_mixes(mut self, buses: impl IntoIterator<Item = u16>) -> Self {
         self.own_mixes = buses.into_iter().collect();
         self
+    }
+
+    /// Allow feeding these destinations without a strip. With `true` it is an
+    /// own mix, whose level and mute are open too.
+    pub fn with_destinations(mut self, given: impl IntoIterator<Item = (String, bool)>) -> Self {
+        for (key, own) in given {
+            if own {
+                self.own_destinations.insert(key.clone());
+            }
+            self.destinations.insert(key);
+        }
+        self
+    }
+
+    /// Whether every one of these destinations without a strip may be fed.
+    pub fn feeds(&self, keys: &[String]) -> bool {
+        !keys.is_empty() && keys.iter().all(|key| self.destinations.contains(key))
+    }
+
+    /// As [`Self::owns_mixes`], for mixes without a strip.
+    pub fn owns_destinations(&self, keys: &[String]) -> bool {
+        !keys.is_empty() && keys.iter().all(|key| self.own_destinations.contains(key))
     }
 
     /// Whether every one of `buses` is an own mix. A write to a linked pair
@@ -204,7 +235,8 @@ impl Policy {
     /// mix only.
     pub fn allow_channel(&self) -> anyhow::Result<()> {
         anyhow::ensure!(
-            self.role != Role::Musician || self.own_mixes.is_empty(),
+            self.role != Role::Musician
+                || self.own_mixes.is_empty() && self.own_destinations.is_empty(),
             "role {:?}: only the levels of the own mix can be changed",
             self.role
         );

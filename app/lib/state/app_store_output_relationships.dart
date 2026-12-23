@@ -46,9 +46,12 @@ mixin _AppStoreOutputRelationships on _AppStoreContext {
     return row == null ? target : row.canonicalTarget(target, family);
   }
 
+  /// [target] and what moves with it.
   Set<String> _outputScope(String target) {
     final row = _outputRelationship(target);
-    return row == null ? {target} : row.members.toSet();
+    return row == null || row.state == OutputRelationshipState.unlinked
+        ? {target}
+        : row.members.toSet();
   }
 
   @override

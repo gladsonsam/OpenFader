@@ -226,7 +226,9 @@ impl Engine {
             if let Some(r) = relationship {
                 // Linked native sends may affect both destinations. Legacy personal
                 // mixes retain their existing strip policy when no relationship exists.
-                self.check_target_control_scope(&r.members, writer)?;
+                if !self.policy_of(writer).feeds(&r.moved_with(target)) {
+                    self.check_target_control_scope(&r.members, writer)?;
+                }
             }
         }
         Ok(())
@@ -826,14 +828,14 @@ impl Engine {
                     !guarded_send || !send_members.is_empty() || stable_send,
                     "send destination unavailable"
                 );
-                // A destination without a strip is on no one's list, so it is
-                // nobody's mix where mixes do have strips.
+                // A destination without a strip is only open to who was given
+                // it. One in a relationship was checked with its scope.
                 if send
                     && send_members.is_empty()
                     && !stable_send
-                    && send_topology.as_ref().is_some_and(|topology| {
-                        topology.iter().any(|family| family.kind == StripKind::Bus)
-                    })
+                    && !send_scope
+                        .as_ref()
+                        .is_some_and(|(key, ..)| policy.feeds(std::slice::from_ref(key)))
                 {
                     policy.allow_master()?;
                 }

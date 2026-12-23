@@ -1570,6 +1570,13 @@ pub enum Event {
         /// Mix buses whose level and mute this client may change.
         #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
         own_mixes: std::collections::BTreeSet<u16>,
+        /// Mixes and effects without a strip that this client may feed, by
+        /// destination key. Only there for a client limited to some strips.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        destinations: Option<std::collections::BTreeSet<String>>,
+        /// As `own_mixes`, for mixes without a strip.
+        #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+        own_destinations: std::collections::BTreeSet<String>,
         /// Strips that this client gets no frames of.
         #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
         hidden_strips: std::collections::BTreeSet<u16>,

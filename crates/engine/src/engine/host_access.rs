@@ -139,8 +139,9 @@ pub struct ControlTarget {
     pub key: String,
     pub label: String,
     pub kind: &'static str,
+    /// `None` for a mix or an effect that has no strip on this mixer.
     #[serde(skip)]
-    index: u16,
+    index: Option<u16>,
 }
 
 #[derive(Serialize)]
@@ -201,9 +202,10 @@ impl Engine {
                         format!("{} {}", family.name_prefix, i - family.first + 1)
                     },
                     kind: family.kind.as_str(),
-                    index,
+                    index: Some(index),
                 });
             }
+            targets.extend(self.bare_destinations(&driver, &topology));
         }
         let mixer = self
             .lock_scope
@@ -226,6 +228,56 @@ impl Engine {
         }
     }
 
+    /// Mixes and effects that the provider describes only as a destination of
+    /// sends. Where it has strips for a kind, those are all there are.
+    fn bare_destinations(
+        &self,
+        driver: &str,
+        topology: &[openfader_core::StripFamily],
+    ) -> Vec<ControlTarget> {
+        let drv = self.drv(driver);
+        let slots: std::collections::BTreeSet<u16> = drv
+            .capabilities()
+            .iter()
+            .filter_map(|id| openfader_core::access::send_field(id))
+            .filter(|(family, _, leaf)| *family == "send" && *leaf == "level")
+            .map(|(_, slot, _)| slot)
+            .collect();
+        let mut targets: Vec<ControlTarget> = Vec::new();
+        for slot in slots {
+            let Some(destination) = drv.send_destination(slot) else {
+                continue;
+            };
+            let Some((family, number)) = destination.key.split_once('/') else {
+                continue;
+            };
+            let kind = match family {
+                // Its level is set by number.
+                "bus"
+                    if number
+                        .parse()
+                        .is_ok_and(|n: u8| (1..=drv.bus_count()).contains(&n)) =>
+                {
+                    StripKind::Bus
+                }
+                "fx" => StripKind::FxSnd,
+                _ => continue,
+            };
+            if topology.iter().any(|family| family.kind == kind)
+                || targets.iter().any(|target| target.key == destination.key)
+            {
+                continue;
+            }
+            targets.push(ControlTarget {
+                key: destination.key,
+                label: destination.label,
+                kind: kind.as_str(),
+                index: None,
+            });
+        }
+        targets
+    }
+
     /// `main_faders` also lets the client move the selected strips' faders in
     /// the main mix, up to the role's limit.
     pub fn personal_grant(
@@ -244,7 +296,10 @@ impl Engine {
             !keys.is_empty() && keys.len() <= catalogue.targets.len(),
             "Select input strips for this mixer."
         );
-        let mut indices = HashSet::new();
+        anyhow::ensure!(
+            keys.iter().collect::<HashSet<_>>().len() == keys.len(),
+            "Duplicate strip selection."
+        );
         let mut source = false;
         for key in &keys {
             let target = catalogue
@@ -252,7 +307,6 @@ impl Engine {
                 .iter()
                 .find(|t| &t.key == key)
                 .ok_or_else(|| anyhow::anyhow!("Strip unavailable. Reopen client access."))?;
-            anyhow::ensure!(indices.insert(target.index), "Duplicate strip selection.");
             source |= matches!(target.kind, "in" | "ret");
         }
         anyhow::ensure!(source, "Select an input or return.");
@@ -309,11 +363,13 @@ impl Engine {
             .iter()
             .map(|key| targets.iter().find(|t| t.key == *key))
             .collect::<Option<Vec<_>>>()?;
-        let mixes = strips.iter().filter(|t| t.kind == "bus").map(|t| t.index);
+        let own = |target: &ControlTarget| target.kind == StripKind::Bus.as_str();
+        let bare = strips.iter().filter(|t| t.index.is_none());
         Some(
-            Policy::musician(strips.iter().map(|t| t.index))
+            Policy::musician(strips.iter().filter_map(|t| t.index))
                 .with_main_faders(grant.main_faders)
-                .with_own_mixes(mixes),
+                .with_own_mixes(strips.iter().filter(|t| own(t)).filter_map(|t| t.index))
+                .with_destinations(bare.map(|t| (t.key.clone(), own(t)))),
         )
     }
 
