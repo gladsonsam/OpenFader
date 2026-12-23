@@ -2334,18 +2334,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                   ? PersonalMixPage(
                       store: _personalMix,
                       onSettings: _openDisplaySettings,
-                      onLeave: () {
-                        _rememberRole('');
-                        // There is nothing else to choose with one mix.
-                        if (_assignedMix &&
-                            (_personalMix.valid &&
-                                    _personalMix.choices.length == 1 ||
-                                _personalMix.halfMix &&
-                                    _personalMix.choices.isEmpty)) {
-                          return _leaveRoleChoice();
-                        }
-                        setState(_personalMix.leave);
-                      },
+                      onLeave: _leaveMix,
                       readout: _monitorReadout(),
                       away:
                           away &&
@@ -2428,6 +2417,29 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         },
       ),
     );
+  }
+
+  /// There is nothing else to choose with one mix, so this ends the
+  /// connection.
+  Future<void> _leaveMix() async {
+    bool only() => _assignedMix && _personalMix.choices.length == 1;
+    if (_personalMix.valid && only()) {
+      final leave = await showConsoleConfirmation(
+        context,
+        title: 'Leave your mix?',
+        message: 'This device disconnects from the mixer.',
+        confirmLabel: 'Leave mix',
+      );
+      if (!leave || !mounted || !_personalMix.active) return;
+    }
+    _rememberRole('');
+    if (_personalMix.valid && only() ||
+        _assignedMix &&
+            _personalMix.halfMix &&
+            _personalMix.choices.isEmpty) {
+      return _leaveRoleChoice();
+    }
+    setState(_personalMix.leave);
   }
 
   /// Instead of a mix that is away and was not on the screen before.
