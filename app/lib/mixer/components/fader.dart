@@ -772,15 +772,20 @@ class MixerFaderCell extends StatelessWidget {
                         showScale: showScale,
                         framed: framed,
                         beginFine:
-                            faderScope == null || personalMixValid != null
+                            faderScope == null
                             ? null
                             : (initial) {
                                 if (!current()) return null;
-                                return controller.beginFineFader(
+                                final move = controller.beginFineFader(
                                   ch,
                                   faderScope,
                                   initial,
                                 );
+                                return move == null
+                                    ? null
+                                    : (travel, {nudge}) => current()
+                                          ? move(travel, nudge: nudge)
+                                          : null;
                               },
                         beginPositionEdit: () {
                           final write = controller.beginPositionEdit(ch);
