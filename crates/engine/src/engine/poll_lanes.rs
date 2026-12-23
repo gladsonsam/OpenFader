@@ -167,6 +167,36 @@ impl Engine {
         out
     }
 
+    /// The next setting of an open strip that the search for changes cannot
+    /// see. `tick` counts up and picks the place in the round.
+    pub(super) fn next_unseen(&self, driver: &str, tick: u64) -> Option<(u16, String)> {
+        let provider = self.drv(driver);
+        let params = provider.unseen_params();
+        if params.is_empty() {
+            return None;
+        }
+        let topo = self.driver_topology(driver);
+        let reg = self.registry(driver);
+        let dropped = self.param_dropped.read().unwrap();
+        let mut list = Vec::new();
+        for &ch in self.visible.read().unwrap().iter() {
+            let Some(fam) = topo.iter().find(|family| family.contains(usize::from(ch))) else {
+                continue;
+            };
+            for &id in params {
+                if reg
+                    .find(id)
+                    .is_none_or(|def| provider.param_applies_at(def, fam, StripId(ch)))
+                    && !dropped.contains(&(driver.to_string(), id.to_string()))
+                {
+                    list.push((ch, id));
+                }
+            }
+        }
+        let at = (tick % list.len().max(1) as u64) as usize;
+        list.get(at).map(|(ch, id)| (*ch, id.to_string()))
+    }
+
     /// Cached visible-group poll list: visible strips × driver caps
     /// filtered to EQ/dyn/sends ids + scopes. Rebuilt when the visible
     /// set or driver changes.

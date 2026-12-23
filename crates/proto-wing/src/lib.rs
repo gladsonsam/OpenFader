@@ -34,7 +34,7 @@ pub mod source;
 pub(crate) use catalogue::capabilities;
 pub use processors::validate_complete_native_processor_snapshot;
 pub use routing::{side_names, ROUTING_GROUPS};
-pub use sidechain::{listen as key_listen_of, loads_later};
+pub use sidechain::{listen as key_listen_of, loads_later, KEY_LISTENS};
 
 use lifecycle::Link;
 use openfader_core::ParamUpdate;

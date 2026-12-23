@@ -42,6 +42,7 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
     fn poll_bg_share(&self, _inflight: usize, _tick: u64, remaining: usize) -> usize { remaining.min(1) }
     fn change_parts(&self) -> usize { Self::change_parts(self) }
     async fn changed_settings(&self, part: usize) -> anyhow::Result<Vec<(StripId, Option<&'static str>)>> { Self::changed_settings(self, part).await }
+    fn unseen_params(&self) -> &'static [&'static str] { &openfader_proto_wing::KEY_LISTENS }
     fn unsearched_parts(&self) -> usize { self.output_ids().len() }
     async fn read_unsearched(&self, part: usize) -> anyhow::Result<()> {
         let id = self.output_ids().get(part).cloned().ok_or_else(|| anyhow::anyhow!("WING: no such output"))?;
