@@ -194,6 +194,7 @@ impl Engine {
             self.mix_drafts.revoke(id);
             self.live_edits.interrupt_client(id, true);
         }
+        self.revoke_signals(id);
         self.retire_native_requests(id);
         self.fx_preset_stops.revoke(id);
         self.processor_groups.revoke(id);
@@ -233,35 +234,23 @@ impl Engine {
         }
     }
 
-    /// A dropped key-listen owner's grant must survive just long enough for
-    /// the same guarded release as explicit detach. Keep ordinary departures
-    /// synchronous and never defer a write to a replacement session.
+    /// A client that goes without a detach. What it turned on goes off at once
+    /// where that is possible, or else with the watch.
     pub(super) fn drop_client(
         self: &Arc<Self>,
         id: &str,
         runtime: Option<&tokio::runtime::Handle>,
     ) {
-        if !self.clients.read().unwrap().contains_key(id) {
+        self.remove_client(id);
+        if !self.signals_due() {
             return;
-        }
-        let lease = self.key_listen.try_lock();
-        if let Some(lease) = lease.ok().filter(|_| !self.holds_signal(id)) {
-            if lease.as_ref().is_none_or(|(epoch, owner)| {
-                *epoch != self.connection_gen.load(Ordering::Acquire) || owner != id
-            }) {
-                self.remove_client(id);
-                return;
-            }
         }
         if let Some(runtime) = runtime
             .cloned()
             .or_else(|| tokio::runtime::Handle::try_current().ok())
         {
             let engine = Arc::clone(self);
-            let id = id.to_owned();
-            runtime.spawn(async move { engine.detach_client(&id).await });
-        } else {
-            self.remove_client(id);
+            runtime.spawn(async move { engine.finish_due_signals().await });
         }
     }
 

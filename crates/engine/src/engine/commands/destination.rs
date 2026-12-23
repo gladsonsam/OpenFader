@@ -99,7 +99,7 @@ impl Engine {
             .await
     }
 
-    async fn write_key_listen(
+    pub(super) async fn write_key_listen(
         &self,
         row: &DestinationControl,
         value: f32,
@@ -138,51 +138,6 @@ impl Engine {
         self.drv(&driver_id)
             .set_key_listen_guarded(row, value, writer, epoch, &check)
             .await
-    }
-
-    /// Hold the lane until the client is removed or the epoch advances. An
-    /// in-flight press must finish first. A shared session can be closed by
-    /// another client, but release still requires the actual owner's grant,
-    /// an uninterrupted selector revision and fresh independent readback.
-    pub(in crate::engine) async fn finish_key_listen(
-        &self,
-        lease: &mut Option<(u64, String)>,
-        departing: Option<&str>,
-    ) {
-        let Some((epoch, writer)) = lease.as_ref() else {
-            return;
-        };
-        if departing.is_some_and(|id| id != writer) {
-            return;
-        }
-        if *epoch == self.connection_gen.load(Ordering::Acquire) {
-            self.release_owned_key_listen(writer, *epoch).await;
-        }
-        *lease = None;
-    }
-
-    async fn release_owned_key_listen(&self, writer: &str, epoch: u64) {
-        let Some(policy_revision) = self.client_policy_revision(writer) else {
-            return;
-        };
-        let Some(row) = self.active_drv().owned_key_listen(writer, epoch).await else {
-            return;
-        };
-        let _write = WriteGuard::new(&self.writes_in_flight, &self.writes_begun);
-        if let Err(error) = self
-            .write_key_listen(&row, 0.0, writer, epoch, policy_revision)
-            .await
-        {
-            self.unicast(
-                writer,
-                Event::Error {
-                    message: format!("Check key listen on the mixer. {error}"),
-                    locked_by: None,
-                    ch: None,
-                },
-            );
-        }
-        self.request_destination_refresh();
     }
 
     // A provider with a bus strip family exposes the same masters through
@@ -622,16 +577,18 @@ impl Engine {
                             }
                             Some(result?)
                         } else if row.surface == "key_listen" {
-                            let mut lease = self.key_listen.lock().await;
-                            let result = self.write_key_listen(
-                                row, value, writer, epoch, policy_revision,
+                            let result = self.write_signal(
+                                driver.as_ref(),
+                                row,
+                                (value, expected),
+                                &block,
+                                (writer, policy_revision),
+                                epoch,
                             ).await;
-                            if result.is_ok() {
-                                *lease = (value == 1.0).then(|| (epoch, writer.to_owned()));
-                            } else if epoch == self.connection_gen.load(Ordering::Acquire) {
+                            if result.is_err() && epoch == self.connection_gen.load(Ordering::Acquire) {
                                 self.request_destination_refresh();
                             }
-                            Some(result?)
+                            result?
                         } else if matches!(row.surface.as_str(), "exclusive_solo" | "manual_solo" | "solo_release" | "solo_clear") {
                             let result = self.write_guarded_solo(
                                 row, value, writer, epoch, policy_revision,
@@ -1006,6 +963,7 @@ impl Engine {
                                 (value, expected),
                                 &block,
                                 (writer, policy_revision),
+                                epoch,
                             )
                             .await?
                         } else {

@@ -1,4 +1,5 @@
-//! Talkback and oscillator go off with the client that turned them on.
+//! Talkback, oscillator and key listen go off with the client that turned them
+//! on. The engine does that itself: it asks for no right of that client.
 use super::*;
 use openfader_core::{destinations::DestinationControl, shared_controls::SIGNAL};
 
@@ -11,6 +12,9 @@ const RELEASE_WITHIN: Duration = Duration::from_secs(3);
 struct Held {
     writer: String,
     driver: String,
+    epoch: u64,
+    /// The driver knows whose key listen it is.
+    key_listen: bool,
     target: String,
     control: String,
     /// The row after the change. Another change means that somebody else took over.
@@ -39,6 +43,8 @@ pub(crate) struct Signals {
     held: std::sync::Mutex<Vec<Held>>,
 }
 
+type SignalLane<'a> = tokio::sync::MutexGuard<'a, ()>;
+
 /// Whether a control is heard for as long as it is on.
 pub(super) fn is_signal(row: &DestinationControl) -> bool {
     matches!(row.gesture, Some(SIGNAL | "talkback"))
@@ -52,15 +58,22 @@ impl Engine {
         (value, expected): (f32, f32),
         block: &[DestinationControl],
         (writer, policy_revision): (&str, u64),
+        epoch: u64,
     ) -> anyhow::Result<Option<DestinationControl>> {
-        let _lane = self.signals.lane.lock().await;
+        let _lane = self.signal_lane().await;
         anyhow::ensure!(
             self.client_policy_revision(writer) == Some(policy_revision),
             "Destination access changed"
         );
-        let receipt = driver
-            .set_destination_control_guarded(&row.target, &row.id, value, expected, block)
-            .await?;
+        let key_listen = row.surface == "key_listen";
+        let receipt = if key_listen {
+            let written = self.write_key_listen(row, value, writer, epoch, policy_revision);
+            Some(written.await?)
+        } else {
+            driver
+                .set_destination_control_guarded(&row.target, &row.id, value, expected, block)
+                .await?
+        };
         // The client may have left or lost its rights during the change.
         let revoked = self.client_policy_revision(writer) != Some(policy_revision);
         let mut held = self.signals.held.lock().unwrap();
@@ -69,6 +82,8 @@ impl Engine {
             held.push(Held {
                 writer: writer.into(),
                 driver: driver.name().into(),
+                epoch,
+                key_listen,
                 target: row.target.clone(),
                 control: row.id.clone(),
                 revision: receipt.revision,
@@ -109,36 +124,46 @@ impl Engine {
         }
     }
 
-    pub(in crate::engine) fn holds_signal(&self, id: &str) -> bool {
-        let held = self.signals.held.lock().unwrap();
-        held.iter().any(|h| h.writer == id)
+    /// No signal goes on while this is held.
+    pub(in crate::engine) async fn signal_lane(&self) -> SignalLane<'_> {
+        self.signals.lane.lock().await
     }
 
-    /// Turn off the signals of a client that left, or all of them.
-    pub(in crate::engine) async fn finish_signals(&self, departing: Option<&str>) {
-        self.release_signals(|held| departing.is_none_or(|id| held.writer == id))
-            .await;
+    pub(in crate::engine) async fn finish_signals(&self, lane: &SignalLane<'_>) {
+        self.release_signals(lane, |_| true).await;
     }
 
-    pub(in crate::engine) async fn finish_quiet_signals(&self) {
-        self.release_signals(Held::due).await;
+    /// The driver knows an owner only for one session.
+    pub(in crate::engine) async fn finish_key_listen(&self, lane: &SignalLane<'_>) {
+        self.release_signals(lane, |held| held.key_listen).await;
+    }
+
+    /// Turn off the signals whose client left, went quiet or may not hold them.
+    pub(in crate::engine) async fn finish_due_signals(&self) {
+        if self.signals_due() {
+            let lane = self.signal_lane().await;
+            self.release_signals(&lane, Held::due).await;
+        }
     }
 
     pub(in crate::engine) fn signals_due(&self) -> bool {
         self.signals.held.lock().unwrap().iter().any(Held::due)
     }
 
-    async fn release_signals(&self, over: impl Fn(&Held) -> bool + Send + Sync) {
-        if !self.signals.held.lock().unwrap().iter().any(&over) {
-            return;
-        }
-        let _lane = self.signals.lane.lock().await;
+    async fn release_signals(
+        &self,
+        _lane: &SignalLane<'_>,
+        over: impl Fn(&Held) -> bool + Send + Sync,
+    ) {
         let ended: Vec<Held> = {
             let mut held = self.signals.held.lock().unwrap();
             let (ended, kept) = std::mem::take(&mut *held).into_iter().partition(&over);
             *held = kept;
             ended
         };
+        if ended.is_empty() {
+            return;
+        }
         for mut signal in ended {
             let released = tokio::time::timeout(RELEASE_WITHIN, self.release_signal(&signal));
             if released.await.is_ok_and(|done| done) {
@@ -158,6 +183,9 @@ impl Engine {
             return true;
         }
         let driver = self.drv(&signal.driver);
+        if signal.key_listen {
+            return self.release_key_listen(driver.as_ref(), signal).await;
+        }
         let block: Vec<_> = driver
             .destination_controls()
             .into_iter()
@@ -187,5 +215,36 @@ impl Engine {
                 false
             }
         }
+    }
+
+    async fn release_key_listen(&self, driver: &dyn DynDriver, signal: &Held) -> bool {
+        let (writer, epoch) = (signal.writer.as_str(), signal.epoch);
+        let current = || {
+            epoch == self.connection_gen.load(Ordering::Acquire)
+                && self.active_driver() == signal.driver
+                && !self.reads_suspended.load(Ordering::Acquire)
+        };
+        if !current() {
+            return true;
+        }
+        // None when it is off, or when somebody else took over.
+        let Some(row) = driver.owned_key_listen(writer, epoch).await else {
+            return true;
+        };
+        self.confirm_mixer().await;
+        let _write = WriteGuard::new(&self.writes_in_flight, &self.writes_begun);
+        let written = driver.set_key_listen_guarded(&row, 0., writer, epoch, &current);
+        let Err(error) = written.await else {
+            return true;
+        };
+        self.unicast(
+            writer,
+            Event::Error {
+                message: format!("Check key listen on the mixer. {error}"),
+                locked_by: None,
+                ch: None,
+            },
+        );
+        false
     }
 }
