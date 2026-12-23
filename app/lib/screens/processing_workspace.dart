@@ -125,169 +125,156 @@ class _ValueKey extends StatelessWidget {
 /// nothing. The graph is sized from the page alone, never from what is below.
 class _ProcessorFrame extends StatelessWidget {
   final Widget graph;
+  final String title;
+  final bool on;
 
-  /// The on key, and a control at the far end of the row under the graph.
-  final Widget power;
+  /// Null where the mixer has no switch for it.
+  final VoidCallback? onToggle;
+
+  /// A key after the presets.
   final Widget? end;
   final ProcessorPresetKind presets;
   final ChannelStore store;
 
-  /// Further sections of the panel, and what stands on its own below it.
-  final List<Widget> sections;
-  final Widget? below;
+  /// Under the graph, or beside it on a phone on its side. Each is a surface of
+  /// its own.
+  final List<Widget> panels;
 
   /// What the graph cannot show, below everything else.
   final String? note;
-  final bool dimmed;
-
-  /// On a phone on its side: [sections] beside the graph, or [rows] high below
-  /// it, and more keys next to the on key.
-  final bool beside;
-  final double rows;
-  final List<Widget> keys;
   const _ProcessorFrame({
-    this.beside = false,
-    this.rows = 0,
-    this.keys = const [],
     required this.store,
     required this.graph,
-    required this.power,
+    required this.title,
+    required this.on,
+    required this.onToggle,
     this.end,
     required this.presets,
-    this.sections = const [],
-    this.below,
+    this.panels = const [],
     this.note,
-    this.dimmed = false,
   });
 
-  /// Just over half of the page, so the controls below stay in reach.
-  static double graphHeight(double page) => math.max(
-    AppDesign.touchTarget * 4,
-    page * .54 - AppDesign.controlBarMinHeight,
-  );
+  /// Half of the page, so the controls below stay in reach.
+  static double graphHeight(double page) =>
+      math.max(AppDesign.touchTarget * 4, page * .5 - AppDesign.controlBarMinHeight);
 
-  Widget? _note() => switch (note) {
-    final note? => ConsoleText(
-      note,
-      role: ConsoleTextRole.caption,
-      tone: ConsoleTextTone.muted,
-    ),
-    null => null,
-  };
+  static double _headHeight(BuildContext context) =>
+      math.max(AppDesign.controlHeight, ConsoleSectionRow.heightOf(context));
 
-  Widget _presetsKey(BuildContext context, {required bool short}) => SizedBox(
-    width: AppDesign.touchTarget * (short ? 1.25 : 3),
-    child: ConsoleKey(
-      section: true,
-      label: 'Presets',
-      horizontalPadding: AppDesign.spaceXs,
-      glyph: short
-          ? const Icon(Icons.folder_outlined, size: AppDesign.iconSize)
-          : const Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Flexible(
-                  child: ConsoleShrink(child: Text(
-                    'Presets',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  )),
-                ),
-                Icon(Icons.arrow_drop_down, size: AppDesign.iconSize),
-              ],
+  /// The switch and name of the processor over its graph.
+  Widget _head(BuildContext context) => SizedBox(
+    height: _headHeight(context),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceSm),
+      child: Row(
+        children: [
+          Expanded(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              excludeFromSemantics: true,
+              onTap: onToggle,
+              child: Row(
+                spacing: AppDesign.spaceSm,
+                children: [
+                  if (onToggle case final toggle?)
+                    ConsoleSwitch(
+                      label: title,
+                      value: on,
+                      onChanged: (_) => toggle(),
+                    ),
+                  Expanded(
+                    child: ConsoleText(
+                      title,
+                      role: ConsoleTextRole.sectionTitle,
+                      maxLines: 1,
+                    ),
+                  ),
+                ],
+              ),
             ),
-      onPressed: () => showProcessorPresetLibrary(
-        context,
-        store,
-        presets,
-        store.capturePresetTarget(presets),
+          ),
+          Builder(
+            builder: (context) => ConsoleIconButton(
+              label: 'Presets',
+              onPressed: () => showProcessorPresetLibrary(
+                context,
+                store,
+                presets,
+                store.capturePresetTarget(presets),
+              ),
+              child: const Icon(
+                Icons.folder_outlined,
+                size: AppDesign.iconSize,
+              ),
+            ),
+          ),
+          ?end,
+        ],
       ),
     ),
   );
 
-  /// A phone on its side: all of it in sight, with the height for the graph.
-  Widget _sideways(BuildContext context, double page) {
-    final p = ConsolePalette.of(context);
-    final row = ConsoleSectionRow.heightOf(context) + 1;
-    final panel = ConsoleSections(
-      children: [
-        SizedBox(
-          height: math.max(
-            AppDesign.touchTarget * 3,
-            page - row - (beside ? 0 : rows),
+  Widget _graphPanel(BuildContext context, double height) => ConsoleSections(
+    children: [
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _head(context),
+          SizedBox(
+            height: height,
+            child: Opacity(
+              opacity: on ? 1 : ConsolePalette.of(context).dimmed(.55),
+              child: graph,
+            ),
           ),
-          child: Opacity(opacity: dimmed ? p.dimmed(.55) : 1, child: graph),
-        ),
-        if (!beside) ...sections,
-        ConsoleSectionRow(
-          children: [
-            Expanded(child: power),
-            for (final key in keys) Expanded(child: key),
-            _presetsKey(context, short: true),
-            ?end,
-          ],
-        ),
-      ],
-    );
-    return !beside
-        ? panel
-        : Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            spacing: AppDesign.spaceSm,
-            children: [
-              Expanded(child: panel),
-              Expanded(
-                // Both panels end in line.
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(minHeight: page),
-                  child: ConsoleSections(children: sections),
-                ),
-              ),
-            ],
-          );
-  }
+        ],
+      ),
+    ],
+  );
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, bounds) {
-      if (AppDesign.landscapePhone(MediaQuery.sizeOf(context))) {
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: AppDesign.spaceSm,
-          children: [_sideways(context, bounds.minHeight), ?below, ?_note()],
-        );
-      }
-      final p = ConsolePalette.of(context);
-      final short = bounds.maxWidth < AppDesign.touchTarget * 9;
+      final page = bounds.minHeight;
+      final sideways = AppDesign.landscapePhone(MediaQuery.sizeOf(context));
+      final gap = sideways ? AppDesign.spaceSm : AppDesign.spaceMd;
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: AppDesign.spaceSm,
+        spacing: gap,
         children: [
-          ConsoleSections(
-            children: [
-              SizedBox(
-                height: graphHeight(bounds.minHeight),
-                child: Opacity(
-                  opacity: dimmed ? p.dimmed(.55) : 1,
-                  child: graph,
+          if (sideways)
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: gap,
+              children: [
+                Expanded(
+                  child: _graphPanel(
+                    context,
+                    math.max(
+                      AppDesign.touchTarget * 3,
+                      page - _headHeight(context),
+                    ),
+                  ),
                 ),
-              ),
-              ConsoleSectionRow(
-                children: [
-                  if (short)
-                    Expanded(child: power)
-                  else
-                    SizedBox(width: AppDesign.touchTarget * 4, child: power),
-                  _presetsKey(context, short: short),
-                  if (!short) const Spacer(),
-                  ?end,
-                ],
-              ),
-              ...sections,
-            ],
-          ),
-          ?below,
-          ?_note(),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: gap,
+                    children: panels,
+                  ),
+                ),
+              ],
+            )
+          else ...[
+            _graphPanel(context, graphHeight(page)),
+            ...panels,
+          ],
+          if (note case final note?)
+            ConsoleText(
+              note,
+              role: ConsoleTextRole.caption,
+              tone: ConsoleTextTone.muted,
+            ),
         ],
       );
     },

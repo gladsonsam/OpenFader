@@ -213,23 +213,6 @@ class _DynTab extends StatelessWidget {
         if (!kneeChoices && (knee != null || awaiting('knee')))
           knee ?? _KnobDef('Knee', 'knee', 0, 0, 1, '–'),
       ];
-      final power = ConsoleKey(
-          section: true,
-          label: kind == DynKind.gate ? 'Gate' : 'Comp',
-          semanticLabel:
-              '$title ${d.on ? 'on' : 'bypassed'}, activate to ${d.on ? 'bypass' : 'enable'}',
-          toggle: true,
-          on: d.on,
-          tone: ConsoleKeyTone.accent,
-          onPressed: store.supports('${kind.name}_on')
-              ? () {
-                  if (current() &&
-                      stillCurrent('on') &&
-                      store.paramBool('${kind.name}_on') == d.on) {
-                    store.setDynOn(kind, !d.on);
-                  }
-                }
-              : null);
       final plot = AnimatedBuilder(
               // Only what the graph shows below.
               animation: store.hasDynamicsMeters
@@ -274,17 +257,25 @@ class _DynTab extends StatelessWidget {
               });
       return _ProcessorFrame(
           store: store,
-          power: power,
+          title: title,
+          on: d.on,
+          onToggle: store.supports('${kind.name}_on')
+              ? () {
+                  if (current() &&
+                      stillCurrent('on') &&
+                      store.paramBool('${kind.name}_on') == d.on) {
+                    store.setDynOn(kind, !d.on);
+                  }
+                }
+              : null,
           presets: presetKind,
           end: listen == null
               ? null
               : KeyListenButton(store: store, control: listen),
           note: store.dynamicsMetersUnavailableReason,
-          dimmed: !d.on,
-          beside: true,
           graph: plot,
-          sections: [
-            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          panels: [
+            ConsoleSections(children: [Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             if (controlKnobs.isNotEmpty || kneeChoices)
               Padding(
                   padding: AppDesign.panelPadding,
@@ -335,7 +326,7 @@ class _DynTab extends StatelessWidget {
                   })),
             _AdvancedDynamics(
                 store: store, kind: kind, compact: compact, onFocus: onFocus),
-            ]),
+            ])]),
           ]);
     });
   }
