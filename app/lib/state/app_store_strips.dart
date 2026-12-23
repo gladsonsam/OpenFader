@@ -218,7 +218,8 @@ mixin _AppStoreStrips on _AppStoreContext {
   int _controlReady(int ch) => ch < 0
       ? ((masterControlKnown('fader') ? 1 : 0) |
           (masterControlKnown('mute') ? 2 : 0) |
-          (_masterSoloReady ? 8 : 0))
+          (_masterSoloReady ? 8 : 0) |
+          (_masterFaderReadable ? 16 : 0))
       : (canEditMixerFader(ch) ? 1 : 0) |
           ((sendsOnFaders
                   ? _surfaceMute(ch, _mixerSendLevel(ch)) != null
@@ -455,7 +456,7 @@ mixin _AppStoreStrips on _AppStoreContext {
     return field != null &&
         engine.capsReady &&
         engine.valueKnown(ch, field) &&
-        _accessParamAllowed(ch, field);
+        (_accessParamAllowed(ch, field) || faderLockedReason(ch) != null);
   }
 
   /// The mixer has not sent all it takes to move this fader. One that is
@@ -941,6 +942,11 @@ mixin _AppStoreStrips on _AppStoreContext {
       ? null
       : _captureOutputEdit(_processingTargetForAccessBus(_busId), 'master');
 
+  /// The output whose level the master shows, whoever may change it.
+  String? get _masterOutput => _busId.startsWith('solo:')
+      ? null
+      : _canonicalOutput(_processingTargetForAccessBus(_busId), 'master');
+
   int? _outputIndex(String target, String family) =>
       target.startsWith('$family/')
       ? (int.tryParse(target.substring(family.length + 1)) ?? 0) - 1
@@ -957,15 +963,28 @@ mixin _AppStoreStrips on _AppStoreContext {
           accessTargetAllowed(_mixRoute!.target) &&
           canEditControl(master.ch, field);
     }
-    final context = _masterContext;
-    if (context == null || !engine.connected || !engine.capsReady) return false;
-    final group = _outputIndex(context.target, 'subgroup');
+    return _masterContext != null && _masterValueKnown(field);
+  }
+
+  /// The level of the master was read, whoever may move it.
+  bool get _masterFaderReadable {
+    if (!_hasFaderLaw || _busId.startsWith('solo:')) return false;
+    final own = _stripMix ? _mixMaster?.ch : null;
+    return _stripMix
+        ? own != null && engine.capsReady && engine.valueKnown(own, 'fader')
+        : _masterValueKnown('fader');
+  }
+
+  bool _masterValueKnown(String field) {
+    final output = _masterOutput;
+    if (output == null || !engine.connected || !engine.capsReady) return false;
+    final group = _outputIndex(output, 'subgroup');
     if (group != null) {
       return field == 'fader'
           ? engine.subgroupFaders.containsKey(group)
           : engine.subgroupMuted.containsKey(group);
     }
-    final bus = _outputIndex(context.target, 'bus');
+    final bus = _outputIndex(output, 'bus');
     if (bus != null) {
       return field == 'fader'
           ? engine.busFaders.containsKey(bus)
@@ -1217,16 +1236,33 @@ mixin _AppStoreStrips on _AppStoreContext {
     };
   }
 
-  /// Why a strip's own fader cannot be moved, when access is the reason.
+  /// Why this fader cannot be moved, when access is the reason and not the
+  /// mixer. [ch] below zero is the master.
   String? faderLockedReason(int ch) {
     final policy = engine.clientPolicy;
-    return policy == null ||
-            policy.waiting ||
-            policy.allowMainFaders ||
-            sendsOnFaders ||
-            !policy.allowsStrip(ch)
-        ? null
-        : 'Main faders locked';
+    if (policy?.waiting == true) return null;
+    if (ch < 0) {
+      final own = _stripMix ? _mixMaster?.ch : null;
+      return policy?.allowMain == false ||
+              !accessTargetAllowed(masterProcessingTarget) ||
+              _masterOutput != null && _masterContext == null ||
+              own != null &&
+                  (policy?.allowMainFaders == false ||
+                      !_directEditAllowed(own))
+          ? 'Level locked'
+          : null;
+    }
+    final field = sendsOnFaders ? _mixerSendLevel(ch) : 'fader';
+    if (field == null) return null;
+    final route = sendsOnFaders ? _mixRoute?.target : null;
+    final denied =
+        !_directEditAllowed(ch) ||
+        !sendsOnFaders && policy?.allowMainFaders == false ||
+        route != null && !accessTargetAllowed(route) ||
+        blockedAccess.isNotEmpty &&
+            engine.outputRelationshipsValid &&
+            !_accessParamAllowed(ch, field);
+    return denied ? 'Level locked' : null;
   }
 
   String soloUnavailableReason(int ch) {
@@ -1481,10 +1517,10 @@ mixin _AppStoreStrips on _AppStoreContext {
           ? double.nan
           : _protocolFaderToUi(_stripFaderValue(master.ch, master.fader));
     }
-    final context = _masterContext;
-    if (context == null) return double.nan;
-    final group = _outputIndex(context.target, 'subgroup');
-    final bus = _outputIndex(context.target, 'bus');
+    final output = _masterOutput;
+    if (output == null) return double.nan;
+    final group = _outputIndex(output, 'subgroup');
+    final bus = _outputIndex(output, 'bus');
     final value = group != null
         ? engine.subgroupFaders[group]
         : bus != null
@@ -1499,10 +1535,10 @@ mixin _AppStoreStrips on _AppStoreContext {
       final master = _mixMaster;
       return master != null && _stripMuteValue(master.ch, master.muted);
     }
-    final context = _masterContext;
-    if (context == null) return false;
-    final group = _outputIndex(context.target, 'subgroup');
-    final bus = _outputIndex(context.target, 'bus');
+    final output = _masterOutput;
+    if (output == null) return false;
+    final group = _outputIndex(output, 'subgroup');
+    final bus = _outputIndex(output, 'bus');
     return (group != null
             ? engine.subgroupMuted[group]
             : bus != null

@@ -16,6 +16,7 @@ import '../controller.dart';
 import '../../u4law.dart';
 import '../design.dart';
 import 'meter.dart';
+import 'toggle.dart' show MixerLockMark;
 
 /// A direct-send tile uses the provider's physical travel. Its adjustments
 /// are exact adjacent settings, distinct from pointer drag updates.
@@ -646,9 +647,9 @@ class MixerFaderCell extends StatelessWidget {
     final enabled = ready & 1 != 0 && faderScope != null;
     // A level that was read stays in view while it cannot be moved.
     final shown = enabled || ready & 16 != 0;
-    final locked = enabled || isMaster || chIndex == null
+    final locked = enabled
         ? null
-        : controller.store.faderLockedReason(chIndex);
+        : controller.store.faderLockedReason(isMaster ? -1 : chIndex ?? -1);
     return ListenableBuilder(
       listenable: controller.muteNoteOf(chIndex, isMaster),
       builder: (context, _) {
@@ -661,9 +662,11 @@ class MixerFaderCell extends StatelessWidget {
                 child: Opacity(
                   opacity: enabled
                       ? 1
-                      : shown && locked == null
+                      : !shown
+                      ? 0
+                      : locked == null
                       ? AppDesign.lastKnownOpacity
-                      : 0,
+                      : 1,
                   child: ValueListenableBuilder(
                     valueListenable: controller.store.controlGroupNoteOf(
                       isMaster ? -1 : chIndex ?? -1,
@@ -744,19 +747,34 @@ class MixerFaderCell extends StatelessWidget {
                         context,
                         ConsoleNotice.noAccess('The level of ${ch.name}'),
                       ),
-                child: Center(
-                  child: Text(
-                    locked ?? (shown ? '' : '-'),
-                    textAlign: TextAlign.center,
-                    semanticsLabel: locked == null
-                        ? null
-                        : '${ch.name} $locked',
-                    style: AppDesign.type(
-                      AppDesign.body,
-                      color: ConsolePalette.of(context).mutedText,
-                    ),
-                  ),
-                ),
+                child: shown && locked != null
+                    ? ValueListenableBuilder(
+                        valueListenable: controller.faderNoteOf(
+                          chIndex,
+                          isMaster,
+                        ),
+                        builder: (context, level, _) => Semantics(
+                          label: '${ch.name} level, locked',
+                          value: '${fmtDb(level)} dB',
+                          child: const Align(
+                            alignment: Alignment.topLeft,
+                            child: MixerLockMark(),
+                          ),
+                        ),
+                      )
+                    : Center(
+                        child: Text(
+                          locked ?? (shown ? '' : '-'),
+                          textAlign: TextAlign.center,
+                          semanticsLabel: locked == null
+                              ? null
+                              : '${ch.name} $locked',
+                          style: AppDesign.type(
+                            AppDesign.body,
+                            color: ConsolePalette.of(context).mutedText,
+                          ),
+                        ),
+                      ),
               ),
           ],
         );

@@ -7,6 +7,9 @@ import '../controller.dart';
 /// Holding [child] opens the layout editor at it. Nothing happens while
 /// another finger is on the mixer, so it cannot interrupt a move of a fader.
 class HoldToEdit extends StatefulWidget {
+  /// A little before the name of a key would show.
+  static const delay = Duration(milliseconds: 450);
+
   final MixerController controller;
   final VoidCallback onEdit;
   final Widget child;
@@ -22,8 +25,6 @@ class HoldToEdit extends StatefulWidget {
 }
 
 class _HoldToEditState extends State<HoldToEdit> {
-  /// A little before the name of a key would show.
-  static const _delay = Duration(milliseconds: 450);
   int? _pointer;
 
   void _edit() {
@@ -48,7 +49,7 @@ class _HoldToEditState extends State<HoldToEdit> {
                     GestureRecognizerFactoryWithHandlers<
                       LongPressGestureRecognizer
                     >(
-                      () => LongPressGestureRecognizer(duration: _delay),
+                      () => LongPressGestureRecognizer(duration: HoldToEdit.delay),
                       (recognizer) => recognizer.onLongPress = _edit,
                     ),
               },

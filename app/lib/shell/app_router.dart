@@ -9,7 +9,9 @@ import '../core/native_library_policy.dart';
 import '../core/plain_error.dart';
 import '../boot/host_transport.dart';
 import '../core/app_window.dart';
+import '../core/join_link.dart';
 import '../boot/browser_session.dart';
+import '../boot/desktop_host.dart';
 import '../boot/remote_host.dart';
 import '../desktop/desktop_integration.dart';
 import '../ui/console.dart';
@@ -58,6 +60,8 @@ import '../screens/connection.dart';
 import '../screens/debug.dart';
 import '../screens/console_controls.dart';
 import '../screens/fx.dart';
+import '../screens/join_dialog.dart';
+import '../screens/join_host.dart';
 import '../screens/meters.dart';
 import '../screens/start.dart';
 import '../screens/personal_mix.dart';
@@ -81,6 +85,7 @@ import 'layout_file_store.dart';
 import 'settings_store.dart';
 import 'button_targets.dart';
 import 'fx_store.dart';
+import 'join_host_store.dart';
 import 'debug_store.dart';
 import 'console_controls_store.dart';
 
@@ -195,6 +200,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   late final ShellDebugStore _debug;
   late final ShellConsoleControlsStore _consoleControls;
   late final ShellRecorderStore _recorder;
+  ShellJoinHostStore? _joinHost;
   bool _desktopQuitting = false;
 
   /// The mixer from memory, while the real one is not there.
@@ -254,6 +260,19 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                   '${family['name_prefix'] ?? family['label']} ${i + 1}',
       },
     );
+    if (host is DesktopHost) {
+      _joinHost = ShellJoinHostStore(
+        host,
+        hostComputerName,
+        (key) => widget.store.engine.strips
+            .where((strip) => strip.key == key)
+            .firstOrNull
+            ?.name,
+        widget.store.isPersonalMix,
+      );
+    }
+    openedJoinLink.addListener(_takeJoinLink);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _takeJoinLink());
     widget.desktop?.attach(this, _prepareDesktopQuit);
     widget.store.addListener(_updateDesktopStatus);
     _recorder.addListener(_updateDesktopStatus);
@@ -705,6 +724,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   void _startMixing(StartLayout start) {
     _rememberRole('front');
+    _mixer.focusSelected();
     final run = _conn.connectionRun;
     setState(() => _frontOfHouseRun = run);
     // Layouts belong to a mixer, so wait until it has said which one it is.
@@ -880,6 +900,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       if (widget.api is HostTransport) {
         _recorder.tick(workspaceOpen: !_showStart && _tab == AppTab.recorder);
       }
+      _joinHost?.tick();
       if (mounted && _tab == AppTab.debug) _debug.captureFrame();
       if (mounted && _tab == AppTab.consoleControls) _consoleControls.poll();
     } catch (_) {
@@ -914,6 +935,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _debug.dispose();
     _consoleControls.dispose();
     _recorder.dispose();
+    openedJoinLink.removeListener(_takeJoinLink);
+    _joinHost?.dispose();
     super.dispose();
   }
 
@@ -926,8 +949,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       _serverConnecting = true;
       _serverConnectionError = null;
     });
-    RemoteHost? host;
-    AppStore? remoteStore;
     try {
       final endpoint = RemoteHost.parseAddress(address);
       final prefs = await SharedPreferences.getInstance();
@@ -962,11 +983,65 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         );
         if (trust != true || !mounted) return;
       }
-      host = await _authenticateServer(server);
+      final key = RemoteHost.deviceKey(server.fingerprint);
+      final RemoteHost? host;
+      if (prefs.getString(key) case final token?) {
+        host = await RemoteHost.resume(
+          endpoint,
+          fingerprint: server.fingerprint,
+          token: token,
+        );
+        if (host == null) {
+          // Signing in now could give it other rights without being asked.
+          await _forgetServer(server.fingerprint);
+          return;
+        }
+      } else {
+        host = await _authenticateServer(server);
+      }
       if (host == null) return;
+      await _openServer(host);
+    } catch (error) {
+      if (mounted) {
+        setState(
+          () => _serverConnectionError =
+              'Could not connect to server. ${plainError(error)}',
+        );
+      }
+    } finally {
+      _serverConnecting = false;
+      _takeJoinLink();
+    }
+  }
+
+  /// The host has removed this device, so its key is of no use any more.
+  Future<void> _forgetServer(String fingerprint) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(RemoteHost.deviceKey(fingerprint));
+    if (!mounted) return;
+    setState(
+      () => _serverConnectionError =
+          'The server removed this device. Join it again.',
+    );
+  }
+
+  /// Until the user has left it. A join link can lead on to another server.
+  Future<void> _openServer(RemoteHost first) async {
+    RemoteHost? next = first;
+    while (next != null) {
+      next = await _showServer(next);
+    }
+  }
+
+  /// Owns [host] and gives the server that takes its place, if any.
+  Future<RemoteHost?> _showServer(RemoteHost host) async {
+    AppStore? remoteStore;
+    try {
+      final endpoint = host.endpoint;
+      final prefs = await SharedPreferences.getInstance();
       if (!await prefs.setString(
         RemoteHost.pinKey(endpoint),
-        server.fingerprint,
+        host.fingerprint,
       )) {
         throw StateError('Could not save server identity');
       }
@@ -981,7 +1056,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       if (remoteStore.transportError.isNotEmpty) {
         throw StateError(remoteStore.transportError);
       }
-      if (!mounted) return;
+      if (!mounted) return null;
       final prefsService = PrefsService.instance;
       await RecentMixers.instance.remember(
         'OpenFader server',
@@ -994,28 +1069,167 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       );
       await prefsService.setLastMixerAddr(endpoint.toString());
       await prefsService.setReconnectArmed(true);
-      if (!mounted) return;
+      if (!mounted) return null;
+      // The same message can come again after this.
+      setState(() => _serverConnectionError = null);
       _shellLoop?.cancel();
-      await Navigator.of(context).push(
-        MaterialPageRoute<void>(
-          builder: (_) =>
-              AppShell(api: host!, store: remoteStore!, isRealEngine: true),
-        ),
+      final route = MaterialPageRoute<RemoteHost>(
+        builder: (_) =>
+            AppShell(api: host, store: remoteStore!, isRealEngine: true),
       );
-    } catch (error) {
-      if (mounted) {
-        setState(
-          () => _serverConnectionError =
-              'Could not connect to server. ${plainError(error)}',
-        );
+      final navigator = Navigator.of(context);
+      void leave() {
+        if (!host.removed.value || !route.isActive) return;
+        // Whatever is open above it belongs to it too.
+        navigator.popUntil((r) => r == route || r.isFirst);
+        if (route.isCurrent) navigator.pop();
       }
+
+      host.removed.addListener(leave);
+      final next = await navigator.push(route);
+      host.removed.removeListener(leave);
+      // Until then the page would report that its server is gone.
+      await route.completed;
+      if (host.removed.value) await _forgetServer(host.fingerprint);
+      return next;
     } finally {
       remoteStore?.dispose();
-      await host?.disconnect();
-      _serverConnecting = false;
+      await host.disconnect();
       if (mounted) _restartLoop();
     }
   }
+
+  bool _joinAsked = false;
+
+  /// The shell on top answers. One below it is still busy with its server.
+  void _takeJoinLink() {
+    final text = openedJoinLink.value;
+    if (text == null ||
+        !mounted ||
+        _serverConnecting ||
+        _joinAsked ||
+        ModalRoute.of(context)?.isActive == false) {
+      return;
+    }
+    openedJoinLink.value = null;
+    _joinAsked = true;
+    unawaited(
+      _answerJoinLink(text).whenComplete(() {
+        _joinAsked = false;
+        _takeJoinLink();
+      }),
+    );
+  }
+
+  Future<void> _answerJoinLink(String text) async {
+    void say(String message, {bool problem = true}) {
+      if (!mounted) return;
+      showConsoleNotice(
+        context,
+        ConsoleNotice(message, icon: Icons.qr_code_2, problem: problem),
+      );
+    }
+
+    if (kIsWeb) return say('Open this link in the app.');
+    final JoinLink link;
+    try {
+      link = JoinLink.parse(text);
+    } on FormatException catch (error) {
+      return say(error.message);
+    }
+    if (_personalMix.active) return say('Leave your mix before you join.');
+    final here = widget.api;
+    if (here is RemoteHost && here.fingerprint == link.fingerprint) {
+      // Joining again would give this device other rights.
+      return say('This device has already joined.', problem: false);
+    }
+    final prefs = await SharedPreferences.getInstance();
+    final endpoints = [
+      for (final address in link.hosts)
+        if (link.endpoint(address) case final endpoint
+            when (prefs.getString(RemoteHost.pinKey(endpoint)) ??
+                    link.fingerprint) ==
+                link.fingerprint)
+          endpoint,
+    ];
+    if (endpoints.isEmpty) {
+      return say('Another computer is known at this address. Not joined.');
+    }
+    if (!mounted) return;
+    final host = await showJoinDialog<RemoteHost>(
+      context,
+      link: link,
+      leaving: here is RemoteHost
+          ? here.endpoint.host
+          : _conn.isConnected && !_mixer.demo
+          ? _mixer.connectionDisplayName
+          : null,
+      onJoin: () => _join(link, endpoints, prefs),
+      onDrop: (host) => unawaited(host.disconnect()),
+    );
+    if (host == null) return;
+    if (!mounted) return host.disconnect();
+    if (here is RemoteHost) {
+      final route = ModalRoute.of(context);
+      Navigator.of(context)
+        ..popUntil((other) => other == route)
+        ..pop(host);
+      return;
+    }
+    _serverConnecting = true;
+    try {
+      await _openServer(host);
+    } catch (error) {
+      say('Could not join. ${plainError(error)}');
+    } finally {
+      _serverConnecting = false;
+    }
+  }
+
+  /// A device that the host knows keeps its role and does not use the code.
+  Future<RemoteHost> _join(
+    JoinLink link,
+    List<Uri> endpoints,
+    SharedPreferences prefs,
+  ) async {
+    final key = RemoteHost.deviceKey(link.fingerprint);
+    if (prefs.getString(key) case final token?) {
+      for (final endpoint in endpoints) {
+        final RemoteHost? known;
+        try {
+          known = await RemoteHost.resume(
+            endpoint,
+            fingerprint: link.fingerprint,
+            token: token,
+          );
+        } catch (_) {
+          continue; // Not at this address.
+        }
+        if (known != null) return known;
+        await prefs.remove(key);
+        break;
+      }
+    }
+    final host = await RemoteHost.join(
+      endpoints,
+      fingerprint: link.fingerprint,
+      secret: link.secret,
+    );
+    if (host.deviceToken case final token?) await prefs.setString(key, token);
+    return host;
+  }
+
+  void _addDevice() => Navigator.of(context).push<void>(
+    MaterialPageRoute<void>(builder: (_) => JoinHostPage(store: _joinHost!)),
+  );
+
+  /// Null where this device is no host, or its user may not share it.
+  VoidCallback? get _onAddDevice =>
+      _joinHost == null ||
+          widget.store.blockedAccess.isNotEmpty ||
+          _personalMix.active
+      ? null
+      : _addDevice;
 
   Future<RemoteHost?> _authenticateServer(RemoteServer server) async {
     if (!server.passwordRequired) {
@@ -1269,6 +1483,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           serverError: _serverConnectionError,
           onConnectServer: widget.api is RemoteHost ? null : _connectServer,
           onOpenBrowser: _openServerBrowser,
+          onAddDevice: _onAddDevice,
           onSettings: () => _openSettings(null),
           onHelp: () => _openSettings(SettingsSection.about),
           onOpenSceneFile: _openSceneFile,
@@ -1335,6 +1550,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                       onSkip: () {
                         // Coming back after a restart must not ask again.
                         _rememberRole('front');
+                        _mixer.focusSelected();
                         setState(() => _frontOfHouseRun = _conn.connectionRun);
                       },
                       onMonitor: (choice) {
@@ -1878,6 +2094,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
               onOpenDebug: () => _go(AppTab.debug),
               onConnectServer: widget.api is RemoteHost ? null : _connectServer,
               onOpenBrowser: _openServerBrowser,
+              onAddDevice: _onAddDevice,
             ),
           ),
         ],
@@ -1960,6 +2177,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                     },
                   );
             return MixerStrip(
+              alone: true,
               channel: ch,
               controller: _mixer,
               identityChannel: ch.master ? _mixer.masterIdentityChannel : null,

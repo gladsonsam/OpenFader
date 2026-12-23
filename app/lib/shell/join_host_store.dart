@@ -1,0 +1,312 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
+import '../boot/desktop_host.dart';
+import '../boot/host_transport.dart' show HostRequestException;
+import '../core/join_host.dart';
+import '../core/join_link.dart';
+import '../core/remote_access.dart';
+
+/// Asks the server of this computer. The shell loop drives it.
+class ShellJoinHostStore extends ChangeNotifier implements JoinHostStore {
+  ShellJoinHostStore(
+    this._host,
+    this._name,
+    this._stripName,
+    this._isMix,
+  );
+  final DesktopHost _host;
+  final String _name;
+  final String? Function(String key) _stripName;
+  final bool Function(String key) _isMix;
+
+  bool _open = false, _polling = false, _disposed = false;
+  DateTime _polled = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// Counts changes, so an answer to an older question is dropped.
+  int _turn = 0;
+  int? _paired;
+  Map<String, dynamic> _status = const {};
+
+  @override
+  RemoteAccessView? access;
+  @override
+  JoinLink? link;
+  @override
+  DateTime? since;
+  @override
+  Duration lifetime = const Duration(minutes: 2);
+  @override
+  DateTime? joinedAt;
+  @override
+  RemoteRole role = RemoteRole.readOnly;
+  @override
+  Set<String> strips = const {};
+  @override
+  bool busy = false;
+  @override
+  String? error;
+
+  @override
+  String labelOf(RemoteControlTarget target) {
+    final name = _stripName(target.key)?.trim() ?? '';
+    return name.isEmpty ? target.label : name;
+  }
+
+  @override
+  List<RemoteControlTarget> get mixes => [
+    for (final target in access?.targets ?? const <RemoteControlTarget>[])
+      if (!target.source && _isMix(target.key)) target,
+  ];
+
+  @override
+  bool get appAccess => _status['enabled'] == true;
+  @override
+  bool get passwordRequired => _status['password_required'] == true;
+  @override
+  bool get protectsNew =>
+      role != RemoteRole.full &&
+      access?.guardsNew == true &&
+      access?.defaultRole == RemoteRole.full;
+  @override
+  String? get webAddress => _status['web_enabled'] == true
+      ? (_status['web_urls'] as List?)?.whereType<String>().firstOrNull
+      : null;
+  @override
+  String? get webReason => _status['web_assets_available'] == true
+      ? null
+      : _status['web_reason'] as String? ?? 'Browser app unavailable';
+
+  @override
+  bool get complete {
+    if (role != RemoteRole.musician) return true;
+    final targets = access?.targets ?? const [];
+    return targets.any((t) => t.source && strips.contains(t.key)) &&
+        (mixes.isEmpty || mixes.any((t) => strips.contains(t.key)));
+  }
+
+  @override
+  void open() {
+    _open = true;
+    joinedAt = null;
+    _paired = null;
+    role = RemoteRole.readOnly;
+    strips = const {};
+    error = null;
+    _drop();
+    unawaited(_poll());
+  }
+
+  @override
+  void close() {
+    if (!_open) return;
+    _open = false;
+    _drop();
+    unawaited(_end());
+  }
+
+  /// A code ends with the page it was shown on.
+  Future<void> _end() => _ending = _sendEnd();
+  Future<void> _ending = Future.value();
+  Future<void> _sendEnd() async {
+    try {
+      await _host.remoteAdminRequest('pairing_end', body: const {});
+    } catch (_) {
+      // It ends by itself within its two minutes.
+    }
+  }
+
+  void _drop() {
+    _turn++;
+    link = null;
+    since = null;
+  }
+
+  @override
+  void choose(RemoteRole role) {
+    this.role = role;
+    if (role == RemoteRole.musician && strips.isEmpty) strips = _allSources;
+    _choiceChanged();
+  }
+
+  @override
+  void chooseStrips(Set<String> strips) {
+    this.strips = Set.unmodifiable(strips);
+    _choiceChanged();
+  }
+
+  Set<String> get _allSources => {
+    for (final target in access?.targets ?? const <RemoteControlTarget>[])
+      if (target.source) target.key,
+  };
+
+  void _choiceChanged() {
+    error = null;
+    // The code on the page has the former rights.
+    _drop();
+    _notify();
+    unawaited(_end().then((_) => _poll()));
+  }
+
+  @override
+  Future<void> applyAccess(RemoteAccessEdit edit) async {
+    if (!edit.current(access)) {
+      error = 'It changed meanwhile. Try again.';
+      _notify();
+      return;
+    }
+    await _switch('access', edit.body);
+  }
+
+  @override
+  Future<void> removeDevice(String id) => _switch('revoke', {'client_id': id});
+
+  @override
+  Future<void> startAppAccess() => _switch('enable', {'ip': '0.0.0.0'});
+  @override
+  Future<void> startWebAccess() => _switch('web_enable', {});
+
+  Future<void> _switch(String action, Map<String, dynamic> body) async {
+    if (busy) return;
+    busy = true;
+    error = null;
+    _notify();
+    try {
+      await _host.remoteAdminRequest(action, body: body);
+    } catch (e) {
+      error = _plain(e);
+    }
+    busy = false;
+    _notify();
+    await _poll();
+  }
+
+  /// From the shell loop.
+  void tick() {
+    if (_open &&
+        DateTime.now().difference(_polled) >= const Duration(seconds: 1)) {
+      unawaited(_poll());
+    }
+  }
+
+  Future<void> _poll() async {
+    if (!_open || _polling || _disposed) return;
+    _polling = true;
+    _polled = DateTime.now();
+    final turn = _turn;
+    try {
+      final status = await _host.remoteAdminRequest('status');
+      final view = RemoteAccessView.read(
+        await _host.remoteAdminRequest('clients'),
+      );
+      if (_disposed || !_open || turn != _turn) return;
+      _status = status;
+      final before = access;
+      access = view;
+      if (before != null &&
+          view != null &&
+          (before.driver != view.driver || before.epoch != view.epoch)) {
+        // Other channels and mixes now.
+        strips = role == RemoteRole.musician ? _allSources : const {};
+        _drop();
+        unawaited(_end());
+      }
+      _count(status['paired']);
+      if (!appAccess) {
+        _drop();
+      } else if (link == null || _old) {
+        await _renew();
+      }
+    } catch (e) {
+      if (turn == _turn) error = _plain(e);
+    } finally {
+      _polling = false;
+      _notify();
+    }
+  }
+
+  bool get _old =>
+      DateTime.now().difference(since!) >=
+      lifetime - const Duration(seconds: 5);
+
+  /// A code that was used is gone. The next one is made at once.
+  void _count(Object? paired) {
+    if (paired is! int) return;
+    if (_paired case final before? when paired > before) {
+      joinedAt = DateTime.now();
+      _drop();
+    }
+    _paired = paired;
+  }
+
+  Future<void> _renew() async {
+    // It would end the new code too.
+    await _ending;
+    final view = access;
+    if (view == null || !complete || !_open) return;
+    final turn = _turn;
+    final answer = await _host.remoteAdminRequest(
+      'pairing',
+      body: {
+        'role': role.wire,
+        if (role == RemoteRole.full) 'confirmed': true,
+        if (role == RemoteRole.musician) ...{
+          'driver': view.driver,
+          'epoch': view.epoch,
+          'strips': [
+            for (final target in view.targets)
+              if (strips.contains(target.key)) target.key,
+          ],
+          'main_faders': false,
+        },
+      },
+    );
+    if (turn != _turn || !_open) return;
+    if (answer case {
+      'secret': final String secret,
+      'fingerprint': final String fingerprint,
+      'port': final int port,
+      'expires_in': final int seconds,
+      'hosts': final List hosts,
+    }) {
+      final addresses = hosts.whereType<String>();
+      if (addresses.isEmpty) {
+        throw const HostRequestException('This computer is not on a network.');
+      }
+      // One can be used between the last answer and this one.
+      if (answer['paired'] case final int paired
+          when paired > (_paired ?? paired)) {
+        joinedAt = DateTime.now();
+        _paired = paired;
+      }
+      lifetime = Duration(seconds: seconds);
+      since = DateTime.now();
+      link = JoinLink(
+        hosts: addresses,
+        port: port,
+        fingerprint: fingerprint,
+        secret: secret,
+        name: _name,
+      );
+      error = null;
+    } else {
+      throw const HostRequestException('No code could be made.');
+    }
+  }
+
+  static String _plain(Object error) => error is HostRequestException
+      ? error.message
+      : 'This computer did not answer. Trying again.';
+
+  void _notify() {
+    if (!_disposed) notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    close();
+    _disposed = true;
+    super.dispose();
+  }
+}

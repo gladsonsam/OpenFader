@@ -91,7 +91,8 @@ class MixerToolbar extends StatelessWidget {
           ]))
             pair(keys.first, keys.length > 1 ? keys.last : const _NoKey()),
           // The keys while channels are chosen need two rows here.
-          if (_items(context).length < 2) pair(const _NoKey(), const _NoKey()),
+          if (controller.choice.active && _items(context).length < 2)
+            pair(const _NoKey(), const _NoKey()),
           box(_page()),
           box(
             Stack(
@@ -933,7 +934,7 @@ class _SelectedLevelState extends State<_SelectedLevel> {
     if (ch.master && control == MixerReadoutControl.volume) {
       return ValueListenableBuilder<int>(
         valueListenable: controller.store.controlReadyNote(-1),
-        builder: (context, ready, _) => ready & 1 == 0
+        builder: (context, ready, _) => ready & 17 == 0
             ? _value(context, '-', enabled: false)
             : _liveValue(context, ch),
       );

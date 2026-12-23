@@ -2944,7 +2944,7 @@ class _RemoteAccessOptionsState extends State<_RemoteAccessOptions> {
           style: TextStyle(color: p.text),
           decoration: const InputDecoration(
             labelText: 'Server password',
-            helperText: 'Changing this disconnects clients.',
+            helperText: 'Changing this removes every device.',
           ),
           onChanged: (_) => setState(() {}),
         ),

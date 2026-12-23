@@ -116,6 +116,16 @@ struct LockScope {
     topology: Vec<openfader_core::StripFamily>,
 }
 
+impl LockScope {
+    /// The same text for the same mixer, also after a restart.
+    fn fingerprint(&self) -> String {
+        format!(
+            "{:?}",
+            (&self.driver, &self.identity, &self.endpoint, &self.topology)
+        )
+    }
+}
+
 /// One strip lock: holder id + expiry.
 #[derive(Clone, Debug)]
 struct StripLock {

@@ -295,6 +295,9 @@ class ConsoleKey extends StatelessWidget {
       label: reason == null ? name : '$name, $reason',
       child: Tooltip(
         message: reason ?? '',
+        // A tap and a longer press on a grey key both say why.
+        triggerMode: reason == null ? null : TooltipTriggerMode.tap,
+        showDuration: const Duration(seconds: 2),
         child: ConsolePressFeedback(
           enabled: onPressed != null,
           child: SizedBox(
