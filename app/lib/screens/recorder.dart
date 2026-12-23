@@ -127,6 +127,16 @@ int recorderChannelCount(dynamic value) {
   return 0;
 }
 
+/// A name that no take has yet, also after some were deleted.
+String nextTakeName(List<Map<String, dynamic>> takes) {
+  var last = takes.length;
+  for (final take in takes) {
+    final match = RegExp(r'^Take (\d{1,9})$').firstMatch('${take['name']}');
+    if (match != null) last = max(last, int.parse(match[1]!));
+  }
+  return 'Take ${last + 1}';
+}
+
 Map<int, String> recorderChannelNames(Map source) {
   final manifest = source['manifest'];
   final names =
@@ -144,11 +154,11 @@ Map<int, String> recorderChannelNames(Map source) {
     // USB send mapping. Only names carried by this capture/take are authoritative.
     if (list != null)
       for (var i = 0; i < list.length && i < 64; i++)
-        if (list[i] is String && (list[i] as String).isNotEmpty)
+        if (list[i] is String && (list[i] as String).trim().isNotEmpty)
           i: list[i] as String
         else if (list[i] is Map &&
             list[i]['name'] is String &&
-            (list[i]['name'] as String).isNotEmpty)
+            (list[i]['name'] as String).trim().isNotEmpty)
           i: list[i]['name'] as String,
   };
 }
@@ -1516,9 +1526,9 @@ class _RecorderPageState extends State<RecorderPage> {
       );
       return;
     }
-    final now = DateTime.now();
-    final id = _draftId ?? 'take-${now.toUtc().microsecondsSinceEpoch}';
-    final name = _draftName ?? 'Take ${store.takes.length + 1}';
+    final named = _draftId != null;
+    final id = _draftId ?? _newTakeId();
+    final name = _draftName ?? nextTakeName(store.takes);
     setState(() {
       _startingRecord = true;
       _draftId = id;
@@ -2114,18 +2124,14 @@ class _RecorderPageState extends State<RecorderPage> {
           ? s['capture_channel_names']
           : s['channel_names'];
       final names = recorderChannelNames({'channel_names': captureNames});
-      final takeNumber = store.takes.length + 1;
-      final recordTitle = recording
-          ? (take != null ? _takeName(take) : _draftName ?? 'Take $takeNumber')
-          : _draftName ?? 'Take $takeNumber';
+      final nextName = nextTakeName(store.takes);
+      final recordTitle = recording && take != null
+          ? _takeName(take)
+          : _draftName ?? nextName;
       final kHz = rate is num && rate > 0
           ? '${(rate / 1000).toStringAsFixed(rate % 1000 == 0 ? 0 : 1)} kHz'
           : null;
-      final takeLabel = take != null && recording
-          ? 'Take ${store.takes.indexOf(take) + 1}'
-          : 'Take $takeNumber';
       final format = [
-        if (recordTitle != takeLabel) takeLabel,
         ?kHz,
         '24-bit',
         if (channels > 0) '$channels ch',
@@ -2855,7 +2861,7 @@ class _PrepareTakeDialogState extends State<_PrepareTakeDialog> {
   void initState() {
     super.initState();
     _deviceId = widget.store.state['selected_device_id'] as String?;
-    _name.text = 'Take ${widget.store.takes.length + 1}';
+    _name.text = nextTakeName(widget.store.takes);
     widget.store.refreshDevices();
   }
 
