@@ -120,10 +120,10 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
         if matches!(param, "gain" | "phantom") {
             return self.write_active_preamp_guarded_checked(strip, param, value, expected, check).await;
         }
-        // Linked pairs share the desk control surface: authorize every
+        // Linked pairs share most of the desk control surface: authorize every
         // affected member before the write. Unreadable link state rejects
         // the write because the partner may also be affected.
-        let members = self.linked_members(strip).await?;
+        let members = MixerDriver::control_members(self, strip, param).await?;
         check(&members)?;
         self.set_guarded(strip, param, value, expected).await
     }

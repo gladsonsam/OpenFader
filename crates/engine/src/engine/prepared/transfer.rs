@@ -13,7 +13,6 @@ use scene_recall::{RecallProgress, SceneRecallAccess};
 use std::collections::BTreeSet;
 
 const CHANGED: &str = "The mixer changed since the comparison. Compare again";
-const COMPARED: &str = "Another device has compared since. Compare again";
 const BUSY: &str = "The mixer is busy with another change. Try again in a moment";
 
 /// One setting of one strip of the connected mixer.
@@ -745,7 +744,9 @@ impl Engine {
             effects,
         });
         let id = review.id;
-        *self.prepared.review.lock().unwrap() = Some(review);
+        let mut reviews = self.prepared.reviews.lock().unwrap();
+        reviews.insert(ask.writer.to_string(), review);
+        drop(reviews);
         Ok(json!({
             "ok": true, "review": id, "driver": driver, "model": model.id, "label": model.label,
             "rows": shown_rows, "effects": shown_effects, "lacks": lacks, "names": names, "same": same,
@@ -971,11 +972,12 @@ impl Engine {
     ) -> anyhow::Result<Value> {
         self.policy_of(ask.writer).allow_recall()?;
         let (driver, drv) = self.mixer_for_show(epoch)?;
-        let reviewed = self.prepared.review.lock().unwrap().clone();
+        let reviews = self.prepared.reviews.lock().unwrap();
+        let reviewed = reviews.get(ask.writer).cloned();
+        drop(reviews);
         let reviewed = reviewed
-            .filter(|held| held.epoch == epoch && held.driver == driver)
+            .filter(|held| held.id == review && held.epoch == epoch && held.driver == driver)
             .ok_or_else(|| anyhow::anyhow!(CHANGED))?;
-        ensure!(reviewed.id == review, COMPARED);
         let chosen: HashSet<_> = rows.iter().copied().collect();
         let slots: HashSet<_> = slots.iter().copied().collect();
         let rows = reviewed.rows.iter().filter(|row| chosen.contains(&row.id));
@@ -1023,7 +1025,7 @@ impl Engine {
             .send_reviewed(ask, epoch, &driver, (&rows, &effects), board, out)
             .await?;
         // Another comparison starts from what the mixer holds now.
-        *self.prepared.review.lock().unwrap() = None;
+        self.prepared.revoke(ask.writer);
         self.settle_work(&driver, &reviewed.model, (&rows, &effects), &board);
         let sent = rows.iter().filter(|row| board.sent.contains(&row.id));
         let changed = effects

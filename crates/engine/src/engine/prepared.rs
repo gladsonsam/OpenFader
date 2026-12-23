@@ -25,7 +25,8 @@ pub(super) struct Prepared {
     /// Files that could not be used, and the names they are kept under.
     aside: std::sync::Mutex<HashMap<Model, String>>,
     sequence: AtomicU64,
-    pub(super) review: std::sync::Mutex<Option<Arc<Review>>>,
+    /// The last comparison of each client.
+    pub(super) reviews: std::sync::Mutex<HashMap<String, Arc<Review>>>,
     pub(super) undo: std::sync::Mutex<Option<Arc<Undo>>>,
     /// How many commands wait to change the connection.
     waiting: tokio::sync::watch::Sender<usize>,
@@ -48,6 +49,11 @@ impl Prepared {
     pub(super) fn leave(&self) -> Leaving<'_> {
         self.waiting.send_modify(|count| *count += 1);
         Leaving(&self.waiting)
+    }
+
+    /// This client left, and nobody else sends what it compared.
+    pub(super) fn revoke(&self, client: &str) {
+        self.reviews.lock().unwrap().remove(client);
     }
 
     /// A recall replaces what was sent, so taking that back makes no sense.
