@@ -8,10 +8,12 @@ import 'package:share_plus/share_plus.dart';
 import '../core/access_limits.dart';
 import '../core/destination_controls.dart';
 import '../core/layout_file_store.dart';
+import '../core/plain_error.dart';
 import '../core/talkback_gesture.dart';
 import '../core/mixer_name.dart';
 import '../core/setup_action.dart';
 import '../core/stored_lan.dart';
+import '../settings/backup.dart';
 import '../settings/mixes.dart';
 import '../settings/prefs.dart';
 import '../settings/recents.dart';
@@ -213,17 +215,67 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
   }
 
   @override
-  Future<String> importBackup() async {
-    final res = await _mixes.importBackup();
-    if (res != 'cancelled') {
-      await _snapshotBackup();
-      notifyListeners();
-    }
-    return res;
+  String? backupPartClosed(BackupPart part) => switch (part) {
+        BackupPart.mixes => _mixes.unavailableReason,
+        BackupPart.presets => null,
+        BackupPart.layouts => layouts.unavailable,
+        BackupPart.shows || BackupPart.snapshots =>
+          app.libraryInBackup ? null : 'Not available now',
+      };
+
+  @override
+  Set<BackupPart> get backupParts => {
+        for (final part in BackupPart.values)
+          if (backupPartClosed(part) == null) part,
+      };
+
+  @override
+  Future<void> exportBackup() async {
+    final parts = backupParts;
+    await BackupFile(
+      mixes: await _mixes.backupMixes(),
+      library: parts.contains(BackupPart.shows)
+          ? await app.readLocalLibrary()
+          : null,
+      layouts:
+          parts.contains(BackupPart.layouts) ? layouts.backupSetups : const [],
+      presets: await app.readPresets(),
+    ).save();
   }
 
   @override
-  Future<void> exportBackup() => _mixes.exportBackup();
+  Future<BackupFile?> pickBackup() => BackupFile.pick();
+
+  @override
+  Future<void> addBackup(BackupFile file, Set<BackupPart> parts) async {
+    for (final part in parts) {
+      if (backupPartClosed(part) case final reason?) {
+        throw StateError('${part.label}: $reason. Nothing was changed.');
+      }
+    }
+    final presets = parts.contains(BackupPart.presets);
+    if (presets) await app.addPresets(file.presets, check: true);
+    // The engine takes all of it or nothing, so it goes first.
+    if (file.libraryOf(parts) case final library?) {
+      await app.addToLocalLibrary(library);
+    }
+    try {
+      if (presets) await app.addPresets(file.presets);
+      if (parts.contains(BackupPart.layouts)) {
+        await layouts.addSetups(file.layouts);
+      }
+      if (parts.contains(BackupPart.mixes)) {
+        await _mixes.addMixes(file.mixes);
+        await _snapshotBackup();
+      }
+    } catch (error) {
+      // What is there already is left out, so trying again is safe.
+      throw StateError(
+          'Only a part was added. Import it again. ${plainError(error)}');
+    } finally {
+      notifyListeners();
+    }
+  }
 
   Future<void> _snapshotBackup() async {
     if (!prefs.autoBackup) return;

@@ -54,6 +54,6 @@ What you can do here depends on the mixer. Tap **Show snapshots** to read the li
 - A recall can change live levels, routing and locked strips.
 - OpenFader sends a recall but does not check every value afterwards. If it says **Partial recall · Check levels and routing.**, check the mixer.
 - Recall safes on the mixer are not checked for shows and local snapshots.
-- Shows and local snapshots stay on this device. Backups in Settings do not include them.
+- Shows and local snapshots stay on this device. To keep a copy or move them to another device, use **Export backup** in **Settings**, **Mixes & backups**.
 - Scenes cannot be used while an access limit is on, because a recall could change controls you locked.
 - **Not saved after the app closes.** means the device could not store the library.

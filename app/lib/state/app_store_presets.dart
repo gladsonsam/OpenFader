@@ -682,6 +682,15 @@ mixin _AppStorePresets on _AppStoreContext {
     if (!_presetDisposed) notifyListeners();
   }
 
+  Future<BackupPresets> readPresets() => BackupPresets.read(_processorPresets);
+
+  /// Adds presets of a backup beside the present ones. With [check] it only
+  /// finds out whether there is room.
+  Future<void> addPresets(BackupPresets presets, {bool check = false}) async {
+    await presets.addTo(_processorPresets, check: check);
+    if (!check && !_presetDisposed) notifyListeners();
+  }
+
   Future<int> processorPresetStorageBytes() async {
     final prefs = await SharedPreferences.getInstance();
     return utf8.encode(prefs.getString(kProcessorPresetStorageKey) ?? '').length +

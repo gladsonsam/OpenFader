@@ -14,6 +14,7 @@ import 'dart:async';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/processor_presets.dart';
+import 'beside.dart';
 
 class ProcessorPresetLibrary {
   ProcessorPresetLibrary();
@@ -70,6 +71,22 @@ class ProcessorPresetLibrary {
         canonical,
       ];
       await _persist(prefs, next);
+    });
+  }
+
+  /// Adds presets of a file beside the present ones. With [check] nothing is
+  /// written. Throws when there is no room for all of them.
+  Future<void> addAll(List<ProcessorPreset> added, {bool check = false}) {
+    return _serialized(() async {
+      final prefs = await SharedPreferences.getInstance();
+      final next = besideOwn(
+        _read(prefs),
+        added,
+        toJson: (preset) => preset.toJson(),
+        fromJson: ProcessorPreset.fromJson,
+        scope: _scopeKey,
+      );
+      check ? encodeProcessorPresets(next) : await _persist(prefs, next);
     });
   }
 

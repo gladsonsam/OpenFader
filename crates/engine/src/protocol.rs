@@ -590,6 +590,11 @@ pub enum Cmd {
     /// (`mode` memory|device, `status` ready|error|uncertain, monotonic
     /// `revision`, `error`, `bytes`). Works in memory mode too.
     LocalLibraryStatus,
+    /// All shows and numbered snapshots as one document, for a backup. The
+    /// `import` action of [`Cmd::LocalLibraryMutate`] takes it back.
+    LocalLibraryDocument {
+        request_id: String,
+    },
     LocalLibraryRecall(LocalRecallCommand),
     /// Offline document operation. Does not select or access a mixer.
     SceneFile {
@@ -939,6 +944,7 @@ impl Cmd {
             "scene_delete",
             "scene_clear",
             "local_library_status",
+            "local_library_document",
             "local_library_recall",
             "local_library_mutate",
             "scene_file",
@@ -991,7 +997,7 @@ impl Cmd {
 /// One durable local-library mutation action (the `action` payload of
 /// [`Cmd::LocalLibraryMutate`]). Internally tagged on `"op"`: exactly one
 /// of `save` / `rename` / `delete` / `clear_numbered` / `capture` /
-/// `delete_named` / `delete_empty_show` / `move_named` / `reset`.
+/// `delete_named` / `delete_empty_show` / `move_named` / `import` / `reset`.
 /// `save`/`rename`/`delete`/`clear_numbered` target the numbered slots
 /// `001..=999`. Named operations target the local show library.
 /// `reset` durably empties BOTH libraries plus the current-slot marker
@@ -1000,14 +1006,32 @@ impl Cmd {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum LibraryAction {
-    Save { n: u16, name: String },
-    Rename { n: u16, name: String },
-    Delete { n: u16 },
+    Save {
+        n: u16,
+        name: String,
+    },
+    Rename {
+        n: u16,
+        name: String,
+    },
+    Delete {
+        n: u16,
+    },
     ClearNumbered,
-    Capture { show: String, name: String },
-    DeleteNamed { show: String, name: String },
+    Capture {
+        show: String,
+        name: String,
+    },
+    DeleteNamed {
+        show: String,
+        name: String,
+    },
     DeleteEmptyShow(EmptyShow),
     MoveNamed(NamedSceneMove),
+    /// Adds the shows and snapshots of a document beside the present ones.
+    Import {
+        document: Value,
+    },
     Reset,
 }
 
@@ -1043,6 +1067,7 @@ impl LibraryAction {
             LibraryAction::DeleteNamed { .. } => "delete_named",
             LibraryAction::DeleteEmptyShow(_) => "delete_empty_show",
             LibraryAction::MoveNamed(_) => "move_named",
+            LibraryAction::Import { .. } => "import",
             LibraryAction::Reset => "reset",
         }
     }
@@ -2012,6 +2037,17 @@ pub enum Event {
         /// Reviewed full recall with a correlated terminal outcome.
         #[serde(default, skip_serializing_if = "is_false")]
         guarded_recall: bool,
+        /// The library can be read out and merged as one document.
+        #[serde(default, skip_serializing_if = "is_false")]
+        document: bool,
+    },
+    /// Unicast answer to `local_library_document`.
+    LocalLibraryDocument {
+        request_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        document: Option<Value>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
     },
     /// Unicast, tied to one reviewed library target and mixer session.
     LocalLibraryRecallResult {
@@ -2034,7 +2070,7 @@ pub enum Event {
     /// R2 durable-mutation result (unicast, always correlated by
     /// `request_id`): `operation` names the mutation (`save`, `rename`,
     /// `delete`, `clear_numbered`, `capture`, `delete_named`, `delete_empty_show`,
-    /// `move_named`, `reset`).
+    /// `move_named`, `import`, `reset`).
     /// `status` is `committed`, `rejected` or `uncertain`; `revision` is
     /// the current revision (bumped on committed/uncertain, unchanged on
     /// rejected). Rejections and uncertain outcomes also arrive as a
@@ -2411,6 +2447,7 @@ impl Event {
             Event::MixerNameResult { .. } => "mixer_name_result",
             Event::Scenes { .. } => "scenes",
             Event::LocalLibraryStatus { .. } => "local_library_status",
+            Event::LocalLibraryDocument { .. } => "local_library_document",
             Event::LocalLibraryRecallResult { .. } => "local_library_recall_result",
             Event::LocalLibraryResult { .. } => "local_library_result",
             Event::Fx { .. } => "fx",

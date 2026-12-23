@@ -5,6 +5,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/monitor_preset.dart';
+import 'beside.dart';
 
 const kMonitorPresetStorageKey = 'openfader.monitorPresets';
 const _maxCount = 128;
@@ -120,6 +121,10 @@ final class MonitorPresetLibrary {
     } else {
       items.add(next);
     }
+    await _write(prefs, _document(items));
+  });
+
+  String _document(List<SavedMonitorPreset> items) {
     if (!_unique(items)) throw StateError('Name already used.');
     final data = jsonEncode({
       'version': 1,
@@ -128,11 +133,31 @@ final class MonitorPresetLibrary {
     if (items.length > _maxCount || utf8.encode(data).length > _maxBytes) {
       throw StateError('Monitor preset library full.');
     }
+    return data;
+  }
+
+  Future<void> _write(SharedPreferencesAsync prefs, String data) async {
     await prefs.setString(kMonitorPresetStorageKey, data);
     if (await prefs.getString(kMonitorPresetStorageKey) != data) {
       throw StateError('Monitor preset save unconfirmed.');
     }
-  });
+  }
+
+  /// Adds presets of a file beside the present ones. With [check] nothing is
+  /// written.
+  Future<void> addAll(List<SavedMonitorPreset> added, {bool check = false}) =>
+      _ordered((prefs) async {
+        final data = _document(
+          besideOwn(
+            await _read(prefs),
+            added,
+            toJson: (preset) => preset.toJson(),
+            fromJson: SavedMonitorPreset.fromJson,
+            scope: _scope,
+          ),
+        );
+        if (!check) await _write(prefs, data);
+      });
 
   Future<void> save(
     SavedMonitorPreset item, {

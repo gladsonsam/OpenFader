@@ -29,6 +29,7 @@ import 'connection.dart' show MixerType;
 import '../mixer/components/layout_pictures.dart' show PagePicture;
 import '../mixer/layout_setups.dart';
 import '../mixer/start_layout.dart';
+import '../settings/backup.dart';
 import '../settings/mixes.dart';
 import '../settings/prefs.dart';
 import '../settings/recents.dart';
@@ -125,8 +126,19 @@ abstract class SettingsStore extends ChangeNotifier {
   Future<String?> importMix();
   Future<void> exportMix(LocalMix mix);
   Future<void> deleteMix(LocalMix mix);
-  Future<String> importBackup();
+
+  /// The parts that can go to a backup and come back from one now.
+  Set<BackupPart> get backupParts;
+
+  /// Why [part] of a backup cannot come back now.
+  String? backupPartClosed(BackupPart part);
   Future<void> exportBackup();
+
+  /// Null when nothing was chosen. Changes nothing.
+  Future<BackupFile?> pickBackup();
+
+  /// Adds [parts] beside what is here.
+  Future<void> addBackup(BackupFile file, Set<BackupPart> parts);
   Future<void> clearCache();
   Future<void> forgetMixers();
   Future<void> resetPrefs();
