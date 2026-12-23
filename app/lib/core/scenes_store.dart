@@ -26,8 +26,9 @@ String recallTitle(String target) => 'Recall $target?';
 String sceneTarget(String name, String? show) => '“$name” in “$show”';
 String snapshotTarget(int number, String name) =>
     '${number.toString().padLeft(3, '0')} · $name';
-const recallDetail = 'Can change live levels, routing and locked strips.';
-const recallLabel = 'Recall once';
+const recallDetail =
+    'Changes live levels and routing, also on locked strips.';
+const recallLabel = 'Recall';
 
 /// How long the levels can take on a full recall, in ms.
 const usualFade = 400;
@@ -48,10 +49,10 @@ extension RecallNote on ScenesStore {
     final kept = show == null ? 0 : protectedIn(show);
     return [
       recallDetail,
-      if (kept == 1) '1 protected strip stays as it is.',
-      if (kept > 1) '$kept protected strips stay as they are.',
+      if (kept == 1) '1 protected channel stays as it is.',
+      if (kept > 1) '$kept protected channels stay as they are.',
       if (ms != null && ms > usualFade) 'Levels move in ${ms ~/ 1000} s.',
-    ].join(' ');
+    ].join('\n');
   }
 }
 
@@ -145,8 +146,7 @@ abstract class ScenesStore extends ChangeNotifier
   void remove(int number);
   void clearAll();
   void selectShow(String show, Object captured);
-  void beginShow();
-  void captureShow(String name);
+  void captureShow(String name, {required String inShow});
   void recallShow(String name);
   void moveScene(String name, int index, Object captured);
   void deleteShow(String name);

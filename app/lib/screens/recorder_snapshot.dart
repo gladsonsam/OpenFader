@@ -213,7 +213,7 @@ extension _SnapshotPlayback on _RecorderPageState {
         ?scope,
         policy.recallDescription,
       ].join('\n'),
-      confirmLabel: 'Recall once',
+      confirmLabel: 'Recall',
       danger: true,
     );
     if (!recall || !mounted || !unchanged()) return false;
