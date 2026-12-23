@@ -189,6 +189,15 @@ class _DisplayPreferences extends StatelessWidget {
               onChanged: prefs.setFollowLastSolo,
             ),
           ),
+          _PrefRow(
+            label: 'Same channel on devices',
+            desc: 'Devices with this on select together',
+            trailing: _Toggle(
+              label: 'Same channel on devices',
+              value: prefs.followSelection,
+              onChanged: prefs.setFollowSelection,
+            ),
+          ),
           if (soloScope != null)
             _PrefRow(
               label: 'Exclusive solo',

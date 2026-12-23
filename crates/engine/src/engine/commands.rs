@@ -533,6 +533,7 @@ impl Engine {
             cmd @ (Cmd::SpectrumTarget { .. }
             | Cmd::Focus { .. }
             | Cmd::ReadFirst { .. }
+            | Cmd::SelectStrip { .. }
             | Cmd::Lock { .. }
             | Cmd::Unlock { .. }
             | Cmd::Hello { .. }) => self.apply_client(cmd, writer, out).await,

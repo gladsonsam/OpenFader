@@ -1947,6 +1947,13 @@ mixin _AppStoreStrips on _AppStoreContext {
         (engine.clearSoloScope != 'advertised' || _advertisedSoloClearReady);
   }
 
+  /// Tells the devices that follow what is selected here.
+  void shareSelection(String key) {
+    if (engine.connected && engine.canLeadSelection) {
+      _send(Cmds.selectStrip(key));
+    }
+  }
+
   @override
   void clearSolos() {
     if (!canClearSolos) return;

@@ -1249,6 +1249,9 @@ class MixerController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Told of every channel that is selected here.
+  void Function(String key)? onSelected;
+
   void select(MixerChannel channel) {
     final selectionChanged = _selectedKey != channel.key;
     if (selectionChanged && channel.channel != null) {
@@ -1259,7 +1262,10 @@ class MixerController extends ChangeNotifier {
     // A driver change or direct navigation can leave the open channel behind
     // the mixer selection. openChannel is a no-op when already aligned.
     if (channel.channel != null) store.openChannel(channel.channel!);
-    if (selectionChanged) _notifySelection();
+    if (selectionChanged) {
+      _notifySelection();
+      if (channel.channel != null) onSelected?.call(channel.key);
+    }
   }
 
   /// Mark the strip that is selected in another view of the same mixer.
@@ -1745,10 +1751,13 @@ class MixerController extends ChangeNotifier {
 
   /// Select a channel and bring its strip into view, on the page with all
   /// channels when this one is without it.
-  void goTo(int channel) {
+  void goTo(int channel, {bool following = false}) {
     if (edit.active) return;
     final strip = store.engine.strips.where((s) => s.ch == channel).firstOrNull;
-    if (strip == null || !store.accessTargetAllowed(strip.key)) return;
+    if (strip == null ||
+        !following && !store.accessTargetAllowed(strip.key)) {
+      return;
+    }
     bool shown() =>
         musicianLayout == null && _viewMembers.any((s) => s.key == strip.key);
     if (!shown()) {

@@ -826,6 +826,13 @@ class EngineState {
   String firmware = '';
   int sampleRate = 0;
   int clientCount = 0;
+
+  /// The strip that another device selected last, and how often one did.
+  String? selectedElsewhere;
+  int selectedRevision = 0;
+
+  /// Whether the host passes on what is selected here.
+  bool canLeadSelection = false;
   List<String> writers = [];
 
   // Extended R2 surface (all optional; absent until the engine sends them).
@@ -1237,6 +1244,7 @@ class EngineState {
         final id = e['id'];
         if (id is! String || id.isEmpty || id == clientId) return false;
         clientId = id;
+        canLeadSelection = false;
         return awaitClientPolicy();
       case 'hello':
         // The full catalogue and any private policy precede this ack on
@@ -1250,6 +1258,7 @@ class EngineState {
       case 'client_policy':
         if (clientId.isEmpty || e['id'] != clientId) return false;
         _policyAware = true;
+        canLeadSelection = e['allow_select'] == true;
         final next = ClientPolicy.read(e);
         if (identical(_clientPolicy, next) || _clientPolicy?.sameAs(next) == true) {
           return false;
@@ -1977,6 +1986,12 @@ class EngineState {
         linkName = (e['name'] as String?) ?? linkName;
         // The engine repeats this with a fresh round trip every two seconds.
         return before != (linkIp, linkState, linkName, mixerSilent);
+      case 'strip_selected':
+        final key = e['key'];
+        if (key is! String) return false;
+        selectedElsewhere = key;
+        selectedRevision++;
+        return true;
       case 'locks':
         final holds = e['holds'];
         if (holds is! Map) return false;

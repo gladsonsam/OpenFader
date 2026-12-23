@@ -67,6 +67,7 @@ import '../screens/start.dart';
 import '../screens/personal_mix.dart';
 import 'personal_mix_store.dart';
 import '../mixer/controller.dart';
+import '../mixer/shared_selection.dart';
 import '../mixer/page.dart';
 import '../mixer/start_layout.dart';
 import '../screens/routing.dart';
@@ -190,6 +191,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   late bool _showStart;
 
   late final MixerController _mixer;
+  late final SharedSelection _sharedSelection;
   late final ShellPersonalMixStore _personalMix;
   int? _frontOfHouseRun;
   late final ShellConnectionStore _conn;
@@ -297,6 +299,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _mixer = MixerController(
       widget.store,
       buttonTargets: ShellButtonTargets(_fx, _scenes),
+    );
+    _sharedSelection = SharedSelection(
+      widget.store,
+      _mixer,
+      away: () => _personalMix.active || _showStart,
     );
     _settings.layouts = ShellLayoutFileStore(_mixer);
     _debug = ShellDebugStore(widget.store);
@@ -919,6 +926,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _shellLoop?.cancel();
     PrefsService.instance.removeListener(_onPrefs);
     widget.store.removeListener(_syncChannelFocus);
+    _sharedSelection.dispose();
     _conn.removeListener(_followView);
     _conn.loadProgress.removeListener(_updateViewNote);
     _views.dispose();

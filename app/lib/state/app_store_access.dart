@@ -995,6 +995,7 @@ mixin _AppStoreAccess on _AppStoreContext {
             command['position'] != null || command['resume'] == true)) {
       return _spectrumCommandAllowed(command);
     }
+    if (cmd == 'select_strip') return engine.canLeadSelection;
     if (cmd == 'feedback_eq') return _feedbackCommandAllowed(command);
     if (cmd == 'local_group' || cmd == 'processor_group') {
       return _localGroupCommandAllowed(command);
