@@ -13,6 +13,9 @@ abstract interface class JoinHostStore implements Listenable {
   /// The name given to it on the mixer, or else its number.
   String labelOf(RemoteControlTarget target);
 
+  /// What a musician can be given. A send without levels of its own is no mix.
+  List<RemoteControlTarget> get mixes;
+
   /// Null while there is none to show.
   JoinLink? get link;
 
@@ -46,6 +49,10 @@ abstract interface class JoinHostStore implements Listenable {
   /// A musician starts with every channel, so only the mix is left to choose.
   void choose(RemoteRole role);
   void chooseStrips(Set<String> strips);
+
+  /// Changes what a joined device can do.
+  Future<void> applyAccess(RemoteAccessEdit edit);
+  Future<void> removeDevice(String id);
   Future<void> startAppAccess();
   Future<void> startWebAccess();
 }

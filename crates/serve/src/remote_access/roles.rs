@@ -1,8 +1,8 @@
 //! Owner-only grants follow authenticated identities across WebSockets.
-//! No client IDs or grants survive revocation or a server restart. Only
-//! the default for a newly authenticated identity lives on disk.
+//! Only joined devices keep theirs over a restart. The default for a newly
+//! authenticated identity lives on disk.
 
-use super::{matches_secret, Client, RecorderPermit, RemoteAccess, State};
+use super::{Client, RecorderPermit, RemoteAccess, State};
 use openfader_engine::{engine::HostGrant, Engine};
 use serde_json::{json, Value};
 use std::{io::ErrorKind, path::PathBuf};
@@ -52,6 +52,19 @@ impl RemoteAccess {
         Ok(())
     }
 
+    /// Without a password anyone can sign in again as a new client, which must
+    /// not give more than the role it had.
+    pub(super) fn guard_new_clients(
+        &self,
+        state: &mut State,
+        grant: &HostGrant,
+    ) -> anyhow::Result<()> {
+        if grant.is_full() || state.password.is_some() {
+            return Ok(());
+        }
+        self.set_default(state, true)
+    }
+
     pub(crate) fn bind_actor(&self, id: &str, actor: &str, engine: &Engine) -> bool {
         // Serialize binding with revocation, replacement and issuance. The
         // socket's inbound loop is started only after this succeeds.
@@ -80,7 +93,7 @@ impl RemoteAccess {
         let client = state
             .clients
             .values()
-            .find(|client| matches_secret(&client.token, token) && client.grant.is_full())?;
+            .find(|client| client.has_token(token) && client.grant.is_full())?;
         Some(RecorderPermit(std::sync::Arc::downgrade(
             &client.recorder_grant,
         )))
@@ -94,7 +107,7 @@ impl RemoteAccess {
         let clients = ids
             .iter()
             .map(|&id| {
-                let Client { grant, actors, .. } = &state.clients[id];
+                let Client { grant, actors, device, .. } = &state.clients[id];
                 let hold = grant.hold(engine);
                 let stale = hold.is_some();
                 let role = if grant.is_full() {
@@ -104,7 +117,7 @@ impl RemoteAccess {
                 } else {
                     "musician"
                 };
-                json!({"id":id, "role":role, "stale":stale, "hold":hold, "connections":actors.len(),
+                json!({"id":id, "device":device, "role":role, "stale":stale, "hold":hold, "connections":actors.len(),
                 "main_faders":!stale && grant.main_faders(),
                 "strips":if stale {&[]} else {grant.selection()}})
             })
@@ -112,6 +125,7 @@ impl RemoteAccess {
         json!({"clients":ids,"access":{
             "revision":state.access_revision,
             "default":if state.read_only_default {"read_only"} else {"full"},
+            "guards_new":state.password.is_none(),
             "persistent":self.access_marker.is_some(),
             "catalogue":catalogue,
             "clients":clients
@@ -174,12 +188,20 @@ impl RemoteAccess {
             "Client no longer authorized."
         );
         let grant = Self::requested_grant(engine, body)?;
-        if !grant.is_full() && !state.read_only_default {
+        if !grant.is_full() && !state.read_only_default && state.password.is_none() {
             anyhow::ensure!(
                 body["protect_new"] == true,
                 "Confirm that new clients will start read-only."
             );
-            self.set_default(&mut state, true)?;
+        }
+        self.guard_new_clients(&mut state, &grant)?;
+        let client = state.clients.get_mut(id).expect("checked above");
+        let before = std::mem::replace(&mut client.grant, grant.clone());
+        if client.device.is_some() {
+            if let Err(error) = self.save_devices(&state) {
+                state.clients.get_mut(id).expect("checked above").grant = before;
+                return Err(error);
+            }
         }
         let client = state
             .clients
@@ -191,7 +213,6 @@ impl RemoteAccess {
         client
             .actors
             .retain(|actor| engine.set_host_grant(actor, &grant));
-        client.grant = grant;
         state.access_revision += 1;
         Ok(())
     }

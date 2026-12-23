@@ -5,6 +5,7 @@ import 'package:qr/qr.dart';
 import '../core/join_host.dart';
 import '../core/remote_access.dart';
 import '../ui/console.dart';
+import '../widgets/remote_client_access.dart';
 
 /// A code for another device to join with. Nothing on it moves while codes come
 /// and go.
@@ -67,6 +68,17 @@ class _JoinHostPageState extends State<JoinHostPage> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
+                  ),
+                  ConsoleIconButton(
+                    label: 'Joined devices',
+                    onPressed: store.access == null
+                        ? null
+                        : () => Navigator.of(context).push<void>(
+                            MaterialPageRoute<void>(
+                              builder: (_) => _DevicesPage(store),
+                            ),
+                          ),
+                    child: const Icon(Icons.devices),
                   ),
                 ],
               ),
@@ -194,10 +206,7 @@ class _JoinHostPageState extends State<JoinHostPage> {
       for (final t in targets)
         if (t.source) t,
     ];
-    final mixes = [
-      for (final t in targets)
-        if (!t.source) t,
-    ];
+    final mixes = store.mixes;
     Widget big(String label, IconData icon, bool on, VoidCallback onTap) =>
         Expanded(
           child: ConsoleKey(
@@ -670,4 +679,75 @@ class _QrPainter extends CustomPainter {
   @override
   bool shouldRepaint(_QrPainter old) =>
       old.image != image || old.ink != ink || old.paper != paper;
+}
+
+/// Every device that joined, with what it can do.
+class _DevicesPage extends StatelessWidget {
+  final JoinHostStore store;
+  const _DevicesPage(this.store);
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ConsolePalette.of(context);
+    return Scaffold(
+      backgroundColor: p.page,
+      body: SafeArea(
+        child: ListenableBuilder(
+          listenable: store,
+          builder: (context, _) => Column(
+            children: [
+              ConsoleControlBar(
+                horizontalPadding: AppDesign.spaceSm,
+                verticalPadding: AppDesign.toolbarVerticalPadding,
+                child: Row(
+                  spacing: AppDesign.spaceSm,
+                  children: [
+                    ConsoleIconButton(
+                      label: 'Back',
+                      onPressed: () => Navigator.pop(context),
+                      child: const Icon(Icons.arrow_back),
+                    ),
+                    const Expanded(
+                      child: ConsoleText(
+                        'Joined devices',
+                        role: ConsoleTextRole.sectionTitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(AppDesign.spaceLg),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        maxWidth: AppDesign.dialogMaxWidth,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (store.access case final view?)
+                            RemoteClientAccess(
+                              view: view,
+                              busy: store.busy,
+                              onApply: store.applyAccess,
+                              onRevoke: store.removeDevice,
+                            ),
+                          if (store.error case final error?)
+                            Text(error, style: TextStyle(color: p.amber)),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }

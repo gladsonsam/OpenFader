@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:http/http.dart' as http;
 import 'package:web_socket_channel/web_socket_channel.dart';
 
@@ -34,6 +35,8 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
   @override
   String get publicSessionCode => remoteClientCode(clientId);
   String get fingerprint => '';
+  String? get deviceToken => null;
+  final ValueNotifier<bool> removed = ValueNotifier(false);
   WebSocketChannel? _socket;
   Future<void>? _connecting;
   bool _disposed = false;
@@ -73,6 +76,14 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
     }
     return RemoteHost._(server.endpoint, id);
   }
+
+  static String deviceKey(String fingerprint) => 'remote_server_device_web';
+
+  static Future<RemoteHost?> resume(
+    Uri endpoint, {
+    required String fingerprint,
+    required String token,
+  }) async => null;
 
   static Future<RemoteHost> join(
     List<Uri> endpoints, {

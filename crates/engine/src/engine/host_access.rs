@@ -17,9 +17,11 @@ pub struct HostGrant {
 #[derive(Clone)]
 struct GrantScope {
     driver: String,
-    epoch: u64,
-    /// `None` when the driver cannot tell which mixer it is.
-    mixer: Option<LockScope>,
+    /// `None` after a restart, when only the mixer can tell.
+    epoch: Option<u64>,
+    /// See [`LockScope::fingerprint`]. `None` when the driver cannot tell
+    /// which mixer it is.
+    mixer: Option<String>,
 }
 
 /// Why a personal grant gives no access now.
@@ -66,16 +68,57 @@ impl HostGrant {
         self.main_faders
     }
 
+    /// For a file of the host. The mixer session is left out, as it ends with
+    /// the process.
+    pub fn saved(&self) -> serde_json::Value {
+        serde_json::json!({"full":self.full, "main_faders":self.main_faders,
+            "strips":self.selection,
+            "driver":self.scope.as_ref().map(|s| &s.driver),
+            "mixer":self.scope.as_ref().and_then(|s| s.mixer.as_ref())})
+    }
+
+    /// `None` when it is not exactly what [`Self::saved`] wrote.
+    pub fn from_saved(value: &serde_json::Value) -> Option<Self> {
+        let full = value["full"].as_bool()?;
+        let main_faders = value["main_faders"].as_bool()?;
+        let selection = value["strips"]
+            .as_array()?
+            .iter()
+            .map(|s| s.as_str().map(str::to_owned))
+            .collect::<Option<Vec<_>>>()?;
+        if full {
+            return selection.is_empty().then(Self::full);
+        }
+        if selection.is_empty() {
+            return Some(Self::read_only());
+        }
+        Some(Self {
+            full,
+            main_faders,
+            selection,
+            scope: Some(GrantScope {
+                driver: value["driver"].as_str()?.to_owned(),
+                epoch: None,
+                mixer: value["mixer"].as_str().map(str::to_owned),
+            }),
+        })
+    }
+
     pub fn hold(&self, engine: &Engine) -> Option<GrantHold> {
         let scope = self.scope.as_ref()?;
-        if scope.epoch == engine.connection_generation() && scope.driver == engine.active_driver() {
+        if scope.epoch == Some(engine.connection_generation()) && scope.driver == engine.active_driver() {
             return None;
         }
         let Some(mixer) = &scope.mixer else {
             return Some(GrantHold::Ended);
         };
         if scope.driver != engine.active_driver()
-            || engine.lock_scope.lock().unwrap().as_ref() != Some(mixer)
+            || engine
+                .lock_scope
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_none_or(|now| now.fingerprint() != *mixer)
         {
             return Some(GrantHold::Changed);
         }
@@ -212,8 +255,8 @@ impl Engine {
             selection: keys,
             scope: Some(GrantScope {
                 driver: driver.to_owned(),
-                epoch,
-                mixer: catalogue.mixer,
+                epoch: Some(epoch),
+                mixer: catalogue.mixer.map(|scope| scope.fingerprint()),
             }),
         })
     }

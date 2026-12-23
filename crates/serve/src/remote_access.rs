@@ -2,11 +2,13 @@
 //! administrators or accept the desktop master credential.
 //!
 //! Storage must protect the private key from other users and atomically
-//! initialize an identity across processes. Client credentials are memory-only:
-//! restarting the service requires clients to authenticate again. A listener must use
+//! initialize an identity across processes. A client that signed in has to do so
+//! again after a restart. One that joined keeps its token until it is removed;
+//! only a hash of that is stored. A listener must use
 //! TLS, authenticate every remote request, and close active connections when a
 //! client is revoked or remote access is disabled.
 
+mod devices;
 mod roles;
 
 use sha2::{Digest, Sha256};
@@ -176,10 +178,37 @@ impl PartialEq for RecorderPermit {
 
 struct Client {
     recorder_grant: Arc<()>,
-    token: String,
+    token_hash: [u8; 32],
+    /// The name of a device that joined and that a restart keeps.
+    device: Option<String>,
     grant: openfader_engine::engine::HostGrant,
     actors: std::collections::HashSet<String>,
     active: tokio::sync::watch::Sender<bool>,
+}
+
+impl Client {
+    fn new(
+        token_hash: [u8; 32],
+        grant: openfader_engine::engine::HostGrant,
+        device: Option<String>,
+    ) -> Self {
+        Self {
+            recorder_grant: Arc::new(()),
+            token_hash,
+            device,
+            grant,
+            actors: Default::default(),
+            active: tokio::sync::watch::channel(true).0,
+        }
+    }
+    fn has_token(&self, token: &str) -> bool {
+        bool::from(self.token_hash.ct_eq(&hash_token(token)))
+    }
+    /// Ends what is open. The device can connect again.
+    fn disconnect(&mut self) {
+        self.active.send_replace(false);
+        *self = Self::new(self.token_hash, self.grant.clone(), self.device.take());
+    }
 }
 
 pub struct RemoteAccess {
@@ -187,6 +216,7 @@ pub struct RemoteAccess {
     state: Mutex<State>,
     password_file: Option<std::path::PathBuf>,
     access_marker: Option<std::path::PathBuf>,
+    devices_file: Option<std::path::PathBuf>,
 }
 
 fn random_hex(bytes: usize) -> anyhow::Result<String> {
@@ -201,6 +231,10 @@ fn hex(data: &[u8]) -> String {
         write!(out, "{byte:02x}").expect("writing to String cannot fail");
     }
     out
+}
+/// Enough for a token, which is 32 random bytes.
+fn hash_token(token: &str) -> [u8; 32] {
+    Sha256::digest(token.as_bytes()).into()
 }
 fn matches_secret(a: &str, b: &str) -> bool {
     a.len() == b.len() && bool::from(a.as_bytes().ct_eq(b.as_bytes()))
@@ -219,6 +253,7 @@ impl RemoteAccess {
             state: Mutex::new(State::default()),
             password_file: None,
             access_marker: None,
+            devices_file: None,
         })
     }
     pub fn with_password_file(mut self, path: std::path::PathBuf) -> anyhow::Result<Self> {
@@ -280,25 +315,11 @@ impl RemoteAccess {
             }
             None => serde_json::json!({"password_required":false}),
         };
-        let parent = path
-            .parent()
-            .ok_or_else(|| anyhow::anyhow!("Invalid settings path"))?;
-        std::fs::create_dir_all(parent)?;
-        let temporary = parent.join(format!(".remote-password-{}", random_hex(12)?));
-        let result = (|| -> anyhow::Result<()> {
-            use std::io::Write;
-            let mut file = create_private(&temporary)?;
-            file.write_all(&serde_json::to_vec(&document)?)?;
-            file.sync_all()?;
-            std::fs::rename(&temporary, path)?;
-            #[cfg(unix)]
-            std::fs::File::open(parent)?.sync_all()?;
-            Ok(())
-        })();
-        if result.is_err() {
-            let _ = std::fs::remove_file(&temporary);
+        devices::write_private(path, &document)?;
+        // Its limited clients could come back as new ones without a password.
+        if password.is_none() && state.clients.values().any(|c| !c.grant.is_full()) {
+            self.set_default(&mut state, true)?;
         }
-        result?;
         state.password = password;
         state.pending = None;
         state.next_login = None;
@@ -307,7 +328,14 @@ impl RemoteAccess {
         }
         state.clients.clear();
         state.access_revision += 1;
-        Ok(())
+        self.save_devices(&state)
+    }
+    /// Whether [value] is the password now, so setting it changes nothing.
+    pub fn is_password(&self, value: &str) -> bool {
+        match &self.state.lock().unwrap().password {
+            Some(password) => password.verify(value),
+            None => value.is_empty(),
+        }
     }
     pub fn connect(&self, password: &str) -> anyhow::Result<ClientCredential> {
         let mut state = self.state.lock().unwrap();
@@ -322,18 +350,11 @@ impl RemoteAccess {
         }
         let client_id = random_hex(16)?;
         let bearer_token = random_hex(32)?;
-        let (active, _) = tokio::sync::watch::channel(true);
         let grant = state.initial_grant();
         state.access_revision += 1;
         state.clients.insert(
             client_id.clone(),
-            Client {
-                recorder_grant: Arc::new(()),
-                token: bearer_token.clone(),
-                grant,
-                actors: Default::default(),
-                active,
-            },
+            Client::new(hash_token(&bearer_token), grant, None),
         );
         Ok(ClientCredential {
             client_id,
@@ -350,16 +371,17 @@ impl RemoteAccess {
     pub fn is_enabled(&self) -> bool {
         self.state.lock().unwrap().enabled
     }
-    /// Disabling revokes all clients and invalidates any pending pairing.
+    /// Disabling closes every connection, ends the sign-ins and invalidates any
+    /// pending pairing. Joined devices are kept.
     pub fn set_enabled(&self, enabled: bool) {
         let mut state = self.state.lock().unwrap();
         state.enabled = enabled;
         if !enabled {
             state.pending = None;
-            for client in state.clients.values() {
-                client.active.send_replace(false);
-            }
-            state.clients.clear();
+            state.clients.retain(|_, client| {
+                client.disconnect();
+                client.device.is_some()
+            });
             state.access_revision += 1;
         }
     }
@@ -394,6 +416,15 @@ impl RemoteAccess {
     }
     /// A successful exchange consumes the secret atomically.
     pub fn exchange(&self, secret: &str) -> anyhow::Result<ClientCredential> {
+        self.exchange_as(secret, None)
+    }
+    /// A client that gives its name is kept until the owner removes it. One
+    /// from before that is a sign-in like any other.
+    pub(crate) fn exchange_as(
+        &self,
+        secret: &str,
+        name: Option<&str>,
+    ) -> anyhow::Result<ClientCredential> {
         let mut state = self.state.lock().unwrap();
         anyhow::ensure!(state.enabled, "remote access disabled");
         let valid = state
@@ -401,31 +432,35 @@ impl RemoteAccess {
             .as_ref()
             .is_some_and(|p| Instant::now() < p.expires && matches_secret(&p.secret, secret));
         anyhow::ensure!(valid, "invalid or expired pairing secret");
+        let device = name
+            .filter(|_| self.devices_file.is_some())
+            .map(devices::plain_name);
+        anyhow::ensure!(
+            device.is_none() || self.room_for_device(&state),
+            "too many devices"
+        );
         let client_id = random_hex(16)?;
         let bearer_token = random_hex(32)?;
         let grant = match state.pending.take().and_then(|p| p.grant) {
             Some(grant) => {
-                // Otherwise signing in again would give more than the code did.
-                if !grant.is_full() {
-                    self.set_default(&mut state, true)?;
-                }
+                self.guard_new_clients(&mut state, &grant)?;
                 grant
             }
             None => state.initial_grant(),
         };
-        let (active, _) = tokio::sync::watch::channel(true);
-        state.paired += 1;
-        state.access_revision += 1;
+        let lasting = device.is_some();
         state.clients.insert(
             client_id.clone(),
-            Client {
-                recorder_grant: Arc::new(()),
-                token: bearer_token.clone(),
-                grant,
-                actors: Default::default(),
-                active,
-            },
+            Client::new(hash_token(&bearer_token), grant, device),
         );
+        if lasting {
+            if let Err(error) = self.save_devices(&state) {
+                state.clients.remove(&client_id);
+                return Err(error);
+            }
+        }
+        state.paired += 1;
+        state.access_revision += 1;
         Ok(ClientCredential {
             client_id,
             bearer_token,
@@ -440,7 +475,7 @@ impl RemoteAccess {
         state
             .clients
             .iter()
-            .find(|(_, candidate)| matches_secret(&candidate.token, token))
+            .find(|(_, candidate)| candidate.has_token(token))
             .map(|(id, _)| id.clone())
     }
     /// Atomically authenticate and subscribe to revocation or disable.
@@ -456,7 +491,7 @@ impl RemoteAccess {
         state
             .clients
             .iter()
-            .find(|(_, client)| matches_secret(&client.token, token))
+            .find(|(_, client)| client.has_token(token))
             .map(|(id, client)| (id.clone(), client.active.subscribe()))
     }
     pub fn clients(&self) -> Vec<String> {
@@ -465,14 +500,34 @@ impl RemoteAccess {
         clients
     }
     pub fn revoke(&self, client_id: &str) -> bool {
+        self.remove(client_id).unwrap_or(true)
+    }
+    /// The client is out at once. An error means that a restart would bring a
+    /// joined device back.
+    pub(crate) fn remove(&self, client_id: &str) -> anyhow::Result<bool> {
         let mut state = self.state.lock().unwrap();
-        if let Some(client) = state.clients.remove(client_id) {
-            state.access_revision += 1;
-            client.active.send_replace(false);
-            true
-        } else {
-            false
+        let Some(client) = state.clients.remove(client_id) else {
+            return Ok(false);
+        };
+        state.access_revision += 1;
+        client.active.send_replace(false);
+        if client.device.is_some() {
+            self.save_devices(&state)?;
         }
+        Ok(true)
+    }
+    /// Ends a sign-in, or closes the connections of a joined device.
+    pub(crate) fn end_session(&self, client_id: &str) {
+        let mut state = self.state.lock().unwrap();
+        match state.clients.get_mut(client_id) {
+            Some(client) if client.device.is_some() => client.disconnect(),
+            Some(client) => {
+                client.active.send_replace(false);
+                state.clients.remove(client_id);
+            }
+            None => return,
+        }
+        state.access_revision += 1;
     }
 }
 
@@ -574,5 +629,42 @@ mod tests {
                 .count(),
             1
         );
+    }
+    #[test]
+    fn a_joined_device_keeps_its_role_until_it_is_removed() {
+        let root = std::env::temp_dir().join(format!("openfader-devices-{}", random_hex(8).unwrap()));
+        let file = root.join("devices.json");
+        let storage = Storage::default();
+        let start = || {
+            let service = RemoteAccess::new(&storage)
+                .unwrap()
+                .with_devices_file(file.clone())
+                .unwrap();
+            service.set_enabled(true);
+            service
+        };
+        let service = start();
+        let grant = openfader_engine::engine::HostGrant::read_only();
+        let secret = service
+            .begin_pairing_as(Duration::from_secs(10), Some(grant))
+            .unwrap();
+        let device = service.exchange_as(&secret, Some("Stage\n phone")).unwrap();
+        let signed_in = service.connect("").unwrap();
+        service.set_enabled(false);
+        assert!(service.authenticate(&device.bearer_token).is_none());
+        let stored = std::fs::read_to_string(&file).unwrap();
+        assert!(!stored.contains(&device.bearer_token));
+
+        let service = start();
+        assert!(service.authenticate(&signed_in.bearer_token).is_none());
+        assert_eq!(
+            service.authenticate(&device.bearer_token),
+            Some(device.client_id.clone())
+        );
+        assert!(service.recorder_permit(&device.bearer_token).is_none());
+        assert!(service.remove(&device.client_id).unwrap());
+        assert!(service.authenticate(&device.bearer_token).is_none());
+        assert!(start().authenticate(&device.bearer_token).is_none());
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

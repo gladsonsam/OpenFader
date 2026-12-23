@@ -268,6 +268,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             .where((strip) => strip.key == key)
             .firstOrNull
             ?.name,
+        widget.store.isPersonalMix,
       );
     }
     openedJoinLink.addListener(_takeJoinLink);
@@ -981,7 +982,22 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         );
         if (trust != true || !mounted) return;
       }
-      final host = await _authenticateServer(server);
+      final key = RemoteHost.deviceKey(server.fingerprint);
+      final RemoteHost? host;
+      if (prefs.getString(key) case final token?) {
+        host = await RemoteHost.resume(
+          endpoint,
+          fingerprint: server.fingerprint,
+          token: token,
+        );
+        if (host == null) {
+          // Signing in now could give it other rights without being asked.
+          await _forgetServer(server.fingerprint);
+          return;
+        }
+      } else {
+        host = await _authenticateServer(server);
+      }
       if (host == null) return;
       await _openServer(host);
     } catch (error) {
@@ -995,6 +1011,17 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       _serverConnecting = false;
       _takeJoinLink();
     }
+  }
+
+  /// The host has removed this device, so its key is of no use any more.
+  Future<void> _forgetServer(String fingerprint) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(RemoteHost.deviceKey(fingerprint));
+    if (!mounted) return;
+    setState(
+      () => _serverConnectionError =
+          'The server removed this device. Join it again.',
+    );
   }
 
   /// Until the user has left it. A join link can lead on to another server.
@@ -1042,14 +1069,27 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       await prefsService.setLastMixerAddr(endpoint.toString());
       await prefsService.setReconnectArmed(true);
       if (!mounted) return null;
+      // The same message can come again after this.
+      setState(() => _serverConnectionError = null);
       _shellLoop?.cancel();
       final route = MaterialPageRoute<RemoteHost>(
         builder: (_) =>
             AppShell(api: host, store: remoteStore!, isRealEngine: true),
       );
-      final next = await Navigator.of(context).push(route);
+      final navigator = Navigator.of(context);
+      void leave() {
+        if (!host.removed.value || !route.isActive) return;
+        // Whatever is open above it belongs to it too.
+        navigator.popUntil((r) => r == route || r.isFirst);
+        if (route.isCurrent) navigator.pop();
+      }
+
+      host.removed.addListener(leave);
+      final next = await navigator.push(route);
+      host.removed.removeListener(leave);
       // Until then the page would report that its server is gone.
       await route.completed;
+      if (host.removed.value) await _forgetServer(host.fingerprint);
       return next;
     } finally {
       remoteStore?.dispose();
@@ -1123,11 +1163,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           : _conn.isConnected && !_mixer.demo
           ? _mixer.connectionDisplayName
           : null,
-      onJoin: () => RemoteHost.join(
-        endpoints,
-        fingerprint: link.fingerprint,
-        secret: link.secret,
-      ),
+      onJoin: () => _join(link, endpoints, prefs),
       onDrop: (host) => unawaited(host.disconnect()),
     );
     if (host == null) return;
@@ -1147,6 +1183,39 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     } finally {
       _serverConnecting = false;
     }
+  }
+
+  /// A device that the host knows keeps its role and does not use the code.
+  Future<RemoteHost> _join(
+    JoinLink link,
+    List<Uri> endpoints,
+    SharedPreferences prefs,
+  ) async {
+    final key = RemoteHost.deviceKey(link.fingerprint);
+    if (prefs.getString(key) case final token?) {
+      for (final endpoint in endpoints) {
+        final RemoteHost? known;
+        try {
+          known = await RemoteHost.resume(
+            endpoint,
+            fingerprint: link.fingerprint,
+            token: token,
+          );
+        } catch (_) {
+          continue; // Not at this address.
+        }
+        if (known != null) return known;
+        await prefs.remove(key);
+        break;
+      }
+    }
+    final host = await RemoteHost.join(
+      endpoints,
+      fingerprint: link.fingerprint,
+      secret: link.secret,
+    );
+    if (host.deviceToken case final token?) await prefs.setString(key, token);
+    return host;
   }
 
   void _addDevice() => Navigator.of(context).push<void>(

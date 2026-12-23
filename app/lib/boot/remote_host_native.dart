@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show ValueNotifier;
 
 import '../core/remote_access.dart' show remoteClientCode;
 import '../engine_protocol.dart';
@@ -32,6 +33,14 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
   @override
   String get publicSessionCode => remoteClientCode(clientId);
   String get fingerprint => _fingerprint;
+
+  /// Lets this device come back with its own role, until the host removes it.
+  /// Null after a plain sign-in.
+  String? get deviceToken => _joined ? _token : null;
+  bool _joined = false;
+
+  /// Turns true when the host has removed this joined device.
+  final ValueNotifier<bool> removed = ValueNotifier(false);
   String? _token;
   WebSocket? _socket;
   Future<void>? _connecting;
@@ -100,6 +109,20 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
   static String pinKey(Uri endpoint) =>
       'remote_server_pin_${sha256.convert(utf8.encode(endpoint.toString()))}';
 
+  /// Where the token for the host with this [fingerprint] is kept.
+  static String deviceKey(String fingerprint) =>
+      'remote_server_device_$fingerprint';
+
+  /// What the host calls this device in its list.
+  static String get _deviceName => switch (Platform.localHostname) {
+    '' || 'localhost' => switch (Platform.operatingSystem) {
+      'android' => 'Android device',
+      'ios' => 'Apple device',
+      _ => 'Device',
+    },
+    final name => name,
+  };
+
   static Future<RemoteServer> inspect(String address,
       {String? trustedFingerprint}) async {
     final endpoint = parseAddress(address);
@@ -157,14 +180,17 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
           endpoint,
           fingerprint,
           '/pair',
-          body: {'secret': secret},
-          refused: 'This code was used or has ended. Scan a new one.',
+          body: {'secret': secret, 'device': _deviceName},
+          refused: StateError(
+            'This code was used or has ended. Scan a new one.',
+          ),
         );
         if (result case {
           'client_id': final String id,
           'token': final String token,
         } when id.isNotEmpty && token.isNotEmpty) {
-          return RemoteHost._(endpoint, fingerprint, id, token);
+          return RemoteHost._(endpoint, fingerprint, id, token)
+            .._joined = true;
         }
         throw const FormatException('Invalid server authentication response');
       } on TlsException {
@@ -179,11 +205,37 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
     throw failure ?? StateError('This code has no address.');
   }
 
+  /// Comes back as a device that joined before, or gives null when the host
+  /// has removed it.
+  static Future<RemoteHost?> resume(
+    Uri endpoint, {
+    required String fingerprint,
+    required String token,
+  }) async {
+    const removed = FormatException('Unknown device');
+    try {
+      final result = await _request(
+        endpoint,
+        fingerprint,
+        '/device',
+        token: token,
+        refused: removed,
+      );
+      if (result case {'client_id': final String id} when id.isNotEmpty) {
+        return RemoteHost._(endpoint, fingerprint, id, token).._joined = true;
+      }
+      throw const FormatException('Invalid server authentication response');
+    } on FormatException catch (error) {
+      if (identical(error, removed)) return null;
+      rethrow;
+    }
+  }
+
   static Future<Map<String, dynamic>> _request(
       Uri endpoint, String fingerprint, String path,
       {String? token,
       Map<String, dynamic>? body,
-      String? refused,
+      Object? refused,
       Duration timeout = const Duration(seconds: 4)}) async {
     final client = _client(endpoint, fingerprint);
     try {
@@ -208,7 +260,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
       final response = await req.close().timeout(timeout);
       final text = await utf8.decoder.bind(response).join().timeout(ioTimeout);
       if (response.statusCode == 401 || response.statusCode == 403) {
-        throw StateError(refused ??
+        throw refused ?? StateError(
             'Server password incorrect, or access denied (HTTP ${response.statusCode})');
       }
       if (response.statusCode == 429) {
@@ -283,8 +335,17 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
         client.close(force: true);
       });
       socket.add(Cmds.hello(false));
-    } catch (_) {
+    } catch (error) {
       client.close(force: true);
+      // The host answered but did not let it in.
+      if (_joined && error is WebSocketException && !_disposed) {
+        final known = await resume(
+          endpoint,
+          fingerprint: _fingerprint,
+          token: token,
+        );
+        if (known == null && !_disposed) removed.value = true;
+      }
       rethrow;
     }
   }

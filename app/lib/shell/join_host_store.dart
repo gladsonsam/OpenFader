@@ -10,10 +10,16 @@ import '../core/remote_access.dart';
 
 /// Asks the server of this computer. The shell loop drives it.
 class ShellJoinHostStore extends ChangeNotifier implements JoinHostStore {
-  ShellJoinHostStore(this._host, this._name, this._stripName);
+  ShellJoinHostStore(
+    this._host,
+    this._name,
+    this._stripName,
+    this._isMix,
+  );
   final DesktopHost _host;
   final String _name;
   final String? Function(String key) _stripName;
+  final bool Function(String key) _isMix;
 
   bool _open = false, _polling = false, _disposed = false;
   DateTime _polled = DateTime.fromMillisecondsSinceEpoch(0);
@@ -49,12 +55,20 @@ class ShellJoinHostStore extends ChangeNotifier implements JoinHostStore {
   }
 
   @override
+  List<RemoteControlTarget> get mixes => [
+    for (final target in access?.targets ?? const <RemoteControlTarget>[])
+      if (!target.source && _isMix(target.key)) target,
+  ];
+
+  @override
   bool get appAccess => _status['enabled'] == true;
   @override
   bool get passwordRequired => _status['password_required'] == true;
   @override
   bool get protectsNew =>
-      role != RemoteRole.full && access?.defaultRole == RemoteRole.full;
+      role != RemoteRole.full &&
+      access?.guardsNew == true &&
+      access?.defaultRole == RemoteRole.full;
   @override
   String? get webAddress => _status['web_enabled'] == true
       ? (_status['web_urls'] as List?)?.whereType<String>().firstOrNull
@@ -68,9 +82,8 @@ class ShellJoinHostStore extends ChangeNotifier implements JoinHostStore {
   bool get complete {
     if (role != RemoteRole.musician) return true;
     final targets = access?.targets ?? const [];
-    bool has(bool source) =>
-        targets.any((t) => t.source == source && strips.contains(t.key));
-    return has(true) && (has(false) || targets.every((t) => t.source));
+    return targets.any((t) => t.source && strips.contains(t.key)) &&
+        (mixes.isEmpty || mixes.any((t) => strips.contains(t.key)));
   }
 
   @override
@@ -135,6 +148,19 @@ class ShellJoinHostStore extends ChangeNotifier implements JoinHostStore {
     _notify();
     unawaited(_end().then((_) => _poll()));
   }
+
+  @override
+  Future<void> applyAccess(RemoteAccessEdit edit) async {
+    if (!edit.current(access)) {
+      error = 'It changed meanwhile. Try again.';
+      _notify();
+      return;
+    }
+    await _switch('access', edit.body);
+  }
+
+  @override
+  Future<void> removeDevice(String id) => _switch('revoke', {'client_id': id});
 
   @override
   Future<void> startAppAccess() => _switch('enable', {'ip': '0.0.0.0'});

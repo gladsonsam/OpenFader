@@ -780,6 +780,10 @@ mixin _AppStoreAccess on _AppStoreContext {
         null => null,
       };
 
+  /// Whether [target] is a mix that a musician can open.
+  bool isPersonalMix(String target) =>
+      busRows.any((row) => personalMixRoute(row.id)?.target == target);
+
   /// Where the sends of this mix go. The same route in another connection to
   /// the same mixer is the same mix.
   PersonalMixRoute? personalMixRoute(String id) {
