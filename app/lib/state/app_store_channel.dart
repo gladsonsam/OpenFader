@@ -202,7 +202,8 @@ mixin _AppStoreChannel on _AppStoreContext {
   bool paramApplies(String leaf) =>
       _leafApplies(leaf) &&
       (engine.clientPolicy?.waiting == true ||
-          _accessParamAllowed(_channel, _providerLeaf(engine, leaf)));
+          _accessParamAllowed(_channel, _providerLeaf(engine, leaf),
+              lasting: true));
 
   /// Whether the mixer has it here, also where this device may not change it.
   bool _leafApplies(String leaf) {

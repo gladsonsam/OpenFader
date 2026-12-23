@@ -258,7 +258,8 @@ mixin _AppStorePresets on _AppStoreContext {
           kind: kind);
       if (engine.clientPolicy?.waiting != true &&
           _presetFields(target)
-              .any((field) => !_accessParamAllowed(channel, field))) {
+              .any((field) =>
+                  !_accessParamAllowed(channel, field, lasting: true))) {
         return null;
       }
       _presetTargets[target] = _presetGeneration;

@@ -86,6 +86,20 @@ bool hasMixTools(MixerController controller) =>
 /// mix or this mixer is left out.
 Future<void> showMixTools(
     BuildContext context, MixerController controller) async {
+  // A second tap while the mix is read would open them twice.
+  if (_readingTools.contains(controller)) return;
+  _readingTools.add(controller);
+  try {
+    await _showMixTools(context, controller);
+  } finally {
+    _readingTools.remove(controller);
+  }
+}
+
+final _readingTools = <MixerController>{};
+
+Future<void> _showMixTools(
+    BuildContext context, MixerController controller) async {
   final store = controller.store;
   final epoch = store.connectionEpoch;
   final copyMenu = store.inspectMixCopy();
@@ -104,6 +118,7 @@ Future<void> showMixTools(
     ]),
     Future<void>.delayed(const Duration(milliseconds: 300)),
   ]);
+  _readingTools.remove(controller);
   if (!context.mounted || store.connectionEpoch != epoch) return;
 
   List<(String, IconData, Future<void> Function()?)> tools(

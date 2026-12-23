@@ -33,7 +33,7 @@ mixin _AppStoreDestinations on _AppStoreContext {
   @override
   bool _destinationOpen(DestinationControlVm control) =>
       engine.clientPolicy?.waiting == true ||
-      _accessDestinationAllowed(control);
+      _accessDestinationAllowed(control, lasting: true);
 
   @override
   bool destinationControlIsCurrent(DestinationControlVm control) =>
