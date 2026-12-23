@@ -146,7 +146,7 @@ extension _LinkedEdits on _AppStoreContext {
       scope.revision,
       output?.generation,
       output?.revision,
-      field.startsWith('eq') ? outputEqSelector?.control : null,
+      field.startsWith('eq') ? _outputEqFor(strip.key)?.control : null,
     );
     return (
       identity: (

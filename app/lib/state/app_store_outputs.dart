@@ -8,6 +8,7 @@ abstract interface class _AppStoreOutputsContract {
   int get _outputContextRevision;
   int get _outputRelationshipRevision;
   void _observeOutputProcessingContext();
+  OutputEqSelector? _outputEqFor(String target);
 }
 
 mixin _AppStoreOutputs on _AppStoreContext {
@@ -128,6 +129,7 @@ mixin _AppStoreOutputs on _AppStoreContext {
 
   // Only opt into strip editors for a matching output and topology. A
   // destination ID alone must never fall back to the previous input strip.
+  @override
   OutputEqSelector? _outputEqFor(String target) {
     final policy = mixerProviderPolicy(engine.driver);
     if (!policy.masterChannelProcessing ||

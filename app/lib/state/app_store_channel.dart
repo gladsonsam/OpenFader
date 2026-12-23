@@ -69,7 +69,7 @@ mixin _AppStoreChannel on _AppStoreContext {
   @override
   void _selectProcessorStrip(int ch) {
     if (_channel == ch) return;
-    _cancelEqGesture();
+    _releaseLinkedMotions();
     _channel = ch;
     _syncSelectedChannelMeters();
     _observeGain();
@@ -137,7 +137,8 @@ mixin _AppStoreChannel on _AppStoreContext {
       if (canonical == null) return null;
       field = canonical;
     }
-    return ps.optimisticValue(_maps, ch, field);
+    return _linkedMotionValue(ch, field) ??
+        ps.optimisticValue(_maps, ch, field);
   }
 
   @override
@@ -219,7 +220,16 @@ mixin _AppStoreChannel on _AppStoreContext {
     if (field.startsWith('send')) return _sendEditContext(_channel, field);
     final fields = _linkedEditFields(field);
     if (fields == null) return null;
-    return _linkedEdit(_channel, field, fields)?.identity;
+    final edit = _linkedEdit(_channel, field, fields,
+        settling: _linkedMotion(_channel, fields) != null);
+    if (edit == null) return null;
+    // An own edit that arrives does not close the control that is in use.
+    final rows = _reviewedRows(edit.rows);
+    if (identical(rows, edit.rows)) return edit.identity;
+    return (
+      context: (edit.scope, jsonEncode(rows)),
+      paired: edit.identity.paired,
+    );
   }
 
   @override
@@ -241,7 +251,10 @@ mixin _AppStoreChannel on _AppStoreContext {
       return false;
     }
     final fields = _linkedEditFields(desk);
-    if (fields != null && _linkedEdit(_channel, desk, fields) == null) {
+    if (fields != null &&
+        _linkedEdit(_channel, desk, fields,
+                settling: _linkedMotion(_channel, fields) != null) ==
+            null) {
       return false;
     }
     if (outputProcessingTarget != null && desk.startsWith('eq')) {
@@ -442,7 +455,12 @@ mixin _AppStoreChannel on _AppStoreContext {
     }
     final fields = _linkedEditFields(desk);
     if (fields != null) {
-      if (desk.startsWith('eq')) _cancelEqGesture();
+      // The value where a control was left must arrive, also when an earlier
+      // edit of its group is still on its way.
+      if (isDspRange || _linkedMotion(ch, fields) != null) {
+        _queueLinkedEdit(ch, desk, coerced, fields);
+        return;
+      }
       final edit = _linkedEdit(ch, desk, fields);
       if (edit == null || coerced == edit.observed) return;
       _send(Cmds.paramGuarded(ch, desk, coerced, edit.expected));
