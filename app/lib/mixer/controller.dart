@@ -701,6 +701,39 @@ class MixerController extends ChangeNotifier {
     };
   }
 
+  /// The rows that no strip of this mixer has for this client in any mix, with
+  /// what they were read from.
+  (Object, Set<StripElement>)? _absent;
+  Set<StripElement> get absentRows {
+    final from = (contentRevision, activeLayer, setup);
+    if (_absent case (final read, final rows)? when read == from) return rows;
+    bool ever(MixerChannel ch, StripElement row) =>
+        stripHas(ch, row) ||
+        const {
+              StripElement.mute,
+              StripElement.solo,
+              StripElement.pan,
+            }.contains(row) &&
+            edit.hasRow(ch, row) &&
+            !store.controlLocked(ch.master ? -1 : ch.channel!, row.name);
+    bool shows(StripKind kind, StripElement row) =>
+        stripLayout(kind).shows(row);
+    final rows = {
+      for (final row in emptyRows(const []))
+        if (!(shows(StripKind.main, row) && ever(master, row)) &&
+            !store.engine.strips.any(
+              (strip) =>
+                  strip.key != 'main' &&
+                  strip.key != store.masterProcessingTarget &&
+                  shows(_kindOf(strip.ch), row) &&
+                  ever(_channel(strip), row),
+            ))
+          row,
+    };
+    _absent = (from, rows);
+    return rows;
+  }
+
   /// The rows in which none of [strips] has anything.
   Set<StripElement> emptyRows(
     Iterable<MixerChannel> strips, {
