@@ -824,11 +824,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         },
         AppTab.settings => [_tab.name, _settingsPlace.section.name],
         AppTab.recorder => [_tab.name, if (_recorderPlace.playback) 'playback'],
-        AppTab.fx => [
-          _tab.name,
-          if (_fx.slots.elementAtOrNull(_fx.selected) case final effect?)
-            '${effect.slot}',
-        ],
+        AppTab.fx => [_tab.name, if (_fx.slot case final slot?) '$slot'],
         _ => [_tab.name],
       }.map(Uri.encodeComponent),
     ].join('/')}';

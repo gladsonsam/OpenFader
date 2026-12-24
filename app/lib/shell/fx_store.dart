@@ -440,6 +440,9 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
   @override
   int get selected => _sel.clamp(0, _raw.isEmpty ? 0 : _raw.length - 1);
 
+  /// The mixer's number of the open effect.
+  int? get slot => _cur?.slot;
+
   @override
   String? get typeGuard {
     final guard = _cur?.guard;
