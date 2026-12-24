@@ -630,8 +630,7 @@ class _GroupMembershipState extends State<_GroupMembership> {
         builder: (context, _) {
           final targets = [
             for (final strip in store.assignmentStrips)
-              if (store.captureNameTarget(strip.ch) case final target?)
-                target
+              ?store.captureNameTarget(strip.ch),
           ];
           final choices = <String, String>{};
           for (final target in targets) {
