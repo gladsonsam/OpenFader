@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:material_ui/material_ui.dart';
 
 import '../core/live_inserts.dart';
@@ -12,7 +10,8 @@ import 'plugins_parts.dart';
 String _decibels(double level) => '${level.toStringAsFixed(1)} dB';
 
 /// The end of the way of an input, or of both of a pair: whether it goes
-/// through its plugins to an output now, how loud and how late.
+/// through its plugins to an output now, how loud and how late. One row like
+/// those of the plugins above it.
 class LiveInsertLine extends StatefulWidget {
   final PluginStore store;
   final PluginTarget target;
@@ -25,18 +24,8 @@ class LiveInsertLine extends StatefulWidget {
   });
 
   /// The same whether they are on, off or ended, so that nothing moves.
-  static double heightOf(BuildContext context, int inputs) =>
-      1 +
-      inputs * _rowOf(context) +
-      math.max(AppDesign.touchTarget, _noteOf(context)) +
-      AppDesign.spaceXs;
-
-  static double _rowOf(BuildContext context) =>
-      ConsoleSectionRow.heightOf(context) + AppDesign.spaceSm;
-
-  /// Two lines for a reason.
-  static double _noteOf(BuildContext context) =>
-      2 * ConsoleStatusLine.heightOf(context, ConsoleTextRole.smallLabel);
+  static double heightOf(BuildContext context) =>
+      1 + ConsoleSectionRow.twoLinesOf(context);
 
   @override
   State<LiveInsertLine> createState() => _LiveInsertLineState();
@@ -91,22 +80,29 @@ class _LiveInsertLineState extends State<LiveInsertLine> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: inserts,
+    listenable: Listenable.merge([
+      inserts,
+      for (final input in widget.inputs) inserts.levelOf(input),
+    ]),
     builder: (context, _) => SizedBox(
-      height: LiveInsertLine.heightOf(context, widget.inputs.length),
+      height: LiveInsertLine.heightOf(context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           const ConsoleSectionLine(),
-          if (inserts.state case final state?) ..._lines(context, state),
+          if (inserts.state case final state?)
+            Expanded(child: _row(context, state)),
         ],
       ),
     ),
   );
 
-  List<Widget> _lines(BuildContext context, LiveInsertState state) {
+  Widget _row(BuildContext context, LiveInsertState state) {
     final known = [for (final input in widget.inputs) ?state.on(input)];
-    final on = known.where((insert) => insert.on);
+    final on = [
+      for (final insert in known)
+        if (insert.on) insert,
+    ];
     final starting = widget.inputs.any(inserts.isStarting);
     final reason = starting
         ? 'It is being turned on.'
@@ -115,46 +111,39 @@ class _LiveInsertLineState extends State<LiveInsertLine> {
         : inserts.device == null
         ? 'Choose an audio interface first.'
         : null;
-    final (note, tone) = _note(state, known, starting, reason);
-    final delay = _longest([for (final insert in on) ?state.delayOf(insert)]);
-    return [
-      for (final input in widget.inputs)
-        SizedBox(
-          height: LiveInsertLine._rowOf(context),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
-            child: _way(context, input, state.on(input)),
-          ),
-        ),
-      Expanded(
-        child: Padding(
-          padding: const EdgeInsets.only(
-            left: AppDesign.spaceMd,
-            right: AppDesign.spaceXs,
-            bottom: AppDesign.spaceXs,
-          ),
+    final (note, tone) = _note(state, known, on, starting, reason);
+    return Builder(
+      builder: (anchor) {
+        final open = on.isEmpty ? null : () => _showLevel(anchor);
+        return PluginRow(
+          onTap:
+              open ??
+              // All of a reason that is too long for its line.
+              (starting || known.isEmpty && reason == null
+                  ? null
+                  : () => showConsoleFeedback(context, note)),
           child: Row(
             spacing: AppDesign.spaceSm,
             children: [
               Expanded(
                 child: Semantics(
-                  liveRegion: true,
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: note.isEmpty
-                        ? null
-                        : () => showConsoleFeedback(context, note),
-                    child: ConsoleText(
-                      note,
-                      role: ConsoleTextRole.smallLabel,
-                      tone: tone,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
+                  // Not while a hand moves the level.
+                  liveRegion: on.isEmpty,
+                  child: PluginTitle(
+                    fixed: true,
+                    title: 'Live insert',
+                    role: ConsoleTextRole.controlLabel,
+                    detail: note,
+                    tone: tone,
                   ),
                 ),
               ),
-              if (delay != null) _DelayKey(delay),
+              if (open != null)
+                ConsoleIconButton(
+                  label: 'Level and delay of the live insert',
+                  onPressed: open,
+                  child: const Icon(Icons.tune),
+                ),
               if (on.isNotEmpty)
                 ConsoleKey(
                   label: 'Turn off',
@@ -172,76 +161,136 @@ class _LiveInsertLineState extends State<LiveInsertLine> {
                 ),
             ],
           ),
-        ),
-      ),
-    ];
+        );
+      },
+    );
   }
 
   (String, ConsoleTextTone) _note(
     LiveInsertState state,
     List<LiveInsert> known,
+    List<LiveInsert> on,
     bool starting,
     String? reason,
   ) {
-    if (starting) {
-      return ('This can take half a minute.', ConsoleTextTone.muted);
-    }
+    if (starting) return ('Turning on…', ConsoleTextTone.muted);
     final ended = known.where((insert) => !insert.on).firstOrNull;
     if (ended != null) {
-      return (ended.muted ?? 'It ended by itself.', ConsoleTextTone.warning);
-    }
-    if (known.isEmpty) return (reason ?? '', ConsoleTextTone.muted);
-    final plugins = {for (final insert in known) insert.plugins};
-    return plugins.contains(InsertPlugins.waiting)
-        ? ('Waiting for the plugins', ConsoleTextTone.warning)
-        : plugins.contains(null)
-        ? ('State of the plugins unknown', ConsoleTextTone.warning)
-        : plugins.contains(InsertPlugins.none)
-        ? ('Passes without plugins', ConsoleTextTone.muted)
-        : ('Heard with plugins', ConsoleTextTone.muted);
-  }
-
-  static LiveDelay? _longest(List<LiveDelay> delays) => delays.isEmpty
-      ? null
-      : delays.reduce((a, b) => a.total >= b.total ? a : b);
-
-  Widget _way(BuildContext context, int input, LiveInsert? insert) {
-    final several = widget.inputs.length > 1;
-    if (insert == null || !insert.on) {
-      return Row(
-        spacing: AppDesign.spaceSm,
-        children: [
-          Expanded(
-            child: ConsoleText(
-              several
-                  ? 'Live insert, ${widget.target.nameOf(input)}'
-                  : 'Live insert',
-              role: ConsoleTextRole.controlLabel,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-          ConsoleText(
-            inserts.isStarting(input)
-                ? 'Turning on…'
-                : insert == null
-                ? 'Off'
-                : 'Ended',
-            role: ConsoleTextRole.controlLabel,
-            tone: ConsoleTextTone.muted,
-          ),
-        ],
+      return (
+        'Ended. ${ended.muted ?? 'It stopped by itself.'}',
+        ConsoleTextTone.warning,
       );
     }
+    if (on.isEmpty) return (reason ?? 'Off', ConsoleTextTone.muted);
+    final delay = _longest(state, on);
+    final waits = on.any(
+      (insert) =>
+          insert.plugins != InsertPlugins.active &&
+          insert.plugins != InsertPlugins.none,
+    );
+    return (
+      [
+        // The first words are the ones that a narrow place keeps.
+        if (waits) 'Waiting for the plugins',
+        '${on.length == 1 ? 'Output' : 'Outputs'} '
+            '${on.map((insert) => insert.output + 1).join(' and ')}',
+        {
+          for (final insert in on)
+            _decibels(inserts.levelOf(insert.input).value),
+        }.join(' and '),
+        if (delay != null) _delayText(delay),
+      ].join(', '),
+      waits || delay != null && delay.total >= LiveDelay.long
+          ? ConsoleTextTone.warning
+          : ConsoleTextTone.muted,
+    );
+  }
+
+  static LiveDelay? _longest(LiveInsertState state, List<LiveInsert> on) {
+    final delays = [for (final insert in on) ?state.delayOf(insert)];
+    return delays.isEmpty
+        ? null
+        : delays.reduce((a, b) => a.total >= b.total ? a : b);
+  }
+
+  static String _delayText(LiveDelay delay) {
+    final total = '${delay.total.round()} ms';
+    return delay.device == null ? 'at least $total' : total;
+  }
+
+  void _showLevel(BuildContext anchor) => showAnchoredPopover<void>(
+    anchor,
+    label: 'Level and delay',
+    (_) => _InsertLevel(
+      inserts: inserts,
+      target: widget.target,
+      inputs: widget.inputs,
+    ),
+  );
+}
+
+/// How loud each input is at its output, and what its delay is made of.
+class _InsertLevel extends StatelessWidget {
+  final LiveInserts inserts;
+  final PluginTarget target;
+  final List<int> inputs;
+  const _InsertLevel({
+    required this.inserts,
+    required this.target,
+    required this.inputs,
+  });
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: inserts,
+    builder: (context, _) {
+      final state = inserts.state;
+      final on = [
+        for (final input in inputs)
+          if (state?.on(input) case final insert? when insert.on) insert,
+      ];
+      final delay = state == null
+          ? null
+          : _LiveInsertLineState._longest(state, on);
+      final device = delay?.device;
+      return Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppDesign.spaceMd,
+          vertical: AppDesign.spaceXs,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // It can end while this is open.
+            if (on.isEmpty)
+              const ConsoleReadoutRow(label: 'Live insert', value: 'Off'),
+            for (final insert in on) _level(insert),
+            if (delay != null)
+              for (final (name, value) in [
+                (
+                  'Interface delay',
+                  device == null ? 'Unknown' : milliseconds(device),
+                ),
+                ('Computer delay', milliseconds(delay.computer)),
+                ('Plugin delay', milliseconds(delay.plugins)),
+              ])
+                ConsoleReadoutRow(label: name, value: value),
+          ],
+        ),
+      );
+    },
+  );
+
+  Widget _level(LiveInsert insert) {
+    final input = insert.input;
     final output = 'Output ${insert.output + 1}';
     return ValueListenableBuilder(
       valueListenable: inserts.levelOf(input),
       builder: (context, level, _) => ConsoleSlider(
-        bar: true,
+        headed: true,
         label: output,
-        nameWidth: MediaQuery.textScalerOf(context)
-            .scale(AppDesign.inlineLabelWidth),
-        semanticLabel: '${widget.target.nameOf(input)} on $output',
+        semanticLabel: '${target.nameOf(input)} on $output',
         text: _decibels(level),
         value: level,
         min: LiveInserts.lowest,
@@ -251,56 +300,6 @@ class _LiveInsertLineState extends State<LiveInsertLine> {
         resetEnabled: false,
         onChanged: (level) => inserts.setLevel(input, level, done: false),
         onChangeEnd: (level) => inserts.setLevel(input, level, done: true),
-      ),
-    );
-  }
-}
-
-/// How late the sound comes, as one number. What it is made of opens with it.
-class _DelayKey extends StatelessWidget {
-  final LiveDelay delay;
-  const _DelayKey(this.delay);
-
-  @override
-  Widget build(BuildContext context) {
-    final device = delay.device;
-    final long = delay.total >= LiveDelay.long;
-    final total = '${delay.total.round()} ms';
-    final text = device == null ? 'At least $total' : total;
-    return Builder(
-      builder: (anchor) => ConsoleKey(
-        label: text,
-        semanticLabel: 'Delay, $text${long ? ', long' : ''}',
-        foreground: long
-            ? consoleTextColor(context, ConsoleTextTone.warning)
-            : null,
-        horizontalPadding: AppDesign.spaceSm,
-        onPressed: () => showAnchoredPopover<void>(
-          anchor,
-          label: 'Delay',
-          width: AppDesign.touchTarget * 5,
-          (_) => Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppDesign.spaceMd,
-              vertical: AppDesign.spaceXs,
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (final (name, value) in [
-                  (
-                    'Interface',
-                    device == null ? 'Unknown' : milliseconds(device),
-                  ),
-                  ('Computer', milliseconds(delay.computer)),
-                  ('Plugins', milliseconds(delay.plugins)),
-                ])
-                  ConsoleReadoutRow(label: name, value: value),
-              ],
-            ),
-          ),
-        ),
       ),
     );
   }

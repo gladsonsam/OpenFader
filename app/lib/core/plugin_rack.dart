@@ -219,6 +219,13 @@ class PluginChain {
 
   bool get paired => channels.length > 1;
 
+  /// [slot] has stopped or does not answer, so starting it again can help.
+  bool hangs(PluginSlot slot) =>
+      !slot.missing &&
+      (state == PluginChainState.replaced ||
+          error != null ||
+          slot.error != null);
+
   /// Something here needs attention.
   bool get troubled =>
       state == PluginChainState.replaced ||
