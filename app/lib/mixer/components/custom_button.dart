@@ -285,6 +285,16 @@ class _ButtonNow {
     }
   }
 
+  /// For what a button shows, which few steps of a moving fader change.
+  static Listenable shown(MixerController controller, ButtonAction action) {
+    final level = action.kind == ButtonKind.level
+        ? controller.buttonLevel(action).$1
+        : null;
+    return level == null
+        ? changes(controller, action)
+        : _LevelShown(controller, level, action.level!);
+  }
+
   static Listenable changes(MixerController controller, ButtonAction action) {
     final ch = switch (action.kind) {
       ButtonKind.mute ||
@@ -312,6 +322,61 @@ class _ButtonNow {
             : controller.soloNoteOf(at),
       ],
     ]);
+  }
+}
+
+/// Tells when a fader comes to [db] or leaves it, not each step on its way.
+class _LevelShown implements Listenable {
+  final Listenable _content, _steps;
+  final ButtonLevel level;
+  final double db;
+  final _heard = <VoidCallback, ({VoidCallback content, VoidCallback step})>{};
+
+  _LevelShown(MixerController controller, this.level, this.db)
+    : _content = Listenable.merge([
+        controller,
+        ?controller.buttonTargets?.changes,
+      ]),
+      _steps = Listenable.merge([
+        ?level.changes,
+        controller.store.controlReadyNote(
+          level.strip.master ? -1 : level.strip.channel ?? -1,
+        ),
+      ]);
+
+  (bool?, bool, bool) _look() => (
+    level.now.isFinite ? level.isAt(db) : null,
+    level.ready,
+    level.open,
+  );
+
+  @override
+  void addListener(VoidCallback listener) {
+    removeListener(listener);
+    var seen = _look();
+    final heard = (
+      content: () {
+        seen = _look();
+        listener();
+      },
+      step: () {
+        final now = _look();
+        if (now == seen) return;
+        seen = now;
+        listener();
+      },
+    );
+    _heard[listener] = heard;
+    _content.addListener(heard.content);
+    _steps.addListener(heard.step);
+  }
+
+  @override
+  void removeListener(VoidCallback listener) {
+    final heard = _heard.remove(listener);
+    if (heard == null) return;
+    _content.removeListener(heard.content);
+    _steps.removeListener(heard.step);
   }
 }
 
@@ -857,7 +922,7 @@ class _CustomButtonKeyState extends State<CustomButtonKey>
     if (button.switches) return _buildSwitch(context);
     return ListenableBuilder(
       listenable: Listenable.merge([
-        for (final step in steps) _ButtonNow.changes(widget.controller, step),
+        for (final step in steps) _ButtonNow.shown(widget.controller, step),
       ]),
       builder: (context, _) {
         final reasons = [
@@ -939,7 +1004,7 @@ class _CustomButtonKeyState extends State<CustomButtonKey>
     final controller = widget.controller;
     return ListenableBuilder(
       listenable: Listenable.merge([
-        for (final step in button.actions) _ButtonNow.changes(controller, step),
+        for (final step in button.actions) _ButtonNow.shown(controller, step),
       ]),
       builder: (context, _) {
         final all = _AllNow(controller, button.actions);
@@ -1138,7 +1203,7 @@ class _CustomButtonKeyState extends State<CustomButtonKey>
   Widget _button(BuildContext context) => widget.button.many
       ? _buildSteps(context)
       : ListenableBuilder(
-          listenable: _ButtonNow.changes(widget.controller, _action),
+          listenable: _ButtonNow.shown(widget.controller, _action),
           builder: (context, _) {
             final now = _now;
             if (now.gone && _hides) return _emptyPlace;
