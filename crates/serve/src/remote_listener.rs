@@ -109,12 +109,28 @@ pub async fn serve<F: Future<Output = ()>>(
     let mut tasks = JoinSet::new();
     let mut next_id = 0u64;
     tokio::pin!(shutdown);
-    let result = loop {
+    loop {
         tokio::select! {
-            _ = &mut shutdown => break Ok(()),
+            _ = &mut shutdown => break,
             Some(_) = tasks.join_next(), if !tasks.is_empty() => {},
             accepted = listener.accept() => {
-                let (stream, peer) = match accepted { Ok(v) => v, Err(e) => break Err(e.into()) };
+                let (stream, peer) = match accepted {
+                    Ok(v) => v,
+                    // One client that left again, or no free socket just now.
+                    // The others stay and new ones can come later.
+                    Err(e) => {
+                        if !matches!(
+                            e.kind(),
+                            io::ErrorKind::ConnectionAborted
+                                | io::ErrorKind::ConnectionReset
+                                | io::ErrorKind::ConnectionRefused
+                        ) {
+                            eprintln!("openfader-serve: a client could not connect: {e}");
+                            tokio::time::sleep(Duration::from_secs(1)).await;
+                        }
+                        continue;
+                    }
+                };
                 let result = (|| -> io::Result<_> {
                     crate::configure_accepted(&stream)?;
                     let stream = stream.into_std()?;
@@ -135,13 +151,13 @@ pub async fn serve<F: Future<Output = ()>>(
                 });
             }
         }
-    };
+    }
     for socket in sockets.lock().unwrap().values() {
         let _ = socket.shutdown(Shutdown::Both);
     }
     tasks.abort_all();
     while tasks.join_next().await.is_some() {}
-    result
+    Ok(())
 }
 
 #[cfg(test)]
