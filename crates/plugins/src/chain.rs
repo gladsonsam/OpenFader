@@ -1188,10 +1188,8 @@ impl Chain {
         }
     }
 
-    /// The state with every value set so far, empty if the plugin has none to
-    /// save. Waits shortly for the audio side.
-    pub fn save_state(&mut self, slot: &str) -> Result<Vec<u8>> {
-        self.instance(slot)?;
+    /// Until the plugins have every value set so far, for a short time at most.
+    fn catch_up(&mut self) {
         let limit = Instant::now() + Duration::from_millis(500);
         let mut sent = false;
         while self.waker.is_some() && Instant::now() < limit {
@@ -1208,6 +1206,13 @@ impl Chain {
             }
             std::thread::sleep(Duration::from_millis(1));
         }
+    }
+
+    /// The state with every value set so far, empty if the plugin has none to
+    /// save. Waits shortly for the audio side.
+    pub fn save_state(&mut self, slot: &str) -> Result<Vec<u8>> {
+        self.instance(slot)?;
+        self.catch_up();
         Ok(self.instance(slot)?.save_state()?.unwrap_or_default())
     }
 
@@ -1219,6 +1224,10 @@ impl Chain {
     }
 
     pub fn load_state(&mut self, slot: &str, path: &str) -> Result<()> {
+        self.instance(slot)?;
+        // Values set before must not come after the new state, nor news of them.
+        self.catch_up();
+        self.events = self.pump();
         restore(self.instance(slot)?, path)?;
         let index = self.find(slot)?;
         self.slots[index].dirty = false;
