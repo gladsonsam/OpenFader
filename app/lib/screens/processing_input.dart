@@ -720,6 +720,17 @@ class _InputTab extends StatelessWidget {
             _ => _editSources,
           };
 
+    final patches = store.inputSourcePatches;
+    final sourceName = src.named
+        ? src.srcName
+        : (patches.where((patch) => patch.active == true).firstOrNull ??
+                      patches.firstOrNull)
+                  ?.choices
+                  .where((choice) => choice.selected)
+                  .firstOrNull
+                  ?.label ??
+              'Choose';
+
     final nameWidth = _namesWidth(context, const [
       'Source',
       'Balance',
@@ -755,7 +766,8 @@ class _InputTab extends StatelessWidget {
         ? 'For ${preampScope!.consumers.length} channels'
         : null;
     final preampControls = <Widget>[
-      if (choosesSource || sourceParts)
+      if (sourceParts ||
+          choosesSource && (openSource != null || src.named))
         SizedBox(
           height: rowHeight,
           child: Row(
@@ -773,7 +785,7 @@ class _InputTab extends StatelessWidget {
               Expanded(
                 child: openSource == null
                     ? ConsoleText(
-                        src.srcName,
+                        sourceName,
                         role: ConsoleTextRole.controlLabel,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -781,7 +793,7 @@ class _InputTab extends StatelessWidget {
                     : Builder(
                         builder: (anchor) => _ValueKey(
                           label: 'Source',
-                          value: src.srcName,
+                          value: sourceName,
                           height: barHeight,
                           onTap: () => openSource(anchor),
                         ),

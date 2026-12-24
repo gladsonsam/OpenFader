@@ -740,6 +740,7 @@ mixin _AppStoreInput on _AppStoreContext {
           raw is String && raw.trim().isNotEmpty
               ? raw
               : activeLabel ?? 'Source unavailable',
+      named: activeLabel != null || raw is String && raw.trim().isNotEmpty,
       sourceA: paramNum('source_a')?.toInt(),
       sourceB: paramNum('source_b')?.toInt(),
       // The provider converts its selector into the displayed A/B index.
