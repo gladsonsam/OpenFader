@@ -40,6 +40,8 @@ To record on another disk, open **Audio interface** and tap **Change** beside **
 
 A short dropout does not end the recording. **Dropouts** counts them. If OpenFader or the computer is shut down while it records, the next start saves the take up to the last saved point and says so.
 
+To delete a take, open it, then choose **Delete take…** in the menu with the three dots. This removes its audio from the recorder computer and cannot be undone.
+
 To choose a name before you record, choose **New take** in the menu with the three dots. To change it later, tap **Playback**, then the name of the take. In **Takes**, tap the take and tap **Rename**.
 
 ### Track names
@@ -72,7 +74,7 @@ To repeat one part, hold and drag across the waveform, or enter the times in **L
 
 To hear only some tracks, use **M** (mute) and **S** (solo) beside the names. On a small screen, tap the name of the track. **All on** brings them all back. This changes only what is played, not the take, and it is forgotten when OpenFader quits.
 
-**Mixer**, the house at the top left, takes you to the normal mixer, so you can work on EQ, dynamics and levels during playback. **Return to live** brings back the live inputs and keeps those changes.
+**Mixer**, the OpenFader logo at the top left, takes you to the normal mixer, so you can work on EQ, dynamics and levels during playback. **Return to live** brings back the live inputs and keeps those changes.
 
 On mixers with snapshots, the menu also has **Link mixer snapshot**. The snapshot is only recalled when you choose **Recall linked snapshot…**.
 
@@ -165,16 +167,17 @@ To let someone join by scanning a code, see [Joining with a code](/docs/joining)
 
 ## Limits
 
-- A take marked **Cut short** was interrupted and could not be saved by itself. **Recover** in **Takes** keeps the audio up to the last saved point.
+- A take marked **Cut short** was interrupted and could not be saved by itself. **Recover** in **Takes**, on the recorder computer, keeps the audio up to the last saved point.
 - Recording and playback have not been tested with every interface and mixer.
 
 ## Messages you might see
 
 | Message | What to do |
 | --- | --- |
-| No interface with an ASIO driver found... | Install the interface's 64-bit ASIO driver, connect it, close other audio programs, then tap **Refresh**. |
-| The take is ... Hz, ... runs at ... Hz. | A soundcheck needs the same sample rate. Set the interface to it, then press **Play** again. |
-| No audio output with an ASIO driver found... | Install the ASIO driver of your interface. The normal Windows outputs cannot play takes. |
+| No ASIO driver found. Install the one of your interface. | Install the interface's 64-bit ASIO driver, connect it, close other audio programs, then tap **Refresh**. |
+| Set the interface to ... Hz for this take, then tap Play. | A soundcheck needs the same sample rate. Change it in the interface's control panel, tap **Refresh**, pick the interface again, then tap **Play**. |
+| This take needs an interface at ... Hz. Set one, then tap Play. | The same, when more than one interface is found. |
+| No ASIO output found. Connect such an interface, then tap Play. | Install the ASIO driver of your interface. The normal Windows outputs cannot play takes. |
 | The interface changed its setup... | You changed the settings of the interface. Tap **Refresh** and pick it again. |
 | Another recording has just begun. | Somebody else tapped **Record** first. That recording runs. |
 | No connection to the recorder computer... | Check that the computer is on and in the same network, and that OpenFader runs on it. |

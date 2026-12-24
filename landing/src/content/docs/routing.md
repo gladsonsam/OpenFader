@@ -9,9 +9,9 @@ Routing is where you choose which source feeds each channel and output. Open it 
 
 ![The routing grid with channels patched one to one](/screenshots/ipad-2026-11-07/routing-framed.png)
 
-The bar at the top chooses what you patch, such as inputs, outputs or USB sends. Where there is little room, it is one **Patch** key that opens the list. What you can choose depends on your mixer.
+The bar at the top chooses what you patch, such as inputs, outputs or USB sends. Where there is little room, it shows only the chosen one. Tap it to open the list. What you can choose depends on your mixer.
 
-On a tablet or computer, destinations run down the left and sources across the top. The lit cell with a tick is the current patch. On a phone, each row shows a destination and its source.
+On a tablet or computer, destinations run down the left and sources across the top. The lit cell with a tick is the current patch. On a phone, each row shows a destination and its source. For some choices in the bar, each destination has a few keys instead. Tap a key, then **Apply**.
 
 ## Change a patch
 
@@ -23,13 +23,15 @@ On a tablet or computer, destinations run down the left and sources across the t
 
 On a tablet or computer, hold and drag across a run of cells. A window lists every change. Tap **Apply** to send them.
 
-**Patch all** fills in a whole run for you:
+**Patch all**, in the menu with the three dots beside the bar, fills in a whole run for you:
 
-- **1:1** patches the first source to the first destination, the second to the second, and so on.
+- **1:1** patches the first source of the first group to the first destination, the second to the second, and so on.
 - **Reverse 1:1** does the same in reverse order.
-- **1:1 from selected point** starts from the cell you last picked.
+- **1:1 from selected point** starts from the cell you last picked. It asks where to end.
 
-The changes are sent one by one, and **Stop** ends the run. The ones already sent stay.
+Where destinations have keys, **Patch all** sets them all to the same choice.
+
+A window lists the changes before anything is sent. They are sent one by one, and **Stop** ends the run. The ones already sent stay.
 
 ## Remove a patch
 
@@ -37,7 +39,7 @@ Tap the destination, then **Unpatch**, and confirm. **Unpatch** only appears whe
 
 ## Output settings
 
-Some outputs have extra settings under the destination, such as **Tap position**, **Invert** or **Delay**. Tap one and pick a value. Which settings appear depends on the mixer and the output.
+Some outputs have extra settings, such as **Tap position**, **Invert** or **Delay time**. Tap the destination to find them. Tap one and pick a value. Which settings appear depends on the mixer and the output.
 
 ## When routing is not available
 

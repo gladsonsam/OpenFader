@@ -14,7 +14,7 @@ Downloads are on the [GitHub releases page](https://github.com/gladsonsam/OpenFa
 | Platform | File | Notes |
 | --- | --- | --- |
 | Windows, 64-bit | `OpenFader-<version>-windows-x64-setup.exe` | Installs into your user folder. No admin rights needed. |
-| Android | `OpenFader-<version>-android.apk` | Not on the Play Store. Install the APK directly. |
+| Android | `OpenFader-<version>-android.apk` | For 64-bit ARM devices. Not on the Play Store. Install the APK directly. |
 | Linux, 64-bit | `OpenFader-<version>-linux-x64.AppImage` | One file, nothing to install. |
 
 There is no app for iPhone, iPad or Mac yet. They can use the browser page of a computer that runs OpenFader. See [Connect through a computer](#connect-through-a-computer).
@@ -86,7 +86,7 @@ Then connect from the other device:
 - In another OpenFader app, tap **Discover** on **Connections**. Then tap **Connect**, or **Browser** to use the browser. You can also tap **Add manually** and enter the computer's address and app port.
 - In a browser, open the address shown on the computer, such as `http://<computer address>:8846`.
 
-The browser loads the same app. If the computer has a password, enter it before connecting.
+The browser loads the same app. If the computer has a password, enter it before connecting. Without a password, open the page by IP address or local network name. A web domain name does not work.
 
 **New devices** in **Access settings** sets whether they start with **View only** or **Full access**. To give a device access, tap **Device waiting** on the computer, choose what it can do and tap **Apply**. On a phone or small tablet **Device waiting** is in **Tools**. The device keeps this access when it connects again.
 

@@ -41,7 +41,7 @@ To finish, tap **Return to live**. OpenFader puts your input patching back. Your
 
 OpenFader never changes the mixer in manual mode.
 
-To finish, tap **Return to live**. Playback stops. Switch the mixer back to its live inputs, then tap **Live inputs restored**. Until you do, OpenFader does not start a new recording or soundcheck.
+To finish, tap **Return to live**. Playback stops. Switch the mixer back to its live inputs, then tap **Live inputs restored**. If you tap **Not yet**, tap **Confirm live inputs** later. Until you do, OpenFader does not start a new recording or soundcheck.
 
 ## If something goes wrong
 

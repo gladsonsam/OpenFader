@@ -22,7 +22,7 @@ OpenFader can compare your mixer with what it expects. The check only reads. It 
 
 1. Connect to the mixer.
 2. Open **Settings**, **Help**, then **Diagnostics**.
-3. Press **Check** next to **Check this mixer**. It can take up to five minutes, and it waits while somebody moves a control.
+3. Press **Check** under **Check this mixer**. It can take up to five minutes, and it waits while somebody moves a control.
 4. Press **Save result** and look at the file.
 5. Use **Report a bug** in [Help](/docs/settings#help) and attach the file.
 
@@ -45,7 +45,7 @@ Controls the mixer does not have are hidden. A control that cannot be used right
 | Input routing | Yes | Yes | Yes | Yes |
 | Output routing | Yes | Yes | Yes | Yes |
 | Mixer's own scenes | 64 snapshot slots | Stored show and show files | Scenes, snippets, cues, presets | Recall in **Settings**, **This mixer**, **Console controls** |
-| Automatic virtual soundcheck | Testing needed | Testing needed | Testing needed | Testing needed |
+| Automatic virtual soundcheck | XR18 and MR18: Testing needed | Testing needed | Testing needed | Testing needed |
 
 "Inserts" means OpenFader can take out an effect that is used as an insert and bring it back. See [On and bypass](/docs/effects#on-and-bypass).
 
@@ -57,11 +57,13 @@ Your device and the mixer need to be on the same network and subnet. If your net
 | --- | --- |
 | X Air | UDP 10024 (falls back to 10023) |
 | X32 / M32 | UDP 10023 |
-| WING | UDP 2223 for control, TCP 2222 for meters |
+| WING | UDP 2223 for control, TCP 2222 for meters, UDP 2222 to find it |
 | DL32S | TCP 50001 |
 
 ## Notes per mixer
 
+**X Air.** Gain and phantom power are on inputs 1 to 8 of an XR16, and on inputs 1 to 4 of an XR12 or MR12.
+
 **DL32S.** Loading can take up to 90 seconds. A few control ranges come from Mackie's manual rather than testing.
 
-**WING.** Preamp controls only appear when the channel's source is a local or AES50 input.
+**WING.** Preamp controls only appear when the channel's source is a local or AES50 input. OpenFader has no stereo link switch for a WING.

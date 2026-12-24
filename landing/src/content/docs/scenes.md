@@ -11,7 +11,7 @@ Everything else is in the menu with the three dots at the top right:
 
 - **Fade** and **Protected channels** set what a recall does.
 - **Local snapshots:** numbered saves of the mix, stored on this device.
-- **Mixer snapshots:** the scenes stored on the mixer itself, if OpenFader can read them.
+- **Mixer snapshots:** the scenes stored on the mixer itself, if OpenFader can read them. The entry can be named after your mixer, such as **X AIR snapshots**.
 - **Prepared shows**, where your mixer allows it. See [Preparing a show](#preparing-a-show).
 - **Open file** opens a scene or preset file.
 
@@ -24,6 +24,8 @@ Use a show for one service or one band, for example.
 1. Tap **New show**. Type a name for the show, and one for its first scene if you do not want **Scene 1**. Tap **Save**. The current mix is saved as that scene.
 2. Change the mix, then tap **Save scene** to add it to the same show.
 3. To start another show, tap the name of the show and choose **New show**.
+
+To delete a show, delete its scenes, tap the name of the show and choose **Delete empty show**.
 
 Tap a scene to recall it. The dots beside it have **Selective recall…**, **Move…** and **Delete**. Saving with a name that already exists asks before replacing it.
 
@@ -42,7 +44,7 @@ Tap **Protected channels** in the menu and choose channels and mixes, such as th
 
 ## Local snapshots
 
-Open **Local snapshots** in the menu. Tap **Save snapshot** to save the mix in the next free number, from 001 to 999. Tap a snapshot to recall it. The dots beside it have **Selective recall…**, **Rename** and **Delete**. **Delete all**, behind the dots at the top, removes every local snapshot, after asking.
+Open **Local snapshots** in the menu. Tap **Save snapshot**, type a name and tap **Save**. The mix goes in the next free number, from 001 to 999. Tap a snapshot to recall it. The dots beside it have **Selective recall…**, **Rename** and **Delete**. **Delete all**, behind the dots at the top, removes every local snapshot, after asking.
 
 ### Selective recall
 
@@ -61,6 +63,7 @@ Open **Mixer snapshots** in the menu. What you can do here depends on the mixer.
 - **X Air:** 64 slots. **Recall scope** chooses which parts come back. **Snapshot steps**, in the menu of the page, goes through the named ones in order.
 - **DL32S:** the stored show. **Recall Default** resets the mixer. **Save show file** copies the show to this device, and **Open show file** opens one to look at.
 - **X32 and M32:** scenes, snippets, cues and presets. **Files** saves the current mix or the routing as an OpenFader file and imports one. These are not the files the desk saves to a USB stick. Before an import, OpenFader keeps the present settings on this device. Tap them under **Files** and choose **Put back** to return to them. A channel or effect preset asks which channel or effect it is for.
+- **WING:** the scenes of the open show, as a list only. To recall one, use **Settings**, **This mixer**, **Console controls**.
 
 ## Preparing a show
 
