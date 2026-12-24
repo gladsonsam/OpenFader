@@ -1601,6 +1601,9 @@ pub struct DeviceDesc {
     pub id: String,
     pub name: String,
     pub model: String,
+    /// The model as a person knows it, where that differs from `model`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub model_name: String,
     pub ip: String,
     pub kind: String,
     pub state: String,
@@ -2154,6 +2157,9 @@ pub enum Event {
     /// Sent on connect and as the `info` reply.
     Info {
         model: String,
+        /// The model as a person knows it, where that differs from `model`.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        model_name: String,
         firmware: String,
         sample_rate: u32,
         console_name: String,

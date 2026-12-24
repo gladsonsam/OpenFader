@@ -5,6 +5,7 @@
 use super::{
     codecs::{agrees, encode, mapping},
     specs::{control, ConsoleControl, ConsoleControlKind, NumberScale, CONTROLS},
+    words,
 };
 use crate::{X32Driver, QUERY_TIMEOUT};
 use openfader_core::{
@@ -140,7 +141,9 @@ fn setting(row: &ConsoleControl, target: (&str, &str), id: &str, label: &str) ->
                 DestinationSwitch::On
             });
         }
-        ConsoleControlKind::Choice(labels) => control.choices = choices(labels.iter().copied()),
+        ConsoleControlKind::Choice(names) => {
+            control.choices = choices(names.iter().map(|name| words::choice(row.id, name)));
+        }
         ConsoleControlKind::Number {
             min,
             max,

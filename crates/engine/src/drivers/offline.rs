@@ -623,6 +623,7 @@ impl MixerDriver for OfflineDesk {
 
 impl_dyn_driver!(OfflineDesk {
     // ---- Identity and connection ----
+    fn model_name(&self, model: &str) -> String { self.plan.model_name(model) }
     fn display_name(&self, _model: &str) -> String { self.model.label.clone() }
 
     // ---- Polling and readback proof ----

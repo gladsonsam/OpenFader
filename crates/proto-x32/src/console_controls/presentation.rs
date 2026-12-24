@@ -2,6 +2,7 @@
 use super::codecs::json_value;
 use super::shared;
 use super::specs::{ConsoleControl, ConsoleControlKind, NumberScale};
+use super::words;
 use openfader_core::ParamValue;
 
 fn presentation_value(row: &ConsoleControl, value: &ParamValue) -> serde_json::Value {
@@ -47,7 +48,7 @@ pub(super) fn descriptor(
                 .iter()
                 .enumerate()
                 .map(|(i, label)| Choice {
-                    label: (*label).into(),
+                    label: words::choice(row.id, label).into(),
                     value: serde_json::json!(i),
                 })
                 .collect(),
@@ -76,7 +77,7 @@ pub(super) fn descriptor(
                 .iter()
                 .enumerate()
                 .map(|(i, label)| Choice {
-                    label: (*label).into(),
+                    label: words::choice(row.id, label).into(),
                     value: serde_json::json!(i),
                 })
                 .collect(),

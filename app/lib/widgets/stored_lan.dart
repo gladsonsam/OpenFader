@@ -66,7 +66,7 @@ class _StoredLanDialogState extends State<_StoredLanDialog> {
     } on LanException catch (error) {
       _message = error.message;
     } catch (_) {
-      _message = 'Could not read stored LAN settings.';
+      _message = 'Could not read network settings.';
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -148,7 +148,7 @@ class _StoredLanDialogState extends State<_StoredLanDialog> {
       return PopScope<void>(
         canPop: !_busy || _reading,
         child: ConsoleDialog(
-          title: review == null ? 'Stored LAN' : 'Review LAN settings',
+          title: review == null ? 'Network settings' : 'Review network settings',
           content: SizedBox(
             width: 400,
             child: _Held(busy: _busy, children: [

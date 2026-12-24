@@ -197,6 +197,7 @@ fn device_via_omitted_when_absent() {
         id: "x".to_string(),
         name: "X".to_string(),
         model: "M".to_string(),
+        model_name: String::new(),
         ip: "1.2.3.4".to_string(),
         kind: "console".to_string(),
         state: "available".to_string(),

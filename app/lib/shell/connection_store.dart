@@ -5,6 +5,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../core/model_names.dart';
 import '../core/plain_error.dart';
 import '../core/timings.dart';
 import '../core/wifi_net.dart';
@@ -155,7 +156,7 @@ class ShellConnectionStore extends ShellStoreAdapter
     if (_viewAgain && !sameDesk && engine.capsReady &&
         engine.model.isNotEmpty &&
         engine.linkName.isNotEmpty &&
-        (engine.linkName != engine.model ||
+        (engine.shownLinkName != ModelNames.of(engine.model) ||
             engine.model != view.model ||
             engine.driver != view.target.driver ||
             engine.linkIp != view.target.host)) {
@@ -433,7 +434,11 @@ class ShellConnectionStore extends ShellStoreAdapter
     }
     final model = engine.model.trim(), name = engine.linkName.trim();
     // Before its name is read, the link has the model in its place.
-    final report = (saved.addr, name == model ? '' : name, model);
+    final report = (
+      saved.addr,
+      name == model || name == ModelNames.of(model) ? '' : name,
+      model,
+    );
     if (model.isEmpty || report == _reported) return;
     _reported = report;
     unawaited(
@@ -511,7 +516,7 @@ class ShellConnectionStore extends ShellStoreAdapter
     if (!isConnected) {
       return 'No mixer connected';
     }
-    final name = engine.linkName.isEmpty ? engine.model : engine.linkName;
+    final name = engine.shownLinkName;
     return name.isEmpty ? 'Mixer' : name;
   }
 
@@ -522,7 +527,7 @@ class ShellConnectionStore extends ShellStoreAdapter
     if (_isSim) return 'Nothing is sent to a mixer.';
     return [
       'Connected',
-      if (engine.model != engine.linkName) engine.model,
+      if (engine.shownModel != engine.shownLinkName) engine.shownModel,
       engine.linkIp,
     ].where((s) => s.isNotEmpty).join(', ');
   }
@@ -575,7 +580,7 @@ class ShellConnectionStore extends ShellStoreAdapter
         name: d.name,
         mixerType: MixerType.automatic,
         model: d.model,
-        sub: [d.model, d.ip, d.firmware].where((s) => s.isNotEmpty).join(', '),
+        sub: [ModelNames.of(d.model), d.ip, d.firmware].where((s) => s.isNotEmpty).join(', '),
         state: d.state == 'connected' && !engine.connected
             ? 'available'
             : d.state,

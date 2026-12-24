@@ -515,7 +515,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             ? 'Disconnected'
             : engine.noMixer
             ? 'Working offline'
-            : 'Connected, ${engine.linkName.isEmpty ? engine.model : engine.linkName}',
+            : 'Connected, ${engine.shownLinkName}',
         if (recorder == 'recording') 'Recording',
         if (recorder == 'playing') 'Playing',
       ].join(', '),

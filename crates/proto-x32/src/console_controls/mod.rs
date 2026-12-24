@@ -12,6 +12,7 @@ pub(crate) mod shared;
 pub use shared::monitor_page;
 mod specs;
 mod user_assign;
+mod words;
 use crate::{X32Driver, QUERY_TIMEOUT};
 use codecs::{agrees, encode, mapping, parse_observed_value, parse_value};
 use presentation::{descriptor, receipt};

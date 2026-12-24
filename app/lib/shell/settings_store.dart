@@ -125,9 +125,7 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
   @override
   String get openMixerName => engine.driver == 'sim'
       ? 'Offline'
-      : engine.linkName.isEmpty
-      ? engine.model
-      : engine.linkName;
+      : engine.shownLinkName;
   @override
   bool? get mixerSetupOpen =>
       !engine.connected || engine.clientPolicy?.waiting == true

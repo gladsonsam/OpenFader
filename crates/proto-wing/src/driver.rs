@@ -507,7 +507,12 @@ impl MixerDriver for WingDriver {
         let ParamValue::Text(name) = name else {
             unreachable!()
         };
-        Ok(name)
+        // The console fills in this one itself. It is no name.
+        Ok(if name == format!("MGRP.{}", group + 1) {
+            String::new()
+        } else {
+            name
+        })
     }
     async fn set_mute_group(&self, group: u8, v: bool) -> anyhow::Result<()> {
         ensure!(group < 8, "mute group out of range");

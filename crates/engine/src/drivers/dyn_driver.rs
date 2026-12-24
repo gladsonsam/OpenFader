@@ -138,6 +138,10 @@ pub trait DynDriver: Send + Sync {
     fn claims_device(&self, id: &str, _model: &str) -> bool {
         id.starts_with(&format!("{}-", self.name()))
     }
+    /// The model as a person knows it, for the text that the mixer reports.
+    fn model_name(&self, model: &str) -> String {
+        model.to_string()
+    }
     /// Display name for a discovered device.
     fn display_name(&self, model: &str) -> String {
         format!("{} {model}", self.name())
