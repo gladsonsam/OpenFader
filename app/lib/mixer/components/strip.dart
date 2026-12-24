@@ -1,5 +1,6 @@
 import '../../widgets/channel_name_editor.dart';
 
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show listEquals, setEquals;
@@ -22,6 +23,7 @@ import 'layout_gestures.dart';
 import 'nameplate.dart';
 import 'pan.dart';
 import 'processing.dart';
+import 'strip_menu.dart';
 import 'strip_parts.dart';
 import 'strip_plan.dart';
 import 'toggle.dart';
@@ -805,6 +807,56 @@ class _MixerStripState extends State<MixerStrip> {
           ),
         ),
       );
+      void menu(BuildContext anchor, Offset at, Offset local) {
+        final ch = channel;
+        controller.select(ch);
+        final plate = positions[StripElement.nameplate];
+        final rename = _nameplateRename(isMaster, ch.channel);
+        final row = positions.entries
+            .where((entry) => entry.value.contains(local))
+            .firstOrNull
+            ?.key;
+        unawaited(
+          showStripMenu(
+            anchor,
+            controller,
+            ch,
+            at: at,
+            identityChannel: identityChannel ?? ch.channel,
+            gain: widget.gain,
+            // Beside its page the channel is open.
+            onOpen: isMaster || widget.alone ? null : onOpen,
+            onMixes: isMaster ? onOpenAt : null,
+            onSettings: rename == null
+                ? null
+                : (anchor) => rename(
+                    anchor,
+                    plate == null
+                        ? local & Size.zero
+                        : Rect.fromLTRB(
+                            plate.left,
+                            plate.bottom - nameHeight,
+                            plate.right,
+                            plate.bottom,
+                          ),
+                    icons: false,
+                  ),
+            onChoose: isMaster || widget.alone
+                ? null
+                : () => controller.choice.start(ch.key),
+            onEdit: widget.alone || !controller.canHoldToEdit
+                ? null
+                : () => controller.edit.beginAtRow(
+                    ch,
+                    row ?? StripElement.nameplate,
+                  ),
+          ),
+        );
+      }
+
+      final shown = personal || edit != null
+          ? content
+          : ConsoleMenuArea(onMenu: menu, child: content);
       // How far a strip is scrolled must not share a place with how far the
       // list of strips is.
       final scrollKey = PageStorageKey(('strip', ch.key));
@@ -858,9 +910,9 @@ class _MixerStripState extends State<MixerStrip> {
       return contentHeight > box.maxHeight
           ? SingleChildScrollView(
               key: scrollKey,
-              child: SizedBox(height: contentHeight, child: content),
+              child: SizedBox(height: contentHeight, child: shown),
             )
-          : content;
+          : shown;
     },
   );
 

@@ -197,6 +197,7 @@ class _KeyboardKeys extends StatelessWidget {
           ('Enter or Space', 'Press it'),
           ('Arrows', 'Change its value, or go to another control'),
           ('Shift+F10', 'Same as holding it'),
+          ('Right-click', 'What you can do with the channel'),
           ('Escape', 'Back to the strips, or close the open page'),
         ]),
         const Padding(

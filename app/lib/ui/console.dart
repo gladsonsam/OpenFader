@@ -54,3 +54,4 @@ export 'layout/console_page.dart';
 export 'layout/console_form.dart';
 export 'layout/console_processor.dart';
 export 'overlays/console_more.dart';
+export 'overlays/console_menu_area.dart';

@@ -39,6 +39,10 @@ The meter is green below -12 dB and amber from -12 dB to 0 dB, with a clip light
 - Tap **Solo**. **Clear solos** turns every solo off. It is in the sidebar, or in the top bar while a channel is soloed.
 - Drag the pan bar left or right. It snaps to centre, and a double-tap centres it.
 
+### Mouse
+
+Right-click a channel for everything you can do with it: open it, change its settings, mute, lock the mute, solo, set the fader to 0 dB, center the pan, copy and paste its processing, or edit the mixer at that place. It also selects the channel. The main strip has a menu as well.
+
 ### Keyboard
 
 On a computer, select a channel and use these keys. They work on the selected channel until you go to a control with Tab.

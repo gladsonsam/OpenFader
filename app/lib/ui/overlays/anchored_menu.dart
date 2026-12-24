@@ -33,7 +33,9 @@ Future<T?> showAnchoredMenu<T>(
       2 * AppDesign.spaceSm;
   final up = wanted > below && above > below;
   final room = up ? above : below;
-  final beside = room >= AppDesign.touchTarget * 3;
+  // At a pointer it moves up as far as it needs to rather than scroll.
+  final beside =
+      room >= (at == null ? AppDesign.touchTarget * 3 : wanted);
   final tallest = beside
       ? room
       : overlay.size.height - safe.vertical - 2 * AppDesign.spaceSm;
@@ -46,8 +48,8 @@ Future<T?> showAnchoredMenu<T>(
       borderRadius: AppDesign.radius,
       side: BorderSide(color: ConsolePalette.of(anchor).line),
     ),
-    constraints: beside
-        ? AppDesign.menuConstraints.copyWith(maxHeight: room)
+    constraints: beside || at != null
+        ? AppDesign.menuConstraints.copyWith(maxHeight: tallest)
         : AppDesign.menuConstraints,
     position: at == null
         ? RelativeRect.fromRect(
