@@ -5,8 +5,7 @@ import 'recorder_error.dart';
 /// The live inserts of the audio host: inputs that go through their plugins
 /// to an output of the same interface. Every field is checked when it is read.
 
-String? _sentence(Object? value) =>
-    value is String && value.trim().isNotEmpty
+String? _sentence(Object? value) => value is String && value.trim().isNotEmpty
     ? pluginError(value, fallback: 'The live inserts are not available.')
     : null;
 
@@ -29,8 +28,8 @@ class LiveInsert {
   final InsertPlugins? plugins;
   final int pluginDelay;
 
-  /// What it had when this was read. They change without a new [LiveInsert].
-  final double level, peak;
+  /// What it had when this was read. It changes without a new [LiveInsert].
+  final double level;
   const LiveInsert({
     required this.input,
     required this.output,
@@ -39,14 +38,13 @@ class LiveInsert {
     required this.plugins,
     required this.pluginDelay,
     required this.level,
-    required this.peak,
   });
 
   static LiveInsert? read(Object? value) {
     if (value is! Map) return null;
     final input = value['input'], output = value['output'];
     if (input is! int || output is! int || input < 0 || output < 0) return null;
-    final level = value['level_db'], peak = value['peak'];
+    final level = value['level_db'];
     return LiveInsert(
       input: input,
       output: output,
@@ -57,13 +55,10 @@ class LiveInsert {
       level: level is num && level.isFinite
           ? level.toDouble().clamp(LiveInserts.lowest, 0.0)
           : LiveInserts.lowest,
-      peak: peak is num && peak.isFinite && peak > 0
-          ? peak.toDouble().clamp(0.0, 1.0)
-          : 0,
     );
   }
 
-  /// Level and peak have their own listeners.
+  /// The level has its own listener.
   @override
   bool operator ==(Object other) =>
       other is LiveInsert &&
@@ -78,6 +73,23 @@ class LiveInsert {
       Object.hash(input, output, on, muted, plugins, pluginDelay);
 }
 
+/// How long the sound of one input takes to its output, in milliseconds.
+@immutable
+class LiveDelay {
+  /// Of the converters. Null where the interface does not tell.
+  final double? device;
+  final double computer, plugins;
+  const LiveDelay({
+    required this.device,
+    required this.computer,
+    required this.plugins,
+  });
+  double get total => (device ?? 0) + computer + plugins;
+
+  /// From here on a player hears it.
+  static const long = 10.0;
+}
+
 @immutable
 class LiveInsertState {
   /// One could be turned on now, or [reason] says why not.
@@ -90,6 +102,9 @@ class LiveInsertState {
   /// Why all of them ended.
   final String? error;
   final int sampleRate, delay;
+
+  /// Of the interface itself, in samples. 0 is unknown.
+  final int inputDelay, outputDelay;
   final List<LiveInsert> inserts;
   const LiveInsertState({
     this.available = false,
@@ -98,6 +113,8 @@ class LiveInsertState {
     this.error,
     this.sampleRate = 0,
     this.delay = 0,
+    this.inputDelay = 0,
+    this.outputDelay = 0,
     this.inserts = const [],
   });
 
@@ -111,6 +128,8 @@ class LiveInsertState {
       error: _sentence(value['error']),
       sampleRate: _frames(value['sample_rate']),
       delay: _frames(value['delay_frames']),
+      inputDelay: _frames(value['input_frames']),
+      outputDelay: _frames(value['output_frames']),
       inserts: [
         if (returns is List)
           for (final entry in returns) ?LiveInsert.read(entry),
@@ -121,9 +140,24 @@ class LiveInsertState {
   LiveInsert? on(int input) =>
       inserts.where((insert) => insert.input == input).firstOrNull;
 
-  /// The delay that [insert] adds in milliseconds. Null before it is known.
-  double? delayOf(LiveInsert insert) =>
-      sampleRate == 0 ? null : (delay + insert.pluginDelay) * 1000 / sampleRate;
+  /// Null before it is known.
+  LiveDelay? delayOf(LiveInsert insert) {
+    if (sampleRate == 0) return null;
+    double ms(int frames) => frames * 1000 / sampleRate;
+    return LiveDelay(
+      device: inputDelay == 0 || outputDelay == 0
+          ? null
+          : ms(inputDelay + outputDelay),
+      computer: ms(delay),
+      plugins: ms(insert.pluginDelay),
+    );
+  }
+
+  /// One is on, being turned on, or nobody knows.
+  bool get active => pending || inserts.any((insert) => insert.on);
+
+  /// Those that stopped by themselves.
+  Iterable<LiveInsert> get ended => inserts.where((insert) => !insert.on);
 
   @override
   bool operator ==(Object other) =>
@@ -134,6 +168,8 @@ class LiveInsertState {
       other.error == error &&
       other.sampleRate == sampleRate &&
       other.delay == delay &&
+      other.inputDelay == inputDelay &&
+      other.outputDelay == outputDelay &&
       listEquals(other.inserts, inserts);
   @override
   int get hashCode => Object.hash(
@@ -143,6 +179,8 @@ class LiveInsertState {
     error,
     sampleRate,
     delay,
+    inputDelay,
+    outputDelay,
     Object.hashAll(inserts),
   );
 }
@@ -163,8 +201,11 @@ abstract class LiveInserts extends ChangeNotifier {
   /// At least one is on or starting, or it is not certain that none is.
   bool get active;
 
-  /// True as well while one that was muted waits for an answer.
+  /// The same as [active], for the key that stops them.
   ValueListenable<bool> get live;
+
+  /// Some stopped by themselves and nobody has taken note of it yet.
+  ValueListenable<bool> get ended;
 
   /// This app waits for [input] to come on.
   bool isStarting(int input);
@@ -173,9 +214,6 @@ abstract class LiveInserts extends ChangeNotifier {
   InsertInterface? get device;
 
   ValueListenable<double> levelOf(int input);
-
-  /// Linear, 0 to 1.
-  ValueListenable<double> peakOf(int input);
 
   /// Why the last level was not taken.
   ValueListenable<String?> get refused;
@@ -190,6 +228,9 @@ abstract class LiveInserts extends ChangeNotifier {
 
   /// Also removes the note of one that ended.
   Future<void> turnOff(int input);
+
+  /// Removes the notes of all that ended.
+  Future<void> dismiss();
 
   /// [done] ends a movement.
   void setLevel(int input, double level, {required bool done});

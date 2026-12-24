@@ -15,15 +15,14 @@ class _NoAnswer extends PluginFailure {
 }
 
 /// Live inserts over the connection of the recorder. Its commands do not go
-/// through the queue of the recorder, and "all off" through none at all.
+/// through the queue of the recorder, and the stop through none at all.
 /// Inserts outlive this app when it is killed. The next one only shows them.
 class ShellLiveInserts extends LiveInserts {
   ShellLiveInserts(this._host, this._recorder);
   final HostTransport _host;
   final RecorderStore _recorder;
-  static const _often = Duration(milliseconds: 100);
+  static const _pause = Duration(milliseconds: 500);
   static const _seldom = Duration(seconds: 1);
-  static const _unwatched = Duration(seconds: 2);
 
   /// Opening the interface alone may take 30 s.
   static const _startLimit = Duration(seconds: 60);
@@ -36,9 +35,13 @@ class ShellLiveInserts extends LiveInserts {
   final _random = Random.secure();
   LiveInsertState? _state;
   final _levels = <int, ValueNotifier<double>>{};
-  final _peaks = <int, ValueNotifier<double>>{};
   final _refused = ValueNotifier<String?>(null);
   final _live = ValueNotifier(false);
+  final _ended = ValueNotifier(false);
+
+  /// The part of the state of the recorder looked at last. It is read anyway,
+  /// so nothing more is asked while no insert is on.
+  Object? _told;
   final _starting = <int>{};
   final _sinceRead = Stopwatch();
   int _reading = 0;
@@ -61,17 +64,17 @@ class ShellLiveInserts extends LiveInserts {
   LiveInsertState? get state => _state;
   @override
   bool get active =>
-      _starting.isNotEmpty ||
-      _uncertain ||
-      _state?.pending == true ||
-      _state?.inserts.any((insert) => insert.on) == true;
+      _starting.isNotEmpty || _uncertain || _state?.active == true;
   @override
   ValueListenable<bool> get live => _live;
-  bool get _wanted =>
-      _recorder.canOperate && (active || _state?.inserts.isNotEmpty == true);
+  @override
+  ValueListenable<bool> get ended => _ended;
   @override
   void notifyListeners() {
-    _live.value = _wanted;
+    _live.value = active;
+    _ended.value =
+        _state?.ended.isNotEmpty == true ||
+        _state?.error != null && _state?.error != _dismissed;
     super.notifyListeners();
   }
 
@@ -82,11 +85,8 @@ class ShellLiveInserts extends LiveInserts {
 
   ValueNotifier<double> _level(int input) =>
       _levels[input] ??= ValueNotifier(LiveInserts.lowest);
-  ValueNotifier<double> _peak(int input) => _peaks[input] ??= ValueNotifier(0);
   @override
   ValueListenable<double> levelOf(int input) => _level(input);
-  @override
-  ValueListenable<double> peakOf(int input) => _peak(input);
 
   @override
   InsertInterface? get device {
@@ -106,18 +106,19 @@ class ShellLiveInserts extends LiveInserts {
   }
 
   /// [watched] while a screen shows live inserts. The toolbar needs to know
-  /// at any time, also of those somebody else turned on.
+  /// at any time, also of those somebody else turned on, which the state of
+  /// the recorder tells.
   void tick({required bool watched}) {
-    if (_disposed) return;
-    // Whether this device may use the recorder can change at any time.
-    if (_live.value != _wanted) _notify();
-    if (_reading > 0) return;
-    final wait = watched && active
-        ? _often
-        : watched || _live.value
-        ? _seldom
-        : _unwatched;
-    if (_sinceRead.isRunning && _sinceRead.elapsed < wait) return;
+    if (_disposed || _reading > 0) return;
+    if (!watched && !active) {
+      final told = _recorder.state['inserts'];
+      if (identical(told, _told)) return;
+      _told = told;
+      if (LiveInsertState.read(told) == _state) return;
+    } else {
+      final wait = watched && active ? _pause : _seldom;
+      if (_sinceRead.isRunning && _sinceRead.elapsed < wait) return;
+    }
     unawaited(_read());
   }
 
@@ -155,10 +156,7 @@ class ShellLiveInserts extends LiveInserts {
     final changed = _uncertain || next != _state;
     _uncertain = false;
     _state = next;
-    for (final MapEntry(key: input, value: peak) in _peaks.entries) {
-      final insert = next?.on(input);
-      peak.value = insert != null && insert.on ? insert.peak : 0;
-    }
+    if (next?.error == null) _dismissed = null;
     for (final insert in next?.inserts ?? const <LiveInsert>[]) {
       final input = insert.input;
       if (!insert.on) _moving.remove(input);
@@ -200,11 +198,7 @@ class ShellLiveInserts extends LiveInserts {
     } on TimeoutException {
       throw const _NoAnswer('The recorder did not answer.');
     } catch (_) {
-      throw _NoAnswer(
-        _host.supportsAdministration
-            ? 'The recorder on this computer does not answer.'
-            : 'The recorder computer did not accept that.',
-      );
+      throw const _NoAnswer('The recorder on this computer does not answer.');
     } finally {
       _shown = ++_asked;
     }
@@ -222,7 +216,7 @@ class ShellLiveInserts extends LiveInserts {
   }
 
   static const _meantime = PluginFailure(
-    'All live inserts were turned off in the meantime.',
+    'The live inserts were stopped in the meantime.',
   );
 
   @override
@@ -259,7 +253,7 @@ class ShellLiveInserts extends LiveInserts {
             'confirmed': true,
           }, _startLimit);
           if (_offs != offs) {
-            // "All off" was asked for later but arrived first.
+            // The stop was asked for later but arrived first.
             try {
               await _command('inserts_off', const {});
             } on PluginFailure {
@@ -292,9 +286,7 @@ class ShellLiveInserts extends LiveInserts {
     final said = <String>[why.message];
     if (why is _NoAnswer) {
       _uncertain = true;
-      said.add(
-        'Input ${failed + 1} may still come on. Use All off to be sure.',
-      );
+      said.add('Input ${failed + 1} may still come on. Press Stop inserts.');
     }
     for (final input in on) {
       try {
@@ -302,7 +294,7 @@ class ShellLiveInserts extends LiveInserts {
         said.add('Input ${input + 1} was turned off again.');
       } on PluginFailure {
         _uncertain = true;
-        said.add('Input ${input + 1} may still be on. Use All off.');
+        said.add('Input ${input + 1} may still be on. Press Stop inserts.');
       }
     }
     return PluginFailure(said.join(' '));
@@ -319,6 +311,20 @@ class ShellLiveInserts extends LiveInserts {
     }
   }
 
+  /// Why all of them ended, once that was read. The host tells it until one is
+  /// turned on again.
+  String? _dismissed;
+
+  @override
+  Future<void> dismiss() async {
+    _dismissed = _state?.error;
+    final gone = [for (final insert in _state?.ended ?? <LiveInsert>[]) insert];
+    _notify();
+    for (final insert in gone) {
+      await turnOff(insert.input);
+    }
+  }
+
   @override
   Future<void> allOff() async {
     _offs++;
@@ -330,8 +336,8 @@ class ShellLiveInserts extends LiveInserts {
       _uncertain = true;
       _notify();
       throw const PluginFailure(
-        'The recorder did not confirm it. Tap All off again, or mute the '
-        'outputs on the mixer.',
+        'The recorder did not confirm it. Press Stop inserts again, or mute '
+        'the outputs on the mixer.',
       );
     } finally {
       unawaited(_read());
@@ -376,11 +382,12 @@ class ShellLiveInserts extends LiveInserts {
   void dispose() {
     _disposed = true;
     _waiting.clear();
-    for (final value in [..._levels.values, ..._peaks.values]) {
+    for (final value in _levels.values) {
       value.dispose();
     }
     _refused.dispose();
     _live.dispose();
+    _ended.dispose();
     super.dispose();
   }
 }

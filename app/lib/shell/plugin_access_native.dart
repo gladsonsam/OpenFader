@@ -8,7 +8,8 @@ import '../core/plugin_access.dart';
 import '../core/plugin_rack.dart';
 import '../screens/plugins.dart';
 import '../screens/plugins_chain.dart';
-import '../screens/plugins_parts.dart' show LiveInsertBar, LiveInsertKey;
+import '../screens/live_insert.dart' show LiveInsertBar, LiveInsertKey;
+import '../screens/plugins_parts.dart' show changePlugins;
 import '../screens/recorder.dart'
     show RecorderStore, recorderChannelCount, recorderChannelNames;
 import 'plugin_store.dart';
@@ -19,39 +20,55 @@ import 'plugin_store.dart';
 bool get _computer =>
     Platform.isLinux || Platform.isMacOS || Platform.isWindows;
 
-/// Null where plugins have no place.
+/// Null where plugins have no place. The host keeps them to its own computer,
+/// so an app that is connected to another one has none.
 PluginAccess? startPlugins(HostTransport? host, RecorderStore recorder) {
   if (_computer) {
-    if (host != null) {
-      return _Plugins(ShellPluginStore(host, recorder), recorder);
+    if (host != null && host.supportsAdministration) {
+      return _Plugins(ShellPluginStore(host, recorder));
     }
   }
   return null;
 }
 
 class _Plugins implements PluginAccess {
-  _Plugins(this._store, this._recorder);
+  _Plugins(this._store);
   final ShellPluginStore _store;
-  final RecorderStore _recorder;
 
   @override
-  bool get available => _store.rack.available;
+  ValueListenable<PluginOverview> get overview => _store.overview;
 
   @override
   void tick() => _store.tick();
   @override
-  void addListener(VoidCallback listener) => _store.addListener(listener);
-  @override
-  void removeListener(VoidCallback listener) => _store.removeListener(listener);
-  @override
   void dispose() => _store.dispose();
 
   @override
-  Widget view(PluginTarget target) =>
-      PluginsView(store: _store, target: target);
+  Widget view(
+    PluginTarget target, {
+    required PluginPlace place,
+    required VoidCallback onClose,
+  }) => PluginsView(
+    store: _store,
+    target: target,
+    place: place,
+    onClose: onClose,
+  );
+
+  @override
+  Future<void> undo(BuildContext context) async {
+    if (_store.rack.undo != null) await changePlugins(context, _store.undo);
+  }
+
+  @override
+  Future<void> redo(BuildContext context) async {
+    if (_store.rack.redo != null) await changePlugins(context, _store.redo);
+  }
 
   @override
   ValueListenable<bool> get live => _store.inserts.live;
+  @override
+  ValueListenable<bool> get ended => _store.inserts.ended;
   @override
   Widget stopKey() => LiveInsertKey(inserts: _store.inserts);
   @override
@@ -59,7 +76,8 @@ class _Plugins implements PluginAccess {
 
   @override
   int? trackOf(Map recorder, List<Map> takes, int strip) {
-    if (!available || !_recorder.canOperate) return null;
+    // Nothing to put on a channel before some were found.
+    if (!overview.value.available || !overview.value.found) return null;
     final strips = recorder['capture_strip_ids'];
     if (strips is! List) return null;
     final lane = strips.indexWhere(

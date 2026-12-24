@@ -116,6 +116,7 @@ class ShellRecorderStore extends RecorderStore {
     'recording_clock',
     'peak_left',
     'peak_right',
+    'peak',
     'queue_frames',
     'drift_ppm',
     'done_bytes',

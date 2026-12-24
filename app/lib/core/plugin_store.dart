@@ -11,6 +11,13 @@ class PluginFailure implements Exception {
   String toString() => message;
 }
 
+/// The plugins of a recording take the place of those of the inputs, which
+/// live inserts are using.
+class InsertsInTheWay extends PluginFailure {
+  const InsertsInTheWay()
+    : super('Stop the live inserts to open these plugins.');
+}
+
 /// What the plugin screens need. Changes complete when the host has made
 /// them and throw a [PluginFailure] when it has not.
 abstract class PluginStore extends ChangeNotifier {
@@ -22,12 +29,11 @@ abstract class PluginStore extends ChangeNotifier {
   /// Something was sent and is not answered yet.
   bool get busy;
 
-  /// The plugins run on this computer. From another one there are no plugin
-  /// windows and no search for plugins.
-  bool get local;
+  /// The part of the processor that all plugins take, 0 to 1.
+  ValueListenable<double> get load;
 
-  /// False for a client that may only look, and turn all live inserts off.
-  bool get mayChange;
+  /// The keys of the plugins added last on this computer, the newest first.
+  List<String> get recent;
 
   LiveInserts get inserts;
 
@@ -36,12 +42,16 @@ abstract class PluginStore extends ChangeNotifier {
   void watch(Object owner, {PluginScope? scope});
   void unwatch(Object owner);
 
-  /// Loads the plugins of [scope]. Refused while a take is played.
+  /// Loads the plugins of [scope]. Refused while a take is played, and with
+  /// [InsertsInTheWay] while live inserts are on.
   Future<void> open(PluginScope scope);
 
   /// [again] also tries the files that failed before.
   Future<void> scan({bool again = false});
   Future<List<PluginRef>> catalog();
+
+  /// Replaces the folders added by hand, and looks through them.
+  Future<void> setFolders(List<String> own);
 
   Future<void> add(int channel, PluginRef plugin);
   Future<void> move(String slot, int index);
@@ -66,6 +76,10 @@ abstract class PluginStore extends ChangeNotifier {
 
   /// Returns how many chains did not fit here.
   Future<int> copyFrom(PluginScope scope);
+
+  /// Puts a copy of [chain] on each of [channels] in place of what is there.
+  /// One that does not fit says so on its channel.
+  Future<void> copyChain(String chain, List<int> channels);
   Future<void> undo();
   Future<void> redo();
 
