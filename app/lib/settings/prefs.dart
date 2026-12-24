@@ -726,7 +726,7 @@ class PrefsService extends ChangeNotifier {
   Future<void> renameLayoutSetup(String scope, String id, String name) =>
       _saveSetups(scope, [
         for (final setup in layoutSetups(scope))
-          setup.id == id ? LayoutSetup(id, name, setup.file) : setup,
+          setup.id == id ? setup.renamed(name) : setup,
       ]);
 
   /// Not for the one in use. A backup of it stays.
