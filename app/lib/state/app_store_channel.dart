@@ -391,6 +391,8 @@ mixin _AppStoreChannel on _AppStoreContext {
     if (target != null && _canonicalOutput(target, _paramOutputFamily(field)) == null) {
       return _outputRelationship(target)?.unavailableReason ?? 'This output control is unavailable.';
     }
+    final unavailable = _sendUnavailable(field);
+    if (unavailable != null) return unavailable;
     return _accessParamAllowed(_channel, field) ? null : 'Limited on this device';
   }
 
@@ -1152,10 +1154,8 @@ mixin _AppStoreChannel on _AppStoreContext {
           level: paramNum('send${slot}_level') == null
               ? double.nan
               : dbToPos(paramNum('send${slot}_level')!),
-          muted: supports('send${slot}_on')
-              ? !(paramBool('send${slot}_on') ?? true)
-              : paramBool(_sendMuteLeaf(slot)) ?? false,
-          canMute: supports('send${slot}_on') || supports(_sendMuteLeaf(slot)),
+          muted: _sendMuted(slot),
+          canMute: supports(_sendMuteLeaf(slot)),
           pan: sendPan(slot),
           tap: paramNum('send${slot}_tap')?.toInt(),
           tapOptions: _leafApplies('send${slot}_tap')
@@ -1186,7 +1186,15 @@ mixin _AppStoreChannel on _AppStoreContext {
     return paramBool(field);
   }
 
+  bool _sendMuted(int slot) {
+    final leaf = _sendMuteLeaf(slot);
+    final value = paramBool(leaf);
+    return value != null && (leaf.endsWith('_on') ? !value : value);
+  }
+
   String _sendMuteLeaf(int slot) {
+    final own = _sendMuteField('send${slot}_level');
+    if (own != null && (supports(own) || !own.endsWith('_on'))) return own;
     final auxCount = mixerProviderPolicy(engine.driver).legacyAuxCount;
     if (auxCount == 0) return '';
     return slot <= auxCount ? 'aux${slot}_mute' : 'fx${slot - auxCount}_mute';
@@ -1358,11 +1366,8 @@ mixin _AppStoreChannel on _AppStoreContext {
 
   @override
   void setSendMute(int slot, bool muted) {
-    if (supports('send${slot}_on')) {
-      cmdParam('send${slot}_on', !muted);
-    } else {
-      cmdParam(_sendMuteLeaf(slot), muted);
-    }
+    final leaf = _sendMuteLeaf(slot);
+    cmdParam(leaf, leaf.endsWith('_on') ? !muted : muted);
   }
 
   @override

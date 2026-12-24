@@ -470,6 +470,7 @@ mixin _AppStoreAccess on _AppStoreContext {
         engine.outputRelationships.isNotEmpty) {
       return false;
     }
+    if (!lasting && _sendUnavailable(field) != null) return false;
     if (output != null &&
         field == 'link' &&
         _outputRelationship(output) != null) {
