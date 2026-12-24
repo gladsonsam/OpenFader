@@ -1080,6 +1080,8 @@ class _InputTab extends StatelessWidget {
           ConsoleSections(children: [?groups, ?setupRow]),
       ]);
     }
+    final small =
+        MediaQuery.sizeOf(context).width < AppDesign.settingsSidebarBreakpoint;
     // Both halves keep the height of the page. Each scrolls by itself.
     return SizedBox(
       height: height,
@@ -1089,13 +1091,17 @@ class _InputTab extends StatelessWidget {
         children: [
           if (!empty)
             Expanded(
-              flex: 5,
+              // A small page still needs a bar with a number at the left.
+              flex: small ? 9 : 5,
               child: _InputHalf(
                 top: ConsoleSectionColumn(children: [?preamp, ?groups]),
                 bottom: setupRow,
               ),
             ),
-          Expanded(flex: 8, child: _InputHalf(top: sends(height))),
+          Expanded(
+            flex: small ? 11 : 8,
+            child: _InputHalf(top: sends(height)),
+          ),
         ],
       ),
     );
