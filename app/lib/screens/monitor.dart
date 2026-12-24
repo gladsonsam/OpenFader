@@ -74,13 +74,15 @@ class _MonitorPageState extends State<MonitorPage> {
     builder: (context, _) {
       final store = widget.store;
       final talkback = store.talkback;
-      final latch = talkback.any((part) => part.latch);
-      // What all talkbacks share comes first.
-      final shared = talkback.where((part) => part.enable == null).toList();
+      // What all talkbacks share comes first. A talkback whose switch did not
+      // answer has no key, and is still one of its own.
+      bool shares(MonitorPart part) => !part.latch && part.enable == null;
+      final shared = talkback.where(shares).toList();
       final talks = [
         for (final part in talkback)
           if (store.talk(part) case final talk?) (part, talk),
       ];
+      final latch = talks.any((talk) => talk.$1.latch);
       final talkSettings = [
         if (latch || shared.isNotEmpty)
           _Part(
@@ -91,8 +93,9 @@ class _MonitorPageState extends State<MonitorPage> {
           ),
         for (final part in shared.skip(1))
           _Part(store: store, part: part, title: part.name),
-        for (final (part, _) in talks)
-          if (part.controls.length > 1)
+        for (final part in talkback)
+          if (!shares(part) &&
+              part.controls.any((control) => control != part.enable))
             _Part(store: store, part: part, title: part.name, talkback: true),
       ];
       final groups = [
