@@ -1299,6 +1299,7 @@ impl Engine {
                 None => pairs.push((r / 2, vec![row])),
             }
         }
+        let hands = self.recall_presses();
         use futures::stream::StreamExt;
         let mut work = Vec::<futures::future::BoxFuture<'_, ()>>::new();
         for (_, pair) in pairs {
@@ -1425,40 +1426,55 @@ impl Engine {
                                     .is_some_and(|(_, r, family)| r.is_some() || family != "assignment");
                             let bus_param = strip_is_kind(&topo, StripKind::Bus, usize::from(r));
                             late_affected_bus.lock().unwrap().extend(send_members.into_iter().map(|m| m.0));
-                            let rr = if settled {
-                                Ok(())
-                            } else if routed || (drv.guarded_preamp_writes()
-                                && matches!(id.as_str(), "gain" | "phantom")
-                                && !expected.is_empty())
-                                || (drv.guarded_send_writes() && has_send_master)
-                                || (drv.guarded_bus_writes() && bus_param)
-                            {
-                                drv.recall_param_guarded_checked(StripId(r), &id, pv, &expected, &|members| {
-                                    check()?;
-                                    same_output(&send_witness)?;
-                                    for member in members.iter().chain(std::iter::once(&StripId(r))) {
-                                        if send_witness
-                                            .as_ref()
-                                            .is_some_and(|(_, _, family)| family == "assignment")
-                                        {
-                                            self.policy_of(writer).allow_assign(*member)?;
-                                        } else {
-                                            self.policy_of(writer).allow_strip(*member)?;
-                                        }
-                                    }
-                                    late_affected_preamp
-                                        .lock()
-                                        .unwrap()
-                                        .extend(members.iter().map(|m| m.0));
-                                    Ok(())
-                                })
-                                .await
-                            } else if expected.is_empty() {
-                                drv.set_param(StripId(r), &id, pv).await
-                            } else {
-                                drv.set_param_guarded(StripId(r), &id, pv, &expected).await
+                            let number = match pv {
+                                ParamValue::Float(value) => Some(value),
+                                _ => None,
                             };
-                            rr.map_err(|error| setting_error(r, &id, error))?;
+                            let write = async {
+                                if routed || (drv.guarded_preamp_writes()
+                                    && matches!(id.as_str(), "gain" | "phantom")
+                                    && !expected.is_empty())
+                                    || (drv.guarded_send_writes() && has_send_master)
+                                    || (drv.guarded_bus_writes() && bus_param)
+                                {
+                                    drv.recall_param_guarded_checked(StripId(r), &id, pv, &expected, &|members| {
+                                        check()?;
+                                        same_output(&send_witness)?;
+                                        for member in members.iter().chain(std::iter::once(&StripId(r))) {
+                                            if send_witness
+                                                .as_ref()
+                                                .is_some_and(|(_, _, family)| family == "assignment")
+                                            {
+                                                self.policy_of(writer).allow_assign(*member)?;
+                                            } else {
+                                                self.policy_of(writer).allow_strip(*member)?;
+                                            }
+                                        }
+                                        late_affected_preamp
+                                            .lock()
+                                            .unwrap()
+                                            .extend(members.iter().map(|m| m.0));
+                                        Ok(())
+                                    })
+                                    .await
+                                } else if expected.is_empty() {
+                                    drv.set_param(StripId(r), &id, pv).await
+                                } else {
+                                    drv.set_param_guarded(StripId(r), &id, pv, &expected).await
+                                }
+                            };
+                            // A number that somebody moves with this app stays.
+                            let set = match number {
+                                Some(_) if settled => Ok(!hands.moved(&id, &[r])),
+                                Some(value) => {
+                                    hands.set_unless_moved(&id, StripId(r), &[r], value, write).await
+                                }
+                                None if settled => Ok(true),
+                                None => write.await.map(|()| true),
+                            };
+                            if !set.map_err(|error| setting_error(r, &id, error))? {
+                                continue;
+                            }
                             check()?;
                             self.reconcile_scene_write(StripId(r), &id, value).await;
                             // Somebody may move it again before the recall ends.
