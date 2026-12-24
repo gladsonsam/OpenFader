@@ -9,6 +9,7 @@ import '../core/fx_position_scale.dart';
 import '../core/fx_presets.dart';
 import '../core/mixer_provider_policy.dart';
 import '../core/output_meters.dart';
+import '../core/store.dart' as ps;
 import '../core/access_limits.dart';
 import '../mixer/custom_buttons.dart';
 import '../screens/fx.dart';
@@ -627,12 +628,15 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
     double? latest;
     var busy = false;
     var stopped = false;
+    final moved = Stopwatch()..start();
     return (double value) async {
       if (stopped || !value.isFinite || value < 0 || value > 1) return null;
       latest = (value * steps).round() / steps;
+      moved.reset();
       if (busy) return null;
       busy = true;
       try {
+        var tried = 0;
         while (latest != null) {
           if (isDisposed ||
               epoch != _editEpoch ||
@@ -650,9 +654,34 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
           );
           final applied = result.applied;
           if (applied == null) {
+            // The newest position goes out once the mixer shows that nobody
+            // else changed the setting.
+            tried++;
+            if (tried < ps.moveTries &&
+                moved.elapsedMilliseconds < ps.lateMoveMs) {
+              await Future<void>.delayed(
+                Duration(milliseconds: ps.moveRetryMs * tried),
+              );
+              final row = isDisposed ? null : _cur;
+              final now = row?.parameter(before.id);
+              final other = pair == null ? null : row?.pairFor(before.id);
+              final held = {fxWireValue(before.value), fxWireValue(desired)};
+              if (now != null &&
+                  now.algorithm == before.algorithm &&
+                  held.contains(fxWireValue(now.value)) &&
+                  (pair == null ||
+                      other != null &&
+                          held.contains(fxWireValue(other.other.value)))) {
+                before = now;
+                pair = other;
+                latest ??= desired;
+                continue;
+              }
+            }
             stopped = true;
             return result.error;
           }
+          tried = 0;
           before = applied;
           pair = result.paired;
         }

@@ -226,7 +226,7 @@ mixin _AppStoreFx on _AppStoreContext {
       desired,
       engine.session,
       controlAccessEpoch,
-      _nowMs() + 3500,
+      _nowMs() + ps.lateMoveMs,
       paired,
     );
     _fxEdits[id] = edit;
