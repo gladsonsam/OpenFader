@@ -1469,7 +1469,7 @@ class _SelectedLevelState extends State<_SelectedLevel> {
         controller.store
             .mixerPanScale(ch.channel!)
             ?.value(controller.panNoteOf(ch.channel!).value),
-      MixerReadoutControl.gain => (ch.params['gain'] as num?)?.toDouble() ?? 0,
+      MixerReadoutControl.gain => (ch.params['gain'] as num?)?.toDouble(),
     };
     if (initial == null) return;
     _entryLayer = (controller.stripLayer, controller.activeLayer);
@@ -1495,7 +1495,7 @@ class _SelectedLevelState extends State<_SelectedLevel> {
         controller.faderNoteOf(ch.channel, ch.master),
       if (control == MixerReadoutControl.pan) controller.panNoteOf(ch.channel!),
     ])..addListener(_checkEntry);
-    _text.text = initial.isFinite ? initial.toStringAsFixed(1) : '-inf';
+    _text.text = initial.isFinite ? initial.toStringAsFixed(1) : '-∞';
     _text.selection = TextSelection(
       baseOffset: 0,
       extentOffset: _text.text.length,
@@ -1632,7 +1632,8 @@ class _SelectedLevelState extends State<_SelectedLevel> {
       if (controller.gainRangeOf(ch) == null) {
         return _value(context, '-', enabled: false);
       }
-      final gain = (ch.params['gain'] as num?)?.toDouble() ?? 0;
+      final gain = (ch.params['gain'] as num?)?.toDouble();
+      if (gain == null) return _value(context, '-', enabled: false);
       return ValueListenableBuilder(
         valueListenable: controller.gainInHand,
         builder: (context, held, _) => _value(

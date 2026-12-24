@@ -911,8 +911,13 @@ class _ProcessingSendState extends State<_ProcessingSend> {
                 },
                 entryText: () {
                   final live = store.sendParamNote(send.slot, 'level').value;
-                  return live == null ? '–' : levelNumber(live);
+                  return live == null
+                      ? '–'
+                      : live <= minDb
+                      ? '-∞'
+                      : levelNumber(live);
                 },
+                silence: minDb,
                 min: minDb,
                 max: maxDb,
                 resolveRange: liveRange,

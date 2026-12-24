@@ -14,7 +14,8 @@ class OutputLevelMeter extends StatelessWidget {
   final ValueListenable<OutputMeterVm> meter;
   const OutputLevelMeter({super.key, required this.meter});
 
-  static String _db(double level) => level > 0
+  // Below what any fader shows it is silence.
+  static String _db(double level) => level > .00003
       ? '${(20 * math.log(level) / math.ln10).toStringAsFixed(1)} dB'
       : '−∞ dB';
 

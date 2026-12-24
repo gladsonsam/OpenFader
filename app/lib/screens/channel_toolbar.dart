@@ -367,9 +367,13 @@ class _FocusedValueState extends State<_FocusedValue> {
     final frequency = focus.label == 'Frequency';
     final kilo = frequency && (input.endsWith('k') || input.endsWith('khz'));
     if (frequency) input = input.replaceFirst(RegExp(r'\s*(khz|hz|k)$'), '');
-    final negativeInfinity = widget.allowNegativeInfinity &&
-        const ['-inf', '-infinity', '-∞'].contains(input.trim());
-    final parsed = negativeInfinity
+    final silent = const ['-inf', '-infinity', '-∞'].contains(input.trim());
+    final silence = focus.silence;
+    final negativeInfinity =
+        silent && silence == null && widget.allowNegativeInfinity;
+    final parsed = silent && silence != null
+        ? silence
+        : negativeInfinity
         ? double.negativeInfinity
         : double.tryParse(input.trim());
     var value = parsed == null ? null : parsed * (kilo ? 1000 : 1);
