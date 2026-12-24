@@ -1633,6 +1633,10 @@ pub trait DynDriver: Send + Sync {
     async fn independent_layer_inputs(&self, _strips: &[StripId]) -> anyhow::Result<Vec<StripId>> {
         anyhow::bail!("Independent inputs unavailable for this provider")
     }
+    /// Whether single controls of a saved scene can be recalled as steps.
+    fn scene_controls_available(&self) -> bool {
+        false
+    }
     /// A scene control may only move to another independent input when
     /// the provider can pin its complete live selectors for every step.
     fn layer_remap_available(&self) -> bool {

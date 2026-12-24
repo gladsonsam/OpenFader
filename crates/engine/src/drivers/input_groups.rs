@@ -14,6 +14,8 @@ use openfader_core::{
 use serde_json::Value;
 use std::{collections::BTreeSet, time::Instant};
 
+pub(super) mod steps;
+
 /// Inputs that are read at the same time. The session limits how many of their
 /// reads are under way, by what the network and the mixer carry.
 const AT_ONCE: usize = 16;
@@ -29,6 +31,8 @@ const SAME_DB: f32 = 0.05;
 /// What a provider adds to its plain settings.
 #[async_trait::async_trait]
 pub(super) trait GroupedInputs: DynDriver {
+    /// The channels that can play different sources, by their family.
+    fn sourced(&self) -> &'static [&'static str];
     /// The equal steps of the whole fader travel, where they are known.
     fn level_steps(&self) -> Option<u16>;
     /// The level at a position above the lowest one.
@@ -65,6 +69,25 @@ async fn text<D: GroupedInputs>(drv: &D, strip: StripId, field: &str) -> Result<
     match drv.get_param(strip, field).await? {
         ParamValue::Text(value) => Ok(value),
         _ => anyhow::bail!("Could not read an input"),
+    }
+}
+
+/// What a channel plays, or that it is a return with a fixed source.
+pub(super) async fn source_name<D: DynDriver + ?Sized>(
+    drv: &D,
+    sourced: &[&str],
+    strip: StripId,
+) -> Result<String> {
+    let topology = drv.topology();
+    let family = topology
+        .iter()
+        .find(|family| family.contains(usize::from(strip.0)));
+    if !family.is_some_and(|family| sourced.contains(&family.key)) {
+        return Ok("Return".into());
+    }
+    match drv.get_param(strip, "source").await? {
+        ParamValue::Text(source) if !source.trim().is_empty() => Ok(source),
+        _ => anyhow::bail!("Could not read a source"),
     }
 }
 

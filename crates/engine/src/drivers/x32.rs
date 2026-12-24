@@ -2,6 +2,9 @@
 use super::*;
 use openfader_proto_x32::routing as x32_routing;
 
+/// The channels with a source of their own.
+const SOURCED: &[&str] = &["ch", "auxin"];
+
 fn mix_sends() -> send_mix::Sends {
     use openfader_proto_x32::sends;
     send_mix::Sends {
@@ -10,13 +13,14 @@ fn mix_sends() -> send_mix::Sends {
         steps: sends::level_steps(),
         pan: sends::PAN,
         group_tap: sends::GROUP_TAP,
-        sourced: &["ch", "auxin"],
+        sourced: SOURCED,
         layout: "x32-monitor-1",
     }
 }
 
 #[async_trait::async_trait]
 impl input_groups::GroupedInputs for openfader_proto_x32::X32Driver {
+    fn sourced(&self) -> &'static [&'static str] { SOURCED }
     fn level_steps(&self) -> Option<u16> { Some(openfader_proto_x32::FADER_STEPS) }
     fn level_db(&self, position: f32) -> anyhow::Result<f32> { openfader_proto_x32::fader_db(position) }
     fn level_position(&self, db: f32) -> anyhow::Result<f32> { openfader_proto_x32::fader_position(db) }
@@ -258,6 +262,12 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
     async fn local_group_targets(&self, strips: &[StripId]) -> anyhow::Result<Vec<StripId>> { input_groups::targets(self, strips).await }
     async fn prepare_local_group(self: Arc<Self>, strips: &[StripId], check: openfader_core::mix_copy::Check<'_>) -> anyhow::Result<Box<dyn PreparedLocalGroup>> {
         Ok(Box::new(input_groups::review_levels(self, strips, check).await?))
+    }
+    fn layer_actions_available(&self) -> bool { true }
+    fn layer_action_target(&self, strip: StripId) -> bool { input_groups::steps::is_input(self, strip) }
+    fn layer_level_presets(&self, strip: StripId) -> Vec<openfader_core::layer_action::Number> { input_groups::steps::levels(self, strip) }
+    async fn layer_controls(&self, fields: &[openfader_core::layer_action::Control], strips: &[StripId], scene: Option<&[openfader_core::layer_action::SceneInput]>, step: Option<openfader_core::layer_action::Step<'_>>, check: openfader_core::layer_action::Check<'_>) -> anyhow::Result<Vec<openfader_core::layer_action::Readback>> {
+        input_groups::steps::controls(self, fields, strips, scene, step, check).await
     }
     async fn independent_layer_inputs(&self, strips: &[StripId]) -> anyhow::Result<Vec<StripId>> { input_groups::unlinked(self, strips).await }
 

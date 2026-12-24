@@ -4,25 +4,6 @@
 use super::*;
 use openfader_core::mix_copy::{preset::Send, Preset, Source};
 
-/// What a channel plays, or that it is a return with a fixed source.
-async fn route<D: DynDriver + ?Sized>(
-    drv: &D,
-    sends: &Sends,
-    ch: StripId,
-    name: &str,
-) -> Result<String> {
-    let index = usize::from(ch.0);
-    let topology = drv.topology();
-    let family = topology.iter().find(|family| family.contains(index));
-    if !family.is_some_and(|family| sends.sourced.contains(&family.key)) {
-        return Ok("Return".into());
-    }
-    match drv.get_param(ch, "source").await {
-        Ok(ParamValue::Text(source)) if !source.trim().is_empty() => Ok(source),
-        _ => Err(unread("source", name)),
-    }
-}
-
 fn same<D: DynDriver + ?Sized>(drv: &D, field: &str, a: Option<f32>, b: Option<f32>) -> bool {
     match (a, b) {
         (Some(a), Some(b)) => agrees(drv, field, &ParamValue::Float(a), &ParamValue::Float(b)),
@@ -100,11 +81,15 @@ async fn row<D: DynDriver + ?Sized>(
     let name = channel_name(drv, ch, key).await?;
     let who = called(&name, key);
     let lead = parts(sends, &destination.members[0])?;
+    let route = async {
+        let source = input_groups::source_name(drv, sends.sourced, ch).await;
+        source.map_err(|_| unread("source", who))
+    };
     let ((mut before, agree), muted, level_members, route) = tokio::try_join!(
         contribution(drv, sends, destination, ch, who),
         switch(drv, ch, "mute", "mute", who),
         linked(drv, ch, &lead.level, who),
-        route(drv, sends, ch, who),
+        route,
     )?;
     ensure!(agree, "The two sides of {who} differ in this mix");
     on_step(drv, sends, &mut before, who)?;

@@ -895,6 +895,9 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
     async fn independent_layer_inputs(&self, strips: &[StripId]) -> anyhow::Result<Vec<StripId>> {
         openfader_proto_xair::XAirDriver::independent_layer_inputs(self, strips).await
     }
+    fn scene_controls_available(&self) -> bool {
+        openfader_proto_xair::XAirDriver::layer_actions_available(self)
+    }
     fn layer_remap_available(&self) -> bool {
         openfader_proto_xair::XAirDriver::layer_actions_available(self)
     }
