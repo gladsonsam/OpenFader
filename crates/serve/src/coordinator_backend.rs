@@ -39,6 +39,16 @@ impl BackendConfig {
     }
 }
 
+/// Where playback begins, if not at the start of a take with `frames`.
+fn start_frame(args: &Value, frames: u64) -> anyhow::Result<Option<u64>> {
+    let Some(value) = args.get("start_frame").filter(|value| !value.is_null()) else {
+        return Ok(None);
+    };
+    let start = value.as_u64().filter(|start| *start < frames);
+    anyhow::ensure!(start.is_some(), "start_frame must be inside the take");
+    Ok(start)
+}
+
 fn validate_take(
     root: &std::path::Path,
     id: &str,
@@ -293,6 +303,7 @@ impl CoordinatorBackend {
             ..device.clone()
         };
         validate_take(&self.config.root, take, &at_take_rate, manifest.channels)?;
+        let start = start_frame(args, manifest.frames)?;
         let (cancellation, started) = operation.expect("listening has an operation");
         anyhow::ensure!(!cancellation.cancellation_requested(), "playback cancelled");
         self.generation = self.generation.wrapping_add(1);
@@ -312,6 +323,12 @@ impl CoordinatorBackend {
         .map_err(anyhow::Error::msg)?;
         if let Some(tracks) = &audible {
             c.set_audible(generation, tracks)
+                .await
+                .map_err(anyhow::Error::msg)?;
+        }
+        // Still silent, so nothing from the start of the take is heard.
+        if let Some(start) = start {
+            c.seek(generation, start)
                 .await
                 .map_err(anyhow::Error::msg)?;
         }
@@ -451,6 +468,7 @@ impl CoordinatorBackend {
             );
             let manifest = openfader_audio::read_manifest(self.config.root.join(take))?;
             validate_take(&self.config.root, take, &device, manifest.channels)?;
+            let start = start_frame(args, manifest.frames)?;
             let mapping: Vec<Option<usize>> =
                 serde_json::from_value(args["output_mapping"].clone())?;
             anyhow::ensure!(
@@ -489,6 +507,11 @@ impl CoordinatorBackend {
             let c = self.manual.insert(c);
             if let Some(tracks) = &audible {
                 c.set_audible(generation, tracks)
+                    .await
+                    .map_err(anyhow::Error::msg)?;
+            }
+            if let Some(start) = start {
+                c.seek(generation, start)
                     .await
                     .map_err(anyhow::Error::msg)?;
             }
@@ -675,6 +698,7 @@ impl CoordinatorBackend {
             );
             let manifest = openfader_audio::read_manifest(self.config.root.join(&take))?;
             validate_take(&self.config.root, &take, &device, manifest.channels)?;
+            let start = start_frame(args, manifest.frames)?;
             let recorded = if args["mapping_confirmed"] == true {
                 anyhow::ensure!(
                     args["expected_device_id"].as_str() == Some(device.id.as_str()),
@@ -790,6 +814,12 @@ impl CoordinatorBackend {
                         if let Some(tracks) = &audible {
                             client
                                 .set_audible(generation, tracks)
+                                .await
+                                .map_err(anyhow::Error::msg)?;
+                        }
+                        if let Some(start) = start {
+                            client
+                                .seek(generation, start)
                                 .await
                                 .map_err(anyhow::Error::msg)?;
                         }
