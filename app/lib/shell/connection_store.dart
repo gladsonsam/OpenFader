@@ -888,7 +888,7 @@ class ShellConnectionStore extends ShellStoreAdapter
           addr = target;
         } catch (_) {
           _operationError =
-              'This name was not found on the network. Check it, or use the address in numbers, such as 192.168.1.20.';
+              'This name was not found on the network. Check it, or use the address in numbers.';
           return;
         }
       }
