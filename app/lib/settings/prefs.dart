@@ -864,25 +864,7 @@ class PrefsService extends ChangeNotifier {
     try {
       final raw = _scopes?.readGroups(scope);
       if (raw == null) return const [];
-      final data = jsonDecode(raw);
-      if (data is! List) throw invalid;
-      final groups = <MonitorGroup>[];
-      final ids = <String>{};
-      for (final row in data) {
-        if (row is! Map || row['id'] is! String || row['name'] is! String ||
-            row['strips'] is! List) {
-          throw invalid;
-        }
-        final group = MonitorGroup(
-          id: row['id'] as String,
-          name: row['name'] as String,
-          strips: List<String>.from(row['strips'] as List),
-          pairs: MonitorGroup.readPairs(row) ?? (throw invalid),
-        );
-        if (!group.valid || !ids.add(group.id)) throw invalid;
-        groups.add(group);
-      }
-      return List.unmodifiable(groups);
+      return MonitorGroup.readList(jsonDecode(raw)) ?? (throw invalid);
     } catch (_) {
       // Never silently trim a malformed membership or overwrite the list.
       throw invalid;
@@ -891,6 +873,33 @@ class PrefsService extends ChangeNotifier {
 
   Future<void> saveMonitorGroups(String scope, List<MonitorGroup> groups) =>
       _set('${MixerScopes.groupsKey}.$scope', jsonEncode(groups));
+
+  /// What was decided about sharing the groups of [scope]: the ids of those
+  /// that are in a list of a host, by list, and under no name those that stay
+  /// on this device only.
+  Map<String, Set<String>> groupsDecided(String scope) {
+    final saved = _read<String>('$_groupsDecidedKey.$scope');
+    if (saved == null) return {};
+    try {
+      return {
+        for (final MapEntry(:key, :value)
+            in (jsonDecode(saved) as Map<String, dynamic>).entries)
+          key: {...(value as List).cast<String>()},
+      };
+    } catch (_) {
+      // It only asks again.
+      return {};
+    }
+  }
+
+  static const _groupsDecidedKey = 'openfader.groupsDecided';
+  Future<void> saveGroupsDecided(
+    String scope,
+    Map<String, Set<String>> decided,
+  ) => _set(
+    '$_groupsDecidedKey.$scope',
+    jsonEncode({for (final e in decided.entries) e.key: e.value.toList()}),
+  );
 
   Future<void> setAutoFind(bool v) => _set('openfader.autoFind', v);
   Future<void> setReconnectLast(bool v) => _set('openfader.reconnectLast', v);

@@ -364,6 +364,16 @@ abstract interface class LocalGroupStore implements Listenable {
   bool localMemberAvailable(LocalGroupMenu menu, String key);
   List<MonitorGroup> localGroups(LocalGroupMenu menu);
   Future<void> saveLocalGroups(LocalGroupMenu menu, List<MonitorGroup> groups);
+
+  /// False for a group of all devices without the right to change it.
+  bool canEditLocalGroup(LocalGroupMenu menu, MonitorGroup group);
+
+  /// Groups of this device that the host does not have, and that nobody has
+  /// decided about yet.
+  List<MonitorGroup> groupsToShare(LocalGroupMenu menu);
+
+  /// Gives them to the host, or keeps them on this device for good.
+  Future<void> shareGroups(LocalGroupMenu menu, {required bool share});
   Future<LocalGroupCapture> captureLocalGroup(
     LocalGroupMenu menu,
     MonitorGroup group,
