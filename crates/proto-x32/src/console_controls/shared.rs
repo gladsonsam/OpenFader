@@ -37,6 +37,26 @@ const TRANSPORT_PLAY: f32 = 2.;
 
 const OSCILLATOR_ON: &str = "/-stat/osc/on";
 
+/// What is heard until it goes off is turned on only where it also goes off
+/// with the device that turned it on.
+pub(super) const TURN_ON: &str = "Turn it on in Tools, Monitor.";
+
+pub(super) fn is_signal(row: &ConsoleControl) -> bool {
+    matches!(row.id, "talk.a.on" | "talk.b.on" | "osc.on")
+}
+
+/// Whether the oscillator runs while this is about to move it.
+pub(super) async fn moves_running_oscillator(
+    session: &OscSession,
+    row: &ConsoleControl,
+) -> anyhow::Result<bool> {
+    if row.id != "osc.destination" {
+        return Ok(false);
+    }
+    let reply = session.query_timeout(OSCILLATOR_ON, QUERY_TIMEOUT).await?;
+    Ok(crate::mapping::strict_int(&reply)? != 0)
+}
+
 /// Where talkback goes: one address holds a bit for each of the 16 buses, for
 /// Main LR and for the mono bus.
 const TALK_MAPS: [(&str, (&str, &str)); 2] = [
