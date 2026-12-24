@@ -374,7 +374,11 @@ impl X32Driver {
             )
             .await?;
         let reply = session
-            .query_timeout(&mapping.path, crate::QUERY_TIMEOUT)
+            .query_written(&mapping.path, crate::QUERY_TIMEOUT, &|reply: &rosc::OscMessage| {
+                mapping
+                    .decode(reply)
+                    .is_ok_and(|read| read == openfader_core::ParamValue::Bool(linked))
+            })
             .await?;
         authorize()?;
         let actual = mapping.decode(&reply)?;

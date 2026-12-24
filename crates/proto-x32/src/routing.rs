@@ -956,17 +956,11 @@ impl X32Driver {
         );
         self.ensure_current(&session)?;
         anyhow::ensure!(check(), "x32: output engine session or policy changed");
-        session.send(&mapping.path, vec![arg]).await?;
-        let reply = session
-            .query_timeout(&mapping.path, crate::QUERY_TIMEOUT)
-            .await?;
-        self.ensure_current(&session)?;
-        let read = mapping.decode(&reply)?;
         // Integral leaves decode to exact integral floats (one wire int =
         // one step, so any mismatch is a real mismatch, never rounding).
         // `delay/time` is a normalized wire float: agree within one
         // assumed 0.1 ms desk step plus f32 round-trip error.
-        let agrees = match (&value, &read) {
+        let agrees = |read: &openfader_core::ParamValue| match (&value, read) {
             (openfader_core::ParamValue::Bool(a), openfader_core::ParamValue::Bool(b)) => a == b,
             (openfader_core::ParamValue::Float(a), openfader_core::ParamValue::Float(b)) => {
                 if !a.is_finite() || !b.is_finite() {
@@ -979,7 +973,15 @@ impl X32Driver {
             }
             _ => false,
         };
-        anyhow::ensure!(agrees, "x32: output readback did not match requested value");
+        session.send(&mapping.path, vec![arg]).await?;
+        let reply = session
+            .query_written(&mapping.path, crate::QUERY_TIMEOUT, &|reply: &rosc::OscMessage| {
+                mapping.decode(reply).is_ok_and(|read| agrees(&read))
+            })
+            .await?;
+        self.ensure_current(&session)?;
+        let read = mapping.decode(&reply)?;
+        anyhow::ensure!(agrees(&read), "x32: output readback did not match requested value");
         let (after, after_state) = self
             .output_patch_detail_on(&session, generation, id)
             .await?;
@@ -1289,7 +1291,11 @@ impl X32Driver {
         );
         session.send(&mapping.path, vec![arg]).await?;
         let reply = session
-            .query_timeout(&mapping.path, crate::QUERY_TIMEOUT)
+            .query_written(&mapping.path, crate::QUERY_TIMEOUT, &|reply: &rosc::OscMessage| {
+                mapping
+                    .decode(reply)
+                    .is_ok_and(|read| extra_control_agrees(control, &want, &read))
+            })
             .await?;
         self.ensure_current(&session)?;
         let read = mapping.decode(&reply)?;
@@ -1654,7 +1660,11 @@ impl X32Driver {
             "x32: input source changed; reopen the control"
         );
         session.send(&path, vec![OscType::Int(value)]).await?;
-        let reply = session.query_timeout(&path, crate::QUERY_TIMEOUT).await?;
+        let reply = session
+            .query_written(&path, crate::QUERY_TIMEOUT, &|reply: &rosc::OscMessage| {
+                crate::mapping::strict_int(reply).is_ok_and(|read| read == value)
+            })
+            .await?;
         self.ensure_current(&session)?;
         let read = crate::mapping::strict_int(&reply).map_err(|e| anyhow::anyhow!("x32: {e}"))?;
         anyhow::ensure!(

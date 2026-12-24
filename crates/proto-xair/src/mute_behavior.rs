@@ -239,9 +239,17 @@ impl XAirDriver {
                 })
                 .await?;
         }
-        let (at, reply) = session
-            .query_received_timeout(&address(i), Duration::from_millis(350))
-            .await?;
+        let path = address(i);
+        let read = || session.query_received_timeout(&path, Duration::from_millis(350));
+        let (mut at, mut reply) = read().await?;
+        for _ in 0..2 {
+            if f32::from(value(&reply, i)?) == requested {
+                break;
+            }
+            // The answer can be faster than the change.
+            tokio::time::sleep(Duration::from_millis(35)).await;
+            (at, reply) = read().await?;
+        }
         anyhow::ensure!(
             valid() && block_current() && f32::from(value(&reply, i)?) == requested,
             "Mute behavior result uncertain"

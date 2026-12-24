@@ -97,6 +97,13 @@ impl ReportedFx {
     }
 }
 
+fn decode_reply(code: &str, param: u8, reply: &rosc::OscMessage) -> anyhow::Result<f32> {
+    let [arg] = reply.args.as_slice() else {
+        anyhow::bail!("x32: FX parameter reply must carry exactly one argument");
+    };
+    wire::decode_fx_par(code, param + 1, arg)
+}
+
 impl X32Driver {
     fn fx_type_addr(slot: u8) -> anyhow::Result<String> {
         check_slot(slot)?;
@@ -186,20 +193,21 @@ impl X32Driver {
             let read = reply.args.first().map(|arg| wire::decode_fx_par(code, param + 1, arg));
             matches!(read, Some(Ok(live)) if (live - value).abs() <= eps)
         };
-        {
+        let reply = {
             let session = self.session()?;
             let _guard = self.writes.write().await;
             self.ensure_current(&session)?;
-            if self.send_and_read(&session, &addr, arg, &agrees).await?.is_none() {
+            let Some(reply) = self.send_and_read(&session, &addr, arg, &agrees).await? else {
                 return Ok(value);
-            }
-        }
+            };
+            reply
+        };
         let live = self.get_fx_type_index(slot).await?;
         ensure!(
             live == expected_index,
             "x32: FX {slot} type changed during recall (expected {code})"
         );
-        let actual = self.read_fx_par_typed(slot, param, Some(live)).await?;
+        let actual = decode_reply(code, param, &reply)?;
         ensure!(
             (actual - value).abs() <= eps,
             "x32: FX {slot}/{code}/par{:02} readback did not match requested value {value} (observed {actual}, tolerance {eps})",
@@ -237,14 +245,7 @@ impl X32Driver {
         let session = self.session()?;
         let msg = session.query_timeout(&addr, crate::QUERY_TIMEOUT).await?;
         self.ensure_current(&session)?;
-        ensure!(
-            msg.args.len() == 1,
-            "x32: FX parameter reply must carry exactly one argument"
-        );
-        let arg = msg.args.first().ok_or_else(|| {
-            anyhow::anyhow!("x32: {code} par{:02} reply carries no argument", param + 1)
-        })?;
-        wire::decode_fx_par(code, param + 1, arg)
+        decode_reply(code, param, &msg)
     }
 
     /// Type-bound, race-guarded param write: the live type selects the
@@ -280,7 +281,6 @@ impl X32Driver {
             fx_type_name(slot, index).unwrap_or("?"),
             fx_type_name(slot, index_after).unwrap_or("?")
         );
-        let actual = self.read_fx_par_typed(slot, param, Some(index)).await?;
         let steps = catalogue::param_info(code, param + 1)
             .and_then(|info| info.options)
             .map(|options| options.len());
@@ -289,6 +289,13 @@ impl X32Driver {
             // Continuous: no documented steps, float roundoff only.
             _ => crate::codec::WIRE_EPS,
         };
+        let agrees = |reply: &rosc::OscMessage| {
+            decode_reply(code, param, reply).is_ok_and(|read| (read - value).abs() <= eps)
+        };
+        let session = self.session()?;
+        let reply = session.query_written(&addr, crate::QUERY_TIMEOUT, &agrees).await?;
+        self.ensure_current(&session)?;
+        let actual = decode_reply(code, param, &reply)?;
         ensure!(
             (actual - value).abs() <= eps,
             "x32: FX {slot}/{code}/par{:02} readback did not match requested value {value} (observed {actual}, tolerance {eps})",

@@ -310,7 +310,10 @@ impl X32Driver {
             ));
         }
         let read = match session
-            .query_timeout(&m.path, QUERY_TIMEOUT)
+            .query_written(&m.path, QUERY_TIMEOUT, &|reply: &rosc::OscMessage| {
+                m.decode(reply)
+                    .is_ok_and(|read| agrees(row, &desired.1, &read).unwrap_or(false))
+            })
             .await
             .and_then(|reply| m.decode(&reply))
         {

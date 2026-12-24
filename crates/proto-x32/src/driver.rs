@@ -81,7 +81,12 @@ impl X32Driver {
         };
         let reply = if level && !session.logging_writes() {
             session.send(&m.path, vec![arg]).await?;
-            let reply = session.query_timeout(&m.path, crate::QUERY_TIMEOUT);
+            // Once a newer move is on its way, any reading will do.
+            let replaced = std::sync::atomic::AtomicBool::new(false);
+            let settled = |reply: &OscMessage| {
+                replaced.load(std::sync::atomic::Ordering::Relaxed) || agrees(reply)
+            };
+            let reply = session.query_written(&m.path, crate::QUERY_TIMEOUT, &settled);
             tokio::pin!(reply);
             // A newer move of the same control replaces this value. It need
             // not wait until this one is read back.
@@ -89,6 +94,7 @@ impl X32Driver {
                 biased;
                 reply = &mut reply => reply?,
                 () = openfader_transport::edit::until_replaced() => {
+                    replaced.store(true, std::sync::atomic::Ordering::Relaxed);
                     guard.free_setting();
                     reply.await?
                 }

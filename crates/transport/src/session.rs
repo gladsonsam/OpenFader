@@ -516,6 +516,11 @@ fn reads_only(addr: &str, args: &[OscType]) -> bool {
         || addr.starts_with("/meters")
 }
 
+/// How often a setting is read again while its readings differ.
+const WRITTEN_READS: usize = 3;
+/// A mixer applies a write a little after it arrives.
+const WRITTEN_PAUSE: Duration = Duration::from_millis(30);
+
 enum ReplyPredicate {
     Shape(fn(&OscMessage) -> bool),
     Matching(Box<dyn Fn(&OscMessage) -> bool + Send + Sync>),
@@ -1038,6 +1043,32 @@ impl OscSession {
         )
         .await
         .map(|(_, message)| message)
+    }
+
+    /// Read a setting after writing it. An older value, reported for another
+    /// client or read before the write, can still be on its way and be taken
+    /// for the reply. So a reply that does not agree counts only when the next
+    /// read says the same. The write is never sent again.
+    pub async fn query_written(
+        &self,
+        addr: &str,
+        timeout: Duration,
+        agrees: &(dyn Fn(&OscMessage) -> bool + Send + Sync),
+    ) -> anyhow::Result<OscMessage> {
+        let mut reply = self.query_timeout(addr, timeout).await?;
+        for _ in 0..WRITTEN_READS {
+            if agrees(&reply) {
+                break;
+            }
+            tokio::time::sleep(WRITTEN_PAUSE).await;
+            let next = self.query_timeout(addr, timeout).await?;
+            let settled = next.args == reply.args;
+            reply = next;
+            if settled {
+                break;
+            }
+        }
+        Ok(reply)
     }
 
     /// Mark the intended transition on an immediate, guarded post-write read.

@@ -11,6 +11,8 @@ use anyhow::{ensure, Context};
 use openfader_core::{MixerDriver, ParamValue, StripId};
 use rosc::OscType;
 use std::collections::BTreeMap;
+/// How long a change may take to show.
+const SETTLE: std::time::Duration = std::time::Duration::from_millis(30);
 const GROUPS: &[&str] = &[
     "OFF", "LCL", "AUX", "A", "B", "C", "SC", "USB", "CRD", "MOD", "PLAY", "AES", "USR", "OSC",
     "BUS", "MAIN", "MTX", "SEND", "MON",
@@ -541,8 +543,17 @@ impl WingDriver {
         self.ensure_current(&session)?;
         check(&(0..48).map(StripId).collect::<Vec<_>>())?;
         session.send(key, vec![arg]).await?;
+        let mut read = self.soundcheck_value(key).await?;
+        for _ in 0..2 {
+            if read == desired {
+                break;
+            }
+            // The answer can be faster than the change.
+            tokio::time::sleep(SETTLE).await;
+            read = self.soundcheck_value(key).await?;
+        }
         ensure!(
-            self.soundcheck_value(key).await? == desired,
+            read == desired,
             "WING routing readback mismatch"
         );
         self.ensure_current(&session)?;

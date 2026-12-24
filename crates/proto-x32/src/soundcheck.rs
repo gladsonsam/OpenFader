@@ -481,7 +481,7 @@ impl X32Driver {
         check(&(0..40).map(StripId).collect::<Vec<_>>())?;
         session.send(key, vec![OscType::Int(desired)]).await?;
         ensure!(
-            self.read_int(key).await? == desired,
+            self.read_int_written(key, desired).await? == desired,
             "X32 routing readback mismatch"
         );
         self.ensure_current(&session)?;

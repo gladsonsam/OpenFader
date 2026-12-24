@@ -85,6 +85,19 @@ impl X32Driver {
         crate::mapping::strict_int(&msg).map_err(|e| anyhow::anyhow!("x32: {e}"))
     }
 
+    /// `read_int` after a write of `value`.
+    pub(crate) async fn read_int_written(&self, path: &str, value: i32) -> anyhow::Result<i32> {
+        let session = self.session()?;
+        let msg = session
+            .query_written(path, QUERY_TIMEOUT, &|reply: &rosc::OscMessage| {
+                crate::mapping::strict_int(reply).is_ok_and(|read| read == value)
+            })
+            .await?;
+        self.ensure_current(&session)?;
+        *self.last_control.lock().unwrap() = Some(Instant::now());
+        crate::mapping::strict_int(&msg).map_err(|e| anyhow::anyhow!("x32: {e}"))
+    }
+
     pub(crate) async fn send(&self, path: &str, arg: OscType) -> anyhow::Result<()> {
         let session = self.session()?;
         let _guard = self.writes.write().await;

@@ -164,16 +164,18 @@ async fn read_value(session: &OscSession, slot: u8, def: &FxParameter) -> anyhow
     def.decode(&reply)
 }
 
+fn model_mapping(slot: u8) -> Mapping {
+    Mapping {
+        path: format!("/fx/{slot}/mdl"),
+        kind: WireKind::Text(32),
+        model: None,
+    }
+}
+
 impl WingDriver {
     pub async fn fx_model(&self, slot: u8) -> anyhow::Result<u8> {
         ensure!((1..=16).contains(&slot), "WING: FX slot out of range");
-        let value = self
-            .read(&Mapping {
-                path: format!("/fx/{slot}/mdl"),
-                kind: WireKind::Text(32),
-                model: None,
-            })
-            .await?;
+        let value = self.read(&model_mapping(slot)).await?;
         let ParamValue::Text(id) = value else {
             unreachable!()
         };
@@ -202,11 +204,9 @@ impl WingDriver {
                 vec![OscType::String(model.id.into())],
             )
             .await?;
-        ensure!(
-            self.fx_model(slot).await?
-                == MODELS.iter().position(|m| m.id == model.id).unwrap() as u8,
-            "WING: FX model readback did not match"
-        );
+        let wanted = ParamValue::Text(model.id.into());
+        let read = self.read_written(&model_mapping(slot), |read| *read == wanted).await?;
+        ensure!(read == wanted, "WING: FX model readback did not match");
         self.ensure_current(&session)
     }
     pub async fn read_fx(&self, slot: u8, param: u8, expected: Option<u8>) -> anyhow::Result<f32> {
@@ -369,7 +369,11 @@ impl WingDriver {
         );
         self.ensure_current(&session)?;
         session.send(&path, vec![arg]).await?;
-        let reply = session.query_timeout(&path, QUERY_TIMEOUT).await?;
+        let reply = session
+            .query_written(&path, QUERY_TIMEOUT, &|reply: &rosc::OscMessage| {
+                def.decode(reply).is_ok_and(|read| (read - encoded).abs() <= 0.002)
+            })
+            .await?;
         let actual = def.decode(&reply).with_context(|| {
             format!(
                 "WING: FX slot {slot} model {} parameter {} invalid readback {:?}",

@@ -1083,9 +1083,15 @@ impl X32Driver {
             session
                 .send(&format!("{base}/{leaf}"), vec![OscType::Int(*value)])
                 .await?;
-            let actual = read_int(session, &format!("{base}/{leaf}")).await?;
+            let reply = session
+                .query_written(
+                    &format!("{base}/{leaf}"),
+                    LEAF_TIMEOUT,
+                    &|reply: &rosc::OscMessage| reply.args == [OscType::Int(*value)],
+                )
+                .await?;
             anyhow::ensure!(
-                actual == *value,
+                reply.args == [OscType::Int(*value)],
                 "x32 native: snippet filter {leaf} did not read back; save not dispatched"
             );
             anyhow::ensure!(check(), "x32 native: session changed");
