@@ -830,7 +830,9 @@ mod service;
 pub use service::{CaptureWarning, RecorderService, RecorderStatus};
 
 fn check_take_id(id: &str) -> io::Result<()> {
-    if id.is_empty() || id == "." || id == ".." || id.contains(['/', '\\']) {
+    // On Windows a colon can name another disk.
+    let elsewhere = id.contains(['/', '\\']) || (cfg!(windows) && id.contains(':'));
+    if id.is_empty() || id == "." || id == ".." || elsewhere {
         return Err(invalid("invalid take ID"));
     }
     Ok(())

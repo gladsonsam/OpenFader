@@ -136,7 +136,8 @@ struct State {
 
 impl State {
     /// Without a password anyone on the network can sign in again and again.
-    /// The one that has been away for longest goes, not a device that is kept.
+    /// One that nobody decided about goes first, then the one that has been away
+    /// for longest. A device that is kept stays.
     fn make_room(&mut self) {
         const MOST: usize = 256;
         let sign_ins = self.clients.values().filter(|c| c.device.is_none()).count();
@@ -147,7 +148,7 @@ impl State {
             .clients
             .iter()
             .filter(|(_, client)| client.device.is_none() && client.actors.is_empty())
-            .min_by_key(|(_, client)| client.seen)
+            .min_by_key(|(_, client)| (!client.waiting, client.seen))
             .map(|(id, _)| id.clone());
         if let Some(client) = away.and_then(|id| self.clients.remove(&id)) {
             client.active.send_replace(false);
