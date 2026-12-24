@@ -335,7 +335,7 @@ class _GroupThresholdsState extends State<_GroupThresholds> {
                                 color: unchanged ? colors.mutedText : accent,
                                 size: AppDesign.removeIconSize,
                                 semanticLabel: verified
-                                    ? 'Verified'
+                                    ? 'Confirmed'
                                     : uncertain
                                     ? 'Check input'
                                     : 'Not moved',
@@ -393,9 +393,9 @@ class _GroupThresholdsState extends State<_GroupThresholds> {
         ? 'Mix changed. Reopen groups'
         : warning ??
               switch (result?.outcome) {
-                ProcessorGroupOutcome.verified => '$count verified',
-                ProcessorGroupOutcome.uncertain => '$count verified · Check highlighted input',
-                ProcessorGroupOutcome.partial => '$count verified · Check inputs',
+                ProcessorGroupOutcome.verified => '$count confirmed',
+                ProcessorGroupOutcome.uncertain => '$count confirmed · Check highlighted input',
+                ProcessorGroupOutcome.partial => '$count confirmed · Check inputs',
                 ProcessorGroupOutcome.rejected => stopping ? 'Stopped' : 'Review changed · No write',
                 null => null,
               };

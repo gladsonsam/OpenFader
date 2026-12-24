@@ -186,6 +186,7 @@ impl Engine {
                         joined_params: false,
                         quiet: false,
                         spectrum: true,
+                        meters: true,
                         caps_full: false,
                     },
                 );

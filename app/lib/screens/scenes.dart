@@ -450,12 +450,12 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
         ?key,
       ]);
 
-  /// Why nothing is listed, while it is not known yet what there is.
+  /// Why nothing is listed, while it is not known what there is.
   String? get _unread {
     final store = widget.store;
     return store.busy || store.shows.isNotEmpty || store.entries.isNotEmpty
         ? null
-        : store.heldReason;
+        : store.libraryProblem ?? store.heldReason;
   }
 
   /// The open show. A tap offers the others and a new one.
@@ -974,15 +974,15 @@ class _NativeSnapshotsSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
     final message = switch (view.status) {
-      NativeSnapshotsStatus.unknown => 'Snapshot support not reported',
+      NativeSnapshotsStatus.unknown => 'Snapshots not known yet',
       NativeSnapshotsStatus.unsupported => view.driver == 'sim'
           ? 'Unavailable in simulator'
-          : 'Snapshot reports unsupported',
+          : 'Snapshots not offered by this mixer',
       NativeSnapshotsStatus.unavailable => 'Unavailable while disconnected',
       NativeSnapshotsStatus.loading =>
         view.slots.isEmpty ? 'Loading mixer snapshots…' : null,
       NativeSnapshotsStatus.ready =>
-        view.complete ? null : 'Observed slots (partial)',
+        view.complete ? null : 'Slots seen so far',
     };
     // The list that was read stays while it is read again.
     final ready = view.status == NativeSnapshotsStatus.ready ||

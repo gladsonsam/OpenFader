@@ -97,7 +97,7 @@ class _CopyState extends State<_CopyDialog> {
           (r) => !listEquals(groups[r.key], r.levelMembers),
         )) {
           widget.store.clearMixPreview(menu);
-          throw const MixCopyException('Input links changed. Read again.');
+          throw const MixCopyException('Input links changed. Review again.');
         }
       }
       setState(() {
@@ -269,8 +269,8 @@ class _CopyState extends State<_CopyDialog> {
                             !copied
                                 ? warning!
                                 : menu.live
-                                ? '$count verified'
-                                : '$count verified · Destination muted',
+                                ? '$count confirmed'
+                                : '$count confirmed · Destination muted',
                             icon: copied
                                 ? Icons.check_circle_outline
                                 : Icons.warning_amber_rounded,
@@ -395,7 +395,7 @@ Widget _observation(BuildContext context, MixCopyObservation entry) {
       children: [
         Icon(
           entry.verified ? Icons.check : Icons.warning_amber,
-          semanticLabel: entry.verified ? 'Read back' : 'Unconfirmed',
+          semanticLabel: entry.verified ? 'Confirmed' : 'Unconfirmed',
           size: AppDesign.iconSize,
           color: color,
         ),

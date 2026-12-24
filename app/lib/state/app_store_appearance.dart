@@ -223,7 +223,7 @@ mixin _AppStoreAppearance on _AppStoreContext {
         reason: PrefsService.instance.channelIcons?.error ??
             (engine.supportedParams.contains('icon')
                 ? 'The mixer icon has no available OpenFader mapping.'
-                : 'This connection has no native icons. Choose an OpenFader icon.'));
+                : 'This mixer has no icons of its own. Choose an OpenFader icon.'));
   }
 
   @override
@@ -321,10 +321,10 @@ mixin _AppStoreAppearance on _AppStoreContext {
     final local = iconEditError(target);
     if (local != null) return local;
     if (_nativeIconValue(target, value) == null) {
-      return 'OpenFader only, no exact native mapping for this selection.';
+      return 'OpenFader icon only. The mixer has no match for it.';
     }
     if (!_stripParamApplies(target.channel, 'icon')) {
-      return 'OpenFader only, native icons are unavailable for this strip.';
+      return 'OpenFader icon only. This strip has no mixer icons.';
     }
     return _appearanceEditError(target, 'icon');
   }
@@ -456,7 +456,7 @@ mixin _AppStoreAppearance on _AppStoreContext {
     return ChannelIconEditResult(
         true,
         failure == null
-            ? 'Saved on this device. Mixer write acknowledged; readback is separate.'
+            ? 'Saved on this device. The mixer accepted the icon but has not confirmed it.'
             : 'Saved on this device. Mixer result: ${plainError(failure)}',
         native: failure == null
             ? ChannelIconNativeOutcome.accepted
@@ -598,7 +598,7 @@ mixin _AppStoreAppearance on _AppStoreContext {
           (r) =>
               r < 32 || (r >= 127 && r <= 159) || (r >= 0xd800 && r <= 0xdfff),
         )) {
-      return 'Enter a name without control characters or invalid Unicode.';
+      return 'Use a name without hidden or unusual characters.';
     }
     final maxBytes = nameByteLimit;
     if (maxBytes != null && utf8.encode(name).length > maxBytes) {

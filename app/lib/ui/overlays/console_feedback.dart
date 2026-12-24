@@ -11,7 +11,7 @@ VoidCallback showConsoleFeedback(
   String? action,
   VoidCallback? onAction,
 }) {
-  final text = plainMessage(message);
+  final text = plainMessage(message, engine: false);
   final failed = problem || text == notConfirmed;
   return showConsoleNotice(
     context,

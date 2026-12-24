@@ -114,7 +114,7 @@ fn verify_plan(selection: &Selection, caps: &Capabilities, plan: &Plan) -> anyho
         }
         (Source::Saved(preset), None) => {
             anyhow::ensure!(
-                Preset::from_plan(caps, plan)? == *preset,
+                preset.is_made_by(caps, plan)?,
                 "Preset no longer matches the monitor layout"
             );
             preset.stereo

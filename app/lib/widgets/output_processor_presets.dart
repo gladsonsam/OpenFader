@@ -60,6 +60,7 @@ class _OutputPresetLibrary extends StatefulWidget {
 class _OutputPresetLibraryState extends State<_OutputPresetLibrary> {
   final _name = TextEditingController();
   List<ProcessorPreset> _presets = const [];
+  String? _others;
   bool _busy = false;
   bool _loaded = false;
   bool _recalling = false;
@@ -84,7 +85,8 @@ class _OutputPresetLibraryState extends State<_OutputPresetLibrary> {
     final presets = await widget.store.loadOutputPresets(widget.target);
     if (!mounted) return;
     setState(() {
-      _presets = presets;
+      _presets = presets.fit;
+      _others = presets.others;
       _loaded = true;
     });
   }
@@ -133,7 +135,7 @@ class _OutputPresetLibraryState extends State<_OutputPresetLibrary> {
                 _completedTarget = completed;
               }
               _message = result.error ??
-                  '${result.confirmed} of ${result.total} settings verified by mixer readback.';
+                  '${result.confirmed} of ${result.total} settings confirmed by the mixer.';
             });
           }
         } finally {
@@ -242,6 +244,10 @@ class _OutputPresetLibraryState extends State<_OutputPresetLibrary> {
                             ConsoleButton(
                                 label: 'Try again',
                                 onPressed: () => _run(_load)),
+                          ],
+                          if (_presets.isEmpty && _others != null) ...[
+                            const SizedBox(height: AppDesign.spaceMd),
+                            ConsoleText(_others!, tone: ConsoleTextTone.muted),
                           ],
                           if (_presets.isNotEmpty) ...[
                             const SizedBox(height: AppDesign.spaceMd),

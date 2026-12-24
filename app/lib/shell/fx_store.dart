@@ -9,6 +9,7 @@ import '../core/fx_position_scale.dart';
 import '../core/fx_presets.dart';
 import '../core/mixer_provider_policy.dart';
 import '../core/output_meters.dart';
+import '../core/preset_list.dart';
 import '../core/store.dart' as ps;
 import '../core/access_limits.dart';
 import '../mixer/custom_buttons.dart';
@@ -328,7 +329,7 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
   @override
   Future<String?> resetFx(FxPresetTarget target) => app.resetFx(target);
   @override
-  Future<List<FxPreset>> loadFxPresets(FxPresetTarget target) =>
+  Future<PresetList<FxPreset>> loadFxPresets(FxPresetTarget target) =>
       app.loadFxPresets(target);
   @override
   Future<String?> saveFxPreset(FxPresetTarget target, String name) =>

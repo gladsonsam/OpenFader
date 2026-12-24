@@ -314,7 +314,7 @@ class MixCopyPreview {
     required String Function(String key) label,
     bool? presetStereo,
   }) {
-    const invalid = MixCopyException('Incomplete mix preview. Read again.');
+    const invalid = MixCopyException('The mix was not read completely. Review again.');
     final plan = result['plan'];
     if (plan is! Map || plan['rows'] is! List) throw invalid;
     final rows = plan['rows'] as List;

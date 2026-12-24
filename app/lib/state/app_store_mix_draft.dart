@@ -707,7 +707,7 @@ mixin _AppStoreMixDrafts
           }
           _draftMessage = _blockedDraftRows.isNotEmpty
               ? 'No independent inputs'
-              : 'Pull failed';
+              : 'Could not read Main';
         }
       case 'rebase':
         final owner = request.owner;
@@ -763,8 +763,8 @@ mixin _AppStoreMixDrafts
         _outcome = outcome;
         _draftMessage = switch (outcome.status) {
           MixDraftApplyStatus.unconfirmed => 'Check mixer',
-          MixDraftApplyStatus.rejected ||
-          MixDraftApplyStatus.expired => 'Compare again',
+          MixDraftApplyStatus.rejected => 'Changes blocked',
+          MixDraftApplyStatus.expired => 'Review expired',
           _ => null,
         };
     }

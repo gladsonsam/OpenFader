@@ -30,6 +30,7 @@ class _PresetsState extends State<_Presets> {
   MonitorPresetStore get store => widget.store;
   MixCopyMenu get menu => widget.menu;
   List<SavedMonitorPreset> items = const [];
+  String? others;
   bool busy = false;
   bool _reviewing = false;
   String? warning;
@@ -54,11 +55,17 @@ class _PresetsState extends State<_Presets> {
       }
       if (!mounted) return;
       final next = await store.monitorPresets(menu);
-      if (mounted) setState(() => items = next);
+      if (mounted) {
+        setState(() {
+          items = next.fit;
+          others = next.others;
+        });
+      }
     } on MixCopyException catch (e) {
       if (mounted) {
         setState(() {
           items = const [];
+          others = null;
           warning = e.message;
         });
       }
@@ -280,7 +287,9 @@ class _PresetsState extends State<_Presets> {
                   children: [
                     ConsolePanelNote(notice, tone: ConsoleTextTone.warning),
                   ],
-                ),
+                )
+              else if (items.isEmpty && others != null)
+                ConsoleSections(children: [ConsolePanelNote(others!)]),
             ],
           ),
         );

@@ -179,11 +179,11 @@ class ShellRecorderStore extends RecorderStore {
   int _remoteMutation = 0;
   String? _remoteError;
   String _accessError(Object error) {
-    if (error is HostRequestException) return error.message;
+    if (error is HostRequestException) return plainError(error.message);
     if (error is TimeoutException) return 'The recorder computer did not respond. Try again.';
     if (error is SocketException) return 'Cannot reach the recorder computer.';
-    if (error is StateError) return error.message.toString();
-    if (error is ArgumentError) return error.message?.toString() ?? 'Invalid access setting.';
+    if (error is StateError) return plainError(error);
+    if (error is ArgumentError) return plainError(error);
     return 'Could not update access settings. Try again.';
   }
   bool _remotePending = false, _remoteRefreshing = false;
@@ -263,7 +263,7 @@ class ShellRecorderStore extends RecorderStore {
     } catch (_) {
       _remoteAccess = null;
       _remoteError =
-          'Access unconfirmed. Check the device list before retrying.';
+          'That was not confirmed. Check the device list.';
     } finally {
       _remotePending = false;
       _notify();

@@ -336,7 +336,9 @@ class MidiControls extends ChangeNotifier {
   }
 
   void _report(Object error) =>
-      _problem = error is FormatException ? error.message : 'MIDI unavailable';
+      _problem = error is FormatException
+      ? plainError(error.message, fallback: 'MIDI unavailable')
+      : 'MIDI unavailable';
 
   void choose({required MidiPort? input}) {
     _input = input;

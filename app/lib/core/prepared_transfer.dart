@@ -57,6 +57,10 @@ class PreparedTransfer extends ChangeNotifier {
   List<PreparedModel>? _shows;
   List<PreparedModel>? get shows => _shows;
 
+  /// How many are prepared for other mixers.
+  int _others = 0;
+  int get others => _others;
+
   bool _whole = false;
   bool get whole => _whole;
   set whole(bool value) {
@@ -178,7 +182,7 @@ class PreparedTransfer extends ChangeNotifier {
       if (!_writing &&
           const {PreparedPage.review, PreparedPage.back}.contains(_page)) {
         _leave();
-        _say('The mixer changed. Compare again.', problem: true);
+        _say('The mixer changed. Open the show again.', problem: true);
       }
       if (_open && !_busy && _page == PreparedPage.shows) {
         unawaited(load(keepNote: true));
@@ -270,12 +274,18 @@ class PreparedTransfer extends ChangeNotifier {
     if (_shows == null) await load();
   }
 
-  void _keep(List<PreparedModel> all) => _shows = [
-    for (final show in all)
-      if (show.driver == store.preparedDriver &&
-          (show.edits > 0 || show.taken || show.problem != null))
-        show,
-  ];
+  void _keep(List<PreparedModel> all) {
+    final kept = [
+      for (final show in all)
+        if (show.edits > 0 || show.taken || show.problem != null) show,
+    ];
+    final shows = [
+      for (final show in kept)
+        if (show.driver == store.preparedDriver) show,
+    ];
+    _shows = shows;
+    _others = kept.length - shows.length;
+  }
 
   Future<void> load({bool keepNote = false}) =>
       _run(keepNote: keepNote, () async => _keep(await store.preparedModels()));
@@ -317,7 +327,7 @@ class PreparedTransfer extends ChangeNotifier {
       protected: [for (final strip in strips) ...strip.keys],
     );
     if (session != store.preparedSession) {
-      throw StateError('The mixer changed. Compare again.');
+      throw StateError('The mixer changed. Open the show again.');
     }
     _review = review;
     _page = PreparedPage.review;

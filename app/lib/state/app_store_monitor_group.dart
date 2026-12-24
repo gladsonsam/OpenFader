@@ -294,7 +294,7 @@ mixin _AppStoreMonitorGroups
     final id = result['capture_id'];
     if (capture.offsets.length > 1) {
       if (id is! String || id.isEmpty || id.length > 128 || deadline == null) {
-        throw const MonitorGroupException('Missing group confirmation.');
+        throw const MonitorGroupException('The mixer did not confirm the group. Check the mixer.');
       }
       _groupPermit = id;
       _groupDeadline = deadline;

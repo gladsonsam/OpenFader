@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'output_meters.dart';
 import 'destination_controls.dart';
 import 'output_presets.dart';
+import 'preset_list.dart';
 import 'processor_presets.dart';
 
 /// A single output can expose a strip EQ and a destination graphic EQ.
@@ -27,7 +28,7 @@ abstract class OutputProcessingStore extends ChangeNotifier
   /// Frozen output block, independent of input-channel preset targets.
   OutputPresetTarget? captureOutputPresetTarget(String surface);
   String? outputPresetTargetError(OutputPresetTarget target);
-  Future<List<ProcessorPreset>> loadOutputPresets(OutputPresetTarget target);
+  Future<PresetList<ProcessorPreset>> loadOutputPresets(OutputPresetTarget target);
   Future<String?> saveOutputPreset(OutputPresetTarget target, String name);
   Future<String?> renameOutputPreset(
     OutputPresetTarget target,

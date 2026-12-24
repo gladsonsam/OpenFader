@@ -22,7 +22,7 @@ String? outputGeqDraftError(OutputPresetTarget target) {
       bands.any(
         (c) => c.readOnly || !c.preset || !c.numeric || c.unit != 'dB',
       )) {
-    return 'This output does not advertise editable Graphic EQ gains.';
+    return 'This output has no Graphic EQ gains to edit.';
   }
   if (bands.any(
     (c) =>
@@ -31,7 +31,7 @@ String? outputGeqDraftError(OutputPresetTarget target) {
         c.value == null ||
         !c.allowsValue(c.value!),
   )) {
-    return 'Wait for verified mixer readback before editing Graphic EQ.';
+    return 'Wait until the mixer has been read before editing Graphic EQ.';
   }
   return null;
 }

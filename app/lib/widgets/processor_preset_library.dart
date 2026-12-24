@@ -31,6 +31,7 @@ class _ProcessorPresetLibrary extends StatefulWidget {
 
 class _ProcessorPresetLibraryState extends State<_ProcessorPresetLibrary> {
   List<ProcessorPreset> _presets = const [];
+  String? _others;
   bool _busy = false;
   bool _loaded = false;
   String? _error;
@@ -50,7 +51,8 @@ class _ProcessorPresetLibraryState extends State<_ProcessorPresetLibrary> {
       final presets = await widget.store.loadProcessorPresets(target);
       if (mounted) {
         setState(() {
-          _presets = presets;
+          _presets = presets.fit;
+          _others = presets.others;
           _loaded = true;
         });
       }
@@ -84,7 +86,8 @@ class _ProcessorPresetLibraryState extends State<_ProcessorPresetLibrary> {
     final presets = await widget.store.loadProcessorPresets(widget.target!);
     if (!mounted) return;
     setState(() {
-      _presets = presets;
+      _presets = presets.fit;
+      _others = presets.others;
       _loaded = true;
     });
   }
@@ -249,7 +252,7 @@ class _ProcessorPresetLibraryState extends State<_ProcessorPresetLibrary> {
                                               ? 'Loading presets…'
                                               : unavailable ??
                                                     (_loaded
-                                                        ? 'No presets available.'
+                                                        ? _others ?? 'No presets available.'
                                                         : 'Could not load presets. Reload to try again.'),
                                           textAlign: TextAlign.center,
                                           tone: ConsoleTextTone.muted)),

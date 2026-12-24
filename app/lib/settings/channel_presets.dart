@@ -121,7 +121,7 @@ final class ChannelPresetLibrary {
     _revision++;
     await prefs.setString(kChannelPresetStorageKey, data);
     if (await prefs.getString(kChannelPresetStorageKey) != data) {
-      throw StateError('Channel preset save unconfirmed.');
+      throw StateError('The preset was not saved. Try again.');
     }
   }
 

@@ -39,7 +39,7 @@ FxPresetTarget? _capture(
   if (captured == null) {
     InlineFeedbackScope.show(
       anchor,
-      'Complete verified FX values are unavailable for presets.',
+      'The mixer has not sent all FX values. Wait until it has been read.',
     );
   }
   return captured;
@@ -91,7 +91,7 @@ Future<void> _openPresets(
     case 'store':
       final List<FxPreset> rows;
       try {
-        rows = await store.loadFxPresets(captured);
+        rows = (await store.loadFxPresets(captured)).fit;
       } catch (failure) {
         // Without the names it could replace one unseen.
         if (anchor.mounted) {
@@ -129,7 +129,7 @@ Future<void> _openPresets(
           switch (action) {
             'copy' => 'FX copied.',
             'store' => 'FX preset stored.',
-            _ => 'FX settings verified.',
+            _ => 'The mixer confirmed the FX settings.',
           },
     );
   }
@@ -157,7 +157,7 @@ Future<void> _reset(
             const SizedBox(height: AppDesign.spaceSm),
             ConsoleText(
               captured.slot == null
-                  ? 'Restore native reset values and select None for this FX slot?'
+                  ? 'Reset this effect and select None for this FX slot?'
                   : 'Load the default settings of this effect? Power, '
                         'freeze, solo and link controls do not change.',
             ),
@@ -184,7 +184,7 @@ Future<void> _reset(
   if (confirmed != true || !anchor.mounted) return;
   final error = await store.resetFx(captured);
   if (anchor.mounted) {
-    InlineFeedbackScope.show(anchor, error ?? 'FX settings verified.');
+    InlineFeedbackScope.show(anchor, error ?? 'The mixer confirmed the FX settings.');
   }
 }
 
@@ -203,6 +203,7 @@ class _FxPresetLibrary extends StatefulWidget {
 
 class _FxPresetLibraryState extends State<_FxPresetLibrary> {
   List<FxPreset> _rows = const [];
+  String? _others;
   bool _busy = false;
   String? _message;
   bool _failed = false;
@@ -215,7 +216,12 @@ class _FxPresetLibraryState extends State<_FxPresetLibrary> {
   Future<void> _load() async {
     try {
       final rows = await widget.store.loadFxPresets(widget.target);
-      if (mounted) setState(() => _rows = rows);
+      if (mounted) {
+        setState(() {
+          _rows = rows.fit;
+          _others = rows.others;
+        });
+      }
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -317,7 +323,7 @@ class _FxPresetLibraryState extends State<_FxPresetLibrary> {
                   message:
                       error ??
                       _message ??
-                      (_busy ? 'Waiting for complete mixer readback…' : null),
+                      (_busy ? 'Waiting for the mixer…' : null),
                 ),
                 Flexible(
                   child: SingleChildScrollView(
@@ -330,8 +336,8 @@ class _FxPresetLibraryState extends State<_FxPresetLibrary> {
                             role: ConsoleTextRole.controlLabel,
                           ),
                           if (!_rows.any((r) => r.factory == factory))
-                            const ConsoleText(
-                              'No presets',
+                            ConsoleText(
+                              factory ? 'No presets' : _others ?? 'No presets',
                               tone: ConsoleTextTone.muted,
                             ),
                           for (final row in _rows.where(

@@ -5,7 +5,6 @@ import 'package:flutter/foundation.dart';
 /// The live console's identity, independent of any saved connection label.
 abstract interface class MixerNameStore implements Listenable {
   String get currentMixerName;
-  String get currentMixerModel;
   String? get mixerNameUnavailable;
 
   /// Whether this mixer can be renamed at all.

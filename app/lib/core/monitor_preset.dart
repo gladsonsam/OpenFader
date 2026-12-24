@@ -24,7 +24,7 @@ bool _validCharacters(String value) => !value.runes.any(
 String? validateMonitorPresetName(String name) {
   if (name.trim().isEmpty) return 'Enter a preset name.';
   if (name.trim().length > kMonitorPresetMaxNameLength) return 'Name too long.';
-  if (!_validCharacters(name)) return 'Invalid preset name.';
+  if (!_validCharacters(name)) return 'Use a name without hidden or unusual characters.';
   return null;
 }
 
@@ -58,6 +58,9 @@ final class MonitorPresetRow {
   final String key, route;
   final List<String> levelMembers;
   final double? db, pan;
+
+  /// The native number of the choice, as its name can change. Older files
+  /// hold the name.
   final String? tap;
   final bool? subgroup;
 
@@ -123,10 +126,13 @@ final class MonitorPresetRow {
     'on': ?on,
   };
 
+  bool _sameTap(MixContribution value) =>
+      tap == value.tap || tap != null && tap == value.tapValue?.toString();
+
   bool _matches(MixContribution value) =>
       db == _number(value.db) &&
       pan == _number(value.pan) &&
-      tap == value.tap &&
+      _sameTap(value) &&
       on == value.on &&
       subgroup == value.subgroup;
 }
@@ -255,7 +261,7 @@ final class MonitorPreset {
             !saved._matches(live.source) ||
             !saved._matches(live.after) ||
             (live.before.pan != null) != stereo ||
-            !preview.menu.live && live.before.tap != saved.tap ||
+            !preview.menu.live && !saved._sameTap(live.before) ||
             live.before.subgroup != saved.subgroup) {
           return false;
         }

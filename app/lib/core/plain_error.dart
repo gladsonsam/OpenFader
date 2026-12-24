@@ -1,3 +1,4 @@
+import 'inner_words.dart';
 import 'plain_key.dart';
 
 /// A failure as one short sentence for the operator. Raw exception text and
@@ -11,7 +12,7 @@ String plainError(Object? error, {String fallback = 'That did not work.'}) {
     _ => '$error',
   }.trim();
   text = text.replaceFirst(
-    RegExp(r'^(Exception|Bad state|StateError|Error): '),
+    RegExp(r'^(Exception|Bad state|StateError|Error|Invalid argument\(s\)|Unsupported operation): '),
     '',
   );
   // Holds the name that the mixer sent, whatever that is.
@@ -25,6 +26,10 @@ String plainError(Object? error, {String fallback = 'That did not work.'}) {
   if (low.contains('too many devices')) {
     return 'There is no room for another device. Remove one under Joined '
         'devices on the computer.';
+  }
+  if (has(const ['remote access disabled'])) return accessOff;
+  if (has(const ['handshakeexception', 'certificate'])) {
+    return 'Something else answered at that address.';
   }
   if (has(const ['network is unreachable', 'errno = 101', 'network is down'])) {
     return 'This device is not on a network.';
@@ -63,9 +68,14 @@ String plainError(Object? error, {String fallback = 'That did not work.'}) {
   if (has(const ['formatexception', 'filesystemexception', 'pathnotfound'])) {
     return 'The file could not be read.';
   }
+  if (hasInnerWords(text)) return withoutInnerWords(text) ?? fallback;
   text = plainKeys(text);
   return _readable(text) ? text : fallback;
 }
+
+/// The other computer takes no devices.
+const accessOff =
+    'Access is turned off on that computer. Open Add device there.';
 
 final _unsupported = RegExp(r'^.{1,120} is not a supported .{1,30} model\.$');
 
@@ -82,7 +92,7 @@ bool _readable(String text) =>
     text.length <= 160 &&
     RegExp('^[A-Z0-9"“]').hasMatch(text) &&
     !RegExp(
-      r'[{}<>]|::|\w+(Exception|Error)\b|\berrno\b|\bnull\b|\b\w+_\w+\b|\n'
+      r'[{}<>]|::|\w+(Exception|Error)\b|\berrno\b|\bos error\b|\bHTTP \d|\bnull\b|\b\w+_\w+\b|\n'
       r'|(^|\s)/[a-z]+/\d',
     ).hasMatch(text);
 
@@ -95,16 +105,22 @@ bool noAnswer(Object? error) => const {
 
 /// Text of a program, the address of a setting or its field name.
 final _raw = RegExp(
-  r'\w+Exception\b|\berrno\b|::|^Bad state|(?<=^|\s)/[a-z]+/\d'
+  r'\w+Exception\b|\berrno\b|\bos error\b|::|^Bad state|(?<=^|\s)/[a-z]+/\d'
   r'|^[a-z0-9]+_\w+ (is not available offline|cannot be changed|is not a )',
 );
 
 /// Keeps what the app wrote about a failure and replaces raw error text
-/// after it.
-String plainMessage(String message) {
+/// after it. [engine] is false for a sentence of the app, which may hold a name
+/// that somebody typed.
+String plainMessage(String message, {bool engine = true}) {
   if (_unconfirmed(message.toLowerCase())) return notConfirmed;
   final raw = _raw.firstMatch(message);
-  if (raw == null) return plainKeys(message);
+  if (raw == null) {
+    if (engine && hasInnerWords(message)) {
+      return withoutInnerWords(message) ?? 'That did not work. Try again.';
+    }
+    return plainKeys(message);
+  }
   final cut = message.lastIndexOf(RegExp('[:.] '), raw.start);
   final said = cut > 0 ? message.substring(0, cut) : '';
   return _readable(said)

@@ -33,7 +33,7 @@ mixin _AppStoreSceneFiles on _AppStoreContext {
     }
     return (
       provider: engine.driver,
-      label: engine.model,
+      label: engine.shownModel,
       epoch: epoch,
       owner: (_clientId, engine.clientId, engine.session, engine.linkIp),
     );
@@ -63,7 +63,7 @@ mixin _AppStoreSceneFiles on _AppStoreContext {
     final result = await _sceneFileRequest(transfer.action());
     if (session != sceneFileSession) {
       throw const SceneFileException(
-        'The session changed. Choose the file again.',
+        'The connection changed. Choose the file again.',
       );
     }
     return transfer.verify(result['report']);
@@ -75,7 +75,7 @@ mixin _AppStoreSceneFiles on _AppStoreContext {
     final result = await _sceneFileRequest({'op': 'formats'});
     final formats = result['formats'];
     if (formats is! List) {
-      throw const SceneFileException('Invalid scene file format list.');
+      throw const SceneFileException('The file formats could not be read.');
     }
     final current = source == _sceneSource ? source : null;
     return List.unmodifiable(
@@ -88,7 +88,7 @@ mixin _AppStoreSceneFiles on _AppStoreContext {
     final result = await _readCurrentScene(format);
     final report = SceneFileReport.parse(format, result['report']);
     if (report.changes.isNotEmpty) {
-      throw const SceneFileException('Invalid current mix document.');
+      throw const SceneFileException('The current mix could not be read.');
     }
     return report;
   }
@@ -155,7 +155,7 @@ mixin _AppStoreSceneFiles on _AppStoreContext {
   }) async {
     if (_api is! LocalSceneFileEngine || _sceneFilesClosed) {
       throw const SceneFileException(
-        'Scene files require the local Rust engine.',
+        'Scene files are not available here.',
       );
     }
     if (_pendingSceneFiles.length >= 4) {
@@ -181,7 +181,7 @@ mixin _AppStoreSceneFiles on _AppStoreContext {
     _pendingSceneFiles[id] = pending;
     unawaited(
       _command(_clientId, command).catchError((Object error) {
-        _failSceneFile(id, 'Could not reach the local scene file engine.');
+        _failSceneFile(id, 'Could not open the scene file. Try again.');
       }),
     );
     return pending.done.future;
@@ -201,13 +201,13 @@ mixin _AppStoreSceneFiles on _AppStoreContext {
     final result = frame['result'];
     if (_clientId != pending.client) {
       pending.done.completeError(
-        const SceneFileException('The local engine changed.'),
+        const SceneFileException('The connection changed. Try again.'),
       );
     } else if (result is! Map<String, dynamic> || result['ok'] != true) {
       final reason = result is Map ? result['message'] : null;
       pending.done.completeError(
         SceneFileException(
-          reason is String ? reason : 'Could not process the scene file.',
+          reason is String ? plainMessage(reason) : 'Could not process the scene file.',
         ),
       );
     } else {
@@ -232,7 +232,7 @@ mixin _AppStoreSceneFiles on _AppStoreContext {
           now >= entry.value.deadline) {
         _failSceneFile(
           entry.key,
-          'No response from the local scene file engine.',
+          'There was no answer in time. Try again.',
         );
       }
     }
@@ -241,7 +241,7 @@ mixin _AppStoreSceneFiles on _AppStoreContext {
   void _closeSceneFiles() {
     _sceneFilesClosed = true;
     for (final id in _pendingSceneFiles.keys.toList()) {
-      _failSceneFile(id, 'The local engine was closed.');
+      _failSceneFile(id, 'The connection was closed.');
     }
   }
 }

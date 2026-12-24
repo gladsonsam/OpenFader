@@ -224,7 +224,7 @@ class _SceneFileEditorState extends State<SceneFileEditor> {
           !identical(_current, expected) ||
           session != store.sceneFileSession ||
           ModalRoute.of(context)?.isCurrent != true) {
-        throw const SceneFileException('File or session changed. Try again.');
+        throw const SceneFileException('The file or the connection changed. Try again.');
       }
     };
   }

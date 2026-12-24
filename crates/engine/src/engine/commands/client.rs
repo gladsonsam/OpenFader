@@ -273,6 +273,7 @@ impl Engine {
                 joined_params,
                 quiet,
                 spectrum,
+                meters,
             } => {
                 if let Some(v) = binary_meters {
                     if let Some(entry) = self.clients.write().unwrap().get_mut(writer) {
@@ -329,6 +330,18 @@ impl Engine {
                 if let Some(v) = spectrum {
                     if let Some(entry) = self.clients.write().unwrap().get_mut(writer) {
                         entry.spectrum = v;
+                    }
+                }
+                if let Some(v) = meters {
+                    let before = self
+                        .clients
+                        .write()
+                        .unwrap()
+                        .get_mut(writer)
+                        .map(|entry| std::mem::replace(&mut entry.meters, v));
+                    // It missed what is only sent when it changes.
+                    if v && before == Some(false) {
+                        self.meters_wanted.fetch_add(1, Ordering::Relaxed);
                     }
                 }
                 if let Some(v) = binary_outputs {

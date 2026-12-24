@@ -179,7 +179,7 @@ extension _SoloControls on _AppStoreContext {
             muted: false,
             active: _busId == 'solo:${row.target}:${row.id}',
             meter: _busMeters.putIfAbsent(
-                'solo:${row.target}:${row.id}', () => ValueNotifier(double.nan))),
+                'solo:${row.target}:${row.id}', () => MeterNote(double.nan))),
     ];
   }
 

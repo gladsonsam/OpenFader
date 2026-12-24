@@ -880,7 +880,7 @@ mixin _AppStoreAccess on _AppStoreContext {
           AccessLimitOption(
             key,
             key.replaceFirst('target:', ''),
-            'Saved restriction; not advertised by the current mixer',
+            'Saved limit. This mixer does not offer it.',
             available: false,
           ),
         );
@@ -1449,7 +1449,7 @@ mixin _AppStoreAccess on _AppStoreContext {
   Future<void> _command(String clientId, String json) async {
     if (!PrefsService.instance.loaded) {
       throw StateError(
-        'Local access policy is unavailable. Reload preferences first.',
+        'Access limits are not ready. Wait a moment and try again.',
       );
     }
     if (PrefsService.instance.accessSaving) {
@@ -1460,7 +1460,7 @@ mixin _AppStoreAccess on _AppStoreContext {
     if (_lettingGo && decoded is Map && decoded['value'] is num) return;
     if (decoded is Map && !_outputCommandAllowed(decoded)) {
       throw StateError(
-        'Output relationship changed or this control is unavailable.',
+        'This output changed or is not available. Open this again.',
       );
     }
     if (decoded is Map) {

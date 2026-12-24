@@ -91,14 +91,14 @@ class _StoredLanDialogState extends State<_StoredLanDialog> {
         apply: apply,
       );
       _message = switch (result) {
-        LanOutcome.stored => 'Stored values verified. Apply was not requested.',
+        LanOutcome.stored => 'Stored values confirmed by the mixer. Apply was not requested.',
         LanOutcome.applyUnconfirmed =>
-          'Stored values verified. Apply is unconfirmed.',
+          'Stored values confirmed. The mixer did not confirm the apply.',
       };
     } on LanException catch (error) {
       _message = error.message;
     } catch (_) {
-      _message = 'Write unconfirmed. Check the mixer before retrying.';
+      _message = 'The mixer did not confirm that change. Check the mixer.';
     } finally {
       if (mounted) {
         setState(() {

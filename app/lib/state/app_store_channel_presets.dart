@@ -50,7 +50,7 @@ class _ChannelPresetReview {
         }
       }
       if (expected.isNotEmpty) {
-        throw StateError('Incomplete processing readback.');
+        throw StateError('The mixer has not sent all settings. Try again.');
       }
     }
 
@@ -58,7 +58,7 @@ class _ChannelPresetReview {
         jsonEncode(after['domain']) != jsonEncode(before['domain']) ||
         jsonEncode(after['engine_context']) !=
             jsonEncode(before['engine_context'])) {
-      throw StateError('Processing scope changed.');
+      throw StateError('The channel settings changed. Open this again.');
     }
     compare(before, after, true);
     if (before['pair'] case final Map pair) {
@@ -244,14 +244,18 @@ mixin _AppStoreChannelPresets
   }
 
   @override
-  Future<List<SavedChannelPreset>> channelPresets(
+  Future<PresetList<SavedChannelPreset>> channelPresets(
     ChannelPresetMenu menu,
   ) async {
     final ticket = _channelPresetTicket;
     _requireMenu(menu, ticket);
     final items = await _channelStorage(_channelPresets.load);
     final read = _requireMenu(menu, ticket);
-    return List.unmodifiable(items.reversed.where(read.scope.fits));
+    return presetsThatFit(
+      items.reversed,
+      fits: read.scope.fits,
+      sameMixer: (item) => item.driver == read.scope.driver,
+    );
   }
 
   int _beginChannelOperation(

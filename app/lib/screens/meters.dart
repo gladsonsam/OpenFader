@@ -59,17 +59,19 @@ class BridgeOutputGroup {
 
 // NaN means unavailable; negative infinity is a measured silent signal.
 class BridgeTap {
-  final ValueNotifier<double> db;
-  final ValueNotifier<double> peakDb;
-  final ValueNotifier<bool> clip;
+  final MeterNote<double> db;
+  final MeterNote<double> peakDb;
+  final MeterNote<bool> clip;
 
   BridgeTap({
     double db = double.nan,
     double peakDb = double.nan,
     bool clip = false,
-  }) : db = ValueNotifier(db),
-       peakDb = ValueNotifier(peakDb),
-       clip = ValueNotifier(clip);
+  }) : db = MeterNote(db),
+       peakDb = MeterNote(peakDb),
+       clip = MeterNote(clip);
+
+  bool get shown => db.shown || peakDb.shown || clip.shown;
 
   void dispose() {
     db.dispose();
@@ -413,7 +415,7 @@ class _PhysicalLadderState extends State<_PhysicalLadder> {
     hint: !_status.available
         ? '${widget.port.label} unavailable'
         : _status.inferred
-        ? '${widget.port.label} · Socket mapping unverified'
+        ? '${widget.port.label} · Socket not confirmed'
         : widget.port.label,
     child: Row(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -593,7 +595,7 @@ class _Ladder extends StatelessWidget {
           ladder.sub,
         ].where((part) => part.isNotEmpty).join(', ')
             .replaceAll('—', 'unavailable')
-            .replaceAll('?', 'unverified'),
+            .replaceAll('?', 'not confirmed'),
         value: clip ? 'Clipped' : null,
         excludeSemantics: true,
         child: child,

@@ -870,7 +870,7 @@ class _FxMeter extends StatelessWidget {
           hint: !sample.available
               ? '$label has no level yet'
               : sample.inferred
-              ? '$label · Order unverified'
+              ? '$label · Order not confirmed'
               : '$label · ${sample.levels.map(db).join(" / ")} dBFS',
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,

@@ -63,8 +63,8 @@ class ChannelProcessingPaste {
   String get status {
     final text = switch (settings) {
       0 => 'No changes',
-      1 => '1 change verified',
-      _ => '$settings changes verified',
+      1 => '1 change confirmed',
+      _ => '$settings changes confirmed',
     };
     return [
       text,
