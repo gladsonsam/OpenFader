@@ -390,8 +390,8 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
         }];
         // FX insert-source selectors (slots 1..4 × L/R = 8 routes):
         // canonical 1-based `Source {n}` identities (native `0` =
-        // `Source 1` = `INS`); the native desk-facing labels
-        // (`INS`, `MIX1..16`, `M/C`) ride the caps `options` list so the
+        // `Source 1` = `INS`); the words for `INS`, `MIX1..16` and
+        // `M/C` ride the caps `options` list so the
         // shared `{Group} {index}` capture/recall path parses them
         // without a model branch.
         planes.push(RoutingPlaneCaps { shared_sources: false, source_groups: Vec::new(),
@@ -473,6 +473,10 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
             plane.destinations.retain(|d| x32_routing::destination_fits(model, &d.id));
             for group in plane.destinations.iter_mut().filter(|d| d.output).flat_map(|d| &mut d.source_groups) {
                 group.unavailable = x32_routing::missing_sources(model, &group.key, &group.options);
+                // The connectors above are found by the short names.
+                if matches!(group.key.as_str(), "Bank" | "Mode" | "Source") {
+                    group.options = group.options.iter().map(|name| x32_routing::source_words(name)).collect();
+                }
             }
         }
         planes.retain(|plane| plane.unavailable.is_some() || !plane.destinations.is_empty());
