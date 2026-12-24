@@ -515,17 +515,30 @@ impl X32Driver {
             .send(crate::addrs::CLEAR_SOLO, vec![rosc::OscType::Int(1)])
             .await?;
         self.ensure_current(&session)?;
-        for index in 1..=80u8 {
-            let path = format!("/-stat/solosw/{index:02}");
-            let reply = session.query_timeout(&path, crate::QUERY_TIMEOUT).await?;
-            self.ensure_current(&session)?;
-            let actual =
-                crate::mapping::strict_bool(&reply).map_err(|e| anyhow::anyhow!("x32: {e}"))?;
-            ensure!(
-                !actual,
-                "x32: clear solo uncertain: solosw/{index:02} still on"
-            );
-        }
+        // Together: other controls wait until this is done.
+        let reads: Vec<_> = (1..=80u8)
+            .map(|index| {
+                let session = &session;
+                async move {
+                    let path = format!("/-stat/solosw/{index:02}");
+                    let off = |reply: &rosc::OscMessage| {
+                        crate::mapping::strict_bool(reply).is_ok_and(|on| !on)
+                    };
+                    let reply = session
+                        .query_written(&path, crate::QUERY_TIMEOUT, &off)
+                        .await?;
+                    let actual = crate::mapping::strict_bool(&reply)
+                        .map_err(|e| anyhow::anyhow!("x32: {e}"))?;
+                    ensure!(
+                        !actual,
+                        "x32: clear solo uncertain: solosw/{index:02} still on"
+                    );
+                    Ok::<_, anyhow::Error>(())
+                }
+            })
+            .collect();
+        futures::future::try_join_all(reads).await?;
+        self.ensure_current(&session)?;
         Ok(())
     }
 
@@ -536,11 +549,8 @@ impl X32Driver {
             channels <= crate::addrs::X32_STRIPS,
             "x32: solo bank out of range"
         );
-        let mut out = Vec::with_capacity(channels);
-        for ch in 0..channels as u16 {
-            out.push(self.get_solo_state(StripId(ch)).await?);
-        }
-        Ok(out)
+        let reads = (0..channels as u16).map(|ch| self.get_solo_state(StripId(ch)));
+        futures::future::try_join_all(reads).await
     }
 
     /// Sync solo rows: only fresh independently-verified observations on
