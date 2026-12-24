@@ -16,7 +16,7 @@ use openfader_serve::ServeOptions;
 const HELP: &str = "\
 Usage: openfader-serve [--port PORT] [--bind ADDR] [--driver sim|xair|x32|dl32s|wing]
                      [--preset generic|demo|xr18|dl32s|studio] [--addr IP] [--static-dir DIR]
-                     [--data-dir DIR] [--poll-inflight N]
+                     [--data-dir DIR] [--recordings DIR] [--poll-inflight N]
 
 Options:
   --sim-only      Disable hardware connections and LAN discovery
@@ -35,6 +35,9 @@ Options:
                   shared password: OPENFADER_SERVER_PASSWORD environment variable
   --data-dir <d>   scene library directory (R2: persisted scenes.json;
                    default: in-memory scenes only)
+  --recordings <d> existing folder for new takes, for example on another disk;
+                   also as OPENFADER_RECORDINGS_DIR environment variable.
+                   Takes in the folders used before stay where they are
   --poll-ms <ms>   param-plane poll tick in ms (default 50 = 20 queries/s);
                    lower values speed up change detection for tests
   --poll-inflight <n> R2 poller pipelining: concurrent driver queries per
@@ -109,6 +112,11 @@ async fn main() -> anyhow::Result<()> {
             "--web-bind" => opts.web_bind = value()?.parse()?,
             "--web-dir" => opts.web_dir = Some(PathBuf::from(value()?)),
             "--data-dir" => opts.data_dir = Some(PathBuf::from(value()?)),
+            "--recordings" => {
+                let folder = PathBuf::from(value()?);
+                anyhow::ensure!(folder.is_absolute(), "--recordings needs a full path");
+                std::env::set_var(openfader_serve::RECORDINGS_VARIABLE, folder);
+            }
             "-h" | "--help" | "help" => {
                 print!("{HELP}");
                 return Ok(());

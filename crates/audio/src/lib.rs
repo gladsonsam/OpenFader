@@ -80,6 +80,21 @@ pub fn available_storage_bytes(_: &Path) -> io::Result<u64> {
 // An explicit 18-channel storage fixture; production layouts come from the device.
 #[cfg(test)]
 const CHANNELS: usize = 18;
+/// Said when the folder for new takes cannot be used.
+pub const FOLDER_GONE: &str =
+    "The recordings folder is not there. Connect its disk or choose another folder.";
+pub const FOLDER_READ_ONLY: &str = "OpenFader may not write to the recordings folder.";
+
+/// The first of `folders` that holds the take `id`. Without one the first of
+/// all, where new takes go.
+pub fn folder_of<'a>(folders: &'a [std::path::PathBuf], id: &str) -> &'a Path {
+    folders
+        .iter()
+        .find(|folder| folder.join(id).symlink_metadata().is_ok())
+        .or(folders.first())
+        .map_or(Path::new(""), |folder| folder.as_path())
+}
+
 /// Normalize an optional output mask against the selected device layout.
 pub fn playback_output_mask(mask: Option<Vec<bool>>, channels: u16) -> std::io::Result<Vec<bool>> {
     ChannelLayout::new(channels)?;
@@ -556,10 +571,14 @@ impl TakeWriter {
 }
 /// Save every take that was cut short, because the program or the computer
 /// ended. Returns how many were saved, and whether some are left: one that is
-/// still being written is not touched.
+/// still being written is not touched. `root` holds the lock of the playback.
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-pub fn save_interrupted(root: &Path) -> io::Result<(usize, bool)> {
+pub fn save_interrupted(
+    root: &Path,
+    folders: Vec<std::path::PathBuf>,
+) -> io::Result<(usize, bool)> {
     let mut service = RecorderService::new(root)?;
+    service.set_take_folders(folders)?;
     let (mut saved, mut left) = (0, false);
     for (id, manifest) in service.takes()? {
         if manifest.complete || manifest.frames == 0 || id.starts_with('.') {

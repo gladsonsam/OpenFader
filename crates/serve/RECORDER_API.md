@@ -22,6 +22,26 @@ The host stores the selected interface and confirmed input labels in `audio-devi
 
 Playback never implicitly recalls snapshots. Automatic entry and return continue to validate the provider's routing profile and journal. Only routing selectors are restored; EQ, dynamics and fader changes made during soundcheck remain in the mixer. Manual playback still requires explicit physical routing confirmation each time it is entered after returning to live.
 
+## Recordings folder
+
+New takes go to one folder. `recordings` in the state holds its `folder`,
+`default` (no other was chosen), `fixed` (named by the host's environment) and
+`problem`, a sentence that says why nothing can be recorded there now, or
+`null`. `disk_free_bytes` is the free space of this folder.
+`set_recordings_folder` with `{"folder": "/full/path"}` chooses an existing
+folder, and `{"folder": null}` goes back to the default. It needs the local
+desktop administrator and a stopped recorder. The variable
+`OPENFADER_RECORDINGS_DIR` or `openfader-serve --recordings DIR` names the
+folder instead; the command is refused then.
+
+Settings, locks and journals stay in the data folder. The folders that were
+used are kept in `recordings-folder.json`, and takes are looked for in all of
+them. Nothing is moved. A chosen folder holds the file `.openfader-recordings`.
+Without it the folder counts as not there, because an empty folder can have the
+path of a disk that is not connected. After replacing the disk, choose the
+folder again or create that file. The host never records in another folder
+instead.
+
 ## Desktop lifecycle contract
 
 `openfader-serve --desktop-host` creates a per-user locked descriptor with a random token and loopback endpoint. On macOS it lives under `~/Library/Application Support/OpenFader/Recorder`; on Linux under `$XDG_DATA_HOME/OpenFader/Recorder` or `~/.local/share/OpenFader/Recorder`; on Windows the bootstrap uses `%LOCALAPPDATA%`. The client verifies owner-only permissions and instance identity before attaching. Recorder requests require `Authorization: Bearer <token>`. Authenticated `POST /shutdown` succeeds only when recording and routing recovery are inactive. A stale descriptor does not authorize terminating another process.

@@ -32,7 +32,9 @@ pub mod playback_client;
 mod recorder;
 pub mod recording_annotations;
 mod session_shutdown;
+mod take_folders;
 pub use recorder::data_dir as recorder_data_dir;
+pub use take_folders::VARIABLE as RECORDINGS_VARIABLE;
 pub use recorder::soundcheck_backend;
 pub mod remote_access;
 pub mod remote_listener;
@@ -948,14 +950,19 @@ async fn recorder_request(
         && matches!(
             request["command"]["action"].as_str(),
             Some(
-                "import_take" | "export_take" | "cancel_transfer" | "recover_take" | "delete_take"
+                "import_take"
+                    | "export_take"
+                    | "cancel_transfer"
+                    | "recover_take"
+                    | "delete_take"
+                    | "set_recordings_folder"
             )
         )
     {
         return (
             StatusCode::FORBIDDEN,
             Json(
-                serde_json::json!({"ok":false,"error":"take transfer, recovery and deletion require local administrator"}),
+                serde_json::json!({"ok":false,"error":"take transfer, recovery, deletion and the recordings folder require local administrator"}),
             ),
         );
     }
@@ -1138,7 +1145,9 @@ async fn recorder_waveform(
     let worker_id = id.clone();
     let packed = request["packed"] == true;
     match take_worker(&LIMIT, "waveform", move || {
-        let preview = openfader_audio::waveform_preview(&root, &worker_id, start, end, buckets)?;
+        let folders = take_folders::TakeFolders::read(&root);
+        let root = folders.of(&worker_id);
+        let preview = openfader_audio::waveform_preview(root, &worker_id, start, end, buckets)?;
         let channels: serde_json::Value = if packed {
             preview.channels.iter().map(|c| pack_peaks(c)).collect()
         } else {
@@ -1221,7 +1230,8 @@ async fn recorder_inspect(
     static LIMIT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
     let id = id.to_owned();
     match take_worker(&LIMIT, "inspection", move || {
-        openfader_audio::inspect_take(&root, &id)
+        let folders = take_folders::TakeFolders::read(&root);
+        openfader_audio::inspect_take(folders.of(&id), &id)
     })
     .await
     {
