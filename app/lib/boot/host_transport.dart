@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' show Random;
 import 'dart:typed_data';
 
 import '../engine.dart';
@@ -26,6 +27,13 @@ class HostRequestException implements Exception {
 /// One ordered inbox per live socket. Control writes never open a socket,
 /// wait for one, or move to a replacement connection.
 mixin HostMailbox implements SessionEngineApi {
+  /// The same for every connection of this window. The host ends the one from
+  /// before, so that no edit that still waits in it arrives late.
+  final String pageId = List.generate(
+    4,
+    (_) => Random().nextInt(0x7fffffff).toRadixString(16),
+  ).join('-');
+
   final List<Object> _frames = [];
   int _session = 0;
   int _drained = 0;

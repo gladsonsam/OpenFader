@@ -75,6 +75,9 @@ const PROBE: Duration = Duration::from_secs(1);
 /// How long a client may take nothing before it counts as gone. Until then
 /// what it has to be told waits in memory.
 const STALLED: Duration = Duration::from_secs(60);
+/// A client that is behind by more than this for as long as [`STALLED`] will
+/// not catch up. A new connection starts with the values of that moment.
+const FAR_BEHIND: usize = 4096;
 
 /// Where the desktop app keeps shows and snapshots: beside its recordings. The
 /// host lock leaves one writer. `None` when nothing can be stored there and
@@ -153,6 +156,7 @@ async fn ws_handler(
     AxumState(app): AxumState<AppState>,
     headers: axum::http::HeaderMap,
 ) -> axum::response::Response {
+    let page = params.get("page").filter(|page| page.len() <= 64).cloned();
     let active = if app.remote_audience {
         remote_token(&app, &headers)
             .and_then(|t| app.remote.access.authenticate_connection(t))
@@ -160,6 +164,7 @@ async fn ws_handler(
                 host: Arc::clone(&app.remote),
                 id,
                 active,
+                page,
             })
     } else {
         None
@@ -234,7 +239,10 @@ struct Outbox {
     gr_sent: u64,
     gr_dropped: u64,
     outputs: Option<openfader_engine::SharedEvent>,
+    dynamics: Option<openfader_engine::SharedEvent>,
     control: VecDeque<openfader_engine::SharedEvent>,
+    /// Since when more than [`FAR_BEHIND`] waits.
+    behind: Option<Instant>,
     pump_closed: bool,
 }
 
@@ -256,6 +264,8 @@ impl Outbox {
                 self.taps.clear();
                 self.spectrum.clear();
                 self.gr.clear();
+                self.automix.clear();
+                self.dynamics = None;
                 self.control.push_back(frame);
             }
             E::OutputMeters { .. } | E::OutputLevels { .. } => {
@@ -301,13 +311,28 @@ impl Outbox {
                     self.gr_dropped += 1;
                 }
             }
+            E::DynamicsMeters { .. } => {
+                if self.dynamics.replace(frame).is_some() {
+                    self.gr_dropped += 1;
+                }
+            }
             _ => self.control.push_back(frame),
         }
+    }
+
+    /// Whether the client takes less than there is, and that for long.
+    fn hopeless(&mut self) -> bool {
+        if self.control.len() <= FAR_BEHIND {
+            self.behind = None;
+            return false;
+        }
+        self.behind.get_or_insert_with(Instant::now).elapsed() >= STALLED
     }
 
     fn queue_depth(&self) -> usize {
         self.control.len()
             + usize::from(self.outputs.is_some())
+            + usize::from(self.dynamics.is_some())
             + usize::from(self.meters.is_some())
             + self.taps.len()
             + self.spectrum.len()
@@ -374,7 +399,9 @@ impl Outbox {
                 StreamKind::Meters,
             ));
         }
-        let (event, binary, kind) = if let Some(event) = pop_any(&mut self.taps) {
+        let (event, binary, kind) = if let Some(event) = self.dynamics.take() {
+            (event, false, StreamKind::Gr)
+        } else if let Some(event) = pop_any(&mut self.taps) {
             (event, self.taps_binary, StreamKind::Meters)
         } else if let Some(event) = pop_any(&mut self.spectrum) {
             (event, self.binary, StreamKind::Spectrum)
@@ -558,6 +585,11 @@ async fn handle_socket(
     sim_only: bool,
     remote: Option<RemoteSession>,
 ) {
+    // What still comes in over the connection that this one replaces is late.
+    let page = remote.as_ref().and_then(|session| {
+        let page = session.page.as_deref()?;
+        Some(session.host.access.open_page(&session.id, page))
+    });
     let client = if let Some(session) = &remote {
         let client = engine.attach_remote(name).await;
         if !session
@@ -672,6 +704,9 @@ async fn handle_socket(
                     }
                     let (next, held) = {
                         let mut outbox = outbox.lock().await;
+                        if outbox.hopeless() {
+                            return Err(axum::Error::new("the client is too slow"));
+                        }
                         let next = outbox.take_next(&engine);
                         (next, outbox.held_until)
                     };
@@ -754,8 +789,17 @@ async fn handle_socket(
     };
 
     if let Some(mut active) = active {
+        let replaced = async {
+            match page {
+                Some(replaced) => {
+                    let _ = replaced.await;
+                }
+                None => std::future::pending().await,
+            }
+        };
         tokio::select! {
             _ = async { if *active.borrow() { let _ = active.changed().await; } } => {},
+            _ = replaced => {},
             _ = &mut inbound => {},
             _ = &mut pump => {},
             _ = &mut sender => {},
@@ -1294,6 +1338,8 @@ struct RemoteSession {
     host: Arc<RemoteHost>,
     id: String,
     active: tokio::sync::watch::Receiver<bool>,
+    /// Which window of the client it is, if it says so.
+    page: Option<String>,
 }
 struct RemoteHost {
     access: remote_access::RemoteAccess,
@@ -1434,7 +1480,11 @@ async fn remote_admin(
                     return error_reply(StatusCode::INTERNAL_SERVER_ERROR, error);
                 }
             }
-            serde_json::json!({"enabled":true,"port":listener.as_ref().unwrap().0.port()})
+            let address = listener.as_ref().unwrap().0;
+            if let Err(error) = web_host::save_app_preference(&app, Some(address)) {
+                return error_reply(StatusCode::CONFLICT, error);
+            }
+            serde_json::json!({"enabled":true,"port":address.port()})
         }
         ("POST", "/api/remote/v1/disable") => {
             if app.remote.web_listener.lock().await.is_none() {
@@ -1448,6 +1498,9 @@ async fn remote_admin(
                 }
             }
             stop_listener(listener.take()).await;
+            if let Err(error) = web_host::save_app_preference(&app, None) {
+                return error_reply(StatusCode::CONFLICT, error);
+            }
             serde_json::json!({"enabled":false})
         }
         ("POST", "/api/remote/v1/pairing") => {
@@ -1949,6 +2002,12 @@ pub async fn run_with_full(
         )
         .await
         .map_err(anyhow::Error::msg)?;
+    }
+    if opts.app_port.is_none() {
+        let mut listener = remote.listener.lock().await;
+        if let Err(error) = web_host::restore_app(&state, &mut listener).await {
+            eprintln!("openfader-serve: {error}");
+        }
     }
     if let Some(port) = opts.web_port {
         if let Err(error) = web_host::enable(&state, opts.web_bind, port).await {

@@ -273,6 +273,9 @@ pub struct RemoteAccess {
     state: Mutex<State>,
     /// One password is checked at a time, and nothing else waits for that.
     checking: Mutex<()>,
+    /// The connection of each window that names itself. An entry goes when its
+    /// receiver is gone and another one opens.
+    pages: Mutex<HashMap<(String, String), tokio::sync::oneshot::Sender<()>>>,
     password_file: Option<std::path::PathBuf>,
     access_marker: Option<std::path::PathBuf>,
     devices_file: Option<std::path::PathBuf>,
@@ -311,6 +314,7 @@ impl RemoteAccess {
             identity,
             state: Mutex::new(State::default()),
             checking: Mutex::new(()),
+            pages: Mutex::default(),
             password_file: None,
             access_marker: None,
             devices_file: None,
@@ -614,6 +618,16 @@ impl RemoteAccess {
             client_id,
             bearer_token,
         })
+    }
+    /// Notes the connection of a window of the client. The result resolves when
+    /// the same window opens another one.
+    pub(crate) fn open_page(&self, id: &str, page: &str) -> tokio::sync::oneshot::Receiver<()> {
+        let (current, replaced) = tokio::sync::oneshot::channel();
+        let mut pages = self.pages.lock().unwrap();
+        pages.retain(|_, open| !open.is_closed());
+        // Dropping the one from before ends its connection.
+        pages.insert((id.to_owned(), page.to_owned()), current);
+        replaced
     }
     /// The clients that have their token in a cookie.
     pub(crate) fn browsers(&self) -> std::collections::HashSet<String> {

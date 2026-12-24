@@ -359,7 +359,11 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
     );
     try {
       final socket = await WebSocket.connect(
-              endpoint.replace(scheme: 'ws', path: '/ws').toString(),
+              endpoint.replace(
+                scheme: 'ws',
+                path: '/ws',
+                queryParameters: {'page': pageId},
+              ).toString(),
               headers: {HttpHeaders.authorizationHeader: 'Bearer $token'},
               customClient: client)
           .timeout(const Duration(seconds: 3));

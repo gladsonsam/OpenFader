@@ -192,7 +192,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
     final socket = WebSocketChannel.connect(endpoint.replace(
         scheme: endpoint.scheme == 'https' ? 'wss' : 'ws',
         path: '/ws',
-        queryParameters: {'client_id': clientId}));
+        queryParameters: {'client_id': clientId, 'page': pageId}));
     try {
       await socket.ready.timeout(const Duration(seconds: 5));
     } catch (_) {

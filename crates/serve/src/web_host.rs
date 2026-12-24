@@ -283,9 +283,40 @@ pub(super) fn save_preference(
     app: &AppState,
     address: Option<std::net::SocketAddr>,
 ) -> Result<(), String> {
-    let Some(path) = &app.remote.web_preferences else {
+    match &app.remote.web_preferences {
+        Some(path) => save_address(path, address),
+        None => Ok(()),
+    }
+}
+/// The listener for the app on other devices has its choice beside that for
+/// browsers.
+fn app_preferences(app: &AppState) -> Option<PathBuf> {
+    let path = app.remote.web_preferences.as_ref()?;
+    Some(path.with_file_name("app-host.json"))
+}
+pub(super) fn save_app_preference(
+    app: &AppState,
+    address: Option<std::net::SocketAddr>,
+) -> Result<(), String> {
+    match app_preferences(app) {
+        Some(path) => save_address(&path, address),
+        None => Ok(()),
+    }
+}
+pub(super) async fn restore_app(
+    app: &AppState,
+    listener: &mut Option<RemoteListener>,
+) -> Result<(), String> {
+    let Some(address) = app_preferences(app)
+        .map(|path| saved_address(&path))
+        .transpose()?
+        .flatten()
+    else {
         return Ok(());
     };
+    enable_app_listener(app, listener, address.ip(), address.port()).await
+}
+fn save_address(path: &StdPath, address: Option<std::net::SocketAddr>) -> Result<(), String> {
     let save = || -> anyhow::Result<()> {
         let parent = path
             .parent()
@@ -310,7 +341,7 @@ pub(super) fn save_preference(
         std::fs::File::open(parent)?.sync_all()?;
         Ok(())
     };
-    save().map_err(|e| format!("Could not save web server setting: {e}"))
+    save().map_err(|e| format!("Could not save server setting: {e}"))
 }
 
 pub(super) async fn set_enabled(
@@ -338,24 +369,31 @@ pub(super) async fn set_enabled(
     Ok(())
 }
 
+fn saved_address(path: &StdPath) -> Result<Option<std::net::SocketAddr>, String> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("Could not read server setting: {error}")),
+    };
+    let saved: Option<String> = serde_json::from_slice(&bytes)
+        .map_err(|e| format!("Could not read server setting: {e}"))?;
+    saved
+        .map(|address| {
+            address
+                .parse()
+                .map_err(|e| format!("Could not read server address: {e}"))
+        })
+        .transpose()
+}
+
 pub(super) async fn restore(app: &AppState) -> Result<(), String> {
     let Some(path) = &app.remote.web_preferences else {
         return Ok(());
     };
-    let bytes = match std::fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(format!("Could not read web server setting: {error}")),
-    };
-    let preference: Option<String> = serde_json::from_slice(&bytes)
-        .map_err(|e| format!("Could not read web server setting: {e}"))?;
-    if let Some(preference) = preference {
-        let address: std::net::SocketAddr = preference
-            .parse()
-            .map_err(|e| format!("Could not read web server address: {e}"))?;
-        enable(app, address.ip(), address.port()).await?;
+    match saved_address(path)? {
+        Some(address) => enable(app, address.ip(), address.port()).await,
+        None => Ok(()),
     }
-    Ok(())
 }
 
 pub(super) async fn status(app: &AppState) -> serde_json::Value {
