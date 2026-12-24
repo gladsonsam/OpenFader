@@ -114,6 +114,7 @@ class _PageWindowShellState extends State<PageWindowShell>
     _sharedSelection = SharedSelection(store, _mixer, away: () => false);
     store.fingersDown = () => _pointers.any;
     store.beforeLoss = _holdPage;
+    store.letGo = _pointers.release;
     _undoKeys = UndoKeys(
       store,
       allowed: () =>
@@ -138,6 +139,7 @@ class _PageWindowShellState extends State<PageWindowShell>
     WidgetsBinding.instance.removeObserver(this);
     widget.store.fingersDown = null;
     widget.store.beforeLoss = null;
+    widget.store.letGo = null;
     _hold.dispose();
     _undoKeys.dispose();
     _pointers.dispose();

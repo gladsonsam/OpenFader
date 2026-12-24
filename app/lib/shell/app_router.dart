@@ -408,6 +408,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _settings.layouts = ShellLayoutFileStore(_mixer);
     widget.store.fingersDown = () => _pointers.any;
     widget.store.beforeLoss = _holdPage;
+    widget.store.letGo = _letGo;
     FocusManager.instance.addLateKeyEventHandler(_escape);
     _undoKeys = UndoKeys(
       widget.store,
@@ -1017,11 +1018,17 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         _mixerPages.contains(_tab) &&
         !_needsMixer(_tab);
     await _hold.take(open ? _placeOf(_tab) : null, widget.store.engine);
+    // Whatever was touched meanwhile. Its faders are gone by then, so nothing
+    // is sent.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _letGo());
+  }
+
+  /// Ends the drags on a page of the mixer.
+  void _letGo() {
     if (!mounted || !_personalMix.active && !_mixerPages.contains(_tab)) {
       return;
     }
-    // Its faders are gone by then, so nothing is sent.
-    WidgetsBinding.instance.addPostFrameCallback((_) => _pointers.release());
+    _pointers.release();
   }
 
   static const _ownMix = 'own mix';
@@ -1782,6 +1789,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     widget.store.fingersDown = null;
     widget.store.beforeLoss = null;
+    widget.store.letGo = null;
     _hold.dispose();
     FocusManager.instance.removeLateKeyEventHandler(_escape);
     _undoKeys.dispose();
