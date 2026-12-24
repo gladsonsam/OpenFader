@@ -26,6 +26,7 @@ mixin _AppStorePoll on _AppStoreContext {
   bool _hostLost = false, _losingHost = false;
 
   /// Also for the moment before it, in which the open page is kept.
+  @override
   bool get losingHost => _hostLost || _losingHost;
 
   /// The kinds of failed polls that were told since the last good one. The next
@@ -325,6 +326,7 @@ mixin _AppStorePoll on _AppStoreContext {
     _pollLan(now);
     _pollSetup(now);
     _pollMixerName(now);
+    _pollLetGo(now);
     _pollFeedbackEq(now);
     _pollGain();
     _pollPresetRecalls(now);

@@ -83,6 +83,7 @@ part 'app_store_monitor_presets.dart';
 part 'app_store_route_step.dart';
 part 'app_store_input_link.dart';
 part 'app_store_layer_actions.dart';
+part 'app_store_let_go.dart';
 part 'app_store_local_group.dart';
 part 'app_store_processor_group.dart';
 part 'app_store_monitor_group.dart';
@@ -163,6 +164,7 @@ abstract class _AppStoreContext extends ChangeNotifier
         _AppStoreRouteStepContract,
         _AppStoreInputLinkContract,
         _AppStoreLayerActionsContract,
+        _AppStoreLetGoContract,
         _AppStoreLocalGroupContract,
         _AppStoreMonitorGroupContract,
         _AppStoreSendTapsContract,
@@ -252,6 +254,7 @@ class AppStore extends _AppStoreContext
         _AppStoreFx,
         _AppStoreStrips,
         _AppStoreLayerActions,
+        _AppStoreLetGo,
         _AppStoreSendEdits,
         _AppStoreMixDrafts,
         _AppStoreLocalGroups,
@@ -297,6 +300,7 @@ class AppStore extends _AppStoreContext
   final EngineApi _api;
 
   /// The mixer is shown from memory and cannot be used.
+  @override
   bool get lastKnown => _api is LastKnownEngine;
 
   /// Every control frame, before it is applied.

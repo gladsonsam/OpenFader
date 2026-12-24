@@ -62,7 +62,7 @@ A button does one thing or several at once, for example mute the whole band.
 
 To change a button, hold it on the mixer, or tap it in **Buttons**. **Steps** and **Name** are there for a button with several steps. **Only while held** makes it work while you hold it. To change such a button, tap it in **Buttons**, or click it with the right mouse button. **Remove** takes it away.
 
-Tap a fader to add its level as it is now, for example for speech. While the faders show a mix, it is the send to that mix. The button sets that level again, or with **Only while held** goes back to the level before when you let go, unless somebody moved the fader meanwhile.
+Tap a fader to add its level as it is now, for example for speech. While the faders show a mix, it is the send to that mix. The button sets that level again, or with **Only while held** goes back to the level before when you let go, unless somebody moved the fader meanwhile. If the connection is lost while you hold a button, OpenFader tells you to check the level, mute or solo once the mixer is back, if it is still as you held it.
 
 **Recorder** in the list records, plays and stops, adds a marker and goes to the next or previous one. It asks before it stops a recording. **Play** needs a take that is open in the recorder.
 

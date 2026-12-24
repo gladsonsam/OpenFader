@@ -1808,6 +1808,7 @@ mixin _AppStoreStrips on _AppStoreContext {
   }
 
   /// False while a connection is new and has not said which mixer it is.
+  @override
   bool get mixerIdentified =>
       PrefsService.instance.loaded &&
       engine.model.isNotEmpty &&
