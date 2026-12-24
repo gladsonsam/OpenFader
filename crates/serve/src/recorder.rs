@@ -467,7 +467,24 @@ pub fn data_dir() -> Option<PathBuf> {
     }
     #[cfg(target_os = "windows")]
     {
-        std::env::var_os("APPDATA").map(|dir| PathBuf::from(dir).join("OpenFader/Recorder"))
+        let below = |variable, folder| {
+            std::env::var_os(variable)
+                .filter(|dir| !dir.is_empty())
+                .map(|dir| PathBuf::from(dir).join(folder))
+        };
+        // Recordings are too large for a profile that is copied over a network.
+        // An installation that used that place keeps it, also while it cannot
+        // be reached. Beside the folder of the host descriptor, not in it.
+        let roaming = below("APPDATA", "OpenFader/Recorder");
+        let used = |dir: &PathBuf| {
+            !std::fs::symlink_metadata(dir)
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        };
+        roaming
+            .clone()
+            .filter(used)
+            .or_else(|| below("LOCALAPPDATA", "OpenFader/Recordings"))
+            .or(roaming)
     }
     #[cfg(target_os = "linux")]
     {

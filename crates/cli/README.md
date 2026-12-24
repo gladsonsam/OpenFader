@@ -209,7 +209,8 @@ remote native/browser listeners. Full engine access uses action `engine` and
 Host discovery validates private ownership/permissions, literal loopback URL and
 host instance identity. Windows descriptors live at
 `%LOCALAPPDATA%\OpenFader\Recorder\host.json`; recording storage defaults to
-`%APPDATA%\OpenFader\Recorder`. On Linux the descriptor uses
+`%LOCALAPPDATA%\OpenFader\Recordings`, or to `%APPDATA%\OpenFader\Recorder` where an
+earlier version made that folder. On Linux the descriptor uses
 `$XDG_DATA_HOME/OpenFader/Recorder` or `~/.local/share/OpenFader/Recorder`; on macOS
 it uses `~/Library/Application Support/OpenFader/Recorder`. `--descriptor PATH`
 supports an explicitly selected private descriptor; do not publish its token.
