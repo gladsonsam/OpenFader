@@ -169,7 +169,10 @@ class MixerStrip extends StatefulWidget {
 class _MixerStripState extends State<MixerStrip> {
   MixerChannel get channel => widget.channel;
   MixerController get controller => widget.controller;
-  VoidCallback get onOpen => widget.onOpen;
+
+  /// Null where the page would only repeat the fader.
+  VoidCallback? get onOpen =>
+      controller.opens(channel) ? widget.onOpen : null;
   ValueChanged<BuildContext>? get onOpenAt => widget.onOpenAt;
   int? get identityChannel => widget.identityChannel;
   ValueChanged<MixerReadoutControl>? get onControlFocus =>

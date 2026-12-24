@@ -157,7 +157,10 @@ class MixerNameplate extends StatelessWidget {
   final bool readOnly;
   final bool showArtwork;
   final bool showNumber;
-  final VoidCallback onSelect, onOpen;
+  final VoidCallback onSelect;
+
+  /// Null for a strip whose page would be empty.
+  final VoidCallback? onOpen;
   final void Function(BuildContext, Rect, {required bool icons})? onRename;
   final ValueChanged<BuildContext>? onOpenAt;
 

@@ -159,7 +159,7 @@ To set the gain of several channels, tap the name of the main strip, then **Gain
 
 If your mixer has mute groups, tap a group under **Mute** in the sidebar to turn it on or off. Without a sidebar, use **Tools**, **Edit mixer**, **Pages**, **Mute groups**.
 
-To change which channels are in a group, tap **Tools**, **Edit mixer**, **Pages**, **Group members**. You can also do it on the **Input** page of [channel processing](/docs/channel-processing).
+To change which channels are in a DCA, right-click its strip and choose **Open channel**, or tap its name and then the sliders icon. Then tap the channels. For every group, mute groups included, tap **Tools**, **Edit mixer**, **Pages**, **Group members**. You can also do it on the **Input** page of [channel processing](/docs/channel-processing).
 
 DCAs show up as their own strips when the mixer has them. To put the channels of a DCA on the faders, hold its name, or right-click its strip and choose **Show its channels**. Tap its name with the **X** in the top bar to go back. If you chose another action for **Hold** in **Touching a channel name**, holding does that.
 

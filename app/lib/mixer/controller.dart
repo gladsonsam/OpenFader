@@ -1806,6 +1806,12 @@ class MixerController extends ChangeNotifier {
     };
   }
 
+  /// Whether the page of [channel] has more than its fader.
+  bool opens(MixerChannel channel) {
+    final strip = channel.channel;
+    return channel.master || strip == null || store.stripOpens(strip);
+  }
+
   bool hasProcessor(MixerChannel channel, ChannelTab tab) {
     if (channel.master && canOpenMasterProcessing) {
       final surface = outputSurfaceFor(tab);

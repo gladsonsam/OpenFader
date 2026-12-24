@@ -301,14 +301,15 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
                     : const SizedBox.shrink(),
               ),
         ];
+        final open = widget.controller.opens(channel) ? _openCompact : null;
         return Semantics(
-          button: true,
-          label: 'Open ${channel.name} processing',
+          button: open != null,
+          label: open == null ? null : 'Open ${channel.name} processing',
           excludeSemantics: true,
-          onTap: _openCompact,
-          child: ConsoleFocus(onTap: _openCompact, child: GestureDetector(
+          onTap: open,
+          child: ConsoleFocus(onTap: open, child: GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTap: _openCompact,
+            onTap: open,
             child: Container(
               clipBehavior: Clip.antiAlias,
               decoration: rowSurface(context),
