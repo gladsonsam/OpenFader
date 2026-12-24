@@ -3949,6 +3949,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                 rail: !_sideToolbar,
                 controlFocus: _channelFocus,
                 onChannelStep: _mixer.moveProcessingSelection,
+                strips: () => _mixer.namedStrips,
               )),
       AppTab.scenes => U4ScenesPage(
         store: _scenes,
