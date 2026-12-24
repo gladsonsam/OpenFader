@@ -4,7 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../design.dart';
 import '../../palette.dart';
-import '../controls/console_switch.dart';
+import '../controls/console_key.dart';
 import '../overlays/console_more.dart';
 import '../text/console_text.dart';
 import 'console_sections.dart';
@@ -146,15 +146,16 @@ class ConsoleProcessorFrame extends StatelessWidget {
   );
 }
 
-/// The switch of a processor and its name. Both turn it on and off.
+/// The name of a processor on the key that turns it on and off.
 class ConsoleProcessorName extends StatelessWidget {
   final String title;
 
-  /// The spoken name of the switch, where it says more than the title.
+  /// The spoken name of the key, where it says more than the title.
   final String? semanticLabel;
   final bool on;
 
-  /// Null hides the switch, unless [locked] tells that it cannot be used now.
+  /// Null leaves only the name, unless [locked] tells that the key cannot be
+  /// used now.
   final VoidCallback? onToggle;
   final bool locked;
   const ConsoleProcessorName(
@@ -167,29 +168,23 @@ class ConsoleProcessorName extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) => GestureDetector(
-    behavior: HitTestBehavior.opaque,
-    excludeFromSemantics: true,
-    onTap: onToggle,
-    child: Row(
-      spacing: AppDesign.spaceSm,
-      children: [
-        if (onToggle != null || locked)
-          ConsoleSwitch(
-            label: semanticLabel ?? title,
-            value: on,
-            onChanged: onToggle == null ? null : (_) => onToggle!(),
-          ),
-        Expanded(
-          child: ConsoleText(
+  Widget build(BuildContext context) => Align(
+    alignment: Alignment.centerLeft,
+    child: onToggle != null || locked
+        ? ConsoleKey(
+            label: title,
+            semanticLabel: semanticLabel,
+            toggle: true,
+            on: on,
+            unavailableReason: 'Not available now',
+            onPressed: onToggle,
+          )
+        : ConsoleText(
             title,
             role: ConsoleTextRole.dialogTitle,
             weight: FontWeight.w500,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
-        ),
-      ],
-    ),
   );
 }
