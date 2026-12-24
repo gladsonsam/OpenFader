@@ -158,6 +158,13 @@ extension StripParts on AppStore {
   double? stripLevelPosition(int ch, String? mix, double db) =>
       _typedFaderPosition(db, stripLevel(ch, mix), send: mix != null);
 
+  /// Whether the limit of this device lets the fader of a strip, or of the
+  /// main strip for null, go up to [db]. Sends have no such limit.
+  bool faderMayReach(int? ch, double db) =>
+      engine.clientPolicy?.allowsUnmuteAt(_uiFaderToProtocol(dbToPos(db))) !=
+          false ||
+      ch == null && _ownMix(masterProcessingTarget);
+
   /// The same as a finger on the fader does, with its limits.
   void setStripLevel(
     int ch,

@@ -741,6 +741,10 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
       return error;
     }
     if (to == null) return null;
+    if (step.kind == ButtonKind.level &&
+        controller.buttonLevel(step).$1?.mayReach(step.level!) == false) {
+      return 'Limited on this device';
+    }
     // The next step can depend on this one.
     var asked = false;
     for (var waited = 0; waited < 30; waited++) {

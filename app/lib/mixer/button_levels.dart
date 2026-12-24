@@ -54,6 +54,9 @@ class ButtonLevel {
   static bool same(double a, double b) => (a - b).abs() <= _step;
   bool isAt(double db) => same(now, dbToPos(db));
 
+  /// Whether the limit of this device lets it go up to [db].
+  bool mayReach(double db) => mix != null || _store.faderMayReach(_at, db);
+
   void setDb(double db) {
     final position = switch (_at) {
       final at? => _store.stripLevelPosition(at, mix, db),
