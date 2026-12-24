@@ -53,6 +53,11 @@ async fn wait_for(
     }
 }
 
+fn hello_ack(binary_meters: bool) -> String {
+    let version = env!("CARGO_PKG_VERSION");
+    format!(r#"{{"type":"hello","binary_meters":{binary_meters},"version":"{version}"}}"#)
+}
+
 #[tokio::test]
 async fn hello_negotiates_binary_meters() {
     let engine = new_engine().await;
@@ -69,21 +74,21 @@ async fn hello_negotiates_binary_meters() {
     let ack = wait_for(&mut a, |e| matches!(e, Event::Hello { .. })).await;
     assert_eq!(
         ack.to_json(),
-        r#"{"type":"hello","binary_meters":true}"#,
+        hello_ack(true),
         "hello ack is byte-exact JSON"
     );
     assert!(engine.client_binary_meters(&a.id));
 
     a.send_json(r#"{"cmd":"hello"}"#).await.unwrap();
     let ack = wait_for(&mut a, |e| matches!(e, Event::Hello { .. })).await;
-    assert_eq!(ack.to_json(), r#"{"type":"hello","binary_meters":true}"#,);
+    assert_eq!(ack.to_json(), hello_ack(true));
     assert!(engine.client_binary_meters(&a.id));
 
     a.send_json(r#"{"cmd":"hello","binary_meters":false}"#)
         .await
         .unwrap();
     let ack = wait_for(&mut a, |e| matches!(e, Event::Hello { .. })).await;
-    assert_eq!(ack.to_json(), r#"{"type":"hello","binary_meters":false}"#,);
+    assert_eq!(ack.to_json(), hello_ack(false));
     assert!(!engine.client_binary_meters(&a.id));
 
     assert!(!engine.client_binary_meters("client-999"));

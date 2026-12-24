@@ -389,6 +389,7 @@ impl Engine {
                         .unwrap()
                         .get(writer)
                         .is_some_and(|e| e.output_levels),
+                    version: Some(env!("CARGO_PKG_VERSION").into()),
                 }))
             }
 
