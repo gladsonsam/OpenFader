@@ -3097,7 +3097,9 @@ class _RecorderPageState extends State<RecorderPage> {
                         ? () => _toggleLoop(previewId)
                         : null,
                     onPlayPause: _pauseOrResume,
-                    onLoopSelection: enabled && loops && previewId != null
+                    // Also while the recorder is busy: a drag can follow a click.
+                    onLoopSelection:
+                        store.connected && loops && previewId != null
                         ? (start, end, frames) =>
                               _keepRange(previewId, (start, end), frames)
                         : null,
