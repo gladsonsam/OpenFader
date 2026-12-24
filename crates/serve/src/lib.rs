@@ -1558,10 +1558,9 @@ async fn remote_admin(
             let hosts: Vec<String> = match addr {
                 None => vec![],
                 Some(addr) if addr.ip().is_unspecified() => {
-                    openfader_transport::discovery::local_ipv4_interfaces()
+                    openfader_transport::discovery::shared_addresses()
                         .into_iter()
-                        .filter(|i| !i.ip.is_loopback())
-                        .map(|i| i.ip.to_string())
+                        .map(|ip| ip.to_string())
                         .collect()
                 }
                 Some(addr) => vec![addr.ip().to_string()],

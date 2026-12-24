@@ -432,10 +432,9 @@ pub(super) async fn status(app: &AppState) -> serde_json::Value {
         .as_ref()
         .map(|(addr, _, _)| {
             if addr.ip().is_unspecified() {
-                openfader_transport::discovery::local_ipv4_interfaces()
+                openfader_transport::discovery::shared_addresses()
                     .into_iter()
-                    .filter(|i| !i.ip.is_loopback())
-                    .map(|i| format!("http://{}:{}/", i.ip, addr.port()))
+                    .map(|ip| format!("http://{ip}:{}/", addr.port()))
                     .collect()
             } else {
                 vec![format!("http://{addr}/")]
