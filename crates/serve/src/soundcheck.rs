@@ -63,8 +63,13 @@ impl Soundcheck {
         if let Err(error) = self.transaction.enter(provider, verified_plan).await {
             if self.transaction.pending() {
                 self.mode = InputMode::RecoveryRequired;
-                if self.transaction.restore(provider).await.is_ok() {
-                    self.mode = InputMode::Live;
+                // A cancelled start has to be undone as well.
+                provider.clear_cancellation();
+                match self.transaction.restore(provider).await {
+                    Ok(()) => self.mode = InputMode::Live,
+                    Err(restore) => {
+                        return Err(error.context(format!("live inputs not restored: {restore:#}")))
+                    }
                 }
             }
             return Err(error);

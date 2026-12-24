@@ -1368,19 +1368,28 @@ async fn worker_with_config(
                             quarantine_handle = None;
                         }
                         let state = returned.state();
-                        if quarantined && !cancelled && result.is_ok()
-                            && matches!(cmd["action"].as_str(), Some("return_live" | "accept_current_routing" | "return_manual_live")) && state.input_mode == "live"
+                        // The inputs are live and nothing plays, however long it
+                        // took and whoever cancelled it: a start that was undone,
+                        // or a return that was done.
+                        let settled = (cancelled || result.is_ok()
+                            && matches!(cmd["action"].as_str(), Some("return_live" | "accept_current_routing" | "return_manual_live")))
+                            && state.input_mode == "live"
                             && !root.join("routing-journal.json").exists()
-                            && quarantine_handle.as_ref().is_some_and(|h| h.output_terminated())
-                        {
+                            && !root.join("manual-routing-pending").exists()
+                            && (!cancelled || handle.as_ref().is_none_or(|h| h.output_terminated()))
+                            && quarantine_handle.as_ref().is_none_or(|h| h.output_terminated());
+                        let returned_live = settled && result.is_ok()
+                            && cmd["action"].as_str().is_some_and(|action| !enters_playback(action));
+                        if quarantined && settled {
                             quarantined = false;
                             quarantine_handle = None;
                         }
-                        if !stale { soundcheck_reason = returned.unavailable_reason(); cached_backend = Some((state, returned.available())); }
+                        if !stale || settled { soundcheck_reason = returned.unavailable_reason(); cached_backend = Some((state, returned.available())); }
                         // The actor serializes backend ownership; retain the completed owner for recovery.
                         if backend.is_none() { backend = Some(returned); }
                         match result {
-                            _ if cancelled && (read_only || !started) => json!({"ok":false,"request_id":id,"error":"playback preparation cancelled"}),
+                            Ok(()) if returned_live => json!({"ok":true,"request_id":id,"error":null}),
+                            _ if cancelled && (read_only || !started || settled) => json!({"ok":false,"request_id":id,"error":"playback preparation cancelled"}),
                             _ if cancelled => json!({"ok":false,"request_id":id,"error":"operation cancelled; routing recovery required"}),
                             Ok(()) => json!({"ok":true,"request_id":id,"error":null}),
                             Err(e) => json!({"ok":false,"request_id":id,"error":e}),

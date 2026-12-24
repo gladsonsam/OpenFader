@@ -386,6 +386,14 @@ impl PlaybackTransport for PlaybackClient {
                 deadline,
             )
             .await;
+        // After a failure or a cancellation the helper is ended, which takes a
+        // moment. It has stopped then, however it answered.
+        while result.is_err()
+            && !self.terminated.load(Ordering::Acquire)
+            && Instant::now() < deadline
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
         if self.terminated.load(Ordering::Acquire) {
             Ok(Value::Null)
         } else {

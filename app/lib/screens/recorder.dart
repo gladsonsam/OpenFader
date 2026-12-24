@@ -3593,7 +3593,7 @@ class _RecorderPageState extends State<RecorderPage> {
                       : s['capture_error'] != null
                       ? recordingProblem('${s['capture_error']}')
                       : s['playback_error'] != null
-                      ? plainError(
+                      ? recorderReason(
                           s['playback_error'],
                           fallback: 'Playback stopped. Check the interface.',
                         )
@@ -3734,6 +3734,28 @@ class _RecorderPageState extends State<RecorderPage> {
     );
     if (!confirmed) return;
     await store.command('accept_current_routing', {'accept_current': true});
+    if (!mounted ||
+        store.error == null ||
+        !store.connected ||
+        store.state['input_mode'] != 'recovery_required' ||
+        store.state['transport'] != 'stopped') {
+      return;
+    }
+    // The mixer may be gone for good, or its inputs were meant to change.
+    final unchecked = await showConsoleConfirmation(
+      context,
+      title: 'Continue without the check?',
+      message:
+          '${store.error} OpenFader then forgets how the inputs were before '
+          'playback. Check on the mixer that every channel has its live input.',
+      confirmLabel: 'Inputs checked, continue',
+      danger: true,
+    );
+    if (!unchecked || !mounted) return;
+    await store.command('accept_current_routing', {
+      'accept_current': true,
+      'unchecked': true,
+    });
   }
 
   /// The name above opens the takes, and importing one is there too.

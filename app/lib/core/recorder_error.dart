@@ -142,6 +142,18 @@ const _setup = [
     ['before accepting routing recovery'],
     'Stop recording and monitoring first.',
   ),
+  (
+    ['another mixer model'],
+    'This is another mixer. Connect the one that played the take.',
+  ),
+  (
+    ['requires explicit rebind', 'stale selector session'],
+    'The connection to the mixer changed. Return to live.',
+  ),
+  (
+    ['playback helper terminated', 'playback cancelled or terminated'],
+    'Playback ended by itself.',
+  ),
   (['select an audio interface'], 'Choose an audio interface first.'),
   (['insufficient playback outputs'], 'The interface has too few outputs.'),
 ];

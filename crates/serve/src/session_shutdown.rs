@@ -29,6 +29,24 @@ async fn finalize_with_annotations(
     if let Some(service) = annotations {
         service.finish().await;
     }
+    let state = recorder.request(serde_json::json!({"op":"state"})).await;
+    if state["input_mode"] == "soundcheck" && state["manual_routing"] != true {
+        // Nobody may be there to do it at the next start.
+        let response = recorder
+            .request(serde_json::json!({
+                "op": "command", "command": {
+                    "request_id": format!("session-end-{}", getrandom::u64().map_err(|e| e.to_string())?),
+                    "action": "return_live", "args": {}
+                }
+            }))
+            .await;
+        if response["ok"] != true {
+            return Err(response["error"]
+                .as_str()
+                .unwrap_or("could not restore the live inputs")
+                .into());
+        }
+    }
     let response = recorder.request(serde_json::json!({"op":"shutdown"})).await;
     if response["ok"] != true {
         return Err(response["error"]

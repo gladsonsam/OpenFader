@@ -48,7 +48,7 @@ To finish, tap **Return to live**. Playback stops. Switch the mixer back to its 
 If the mixer disconnects, or someone changes the patching at the desk during an automatic soundcheck, OpenFader does not guess. It shows **Restore live inputs**:
 
 - **Return to live:** use this when the same mixer is connected again. OpenFader asks whether it is the same one, then puts the patching back.
-- **Already restored:** use this if you already put the mixer back by hand.
+- **Already restored:** use this if you already put the mixer back by hand. OpenFader compares the inputs. If it cannot, for example because that mixer is no longer there, it asks whether to continue without the check. Look at every channel on the mixer first.
 
 Recording stays blocked until one of these is done.
 

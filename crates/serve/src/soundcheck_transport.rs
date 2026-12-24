@@ -6,7 +6,10 @@ use crate::{
     soundcheck::{InputMode, Soundcheck, Transport},
 };
 use serde_json::Value;
-use std::{future::Future, time::Instant};
+use std::{
+    future::Future,
+    time::{Duration, Instant},
+};
 
 /// The recorder must supply current capture state and a desk-specific verified
 /// plan; no production profile is verified by this module.
@@ -78,10 +81,19 @@ impl<R: RoutingProvider, P: PlaybackTransport> Coordinator<R, P> {
             .enter(&mut self.routing, plan)
             .await
             .and_then(|()| self.routing.check_cancelled());
+        // Preparation may have used up the time.
+        let deadline = deadline.max(Instant::now() + Duration::from_secs(2));
         if let Err(e) = entered {
             // Preparation is silent, but still close the helper before returning.
             if let Err(stop) = self.close_helper(deadline).await {
                 return Err(e.context(format!("playback stop failed: {stop:#}")));
+            }
+            // Cancelled after the last input was switched.
+            self.routing.clear_cancellation();
+            if self.mode() == InputMode::Soundcheck && self.routing.check_cancelled().is_ok() {
+                if let Err(restore) = self.controller.return_live(&mut self.routing).await {
+                    return Err(e.context(format!("live inputs not restored: {restore:#}")));
+                }
             }
             return Err(e);
         }
@@ -99,6 +111,7 @@ impl<R: RoutingProvider, P: PlaybackTransport> Coordinator<R, P> {
                     error.context(format!("playback stop failed; routing retained: {stop:#}"))
                 );
             }
+            self.routing.clear_cancellation();
             if let Err(restore) = self.controller.return_live(&mut self.routing).await {
                 return Err(error.context(format!("routing recovery required: {restore:#}")));
             }
@@ -124,7 +137,7 @@ impl<R: RoutingProvider, P: PlaybackTransport> Coordinator<R, P> {
         Ok(())
     }
     /// Close and reap the helper before restoring routing.
-    async fn close_helper(&mut self, deadline: Instant) -> anyhow::Result<()> {
+    pub async fn close_helper(&mut self, deadline: Instant) -> anyhow::Result<()> {
         if let Some(p) = &self.playback {
             self.output_may_be_active = true;
             p.stop(deadline).await.map_err(anyhow::Error::msg)?;
