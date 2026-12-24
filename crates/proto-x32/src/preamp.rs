@@ -115,7 +115,17 @@ impl X32Driver {
         param: &str,
     ) -> anyhow::Result<bool> {
         let _ = param;
-        Ok(self.resolve_headamp(strip).await.is_ok())
+        // Only a source without a preamp has nothing to save. A lost answer
+        // must not leave the gain out of the scene.
+        let mut tries = 0;
+        loop {
+            match self.resolve_headamp(strip).await {
+                Ok(_) => return Ok(true),
+                Err(error) if error.is::<NoPreamp>() => return Ok(false),
+                Err(error) if tries == 2 => return Err(error),
+                Err(_) => tries += 1,
+            }
+        }
     }
 
     /// State readout for the generic preamp contract (`source` is
