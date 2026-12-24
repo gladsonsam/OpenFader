@@ -1,5 +1,5 @@
 //! Isolated playback-helper client. All process I/O runs on one dedicated thread.
-use crate::soundcheck_backend::CancellationHandle;
+use crate::{soundcheck_backend::CancellationHandle, take_folders::TakeFolders};
 use openfader_audio::{process_supervisor::ProcessSupervisor, DeviceInfo};
 use serde_json::{json, Value};
 use std::{
@@ -94,7 +94,8 @@ impl PlaybackClient {
         output_mapping: Option<Vec<Option<usize>>>,
         manual_session: Option<String>,
     ) -> PlaybackPreparation {
-        let prepare = json!({"op":"prepare_playback", "device":device, "root":root, "take_id":take_id, "generation":generation, "output_mask":output_mask, "output_mapping":output_mapping, "manual_session":manual_session});
+        let folder = TakeFolders::read(&root).of(&take_id).to_owned();
+        let prepare = json!({"op":"prepare_playback", "device":device, "root":root, "take_folder":folder, "take_id":take_id, "generation":generation, "output_mask":output_mask, "output_mapping":output_mapping, "manual_session":manual_session});
         Self::spawn(helper, prepare, generation, deadline, cancellation)
     }
     /// All tracks as one sound on the first two outputs. The mixer has no part
@@ -108,7 +109,8 @@ impl PlaybackClient {
         deadline: Instant,
         cancellation: CancellationHandle,
     ) -> PlaybackPreparation {
-        let prepare = json!({"op":"prepare_playback", "device":device, "root":root, "take_id":take_id, "generation":generation, "listen":true});
+        let folder = TakeFolders::read(&root).of(&take_id).to_owned();
+        let prepare = json!({"op":"prepare_playback", "device":device, "root":root, "take_folder":folder, "take_id":take_id, "generation":generation, "listen":true});
         Self::spawn(helper, prepare, generation, deadline, cancellation)
     }
     fn spawn(
@@ -304,7 +306,7 @@ fn exchange(
 /// transport state and xrun count.
 ///
 /// The helper uses newline-delimited JSON: `prepare_playback` includes `device`,
-/// `root`, `take_id`, and `generation` and replies `READY` without opening output.
+/// `root`, `take_folder`, `take_id`, and `generation` and replies `READY` without opening output.
 /// `play`, `pause`, `seek` (`frame`), `set_loop` (`start`, `end`, `enabled`),
 /// `set_audible` (`tracks`, one flag for each), `status`, and `stop` all carry that generation. Replies carry `generation`,
 /// `state`, and, except READY, `status`; their states are respectively PLAYED,

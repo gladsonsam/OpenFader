@@ -108,6 +108,7 @@ Open `http://localhost:8080` on the host, or use the host's address from another
 - To change the browser port, set `PORT=9090` and publish `-p 9090:9090`.
 - To change the native app port, set `APP_PORT=9190` and publish `-p 9190:9190`.
 - Keep the `/data` volume to preserve takes, scenes and settings.
+- To keep new takes on another disk, mount it with `-v /your/disk:/recordings` and set `OPENFADER_RECORDINGS_DIR=/recordings`. The folder must be writable for user 10001. Earlier takes stay in `/data`.
 - Mixer discovery broadcasts may need host networking on Linux. Directed connections use the container's route to the mixer.
 - Recording uses the container's Linux audio devices. Give it access to the intended device and its host audio group if you want to record; the image cannot create an audio interface.
 

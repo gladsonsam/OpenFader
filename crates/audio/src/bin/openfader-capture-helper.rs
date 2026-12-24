@@ -89,7 +89,11 @@ fn main() {
             ))?;
         }
         let input_channels = usize::from(device.input_channels);
-        let mut service = RecorderService::new(root)?;
+        // The host made what it needs. A folder that is gone stays so.
+        let mut service = RecorderService::open(root);
+        if let Some(folder) = request["take_folder"].as_str() {
+            service.set_take_folders(vec![folder.into()])?;
+        }
         service.select_discovered_device(device)?;
         if playback {
             service.set_playback_mask(mask)?;

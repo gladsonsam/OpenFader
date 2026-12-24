@@ -270,6 +270,7 @@ String _failed(String action) => switch (action) {
   'recover_take' => 'The take was not recovered. Try again.',
   'set_take_gain' => 'The gain was not changed. Try again.',
   'select_device' => 'That interface was not selected. Try again.',
+  'set_recordings_folder' => 'That folder cannot be used. Choose another.',
   'set_capture_channel_names' => 'The names were not saved. Try again.',
   _ => 'That did not work. Try again.',
 };

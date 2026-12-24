@@ -6,6 +6,7 @@ use crate::{
     routing_transaction::RoutingTransaction,
     soundcheck::{InputMode, Soundcheck, Transport},
     soundcheck_transport::Coordinator,
+    take_folders::TakeFolders,
 };
 use openfader_audio::DeviceInfo;
 use openfader_engine::{drivers::SoundcheckProfile, Engine};
@@ -174,6 +175,9 @@ impl Drop for PendingOperation {
     }
 }
 impl CoordinatorBackend {
+    fn folder_of(&self, take: &str) -> PathBuf {
+        TakeFolders::read(&self.config.root).of(take).to_owned()
+    }
     pub fn new(engine: Arc<Engine>, config: BackendConfig) -> Self {
         Self {
             engine,
@@ -333,13 +337,14 @@ impl CoordinatorBackend {
             !take.is_empty() && take != "." && take != ".." && !take.contains(['/', '\\']),
             "invalid take ID"
         );
-        let manifest = openfader_audio::read_manifest(self.config.root.join(take))?;
+        let folder = self.folder_of(take);
+        let manifest = openfader_audio::read_manifest(folder.join(take))?;
         // Its rate is converted, so the one of the interface does not matter.
         let at_take_rate = DeviceInfo {
             sample_rate: manifest.sample_rate,
             ..device.clone()
         };
-        validate_take(&self.config.root, take, &at_take_rate, manifest.channels)?;
+        validate_take(&folder, take, &at_take_rate, manifest.channels)?;
         let start = start_frame(args, manifest.frames)?;
         let (cancellation, started) = operation.expect("listening has an operation");
         anyhow::ensure!(!cancellation.cancellation_requested(), "playback cancelled");
@@ -503,8 +508,9 @@ impl CoordinatorBackend {
                 !take.is_empty() && take != "." && take != ".." && !take.contains(['/', '\\']),
                 "invalid take ID"
             );
-            let manifest = openfader_audio::read_manifest(self.config.root.join(take))?;
-            validate_take(&self.config.root, take, &device, manifest.channels)?;
+            let folder = self.folder_of(take);
+            let manifest = openfader_audio::read_manifest(folder.join(take))?;
+            validate_take(&folder, take, &device, manifest.channels)?;
             let start = start_frame(args, manifest.frames)?;
             let mapping: Vec<Option<usize>> =
                 serde_json::from_value(args["output_mapping"].clone())?;
@@ -737,8 +743,9 @@ impl CoordinatorBackend {
                 take != "." && take != ".." && !take.contains(['/', '\\']),
                 "invalid take ID"
             );
-            let manifest = openfader_audio::read_manifest(self.config.root.join(&take))?;
-            validate_take(&self.config.root, &take, &device, manifest.channels)?;
+            let folder = self.folder_of(&take);
+            let manifest = openfader_audio::read_manifest(folder.join(&take))?;
+            validate_take(&folder, &take, &device, manifest.channels)?;
             let start = start_frame(args, manifest.frames)?;
             let recorded = if args["mapping_confirmed"] == true {
                 anyhow::ensure!(
@@ -796,7 +803,7 @@ impl CoordinatorBackend {
             )?;
             if args["mapping_confirmed"] == true {
                 let _guard = openfader_audio::playback_guard(&self.config.root)?;
-                openfader_audio::save_playback_sources(&self.config.root.join(&take), &recorded)?;
+                openfader_audio::save_playback_sources(&folder.join(&take), &recorded)?;
             }
             anyhow::ensure!(
                 !self.config.journal.try_exists()?,

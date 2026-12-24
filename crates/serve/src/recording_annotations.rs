@@ -1,5 +1,5 @@
 //! Durable bridge from native ingress observations to the capture sample clock.
-use crate::recorder::Recorder;
+use crate::{recorder::Recorder, take_folders::TakeFolders};
 use openfader_audio::annotations::{
     self, Annotation, AnnotationChange, AnnotationEdit, AnnotationKind, Journal, RecordingClock,
 };
@@ -29,7 +29,7 @@ fn checked_dir(root: &Path, id: &str) -> io::Result<PathBuf> {
     {
         return Err(invalid("Invalid take ID"));
     }
-    let dir = root.join(id);
+    let dir = TakeFolders::read(root).of(id).join(id);
     if std::fs::symlink_metadata(&dir)?.file_type().is_symlink() {
         return Err(invalid("Take directory must not be a symlink"));
     }
@@ -558,6 +558,10 @@ impl Store {
         let revision = journal.map_or(0, |journal| all_markers(&journal, self.waiting(take)).1);
         self.marks.raise(take, revision)
     }
+    /// Whether no folder that can be looked into holds the take.
+    fn gone(&self, id: &str) -> bool {
+        !TakeFolders::read(&self.root).of(id).join(id).exists()
+    }
     fn forget_take(&mut self, id: &str) {
         self.takes.remove(id);
         self.closed_takes.remove(id);
@@ -809,7 +813,12 @@ impl Store {
             match self.tracked(id, live_clock.as_ref().filter(|_| active == Some(id))) {
                 Ok(Some(take)) => takes.push(take),
                 Ok(None) => awaiting_clock |= active == Some(id),
-                Err(_) if !self.root.join(id).exists() => self.forget_take(id),
+                // It comes back with its disk, and what waits is kept for it.
+                Err(_) if self.gone(id) => {
+                    if TakeFolders::read(&self.root).complete() {
+                        self.forget_take(id);
+                    }
+                }
                 Err(e) => note(Err(e)),
             }
         }
@@ -1370,11 +1379,10 @@ impl AnnotationService {
         *counted = takes;
         let inner = self.inner.clone();
         let _ = tokio::task::spawn_blocking(move || {
-            let Ok(entries) = std::fs::read_dir(&inner.root) else {
-                return;
-            };
+            let folders = TakeFolders::read(&inner.root);
             let mut there = BTreeSet::new();
-            for entry in entries.flatten() {
+            let entries = folders.all().iter().filter_map(|f| std::fs::read_dir(f).ok());
+            for entry in entries.flatten().flatten() {
                 let Ok(id) = entry.file_name().into_string() else {
                     continue;
                 };
@@ -1388,8 +1396,11 @@ impl AnnotationService {
                 }
                 there.insert(id);
             }
+            if !folders.complete() {
+                return;
+            }
             let mut marks = inner.marks.0.lock().unwrap();
-            marks.retain(|id, _| there.contains(id) || inner.root.join(id).exists());
+            marks.retain(|id, _| there.contains(id) || folders.of(id).join(id).exists());
         })
         .await;
     }
@@ -1431,8 +1442,8 @@ impl AnnotationService {
             .count();
         let gap = store.gaps.get(take_id).is_some_and(|g| !g.is_empty())
             || std::fs::metadata(
-                store
-                    .root
+                TakeFolders::read(&store.root)
+                    .of(take_id)
                     .join(take_id)
                     .join("annotations-source-gaps.jsonl"),
             )
@@ -1662,7 +1673,7 @@ impl AnnotationService {
             return Err(invalid("Annotation reconciliation has pending events or source gaps; complete segmentation export unavailable"));
         }
         let selection = export_selection(args)?;
-        let transfers = root.join("transfers");
+        let transfers = TakeFolders::read(&root).transfers();
         std::fs::create_dir_all(&transfers)?;
         reject_link(&transfers)?;
         let destination = if let Some(name) = args.get("output_dir") {

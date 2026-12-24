@@ -129,8 +129,12 @@ fn best_config(
 }
 
 fn capture_segment_frames(rate: u32, layout: ChannelLayout) -> u64 {
-    // Ten minutes where possible, always below the RIFF/WAV 32-bit size limit.
-    (u64::from(rate) * 600).min(layout.max_segment_frames())
+    // Ten minutes where possible, always below the RIFF/WAV 32-bit size limit
+    // and below the largest file of a FAT32 disk, which is a few bytes less.
+    let largest = (u64::from(u32::MAX) - crate::HEADER_BYTES) / layout.frame_bytes();
+    (u64::from(rate) * 600)
+        .min(layout.max_segment_frames())
+        .min(largest)
 }
 
 #[path = "capture_session.rs"]
@@ -171,6 +175,21 @@ fn out_of_space(error: &io::Error) -> bool {
         error.kind(),
         io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded
     )
+}
+
+const NO_ROOM: &str = "There is not enough room in the recordings folder.";
+
+/// Why a take could not be made in its folder, in words for the user.
+fn folder_error(error: io::Error) -> io::Error {
+    let said = match error.kind() {
+        io::ErrorKind::NotFound => crate::FOLDER_GONE,
+        io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => {
+            crate::FOLDER_READ_ONLY
+        }
+        _ if out_of_space(&error) => NO_ROOM,
+        _ => return error,
+    };
+    io::Error::new(error.kind(), said)
 }
 
 /// Why a take ends when the disk refuses it: full, or failed.
@@ -809,7 +828,10 @@ fn playback_worker_inner(
 }
 
 pub struct RecorderService {
+    /// Holds the lock of the playback.
     root: PathBuf,
+    /// Hold the takes. New ones go to the first.
+    folders: Vec<PathBuf>,
     selected: Option<String>,
     take: Option<String>,
     capture: Option<Recording>,
@@ -837,8 +859,14 @@ pub struct RecorderService {
 impl RecorderService {
     pub fn new(root: impl AsRef<Path>) -> io::Result<Self> {
         fs::create_dir_all(root.as_ref())?;
-        Ok(Self {
+        Ok(Self::open(root))
+    }
+    /// Like [`Self::new`], without making the folder. One on a disk that is not
+    /// connected must not be made anew on another.
+    pub fn open(root: impl AsRef<Path>) -> Self {
+        Self {
             root: root.as_ref().to_owned(),
+            folders: vec![root.as_ref().to_owned()],
             selected: None,
             take: None,
             capture: None,
@@ -860,7 +888,20 @@ impl RecorderService {
             audible: Arc::new(AtomicU64::new(u64::MAX)),
             selected_info: None,
             capture_sources: Vec::new(),
-        })
+        }
+    }
+    /// Look for takes in these folders, and put new ones in the first.
+    pub fn set_take_folders(&mut self, folders: Vec<PathBuf>) -> io::Result<()> {
+        if folders.is_empty() {
+            return Err(error("no recordings folder"));
+        }
+        self.ensure_no_device_in_use()?;
+        self.folders = folders;
+        Ok(())
+    }
+    /// The folder of a take. Of one that is nowhere, where it would be made.
+    fn take_dir(&self, id: &str) -> PathBuf {
+        crate::folder_of(&self.folders, id).join(id)
     }
     fn host() -> io::Result<cpal::Host> {
         #[cfg(target_os = "macos")]
@@ -1186,20 +1227,41 @@ impl RecorderService {
     }
     pub fn take(&self, id: &str) -> io::Result<TakeManifest> {
         valid_id(id)?;
-        read_manifest(self.root.join(id))
+        read_manifest(self.take_dir(id))
     }
     pub fn takes(&self) -> io::Result<Vec<(String, TakeManifest)>> {
-        let mut out = Vec::new();
-        for e in fs::read_dir(&self.root)? {
-            // One that is just being removed does not hide the others.
-            let Ok(e) = e else { continue };
-            if e.file_type().is_ok_and(|kind| kind.is_dir()) {
-                if let Ok(m) = read_manifest(e.path()) {
-                    out.push((e.file_name().to_string_lossy().into_owned(), m));
+        let mut out: Vec<(String, TakeManifest)> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        let (mut read, mut failed) = (false, None);
+        for folder in &self.folders {
+            // A folder on a disk that is not connected does not hide the others.
+            let entries = match fs::read_dir(folder) {
+                Ok(entries) => entries,
+                Err(e) => {
+                    failed = Some(e);
+                    continue;
+                }
+            };
+            read = true;
+            for e in entries {
+                // One that is just being removed does not hide the others.
+                let Ok(e) = e else { continue };
+                if e.file_type().is_ok_and(|kind| kind.is_dir()) {
+                    let id = e.file_name().to_string_lossy().into_owned();
+                    // Of two with one name, the one in the first folder is used.
+                    if !seen.insert(id.clone()) {
+                        continue;
+                    }
+                    if let Ok(m) = read_manifest(e.path()) {
+                        out.push((id, m));
+                    }
                 }
             }
         }
-        Ok(out)
+        match failed {
+            Some(e) if !read => Err(e),
+            _ => Ok(out),
+        }
     }
     pub fn set_take_gain(&mut self, id: &str, db: f64) -> io::Result<()> {
         let db = crate::take_gain::validate_db(db)?;
@@ -1218,7 +1280,7 @@ impl RecorderService {
         }
         valid_id(id)?;
         let _guard = crate::playback_guard(&self.root)?;
-        let dir = self.root.join(id);
+        let dir = self.take_dir(id);
         crate::transfer::reject_link(&dir)?;
         crate::transfer::reject_link(&dir.join("manifest.json"))?;
         crate::transfer::reject_existing_link(&dir.join("manifest.tmp"))?;
@@ -1238,7 +1300,7 @@ impl RecorderService {
             return Err(error("invalid take id"));
         }
         let _playback_guard = crate::playback_guard(&self.root)?;
-        let dir = self.root.join(id);
+        let dir = self.take_dir(id);
         crate::transfer::reject_link(&dir)?;
         crate::transfer::reject_link(&dir.join("manifest.json"))?;
         // Only remove a recognized take, never an arbitrary recorder directory.
@@ -1271,7 +1333,7 @@ impl RecorderService {
         }
         // Refuse active or orphaned playback before changing any take files.
         let _playback_guard = crate::playback_guard(&self.root)?;
-        let dir = self.root.join(id);
+        let dir = self.take_dir(id);
         crate::transfer::reject_link(&dir)?;
         crate::transfer::reject_link(&dir.join("manifest.json"))?;
         // A recorder that lost its host still finishes its take by itself.
@@ -1449,13 +1511,21 @@ impl RecorderService {
         channel_names: Option<&[String]>,
         mut progress: impl FnMut(&str),
     ) -> io::Result<()> {
-        let channels = self
+        let (channels, rate) = self
             .prepared
             .as_ref()
-            .ok_or_else(|| error("capture not prepared"))?
-            .channels;
+            .map(|prepared| (prepared.channels, prepared.rate))
+            .ok_or_else(|| error("capture not prepared"))?;
         let names = crate::validate_channel_names(channel_names, channels as u16)?;
         valid_id(id)?;
+        // It would end at its first look at the disk.
+        let folder = &self.folders[0];
+        if crate::available_storage_bytes(folder)
+            .is_ok_and(|free| free < storage_reserve(rate, channels))
+        {
+            return Err(error(NO_ROOM));
+        }
+        let waveform_dir = folder.join(id);
         let name = name.map(crate::validate_take_name).transpose()?;
         let PreparedRecorder {
             producer,
@@ -1476,7 +1546,7 @@ impl RecorderService {
             .clone();
         progress("creating_take_manifest");
         let mut writer = TakeWriter::create_with_layout_name_and_channels(
-            self.root.join(id),
+            &waveform_dir,
             rate,
             capture_segment_frames(rate, layout),
             layout,
@@ -1486,9 +1556,9 @@ impl RecorderService {
             } else {
                 None
             },
-        )?;
+        )
+        .map_err(folder_error)?;
         // From here on the folder is this start's own.
-        let waveform_dir = self.root.join(id);
         writer.note_capture_format(&sample_format);
         if let Err(e) = writer.set_capture_sources(&self.capture_sources) {
             drop(writer);
@@ -1573,7 +1643,7 @@ impl RecorderService {
             done.store(true, Ordering::Release);
             let _ = worker.join();
             if frames.load(Ordering::Acquire) == 0 {
-                if let Err(e) = crate::discard_unstarted(&self.root.join(id)) {
+                if let Err(e) = crate::discard_unstarted(&self.take_dir(id)) {
                     eprintln!("the take that did not start stays: {e}");
                 }
             }
@@ -1614,7 +1684,7 @@ impl RecorderService {
         if self.take.as_deref() != Some(annotation.take_id.as_str()) {
             return Err(error("annotation take mismatch"));
         }
-        let dir = self.root.join(&annotation.take_id);
+        let dir = self.take_dir(&annotation.take_id);
         // Retries remain valid even if the stream failed after the first append.
         if let Ok(journal) = crate::annotations::Journal::read(&dir) {
             if let Some(old) = journal
@@ -1719,7 +1789,7 @@ impl RecorderService {
             Err(_) => {
                 if let Some(id) = &self.take {
                     crate::annotations::record_capture_failure(
-                        &self.root.join(id),
+                        &self.take_dir(id),
                         "Capture worker panicked; continuity and finalization unconfirmed",
                         c.durable_frames.load(Ordering::Acquire),
                     )?;
@@ -1831,7 +1901,7 @@ impl RecorderService {
         if self.transport_busy() {
             return Err(error("transport active"));
         }
-        let m = crate::transfer::validate_recording(&self.root.join(id))?;
+        let m = crate::transfer::validate_recording(&self.take_dir(id))?;
         self.take = Some(id.to_owned());
         self.take_rate = Some(m.sample_rate);
         self.position = 0;
@@ -1908,7 +1978,7 @@ impl RecorderService {
     }
     pub fn seek(&mut self, frame: u64) -> io::Result<()> {
         let id = self.take.as_ref().ok_or_else(|| error("no take loaded"))?;
-        let m = read_manifest(self.root.join(id))?;
+        let m = read_manifest(self.take_dir(id))?;
         if frame > m.frames {
             return Err(error("seek beyond end of take"));
         }
@@ -1920,7 +1990,7 @@ impl RecorderService {
     }
     pub fn set_loop(&mut self, start: u64, end: u64, enabled: bool) -> io::Result<()> {
         let id = self.take.as_ref().ok_or_else(|| error("no take loaded"))?;
-        let m = read_manifest(self.root.join(id))?;
+        let m = read_manifest(self.take_dir(id))?;
         if enabled && (start >= end || end > m.frames) {
             return Err(error("invalid loop range"));
         }
@@ -2066,7 +2136,7 @@ impl RecorderService {
             return Err(error("stop capture and monitoring before playback"));
         }
         let id = self.take.as_ref().ok_or_else(|| error("no take loaded"))?;
-        let dir = self.root.join(id);
+        let dir = self.take_dir(id);
         // Recheck even on resume. A damaged later segment must fail before
         // a new stream can emit audio from the earlier segments.
         let manifest = crate::transfer::validate_take(&dir)?;

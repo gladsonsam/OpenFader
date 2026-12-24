@@ -21,6 +21,7 @@ pub const RECORDER_ACTIONS: &[&str] = &[
     "import_take",
     "export_take",
     "cancel_transfer",
+    "set_recordings_folder",
     "load_take",
     "pause",
     "seek",

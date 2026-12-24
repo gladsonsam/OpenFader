@@ -1,6 +1,8 @@
 //! Serialized desktop audio worker. The service and streams remain on its thread.
 use crate::remote_access::RecorderPermit;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+use crate::take_folders::TakeFolders;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 use openfader_core::seen::Seen;
 use serde_json::{json, Value};
 use std::{
@@ -197,10 +199,19 @@ impl RequestCache {
 /// is asked for only then. `growing` is the one being recorded: its manifest is
 /// written every few seconds.
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-fn takes_revision(root: &Path, growing: Option<&str>) -> Option<String> {
+fn takes_revision(folders: &TakeFolders, growing: Option<&str>) -> Option<String> {
     use std::hash::{DefaultHasher, Hash, Hasher};
-    let mut takes: Vec<_> = std::fs::read_dir(root)
-        .ok()?
+    let there: Vec<_> = folders
+        .all()
+        .iter()
+        .filter_map(|folder| std::fs::read_dir(folder).ok())
+        .collect();
+    if there.is_empty() {
+        return None;
+    }
+    let mut takes: Vec<_> = there
+        .into_iter()
+        .flatten()
         .filter_map(|entry| {
             let entry = entry.ok()?;
             let manifest = std::fs::metadata(entry.path().join("manifest.json")).ok()?;
@@ -456,7 +467,24 @@ pub fn data_dir() -> Option<PathBuf> {
     }
     #[cfg(target_os = "windows")]
     {
-        std::env::var_os("APPDATA").map(|dir| PathBuf::from(dir).join("OpenFader/Recorder"))
+        let below = |variable, folder| {
+            std::env::var_os(variable)
+                .filter(|dir| !dir.is_empty())
+                .map(|dir| PathBuf::from(dir).join(folder))
+        };
+        // Recordings are too large for a profile that is copied over a network.
+        // An installation that used that place keeps it, also while it cannot
+        // be reached. Beside the folder of the host descriptor, not in it.
+        let roaming = below("APPDATA", "OpenFader/Recorder");
+        let used = |dir: &PathBuf| {
+            !std::fs::symlink_metadata(dir)
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        };
+        roaming
+            .clone()
+            .filter(used)
+            .or_else(|| below("LOCALAPPDATA", "OpenFader/Recordings"))
+            .or(roaming)
     }
     #[cfg(target_os = "linux")]
     {
@@ -520,7 +548,7 @@ fn write_device_preference(
 }
 
 /// Read a preference file of at most `limit` bytes; `None` when it is absent.
-fn read_preference(
+pub(crate) fn read_preference(
     path: &Path,
     limit: u64,
     read_error: &str,
@@ -543,7 +571,7 @@ fn read_preference(
 }
 
 /// Atomically replace `<root>/<name>.json` with `value` and a trailing newline.
-fn write_preference(
+pub(crate) fn write_preference(
     root: &Path,
     name: &str,
     value: &Value,
@@ -710,7 +738,7 @@ impl TrackMix {
 /// them without `track`.
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 fn changed_track_mix(
-    root: &std::path::Path,
+    folders: &TakeFolders,
     all: &std::collections::BTreeMap<String, TrackMix>,
     args: &Value,
 ) -> Result<(String, TrackMix), String> {
@@ -718,7 +746,7 @@ fn changed_track_mix(
     if take.is_empty() || take == "." || take == ".." || take.contains(['/', '\\']) {
         return Err("invalid take ID".into());
     }
-    let manifest = openfader_audio::read_manifest(root.join(take))
+    let manifest = openfader_audio::read_manifest(folders.of(take).join(take))
         .map_err(|_| "This take could not be read".to_owned())?;
     let tracks = usize::from(manifest.channels);
     let range = match &args["track"] {
@@ -788,7 +816,7 @@ impl Transfer {
 /// What a transfer command does, checked but not started.
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 fn take_transfer(
-    root: &Path,
+    folders: &TakeFolders,
     action: &str,
     args: &Value,
 ) -> Result<impl FnOnce() -> Result<(), String> + Send + 'static, String> {
@@ -820,11 +848,18 @@ fn take_transfer(
     if !safe(take) || !safe(name) || take.eq_ignore_ascii_case("transfers") {
         return Err("valid take_id, transfer_name and format required".into());
     }
-    let transfers = root.join("transfers");
+    let new = action == "import_take";
+    if let Some(problem) = folders.problem().filter(|_| new) {
+        return Err(problem.into());
+    }
+    if new && folders.of(take) != folders.current() {
+        return Err("This take is there already.".into());
+    }
+    let transfers = folders.transfers();
     std::fs::create_dir_all(&transfers).map_err(|e| e.to_string())?;
     transfer::reject_link(&transfers).map_err(|e| e.to_string())?;
     let file = transfers.join(name);
-    let take = root.join(take);
+    let take = folders.of(take).join(take);
     let range = match (&args["start_frame"], &args["end_frame"]) {
         (Value::Null, Value::Null) => None,
         (start, end) => Some(
@@ -909,9 +944,10 @@ async fn worker(
     tx: tokio::sync::mpsc::WeakUnboundedSender<Message>,
 ) {
     // Can be tens of gigabytes, so the recorder does not wait for it.
-    let recordings = root.clone();
+    let folders = TakeFolders::begin(&root).0;
     std::thread::spawn(move || {
-        for directory in [recordings.join("transfers"), recordings] {
+        let folders = folders.all().iter();
+        for directory in folders.flat_map(|folder| [folder.join("transfers"), folder.clone()]) {
             match openfader_audio::transfer::clear_leftovers(&directory) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
                     eprintln!("half copies remain in {}: {e}", directory.display());
@@ -926,10 +962,14 @@ async fn worker(
         let mut total = 0;
         // The recorder of a host that ended may still be writing.
         for _ in 0..15 {
-            let left = match openfader_audio::save_interrupted(&recordings) {
+            // A disk can appear a little later than the program.
+            let folders = TakeFolders::read(&recordings);
+            let away = !folders.complete();
+            let left = match openfader_audio::save_interrupted(&recordings, folders.all().to_vec())
+            {
                 Ok((saved, left)) => {
                     total += saved;
-                    left
+                    left || away
                 }
                 Err(e) => {
                     eprintln!("interrupted takes were not looked for: {e}");
@@ -964,7 +1004,16 @@ async fn worker_with_config(
     let mut soundcheck = crate::soundcheck::Soundcheck::new(
         crate::routing_transaction::RoutingTransaction::new(root.join("routing-journal.json")),
     );
-    let mut service = openfader_audio::RecorderService::new(&root);
+    let (mut folders, mut folder_error) = TakeFolders::begin(&root);
+    if let Some(e) = &folder_error {
+        eprintln!("the recordings folder is not used: {e}");
+    }
+    let mut folder_state = folders.to_json(folder_error.as_deref());
+    let mut transfer_directory = folders.transfers();
+    let mut service = openfader_audio::RecorderService::new(&root).and_then(|mut service| {
+        service.set_take_folders(folders.all().to_vec())?;
+        Ok(service)
+    });
     let mut requests = RequestCache::default();
     // What is heard of each take. Never kept in the take itself: a track that
     // was silent last week would be missing today.
@@ -1500,7 +1549,22 @@ async fn worker_with_config(
         let disk_due = disk_checked.elapsed() >= Duration::from_secs(2);
         if disk_due {
             disk_checked = Instant::now();
-            match openfader_audio::available_storage_bytes(&root) {
+            if folders.is_fixed() && folder_state["problem"].is_string() {
+                let error;
+                (folders, error) = TakeFolders::begin(&root);
+                if let Some(e) = error.as_ref().filter(|_| error != folder_error) {
+                    eprintln!("the recordings folder is not used: {e}");
+                }
+                folder_error = error;
+            }
+            folder_state = folders.to_json(folder_error.as_deref());
+            transfer_directory = folders.transfers();
+            // Where its disk is away, another one can be at the same path.
+            let free = match folder_state["problem"].as_str() {
+                Some(problem) => Err(std::io::Error::other(problem)),
+                None => openfader_audio::available_storage_bytes(folders.current()),
+            };
+            match free {
                 Ok(bytes) => {
                     disk_free_bytes = Some(bytes);
                     disk_space_error = None;
@@ -1522,7 +1586,7 @@ async fn worker_with_config(
                 });
             match measured_take
                 .as_deref()
-                .map(|id| take_storage_bytes(&root, id))
+                .map(|id| take_storage_bytes(folders.of(id), id))
             {
                 Some(Ok(bytes)) => {
                     measured_bytes = Some(bytes);
@@ -1545,7 +1609,7 @@ async fn worker_with_config(
                 .is_some_and(|status| status["transport"] == "recording")
         });
         if disk_due || request["op"] == "takes" {
-            takes_known = takes_revision(&root, growing);
+            takes_known = takes_revision(&folders, growing);
         }
         let current_generation = engine.as_ref().map(|e| e.connection_generation());
         // A monitor-only helper owns the audio stream without owning a take.
@@ -2086,7 +2150,8 @@ async fn worker_with_config(
                             o.insert("take_storage_id".into(), json!(measured_take));
                             o.insert("take_storage_bytes".into(), json!(measured_bytes));
                             o.insert("take_storage_error".into(), json!(measured_error));
-                            o.insert("transfer_directory".into(), json!(root.join("transfers")));
+                            o.insert("transfer_directory".into(), json!(transfer_directory));
+                            o.insert("recordings".into(), folder_state.clone());
                             o.insert("takes_revision".into(), json!(takes_known));
                             o.insert(
                                 "transfer".into(),
@@ -2099,6 +2164,8 @@ async fn worker_with_config(
                                     "Recording helper missing. Check the desktop installation."
                                         .to_owned(),
                                 )
+                            } else if let Some(problem) = folder_state["problem"].as_str() {
+                                Some(problem.to_owned())
                             } else if selected.as_ref().is_some_and(|device| {
                                 openfader_audio::ChannelLayout::new(device.input_channels).is_err()
                             }) {
@@ -2432,7 +2499,7 @@ async fn worker_with_config(
                                                     crate::capture_client::CaptureClient::prepare(
                                                         path,
                                                         device,
-                                                        root.clone(),
+                                                        folders.current().to_owned(),
                                                         generation,
                                                         Instant::now() + Duration::from_secs(30),
                                                     );
@@ -2714,7 +2781,7 @@ async fn worker_with_config(
                                                         let prep = crate::capture_client::CaptureClient::prepare(
                                                             path,
                                                             device,
-                                                            root.clone(),
+                                                            folders.current().to_owned(),
                                                             gen,
                                                             Instant::now() + Duration::from_secs(30),
                                                         );
@@ -2949,7 +3016,7 @@ async fn worker_with_config(
                                     playing_take = take.map(str::to_owned);
                                 }
                             } else if action == "set_track_mix" {
-                                match changed_track_mix(&root, &track_mix, args) {
+                                match changed_track_mix(&folders, &track_mix, args) {
                                     Err(error) => {
                                         let response =
                                             json!({"ok":false,"request_id":id,"error":error});
@@ -3232,6 +3299,14 @@ async fn worker_with_config(
                                         Err("capture active".into())
                                     } else if monitor_pending.is_some() {
                                         Err("monitor starting".into())
+                                    } else if let Some(problem) = folders.problem() {
+                                        // Never on another disk instead.
+                                        Err(problem.into())
+                                    } else if args["take_id"]
+                                        .as_str()
+                                        .is_some_and(|take| folders.of(take) != folders.current())
+                                    {
+                                        Err("This take is there already.".into())
                                     } else if args.get("name").is_some_and(|name| {
                                         !name.is_null()
                                             && name
@@ -3286,12 +3361,12 @@ async fn worker_with_config(
                                                     crate::capture_client::CaptureClient::prepare(
                                                         path,
                                                         device,
-                                                        root.clone(),
+                                                        folders.current().to_owned(),
                                                         generation,
                                                         asked + Duration::from_secs(30),
                                                     );
                                                 opening_take = Some(OpeningTake::new(
-                                                    &root,
+                                                    folders.current(),
                                                     take,
                                                     prep.take_ended(),
                                                 ));
@@ -3608,6 +3683,38 @@ async fn worker_with_config(
                                     }
                                 }
                                 "set_track_mix" => Ok(()),
+                                "set_recordings_folder" => {
+                                    if capture_active
+                                        || s.status().transport != "stopped"
+                                        || cached_backend
+                                            .as_ref()
+                                            .is_some_and(|(state, _)| state.input_mode != "live")
+                                    {
+                                        Err("stop recording, playback and monitoring before changing the recordings folder".into())
+                                    } else if transfer.is_some() {
+                                        Err("A take is being copied. Wait until it is done.".into())
+                                    } else {
+                                        let folder = match &args["folder"] {
+                                            Value::Null => Ok(None),
+                                            Value::String(folder) => Ok(Some(folder.into())),
+                                            _ => Err("folder must be a path".to_string()),
+                                        };
+                                        folder
+                                            .and_then(|folder| TakeFolders::choose(&root, folder))
+                                            .and_then(|chosen| {
+                                                s.set_take_folders(chosen.all().to_vec())
+                                                    .map_err(|e| e.to_string())?;
+                                                folders = chosen;
+                                                folder_state = folders.to_json(None);
+                                                transfer_directory = folders.transfers();
+                                                // Look at the new disk at once.
+                                                disk_checked = Instant::now()
+                                                    .checked_sub(Duration::from_secs(3))
+                                                    .unwrap_or(disk_checked);
+                                                Ok(())
+                                            })
+                                    }
+                                }
                                 "rename_take" => {
                                     if capture_active || s.status().transport != "stopped" {
                                         Err("stop recording, playback and monitoring before renaming a take".into())
@@ -3662,7 +3769,7 @@ async fn worker_with_config(
                                     Err("stop transport before transferring takes".to_string())
                                 }
                                 "import_take" | "export_take" => {
-                                    match take_transfer(&root, action, args) {
+                                    match take_transfer(&folders, action, args) {
                                         Err(e) => Err(e),
                                         Ok(run) => {
                                             let progress = std::sync::Arc::<
