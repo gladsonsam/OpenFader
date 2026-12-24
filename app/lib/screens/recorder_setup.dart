@@ -1,7 +1,12 @@
+import 'dart:io';
 import 'dart:math';
 
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 
+import '../core/file_dialog.dart';
+import '../core/plain_error.dart';
 import '../core/recorder_error.dart';
 import '../ui/console.dart';
 import 'recorder.dart';
@@ -300,6 +305,13 @@ class _RecorderSetupPanelState extends State<RecorderSetupPanel> {
         fixLabel = 'Choose';
         fix = () => setState(() => _tab = RecorderSetupTab.interface);
       }
+    } else if (_folder?['problem'] != null) {
+      icon = Icons.error_outline;
+      message = 'The recordings folder cannot be used';
+      if (!onInterface) {
+        fixLabel = 'Show';
+        fix = () => setState(() => _tab = RecorderSetupTab.interface);
+      }
     } else {
       final monitored = _monitor.monitoredCount;
       if (_monitor.active) {
@@ -370,6 +382,85 @@ class _RecorderSetupPanelState extends State<RecorderSetupPanel> {
           ),
         ),
       ),
+    );
+  }
+
+  /// Where new takes go. A recorder of an older version does not tell it.
+  Map? get _folder => switch (store.state['recordings']) {
+    final Map folder when folder['folder'] is String => folder,
+    _ => null,
+  };
+
+  Future<void> _changeFolder(BuildContext anchor) async {
+    if (_folder?['default'] == false) {
+      final standard = await showAnchoredMenu<bool>(anchor, const [
+        PopupMenuItem(value: false, child: Text('Choose folder')),
+        PopupMenuItem(value: true, child: Text('Use standard folder')),
+      ]);
+      if (standard == null || !mounted || !_canSelect) return;
+      if (standard) {
+        await store.command('set_recordings_folder', {'folder': null});
+        return;
+      }
+    }
+    final String? chosen;
+    try {
+      chosen = (await openDialog(
+        () => FilePicker.pickDirectory(dialogTitle: 'Choose recordings folder'),
+      ))?.toFilePath();
+    } catch (error) {
+      if (mounted) {
+        showConsoleFeedback(context, plainError(error), problem: true);
+      }
+      return;
+    }
+    if (!mounted || chosen == null) return;
+    // Something else can have begun while the dialog was open.
+    if (!_canSelect) {
+      showConsoleFeedback(
+        context,
+        _selectReason ?? recorderWaits,
+        problem: true,
+      );
+      return;
+    }
+    await store.command('set_recordings_folder', {'folder': chosen});
+  }
+
+  Widget _folderLine(BuildContext context, Map folder) {
+    final change =
+        !kIsWeb &&
+        store.canAdminRemote &&
+        folder['fixed'] != true &&
+        (Platform.isMacOS || Platform.isWindows || Platform.isLinux);
+    return Row(
+      spacing: AppDesign.spaceSm,
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            spacing: AppDesign.spaceXs,
+            children: [
+              const ConsoleText(
+                'Recordings folder',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              _PathText('${folder['folder']}'),
+            ],
+          ),
+        ),
+        if (change)
+          Builder(
+            builder: (anchor) => ConsoleKey(
+              label: 'Change',
+              semanticLabel: 'Change recordings folder',
+              onPressed: _canSelect ? () => _changeFolder(anchor) : null,
+              unavailableReason: _selectReason ?? recorderWaits,
+            ),
+          ),
+      ],
     );
   }
 
@@ -482,6 +573,12 @@ class _RecorderSetupPanelState extends State<RecorderSetupPanel> {
     final inputs = (device?['input_channels'] as num?)?.toInt() ?? 0;
     final remaining = recorderRemainingLabel(free, inputs, rate);
     final devices = store.devices;
+    final size = MediaQuery.sizeOf(context);
+    final phone =
+        size.width < AppDesign.phoneBreakpoint ||
+        AppDesign.landscapePhone(size);
+    final folder = phone ? null : _folder;
+    final problem = _folder?['problem'];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: AppDesign.spaceMd,
@@ -522,13 +619,16 @@ class _RecorderSetupPanelState extends State<RecorderSetupPanel> {
         ),
         ConsoleGroup(
           title: 'Disk space',
-          note: free == null
+          note: problem != null
+              ? recorderReason(problem)
+              : free == null
               ? 'Unknown'
               : [
                   '${_freeLabel(free)} free',
                   if (remaining != null)
                     '$remaining with $inputs ${inputs == 1 ? 'input' : 'inputs'}',
                 ].join(', '),
+          children: [if (folder != null) _folderLine(context, folder)],
         ),
         if (currentGainDb != null)
           ConsoleGroup(
@@ -542,6 +642,67 @@ class _RecorderSetupPanelState extends State<RecorderSetupPanel> {
             ),
           ),
       ],
+    );
+  }
+}
+
+/// The path of a folder on one line. What does not fit is left out in the
+/// middle: the disk is at the start, and the end tells folders apart.
+class _PathText extends StatelessWidget {
+  const _PathText(this.path);
+  final String path;
+
+  @override
+  Widget build(BuildContext context) {
+    const role = ConsoleTextRole.smallLabel, tone = ConsoleTextTone.muted;
+    final style = consoleTextStyle(context, role, tone: tone);
+    return LayoutBuilder(
+      builder: (context, box) {
+        final painter = TextPainter(
+          textDirection: TextDirection.ltr,
+          textScaler: MediaQuery.textScalerOf(context),
+          maxLines: 1,
+        );
+        bool fits(String text) {
+          painter
+            ..text = TextSpan(text: text, style: style)
+            ..layout();
+          return painter.width <= box.maxWidth;
+        }
+
+        final letters = path.characters;
+        // A third of what is kept is the start.
+        String short(int kept) {
+          final start = kept ~/ 3;
+          return '${letters.take(start)}…${letters.takeLast(kept - start)}';
+        }
+
+        var shown = path;
+        if (!fits(path)) {
+          var low = 0, high = letters.length - 1;
+          while (low < high) {
+            final middle = (low + high + 1) ~/ 2;
+            if (fits(short(middle))) {
+              low = middle;
+            } else {
+              high = middle - 1;
+            }
+          }
+          shown = short(low);
+        }
+        painter.dispose();
+        return Semantics(
+          label: path,
+          excludeSemantics: true,
+          child: ConsoleText(
+            shown,
+            role: role,
+            tone: tone,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        );
+      },
     );
   }
 }
