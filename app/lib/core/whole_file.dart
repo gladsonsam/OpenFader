@@ -1,9 +1,12 @@
 import 'dart:io';
 
+/// Two saves of the same file at the same time each have their own part.
+int _parts = 0;
+
 /// Puts [bytes] in the place of [file]. A crash or a full disk leaves the
 /// file as it was, never a part of the new one.
 Future<void> writeWhole(File file, List<int> bytes) async {
-  final part = File('${file.path}.$pid.part');
+  final part = File('${file.path}.$pid-${_parts++}.part');
   try {
     await part.writeAsBytes(bytes, flush: true);
     for (var tries = 0; ; tries++) {
