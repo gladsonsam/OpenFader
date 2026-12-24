@@ -221,7 +221,7 @@ class ConnectionsDetail extends StatelessWidget {
             ConsoleForm(
               sections: [
                 ConsoleFormSection('Mixer', [_current()]),
-                ConsoleFormSection('Another mixer', [
+                ConsoleFormSection('Find a mixer', [
                   _discover(),
                   if (store.discoveryPermissionHint != null)
                     ConsoleFormLine(
@@ -299,7 +299,8 @@ class ConnectionsDetail extends StatelessWidget {
       name: device.name,
       detail: device.sub,
       // With a mixer in use the others wait.
-      primary: !store.isConnected && !store.probing,
+      primary:
+          !store.isConnected && !store.probing && !device.opensBrowser,
       action: device.opensBrowser ? 'Browser' : 'Connect',
       onAction: store.probing
           ? null
