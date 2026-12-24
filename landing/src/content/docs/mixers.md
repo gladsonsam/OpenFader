@@ -8,10 +8,10 @@ description: Which mixers work and what each one supports.
 | Mixer | Status |
 | --- | --- |
 | Behringer X Air (XR18, XR16) | Supported. Tested on an XR18 with firmware 1.20. |
-| Behringer X18, XR12, Midas MR18, MR12 | Accepted, not tested. |
+| Behringer X18, XR12, Midas MR18, MR12 | Not tested. The app connects to them. |
 | Mackie DL32S | Supported. |
-| Behringer X32, Midas M32 | Testing needed. Built from the published protocol and an emulator, not yet tried on a real desk. |
-| Behringer WING | Testing needed. Built from Behringer's protocol document, not yet tried on a real desk. |
+| Behringer X32, Midas M32 | Testing needed. Not yet tried on a real desk. |
+| Behringer WING | Testing needed. Not yet tried on a real desk. |
 | Mackie DL16S, DL32R | Not supported. The app refuses to connect. |
 
 If you try OpenFader with a mixer marked "testing needed", try it with [Work offline](/docs/getting-started#try-it-without-a-mixer) first, then on the real desk before a service or show, not during one. Reports from real desks help.

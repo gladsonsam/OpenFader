@@ -7,12 +7,11 @@ description: Multitrack recording on a computer.
 
 OpenFader can record every channel from your audio interface to a computer, and play takes back through the mixer for a [virtual soundcheck](/docs/virtual-soundcheck).
 
-Recording only runs on a computer: Windows, Mac or Linux. A phone or tablet can control a computer's recorder remotely, but cannot record by itself. See [Control the recorder from a phone](#control-the-recorder-from-a-phone).
+Recording only runs on a computer: Windows or Linux. A phone or tablet can control a computer's recorder remotely, but cannot record by itself. See [Control the recorder from a phone](#control-the-recorder-from-a-phone).
 
 | Computer | Audio driver |
 | --- | --- |
 | Windows | ASIO. Install your interface's 64-bit ASIO driver. There is no fallback to other Windows audio drivers. |
-| Mac | Core Audio. Allow microphone access when asked. |
 | Linux | ALSA |
 
 Up to 64 channels. Takes are saved as 24-bit WAV.

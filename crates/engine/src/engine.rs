@@ -320,6 +320,8 @@ pub struct Engine {
     /// Temp-file uniqueness counter for atomic commits (serialized by
     /// `lib_lock`).
     lib_temp: AtomicU64,
+    /// The library file as this engine read or wrote it last.
+    lib_seen: std::sync::Mutex<Option<local_library::FileStamp>>,
     /// Last broadcast read-only native snapshot view: (connection
     /// generation, driver view). The meter ticker re-samples the driver
     /// hook every tick and broadcasts only on change (or generation
@@ -490,6 +492,7 @@ impl Engine {
         // named). Failures latch a visible error, empty the in-memory
         // libraries, keep the source file untouched, and block overwriting
         // writes until reset or restart. `None` stays valid in-memory.
+        let lib_seen = local_library::file_stamp(data_dir.as_deref());
         let loaded = local_library::load_library(data_dir.as_deref());
         let scenes_lib = loaded.numbered;
         let shows_lib = loaded.shows;
@@ -600,6 +603,7 @@ impl Engine {
             lib_health: RwLock::new(lib_health),
             lib_revision: AtomicU64::new(0),
             lib_temp: AtomicU64::new(0),
+            lib_seen: std::sync::Mutex::new(lib_seen),
             native_last: RwLock::new((1, None)),
             data_dir,
             address_dir,
