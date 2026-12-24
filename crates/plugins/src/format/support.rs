@@ -118,6 +118,9 @@ impl Wishes {
         if self.take(RESTART) {
             events.push(InstanceEvent::Restart);
         }
+        if self.take(FLUSH) {
+            events.push(InstanceEvent::Flush);
+        }
         if self.take(PARAMS_CHANGED) {
             events.push(InstanceEvent::ParamsChanged);
         }

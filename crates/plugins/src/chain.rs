@@ -1260,6 +1260,7 @@ impl Chain {
     /// Run the plugins' own timers and everything that waits. Called about
     /// every 10 ms. Returns what the user should hear about.
     pub fn pump(&mut self) -> Vec<Event> {
+        let mut flush = false;
         for index in 0..self.slots.len() {
             let slot = &mut self.slots[index];
             let Some(instance) = &mut slot.instance else {
@@ -1288,6 +1289,7 @@ impl Chain {
                         self.events.push(Event::ParamsChanged { slot: name() });
                     }
                     InstanceEvent::Dirty => slot.dirty = true,
+                    InstanceEvent::Flush => flush |= slot.active,
                     InstanceEvent::WindowSize { width, height } => {
                         if let Some(window) = &mut slot.window {
                             window.plugin_resized((width, height));
@@ -1312,6 +1314,11 @@ impl Chain {
         self.receive_all();
         self.send();
         self.send_params();
+        // While no audio flows, plugins get an empty block with the answer.
+        // The number is an old one, which nobody waits for.
+        if flush && self.commands.slots() > RESERVED {
+            self.push(Command::Sync(self.sync));
+        }
         std::mem::take(&mut self.events)
     }
 

@@ -45,6 +45,8 @@ pub enum InstanceEvent {
         value: f64,
     },
     ParamsChanged,
+    /// An active plugin has values to hand over and needs a block for it.
+    Flush,
     /// The state changed in a way no parameter shows.
     Dirty,
     /// The plugin asks for this content size in pixels.
