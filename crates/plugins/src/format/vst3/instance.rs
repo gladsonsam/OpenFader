@@ -722,6 +722,8 @@ impl Instance for Vst3Instance {
             // is about the window, so a refusal is not a failure.
             unsafe { own.setState(pointer(&stream)) };
         }
+        // These are the saved settings, not new ones.
+        self.notes.wishes.take(DIRTY);
         Ok(())
     }
 

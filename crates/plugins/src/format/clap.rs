@@ -356,6 +356,10 @@ unsafe extern "C" fn host_callback(host: *const clap_host) {
 
 unsafe extern "C" fn params_rescan(host: *const clap_host, flags: clap_param_rescan_flags) {
     let mut wishes = PARAMS_CHANGED;
+    if flags & CLAP_PARAM_RESCAN_VALUES != 0 {
+        // Another preset, for example. The plugin need not say more.
+        wishes |= DIRTY;
+    }
     if flags & CLAP_PARAM_RESCAN_ALL != 0 {
         // Ranges may have changed; the processor gets new ones when it starts again.
         wishes |= RESTART;
@@ -1161,6 +1165,8 @@ impl Instance for ClapInstance {
         if !unsafe { load(self.plugin, &stream) } {
             return Err(BAD_STATE.into());
         }
+        // These are the saved settings, not new ones.
+        self.host.shared.wishes.take(DIRTY);
         Ok(())
     }
 

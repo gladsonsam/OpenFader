@@ -496,6 +496,10 @@ impl IComponentHandlerTrait for Handler {
         if flags & (kReloadComponent | kParamValuesChanged | kParamTitlesChanged) != 0 {
             wishes |= PARAMS_CHANGED;
         }
+        if flags & (kReloadComponent | kParamValuesChanged) != 0 {
+            // Another preset, for example. Not every plugin says more.
+            wishes |= DIRTY;
+        }
         self.0.wishes.add(wishes);
         kResultOk
     }
