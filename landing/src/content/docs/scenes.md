@@ -60,7 +60,7 @@ Open **Mixer snapshots** in the menu. What you can do here depends on the mixer.
 
 - **X Air:** 64 slots. **Recall scope** chooses which parts come back.
 - **DL32S:** the stored show. **Recall Default** resets the mixer. **Save show file** copies the show to this device, and **Open show file** opens one to look at.
-- **X32 and M32:** scenes, snippets, cues and presets. **Files** exports and imports them as OpenFader files. These are not the files the desk saves to a USB stick. A channel or effect preset asks which channel or effect it is for.
+- **X32 and M32:** scenes, snippets, cues and presets. **Files** saves the current mix or the routing as an OpenFader file and imports one. These are not the files the desk saves to a USB stick. Before an import, OpenFader keeps the present settings on this device. Tap them under **Files** and choose **Put back** to return to them. A channel or effect preset asks which channel or effect it is for.
 
 ## Preparing a show
 
