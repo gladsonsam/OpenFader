@@ -38,6 +38,8 @@ If a fader on the device is not where the level is, moving it does nothing at fi
 
 While the faders on the screen set the [gain](/docs/mixing#gain-on-the-faders), controls that follow the screen do not move levels.
 
+In a musician's own mix, the device only moves levels. Its keys do nothing there.
+
 If the device is unplugged, plug it in again. It works again within a few seconds. The faders then have to reach their levels first, as above.
 
 To stop using the device for now, turn off **MIDI** at the top. Your controls are kept.

@@ -417,6 +417,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       if (mounted && _tab != AppTab.mixer) _go(AppTab.mixer);
     };
     _mixer.midi
+      ..onlyLevels = (() => _personalMix.active)
       ..actionState = ((action) => buttonActionOn(_mixer, action))
       ..onAction = (action) {
         if (mounted && ModalRoute.of(context)?.isCurrent != false) {
