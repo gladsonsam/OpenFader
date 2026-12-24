@@ -84,6 +84,34 @@ IconData _tabIcon(EditTab tab, MixerController controller) => switch (tab) {
   EditTab.buttons => Icons.crop_16_9,
 };
 
+/// What an edit is mostly about. The others are in the menu behind the last.
+const _mainTabs = [EditTab.strips, EditTab.channels, EditTab.pages];
+
+/// The open part that has no key of its own.
+EditTab? _otherTab(LayoutEdit edit) =>
+    _mainTabs.contains(edit.tab) ? null : edit.tab;
+
+/// The other parts, and what is needed rarely.
+void _showOthers(BuildContext anchor, MixerController controller) {
+  final edit = controller.edit;
+  unawaited(
+    showConsoleMore(anchor, [
+      for (final tab in EditTab.values)
+        if (!_mainTabs.contains(tab))
+          ConsoleMoreAction(
+            _tabLabel(tab, controller),
+            _tabIcon(tab, controller),
+            on: tab == edit.tab,
+            (_) => edit.open(tab == edit.tab ? null : tab),
+          ),
+      if (!edit.looking && edit.canRedo)
+        ConsoleMoreAction('Redo', Icons.redo, (_) {
+          if (edit.canRedo) edit.redo();
+        }),
+    ]),
+  );
+}
+
 /// Takes the place of the mixer toolbar during an edit, at the same size.
 class LayoutEditBar extends StatefulWidget {
   final MixerController controller;
@@ -150,7 +178,6 @@ class _LayoutEditBarState extends State<LayoutEditBar> {
     // A size that is only looked at has nothing to take back.
     final changes = !edit.looking;
     final undo = step('Undo', Icons.undo, changes && edit.canUndo, edit.undo);
-    final redo = step('Redo', Icons.redo, changes && edit.canRedo, edit.redo);
     final done = ConsoleButton(
       label: 'Done',
       variant: ConsoleButtonVariant.primary,
@@ -222,7 +249,7 @@ class _LayoutEditBarState extends State<LayoutEditBar> {
                     ),
                   ),
                 ]
-              : [pair(cancel, done), pair(undo, redo)],
+              : [pair(cancel, undo), done],
         ),
       );
     }
@@ -265,8 +292,8 @@ class _LayoutEditBarState extends State<LayoutEditBar> {
                         overflow: TextOverflow.ellipsis,
                       ),
                     )
-                  else
-                    for (final tab in EditTab.values)
+                  else ...[
+                    for (final tab in _mainTabs)
                       Expanded(
                         child: _OpenKey(
                           label: _tabLabel(tab, widget.controller),
@@ -276,6 +303,8 @@ class _LayoutEditBarState extends State<LayoutEditBar> {
                               edit.open(tab == edit.tab ? null : tab),
                         ),
                       ),
+                    Expanded(child: _OthersKey(widget.controller)),
+                  ],
                 ]),
                 if (widget.controller.pageLayout != null)
                   if (MediaQuery.sizeOf(context).width >=
@@ -292,7 +321,6 @@ class _LayoutEditBarState extends State<LayoutEditBar> {
                       ),
                     ),
                 undo,
-                redo,
                 done,
               ],
       ),
@@ -346,7 +374,7 @@ class LayoutEditColumn extends StatelessWidget {
                                 unawaited(_showSizes(anchor, controller)),
                           ),
                         ),
-                      for (final option in EditTab.values)
+                      for (final option in _mainTabs)
                         _OpenKey(
                           label: _tabLabel(option, controller),
                           icon: option != edit.tab
@@ -358,6 +386,7 @@ class LayoutEditColumn extends StatelessWidget {
                           onPressed: () =>
                               edit.open(option == edit.tab ? null : option),
                         ),
+                      _OthersKey(controller),
                     ],
                   ),
                 ),
@@ -489,7 +518,30 @@ class LayoutPanel extends StatelessWidget {
               padding: const EdgeInsets.all(AppDesign.spaceXs),
               child: Row(
                 spacing: AppDesign.spaceXs,
-                children: [for (final option in EditTab.values) choice(option)],
+                children: [
+                  for (final option in _mainTabs) choice(option),
+                  Expanded(
+                    child: Builder(
+                      builder: (anchor) {
+                        final other = _otherTab(edit);
+                        final name = other == null
+                            ? 'More'
+                            : _tabLabel(other, controller);
+                        return _Tile(
+                          label: other == null ? name : 'More, $name',
+                          height: AppDesign.controlHeight,
+                          caption: name,
+                          selected: other != null,
+                          onTap: () => _showOthers(anchor, controller),
+                          child: const Icon(
+                            Icons.more_vert,
+                            size: AppDesign.iconSize,
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
               ),
             ),
           if (overlay) ...[
@@ -528,6 +580,25 @@ class _KeyOutline extends StatelessWidget {
   }
 }
 
+/// The parts that have no key of their own. It names the open one.
+class _OthersKey extends StatelessWidget {
+  final MixerController controller;
+  const _OthersKey(this.controller);
+
+  @override
+  Widget build(BuildContext context) {
+    final other = _otherTab(controller.edit);
+    return Builder(
+      builder: (anchor) => _OpenKey(
+        label: other == null ? 'More' : _tabLabel(other, controller),
+        icon: Icons.more_vert,
+        open: other != null,
+        onPressed: () => _showOthers(anchor, controller),
+      ),
+    );
+  }
+}
+
 /// Opens a part of the panel. The open one has an outline, as nothing is
 /// switched on by it.
 class _OpenKey extends StatelessWidget {
@@ -558,8 +629,7 @@ class _OpenKey extends StatelessWidget {
               horizontalPadding: AppDesign.spaceXs,
               onPressed: onPressed,
             ),
-            if (open)
-              const _KeyOutline(),
+            if (open) const _KeyOutline(),
           ],
         ),
       ),
@@ -1025,7 +1095,6 @@ class _Heading extends StatelessWidget {
         Expanded(
           child: ConsoleText(
             label,
-            tone: ConsoleTextTone.muted,
             weight: FontWeight.w600,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
@@ -1036,6 +1105,29 @@ class _Heading extends StatelessWidget {
     ),
   );
 }
+
+/// Something beside a [ConsoleLinkRow], over the panel. It follows the edit.
+Future<void> _showBeside(
+  BuildContext anchor,
+  MixerController controller,
+  String title,
+  List<Widget> Function(BuildContext popup) children,
+) => showAnchoredPopover<void>(
+  label: title,
+  anchor,
+  (_) => ListenableBuilder(
+    listenable: controller,
+    builder: (popup, _) => SingleChildScrollView(
+      primary: false,
+      padding: AppDesign.panelPadding,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: _tileGap,
+        children: [ConsolePopoverTitle(title), ...children(popup)],
+      ),
+    ),
+  ),
+);
 
 Widget _action(String label, IconData icon, VoidCallback? onTap) =>
     ConsoleIconButton(

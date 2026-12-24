@@ -10,8 +10,6 @@ class _PagesTab extends StatelessWidget {
 
   LayoutEdit get edit => controller.edit;
 
-  static const _keyHeight = AppDesign.controlHeight + AppDesign.spaceSm;
-
   Future<void> _add(BuildContext anchor) async {
     final action = await showAnchoredPopover<VoidCallback>(anchor, (popup) {
       Widget tile(
@@ -92,45 +90,46 @@ class _PagesTab extends StatelessWidget {
     if (edit.active) action?.call();
   }
 
-  Future<void> _more(BuildContext anchor, BuildContext context) async {
+  /// Only what can be done with the open page now.
+  List<ConsoleMoreAction> _pageActions() {
     final page = controller.activeLayer;
-    final own = !page.builtIn;
-    final action = await showAnchoredMenu<VoidCallback>(anchor, [
-      PopupMenuItem(value: edit.copyPage, child: const Text('Copy page')),
-      if (page.builtIn)
-        PopupMenuItem(
-          enabled: edit.canRestore,
-          value: edit.restorePage,
-          child: const Text('Restore page'),
+    return [
+      ConsoleMoreAction(
+        'Copy page',
+        Icons.copy_outlined,
+        (_) => edit.copyPage(),
+      ),
+      if (page.builtIn && edit.canRestore)
+        ConsoleMoreAction(
+          'Restore page',
+          Icons.restart_alt,
+          (_) => edit.restorePage(),
         ),
-      PopupMenuItem(
-        enabled: edit.canMovePage(-1),
-        value: () => edit.movePage(-1),
-        child: const Text('Move back'),
-      ),
-      PopupMenuItem(
-        enabled: edit.canMovePage(1),
-        value: () => edit.movePage(1),
-        child: const Text('Move forward'),
-      ),
-      if (own)
-        PopupMenuItem(
-          value: () => edit.shareWithMixers(page.scope != null),
-          child: Text(
-            page.scope == null ? 'Only on this mixer' : 'Show on every mixer',
-          ),
+      if (edit.canMovePage(-1))
+        ConsoleMoreAction(
+          'Move back',
+          Icons.arrow_back,
+          (_) => edit.movePage(-1),
         ),
-      PopupMenuItem(
-        enabled: controller.pages.any((entry) => !entry.page.builtIn),
-        value: () => _share(context),
-        child: const Text('Copy pages as text'),
-      ),
-      PopupMenuItem(
-        value: () => _import(context),
-        child: const Text('Import pages'),
-      ),
-    ]);
-    if (context.mounted) action?.call();
+      if (edit.canMovePage(1))
+        ConsoleMoreAction(
+          'Move forward',
+          Icons.arrow_forward,
+          (_) => edit.movePage(1),
+        ),
+      if (!page.builtIn) ...[
+        ConsoleMoreAction(
+          page.scope == null ? 'Only on this mixer' : 'Show on every mixer',
+          Icons.tune,
+          (_) => edit.shareWithMixers(page.scope != null),
+        ),
+        ConsoleMoreAction(
+          'Delete page',
+          Icons.delete_outline,
+          (_) => edit.deletePage(),
+        ),
+      ],
+    ];
   }
 
   Future<void> _color(BuildContext anchor) async {
@@ -242,45 +241,43 @@ class _PagesTab extends StatelessWidget {
     if (!edit.active) then();
   }
 
-  /// What is not about pages, but is set up at the same time.
-  List<Widget> _others(BuildContext context) {
-    Widget row(String label, IconData icon, ValueChanged<BuildContext> open) =>
-        Builder(
-          builder: (anchor) => ConsoleKey(
-            label: label,
-            icon: icon,
-            section: true,
-            width: double.infinity,
-            trailing: const ConsoleEndIcon(Icons.chevron_right),
-            onPressed: () => open(anchor),
-          ),
-        );
-    return [
-      if (!absent.contains(BarItem.names))
-        row(
-          BarItem.names.label,
-          Icons.label_outline,
-          (_) => _leave(context, onNames),
-        ),
-      if (!absent.contains(BarItem.channels))
-        row(
-          BarItem.channels.label,
-          Icons.checklist,
-          (_) => _leave(context, controller.choice.start),
-        ),
-      row(
-        'Group members',
-        Icons.groups_outlined,
-        (_) => showMixerGroupMembership(context, controller),
+  /// What is not about one page, but is set up at the same time.
+  List<ConsoleMoreAction> _others(BuildContext context) => [
+    if (controller.pages.any((entry) => !entry.page.builtIn))
+      ConsoleMoreAction(
+        'Copy pages as text',
+        Icons.copy_all_outlined,
+        (_) => _share(context),
       ),
-      if (controller.openMuteGroups.isNotEmpty)
-        row(
-          'Mute groups',
-          Icons.volume_off_outlined,
-          (anchor) => showMixerMuteGroups(anchor, controller),
-        ),
-    ];
-  }
+    ConsoleMoreAction(
+      'Import pages',
+      Icons.download_outlined,
+      (_) => _import(context),
+    ),
+    if (!absent.contains(BarItem.names))
+      ConsoleMoreAction(
+        BarItem.names.label,
+        Icons.label_outline,
+        (_) => _leave(context, onNames),
+      ),
+    if (!absent.contains(BarItem.channels))
+      ConsoleMoreAction(
+        BarItem.channels.label,
+        Icons.checklist,
+        (_) => _leave(context, controller.choice.start),
+      ),
+    ConsoleMoreAction(
+      'Group members',
+      Icons.groups_outlined,
+      (_) => showMixerGroupMembership(context, controller),
+    ),
+    if (controller.openMuteGroups.isNotEmpty)
+      ConsoleMoreAction(
+        'Mute groups',
+        Icons.volume_off_outlined,
+        (anchor) => showMixerMuteGroups(anchor, controller),
+      ),
+  ];
 
   @override
   Widget build(BuildContext context) {
@@ -300,6 +297,7 @@ class _PagesTab extends StatelessWidget {
               onPressed: () => _add(anchor),
             ),
           ),
+          ConsoleMoreKey(actions: _others(context)),
         ],
         children: [
           _SortTiles(
@@ -335,96 +333,50 @@ class _PagesTab extends StatelessWidget {
         ],
       ),
       // The open page and what can be done with it.
-      _Group(
-        'Open page',
-        children: [
-          Semantics(
-            button: true,
-            excludeSemantics: true,
-            label: 'Rename ${page.name}',
-            onTap: () => _rename(context),
-            child: Tooltip(
-              message: 'Rename page',
-              child: ConsoleKey(
-                label: page.name,
-                height: AppDesign.touchTarget,
-                width: double.infinity,
-                trailing: Icon(
-                  Icons.edit_outlined,
-                  size: AppDesign.removeIconSize,
-                  color: palette.mutedText,
-                ),
-                onPressed: () => _rename(context),
-              ),
-            ),
-          ),
-          _Tiles(
-            least: AppDesign.touchTarget + AppDesign.spaceLg,
-            children: [
-              Builder(
-                builder: (anchor) => _Tile(
-                  label: 'Page color',
-                  caption: 'Color',
-                  height: _keyHeight,
-                  onTap: () => _color(anchor),
-                  child: Icon(
-                    page.color == null ? Icons.palette_outlined : Icons.palette,
-                    size: AppDesign.iconSize,
-                    color: switch (mixerPageColor(palette, page)) {
-                      final color? => palette.readable(color),
-                      null => null,
-                    },
-                  ),
-                ),
-              ),
-              _Tile(
-                label: page.hidden ? 'Show page' : 'Hide page',
-                caption: page.hidden ? 'Show' : 'Hide',
-                reason: edit.canHidePage ? null : 'One page has to stay',
-                height: _keyHeight,
-                onTap: edit.canHidePage
-                    ? () => edit.hidePage(!page.hidden)
-                    : null,
-                child: Icon(
-                  page.hidden
-                      ? Icons.visibility_outlined
-                      : Icons.visibility_off_outlined,
-                  size: AppDesign.iconSize,
-                ),
-              ),
-              Builder(
-                builder: (anchor) => _Tile(
-                  label: 'More for this page',
-                  caption: 'More',
-                  height: _keyHeight,
-                  onTap: () => _more(anchor, context),
-                  child: const Icon(Icons.more_horiz, size: AppDesign.iconSize),
-                ),
-              ),
-              // Last, as a page that came with the app does not have it.
-              if (!page.builtIn)
-                _Tile(
-                  label: 'Delete page',
-                  caption: 'Delete',
-                  height: _keyHeight,
-                  onTap: edit.deletePage,
-                  child: const Icon(
-                    Icons.delete_outline,
-                    size: AppDesign.iconSize,
-                  ),
-                ),
-            ],
-          ),
-          if (edit.otherArrangements.isNotEmpty) _OtherMixers(controller),
-        ],
-      ),
       ConsoleSections(
         children: [
-          const Padding(
-            padding: EdgeInsets.symmetric(horizontal: _Group.inset),
-            child: _Heading('Channels and groups'),
+          Padding(
+            padding: const EdgeInsets.only(
+              left: AppDesign.spaceLg,
+              right: AppDesign.spaceXs,
+            ),
+            child: _Heading(
+              'Open page',
+              actions: [
+                ConsoleMoreKey(
+                  label: 'More for this page',
+                  actions: _pageActions(),
+                ),
+              ],
+            ),
           ),
-          ..._others(context),
+          ConsoleLinkRow(
+            label: 'Name',
+            value: page.name,
+            onPressed: (_) => _rename(context),
+          ),
+          ConsoleLinkRow(
+            label: 'Color',
+            value: switch (page.color) {
+              final color? when color < _colorNames.length =>
+                _colorNames[color],
+              _ => 'None',
+            },
+            onPressed: _color,
+          ),
+          ConsoleLinkRow(
+            label: page.hidden ? 'Show page' : 'Hide page',
+            arrow: false,
+            unavailableReason: 'One page has to stay',
+            onPressed: edit.canHidePage
+                ? (_) => edit.hidePage(!page.hidden)
+                : null,
+          ),
+          if (edit.otherArrangements.isNotEmpty)
+            Padding(
+              padding: AppDesign.panelPadding,
+              child: _OtherMixers(controller),
+            ),
         ],
       ),
     ]);
@@ -612,41 +564,45 @@ Future<bool> showMixerPages(
     anchor,
     (popup) => ListenableBuilder(
       listenable: controller,
-      builder: (context, _) => _pageList('Pages', [
-        for (final (:key, :page) in controller.shownPages)
-          _WindowCorner(
-            page.name,
-            onOpen: switch (controller.onOpenWindow) {
-              null => null,
-              final open => () {
-                open(key);
-                Navigator.pop(popup, false);
+      builder: (context, _) => _pageList(
+        'Pages',
+        [
+          for (final (:key, :page) in controller.shownPages)
+            _WindowCorner(
+              page.name,
+              onOpen: switch (controller.onOpenWindow) {
+                null => null,
+                final open => () {
+                  open(key);
+                  Navigator.pop(popup, false);
+                },
               },
-            },
-            child: HoldToEdit(
-              controller: controller,
-              onEdit: () {
-                held = key;
-                Navigator.pop(popup, true);
-              },
-              child: _PageTile(
-                controller,
-                page,
-                selected: key == controller.selectionKey,
-                onTap: () {
-                  controller.openPage(key);
+              child: HoldToEdit(
+                controller: controller,
+                onEdit: () {
+                  held = key;
                   Navigator.pop(popup, true);
                 },
+                child: _PageTile(
+                  controller,
+                  page,
+                  selected: key == controller.selectionKey,
+                  onTap: () {
+                    controller.openPage(key);
+                    Navigator.pop(popup, true);
+                  },
+                ),
               ),
             ),
-          ),
-      ], more: [
-        if (controller.canEditLayout)
-          ConsoleMoreAction('New page', Icons.add, (_) {
-            fresh = true;
-            Navigator.pop(popup, true);
-          }),
-      ]),
+        ],
+        more: [
+          if (controller.canEditLayout)
+            ConsoleMoreAction('New page', Icons.add, (_) {
+              fresh = true;
+              Navigator.pop(popup, true);
+            }),
+        ],
+      ),
     ),
   );
   if (fresh && controller.canEditLayout) controller.edit.beginNewPage();
