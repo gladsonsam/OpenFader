@@ -13,9 +13,9 @@ List<String> _own(PluginStore store) => [
 
 /// Asks for one more folder to look for plugins in, and looks there.
 Future<void> addPluginFolder(BuildContext context, PluginStore store) async {
-  final String? path;
+  final Uri? folder;
   try {
-    path = await openDialog(
+    folder = await openDialog(
       () => FilePicker.pickDirectory(dialogTitle: 'Choose plugin folder'),
     );
   } on FileDialogException catch (failure) {
@@ -24,7 +24,8 @@ Future<void> addPluginFolder(BuildContext context, PluginStore store) async {
     }
     return;
   }
-  if (path == null || !context.mounted) return;
+  if (folder == null || !context.mounted) return;
+  final path = folder.toFilePath();
   final own = _own(store);
   if (own.contains(path)) return;
   await changePlugins(context, () => store.setFolders([...own, path]));

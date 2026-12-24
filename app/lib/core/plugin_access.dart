@@ -97,12 +97,10 @@ class PluginOverview {
   const PluginOverview({
     this.available = false,
     this.found = false,
-    PluginScope? scope,
-    Map<int, PluginMark> marks = const {},
-    Map<PluginScope, Set<int>>? racks,
-  }) : _scope = scope,
-       _marks = marks,
-       _racks = racks;
+    this._scope,
+    this._marks = const {},
+    this._racks,
+  });
 
   factory PluginOverview.of(PluginRack rack) => PluginOverview(
     available: rack.available,
