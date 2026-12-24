@@ -18,7 +18,9 @@ class _StripPanMotion {
   final MixerPanScale scale;
   final List<String> fields;
   _LinkedEdit capture;
-  bool held = false, observed = false, verified = false;
+  /// The finger that moves it.
+  Object? _hand;
+  bool observed = false, verified = false;
   double? sent, desired;
   double sentAt = 0;
 
@@ -29,9 +31,10 @@ class _StripPanMotion {
   /// Whether a step that does not get through now is sent once more.
   bool get triesAgain => sent != null && tries < ps.moveTries;
 
+  bool get held => _hand != null;
+
   bool get active => identical(store._panMotions[ch], this);
-  _LinkedEdit? read() =>
-      store.sendsOnFaders ? null : store._linkedEdit(ch, 'pan', fields);
+  _LinkedEdit? read() => store._linkedEdit(ch, 'pan', fields);
 
   void stop([String? notice]) {
     if (!active) return;
@@ -44,14 +47,24 @@ class _StripPanMotion {
 
   MixerPanDrag? begin() {
     if (held || !active) return null;
-    held = true;
+    final hand = _hand = Object();
     return (
-      move: move,
+      move: (position) {
+        if (identical(_hand, hand)) move(position);
+      },
       finish: (cancel) {
-        held = false;
+        if (!identical(_hand, hand)) return;
+        _hand = null;
         if (cancel || sent == null) stop();
       },
     );
+  }
+
+  /// The page or the mix changes. The finger lets go, and the last position
+  /// still goes to the pan of this strip.
+  void leave() {
+    _hand = null;
+    if (sent == null) stop();
   }
 
   void move(double position) {

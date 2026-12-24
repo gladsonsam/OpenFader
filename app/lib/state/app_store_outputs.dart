@@ -7,6 +7,7 @@ abstract interface class _AppStoreOutputsContract {
   String get _primaryMainTarget;
   int get _outputContextRevision;
   int get _outputRelationshipRevision;
+  int get _outputLockRevision;
   void _observeOutputProcessingContext();
   OutputEqSelector? _outputEqFor(String target);
 }
@@ -19,6 +20,8 @@ mixin _AppStoreOutputs on _AppStoreContext {
   int get _outputContextRevision =>
       _outputContextRevisionBase + engine.nativeProofRevision;
   bool? _outputLastLocked;
+  @override
+  int _outputLockRevision = 0;
   List<OutputRelationship> _lastOutputRelationships = const [];
   bool? _lastOutputRelationshipsValid;
 
@@ -51,6 +54,7 @@ mixin _AppStoreOutputs on _AppStoreContext {
         locked || (eq != null && !_accessDestinationAllowed(eq));
     if (_outputLastLocked != unavailable) {
       _outputLastLocked = unavailable;
+      _outputLockRevision++;
       _outputContextRevisionBase++;
     }
   }

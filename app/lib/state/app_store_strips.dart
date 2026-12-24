@@ -2302,6 +2302,15 @@ mixin _AppStoreStrips on _AppStoreContext {
     ]));
   }
 
+  /// Before another mix or page is shown. What was moved until now still goes
+  /// to where it was moved.
+  void _leaveLevels() {
+    _coalescer.flushAll();
+    for (final motion in _panMotions.values.toList()) {
+      motion.leave();
+    }
+  }
+
   @override
   void selectBus(String id) {
     if (!_mixViewAllowed(id)) return;
@@ -2310,9 +2319,8 @@ mixin _AppStoreStrips on _AppStoreContext {
       for (final finish in beforeMixChange.toList()) {
         finish();
       }
-      _coalescer.flushAll();
     }
-    _panMotions.clear();
+    _leaveLevels();
     _mixLayerRevision++;
     _busId = id;
     _readMixFirst();
@@ -2326,9 +2334,7 @@ mixin _AppStoreStrips on _AppStoreContext {
   void setBank(String key) {
     if (!banks.any((bank) => bank.key == key)) return;
     if (_bank != key) {
-      for (final motion in _panMotions.values.toList()) {
-        motion.stop();
-      }
+      _leaveLevels();
       _mixLayerRevision++;
     }
     _bank = key;
