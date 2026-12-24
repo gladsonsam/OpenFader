@@ -2,7 +2,7 @@
 //! their rights from the owner. Each keeps its own token and role until the
 //! owner removes it. Only a hash of the token is on disk.
 
-use super::{hex, random_hex, Client, RemoteAccess, State};
+use super::{hex, random_hex, Client, Keeper, RemoteAccess, State};
 use openfader_engine::engine::HostGrant;
 use serde_json::{json, Value};
 use std::{io::ErrorKind, path::Path, path::PathBuf};
@@ -12,6 +12,15 @@ const MOST: usize = 64;
 pub(super) fn now() -> Option<u64> {
     let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
     since.ok().map(|time| time.as_secs())
+}
+
+/// Whether a sign-in from then still counts.
+pub(super) fn lately(seen: Option<u64>) -> bool {
+    const DAY: u64 = 24 * 60 * 60;
+    match (seen, now()) {
+        (Some(seen), Some(now)) => now.abs_diff(seen) < DAY,
+        _ => false,
+    }
 }
 
 /// What a device calls itself, short and without control characters.
@@ -61,9 +70,20 @@ fn read(row: &Value) -> Option<(String, Client)> {
     let grant = HostGrant::from_saved(&row["grant"]);
     let waiting = grant.is_none() || row["waiting"] == true;
     let grant = grant.unwrap_or_else(HostGrant::read_only);
-    let name = plain_name(row["name"].as_str()?);
-    let mut client = Client::new(token_hash, grant, Some(name));
-    client.browser = row["browser"] == true;
+    let keeper = match row["keeper"].as_str() {
+        None => None,
+        Some("app") => Some(Keeper::App),
+        Some("browser") => Some(Keeper::Browser),
+        Some(_) => return None,
+    };
+    let mut client = Client::new(token_hash, grant, None);
+    if keeper.is_none() {
+        client.device = Some(plain_name(row["name"].as_str()?));
+        client.browser = row["browser"] == true;
+    } else {
+        client.label = row["name"].as_str().map(plain_name);
+        client.keeper = keeper;
+    }
     client.waiting = waiting;
     client.seen = row["seen"].as_u64();
     Some((
@@ -78,11 +98,12 @@ impl RemoteAccess {
             Ok(bytes) => {
                 // A damaged file lets nobody in. They can join again.
                 let value: Value = serde_json::from_slice(&bytes).unwrap_or_default();
-                self.state.get_mut().unwrap().clients = value["devices"]
-                    .as_array()
-                    .into_iter()
+                self.state.get_mut().unwrap().clients = ["devices", "sign_ins"]
+                    .iter()
+                    .filter_map(|list| value[*list].as_array())
                     .flatten()
                     .filter_map(read)
+                    .filter(|(_, client)| !client.has_ended())
                     .collect();
             }
             Err(e) if e.kind() == ErrorKind::NotFound => {}
@@ -96,19 +117,27 @@ impl RemoteAccess {
         let Some(path) = &self.devices_file else {
             return Ok(());
         };
-        let devices: Vec<_> = state
-            .clients
-            .iter()
-            .filter_map(|(id, client)| {
-                let name = client.device.as_ref()?;
-                Some(
-                    json!({"id":id, "name":name, "token_sha256":hex(&client.token_hash),
-                    "grant":client.grant.saved(), "browser":client.browser, "waiting":client.waiting,
-                    "seen":client.seen}),
-                )
-            })
-            .collect();
-        write_private(path, &json!({"devices":devices}))
+        let (mut devices, mut sign_ins) = (Vec::new(), Vec::new());
+        for (id, client) in &state.clients {
+            let mut row = json!({"id":id, "name":client.device.as_ref().or(client.label.as_ref()),
+                "token_sha256":hex(&client.token_hash), "grant":client.grant.saved(),
+                "waiting":client.waiting, "seen":client.seen});
+            match (&client.device, client.keeper) {
+                (Some(_), _) => {
+                    row["browser"] = json!(client.browser);
+                    devices.push(row);
+                }
+                (None, Some(keeper)) => {
+                    row["keeper"] = json!(match keeper {
+                        Keeper::App => "app",
+                        Keeper::Browser => "browser",
+                    });
+                    sign_ins.push(row);
+                }
+                (None, None) => {}
+            }
+        }
+        write_private(path, &json!({"devices":devices, "sign_ins":sign_ins}))
     }
 
     /// Notes that a client is here or was until now. One whose connection
@@ -120,7 +149,7 @@ impl RemoteAccess {
         };
         let before = std::mem::replace(&mut client.seen, now());
         let old = before.is_none_or(|t| client.seen.is_none_or(|now| now.abs_diff(t) >= APART));
-        if old && client.device.is_some() {
+        if old && client.is_stored() {
             let _ = self.save_devices(state);
         }
     }

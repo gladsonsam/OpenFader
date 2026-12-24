@@ -1277,11 +1277,16 @@ type RemoteListener = (
     tokio::sync::oneshot::Sender<()>,
     tokio::task::JoinHandle<()>,
 );
-/// Signal a listener to stop and wait for its task.
+/// Signal a listener to stop and wait for its task. A client that never finishes
+/// its request must not hold the owner up.
 async fn stop_listener(listener: Option<RemoteListener>) {
-    if let Some((_, stop, task)) = listener {
+    const PATIENCE: Duration = Duration::from_secs(3);
+    if let Some((_, stop, mut task)) = listener {
         let _ = stop.send(());
-        let _ = task.await;
+        if tokio::time::timeout(PATIENCE, &mut task).await.is_err() {
+            task.abort();
+            let _ = task.await;
+        }
     }
 }
 
@@ -1947,7 +1952,7 @@ pub async fn run_with_full(
     }
     if let Some(port) = opts.web_port {
         if let Err(error) = web_host::enable(&state, opts.web_bind, port).await {
-            remote.access.set_enabled(false);
+            remote.access.close();
             stop_listener(remote.listener.lock().await.take()).await;
             return Err(anyhow::Error::msg(error));
         }
@@ -1963,8 +1968,8 @@ pub async fn run_with_full(
     eprintln!("openfader-serve: listening on http://{local} (ws://{local}/ws)");
     let result = serve_loop(listener, app, shutdown).await;
     state.engine.save_prepared();
-    remote.access.set_enabled(false);
-    web_host::disable(&state, false).await;
+    remote.access.close();
+    stop_listener(remote.web_listener.lock().await.take()).await;
     stop_listener(remote.listener.lock().await.take()).await;
     result?;
     Ok(())

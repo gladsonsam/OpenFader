@@ -2,9 +2,10 @@
 //! administrators or accept the desktop master credential.
 //!
 //! Storage must protect the private key from other users and atomically
-//! initialize an identity across processes. A client that signed in has to do so
-//! again after a restart. One that joined, or whose rights the owner chose, keeps
-//! its token until it is removed; only a hash of that is stored. A listener must use
+//! initialize an identity across processes. A client that joined, or whose rights
+//! the owner chose, keeps its token until it is removed. One that only signed in
+//! keeps it for a day, so that a restart during a show does not end it. Only a hash
+//! is stored. A listener must use
 //! TLS, authenticate every remote request, and close active connections when a
 //! client is revoked or remote access is disabled.
 
@@ -194,12 +195,13 @@ struct Client {
     device: Option<String>,
     /// A browser that is kept has its token in a cookie.
     browser: bool,
-    /// Set for a sign-in that is kept once the owner has chosen its rights.
+    /// Where a sign-in has its token. It is kept for a day, and for good once
+    /// the owner has chosen its rights.
     keeper: Option<Keeper>,
     grant: openfader_engine::engine::HostGrant,
     /// The owner has not decided yet what it may do.
     waiting: bool,
-    /// What a sign-in calls itself. It is not kept.
+    /// What a sign-in calls itself.
     label: Option<String>,
     actors: std::collections::HashSet<String>,
     /// When it was last connected, in seconds since 1970.
@@ -236,13 +238,22 @@ impl Client {
         };
         own == Some(keeper) && self.has_token(token)
     }
+    /// Whether it still is a client after a restart.
+    fn is_stored(&self) -> bool {
+        self.device.is_some() || self.keeper.is_some()
+    }
+    /// A sign-in that nobody has used for a day.
+    fn has_ended(&self) -> bool {
+        self.device.is_none() && self.actors.is_empty() && !devices::lately(self.seen)
+    }
     fn has_token(&self, token: &str) -> bool {
         bool::from(self.token_hash.ct_eq(&hash_token(token)))
     }
     /// Ends what is open. The device can connect again.
     fn disconnect(&mut self) {
         self.active.send_replace(false);
-        let (browser, waiting) = (self.browser, self.waiting);
+        let (browser, waiting, keeper) = (self.browser, self.waiting, self.keeper);
+        let label = self.label.take();
         let seen = if self.actors.is_empty() {
             self.seen
         } else {
@@ -251,6 +262,8 @@ impl Client {
         *self = Self::new(self.token_hash, self.grant.clone(), self.device.take());
         self.browser = browser;
         self.waiting = waiting;
+        self.keeper = keeper;
+        self.label = label;
         self.seen = seen;
     }
 }
@@ -447,7 +460,12 @@ impl RemoteAccess {
             .filter(|n| !n.trim().is_empty())
             .map(devices::plain_name);
         client.keeper = kept.map(|(keeper, _)| keeper);
+        client.seen = devices::now();
+        state.clients.retain(|_, client| !client.has_ended());
         state.clients.insert(client_id.clone(), client);
+        if let Err(error) = self.save_devices(&state) {
+            eprintln!("openfader-serve: a restart will end this sign-in: {error}");
+        }
         Ok(ClientCredential {
             client_id,
             bearer_token,
@@ -477,6 +495,19 @@ impl RemoteAccess {
             state.access_revision += 1;
             // Only when they were last here can be lost.
             let _ = self.save_devices(&state);
+        }
+    }
+    /// The host quits. Every connection ends, and whoever was here can come back
+    /// when it starts again.
+    pub(crate) fn close(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.enabled = false;
+        state.pending = None;
+        for client in state.clients.values_mut() {
+            client.disconnect();
+        }
+        if let Err(error) = self.save_devices(&state) {
+            eprintln!("openfader-serve: could not save the devices: {error}");
         }
     }
     /// Replaces the pending secret. Zero duration is rejected.
@@ -513,7 +544,7 @@ impl RemoteAccess {
         self.exchange_as(secret, None)
     }
     /// A client that gives its name is kept until the owner removes it. One
-    /// from before that is a sign-in like any other.
+    /// from before that ends with the host.
     pub(crate) fn exchange_as(
         &self,
         secret: &str,
@@ -569,6 +600,7 @@ impl RemoteAccess {
         let mut client = Client::new(hash_token(&bearer_token), grant, device);
         client.browser = browser;
         client.waiting = !chosen && !client.grant.is_full();
+        client.seen = devices::now();
         state.clients.insert(client_id.clone(), client);
         if lasting {
             if let Err(error) = self.save_devices(&state) {
@@ -583,10 +615,12 @@ impl RemoteAccess {
             bearer_token,
         })
     }
-    /// The browsers that are kept.
+    /// The clients that have their token in a cookie.
     pub(crate) fn browsers(&self) -> std::collections::HashSet<String> {
         let state = self.state.lock().unwrap();
-        let joined = state.clients.iter().filter(|(_, client)| client.browser);
+        let joined = state.clients.iter().filter(|(_, client)| {
+            client.browser || client.keeper == Some(Keeper::Browser)
+        });
         joined.map(|(id, _)| id.clone()).collect()
     }
     /// Returns the client ID for a valid remote bearer token.
@@ -634,7 +668,7 @@ impl RemoteAccess {
         };
         state.access_revision += 1;
         client.active.send_replace(false);
-        if client.device.is_some() {
+        if client.is_stored() {
             self.save_devices(&state)?;
         }
         Ok(true)
@@ -647,9 +681,6 @@ impl RemoteAccess {
             Some(client) => {
                 client.active.send_replace(false);
                 state.clients.remove(client_id);
-                state.access_revision += 1;
-                // It was not stored.
-                return;
             }
             None => return,
         }

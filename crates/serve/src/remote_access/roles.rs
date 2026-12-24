@@ -1,5 +1,5 @@
 //! Owner-only grants follow authenticated identities across WebSockets.
-//! Only kept devices have theirs after a restart. The default for a newly
+//! Kept devices and recent sign-ins have theirs after a restart. The default for a newly
 //! authenticated identity lives on disk.
 
 use super::{Client, Keeper, RecorderPermit, RemoteAccess, State};
@@ -266,7 +266,7 @@ impl RemoteAccess {
             client.device = Some(super::devices::plain_name(name));
             client.browser = keeper == Keeper::Browser;
         }
-        if client.device.is_some() {
+        if client.is_stored() {
             if let Err(error) = self.save_devices(&state) {
                 let client = state.clients.get_mut(id).expect("checked above");
                 client.grant = before;
