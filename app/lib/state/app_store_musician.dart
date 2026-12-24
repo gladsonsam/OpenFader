@@ -61,7 +61,7 @@ extension MusicianSurface on AppStore {
       plainKey(key);
 
   MixerBusRow? _musicianBus(String key) {
-    if (!accessTargetAllowed(key)) return null;
+    if (!_mixTargetAllowed(key)) return null;
     final row = busRows
         .where(
           (r) =>
@@ -73,8 +73,11 @@ extension MusicianSurface on AppStore {
         .firstOrNull;
     if (row == null || row.insert) return null;
     if (key == 'main') {
+      // A lock on the master only matters to who may move it.
       final hasStrip = engine.strips.any((s) => s.key == key);
-      return !hasStrip || _mixMemberAvailable(key) ? row : null;
+      return !hasStrip || !accessTargetAllowed(key) || _mixMemberAvailable(key)
+          ? row
+          : null;
     }
     final route = _routes[key];
     final members = _mixMembers(key);
@@ -131,13 +134,8 @@ extension MusicianSurface on AppStore {
         _mixRange(ch, route.level) != null;
   }
 
-  bool _actionInput(Strip strip, [LayerTarget? step]) {
-    final field = step?.field ?? LayerField.mute;
-    if (field == LayerField.pan ||
-        field == LayerField.fader &&
-            engine.clientPolicy?.allowsFader(step?.target.value) == false) {
-      return false;
-    }
+  bool _actionInput(Strip strip, LayerField field) {
+    if (field == LayerField.pan) return false;
     return _musicianSource(strip, 'main', mute: field == LayerField.mute) &&
         _layerInputAvailable(strip, field);
   }
@@ -170,7 +168,10 @@ extension MusicianSurface on AppStore {
         }
         final menu = await inspectLayerActions({
           for (final strip in engine.strips)
-            if (selected.contains(strip.key) && _actionInput(strip)) strip.key,
+            if (selected.contains(strip.key) &&
+                (_actionInput(strip, LayerField.mute) ||
+                    _actionInput(strip, LayerField.fader)))
+              strip.key,
         });
         return owner == _musicianOwner ? menu : const LayerActionMenu.disabled();
       },
@@ -193,16 +194,19 @@ extension MusicianSurface on AppStore {
   String? musicianMissing(PagePiece tile) {
     const absent = 'Not on this mixer', limited = 'Limited for you';
     if (!hasMusicianMix(tile.mix)) return absent;
-    if (!accessTargetAllowed(tile.mix)) return limited;
+    if (!_mixTargetAllowed(tile.mix)) return limited;
+    final mutes = engine.clientPolicy?.allowsChannels != false;
     for (final step in tile.actions) {
       if (!engine.strips.any((s) => s.key == step.strip)) return absent;
       if (!accessTargetAllowed(step.strip) ||
+          step.field == LayerField.mute && !mutes ||
           step.field == LayerField.fader &&
               engine.clientPolicy?.allowsFader(step.target.value) == false) {
         return limited;
       }
     }
     if (tile.control == PieceKind.shortcut) return null;
+    if (tile.control == PieceKind.mute && !mutes) return limited;
     final level = tile.control == PieceKind.level;
     if (level &&
         tile.mix == 'main' &&
@@ -240,7 +244,12 @@ extension MusicianSurface on AppStore {
       if (_musicianBus('main') == null) return null;
       for (final step in tile.actions) {
         final input = engine.strips.where((s) => s.key == step.strip).firstOrNull;
-        if (input == null || !_actionInput(input, step)) return null;
+        if (input == null ||
+            !_actionInput(input, step.field) ||
+            step.field == LayerField.fader &&
+                engine.clientPolicy?.allowsFader(step.target.value) == false) {
+          return null;
+        }
       }
     }
     final strip = engine.strips.where((s) => s.key == tile.strip).firstOrNull;

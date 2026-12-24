@@ -10,6 +10,9 @@ class _GroupProcessors implements ProcessorGroupStore {
 
   @override
   String? unavailable(LocalGroupMenu menu, List<String> keys) {
+    if (host.engine.clientPolicy?.allowsChannels == false) {
+      return ProcessorGroupStore.none;
+    }
     if (!host.localGroupsCurrent(menu)) return 'Reopen groups';
     if (keys.length < 2) return 'Select two inputs';
     if (keys.length > menu.maxMembers || keys.toSet().length != keys.length) {

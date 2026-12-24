@@ -54,11 +54,17 @@ Future<void> showMixerLayout(BuildContext context, MixerController controller,
 }
 
 /// Whether the mixer has [tool] and the host lets this device use it. A
-/// device with limits can only group what it is shown.
-bool _offers(MixerController controller, String tool) =>
-    controller.store.engine.offers(tool) &&
-    (const {'monitor_groups', 'local_groups'}.contains(tool) ||
-        controller.store.engine.clientPolicy?.allowsSharedChanges != false);
+/// device with limits can only group what it is shown, and in the main mix
+/// only what it can mute or move.
+bool _offers(MixerController controller, String tool) {
+  final engine = controller.store.engine, policy = engine.clientPolicy;
+  return engine.offers(tool) &&
+      (policy == null ||
+          policy.allowsSharedChanges ||
+          tool == 'monitor_groups' ||
+          tool == 'local_groups' &&
+              (policy.allowsChannels || policy.allowMainFaders));
+}
 
 bool _offersGain(MixerController controller) =>
     controller.store.gainFadersOffered &&

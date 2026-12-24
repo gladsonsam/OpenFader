@@ -289,6 +289,21 @@ impl Policy {
         Ok(())
     }
 
+    /// Whether anything of the strip in the main mix is open: its mute or its
+    /// fader. Each write is still checked by [`Self::allow_mute`] or
+    /// [`Self::allow_fader`].
+    pub fn allow_main_mix(
+        &self,
+        strip: StripId,
+        topology: impl FnOnce() -> Vec<crate::StripFamily>,
+    ) -> anyhow::Result<()> {
+        self.allow_source(strip, topology)?;
+        if self.allow_main_faders {
+            return Ok(());
+        }
+        self.allow_channel()
+    }
+
     pub fn allow_fader(&self, strip: StripId, value: f32) -> anyhow::Result<()> {
         self.allow_strip(strip)?;
         anyhow::ensure!(
