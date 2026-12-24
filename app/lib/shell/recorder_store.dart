@@ -236,6 +236,23 @@ class ShellRecorderStore extends RecorderStore {
     }
   }
 
+  /// How many other devices use the mixer through this computer now.
+  Future<int> devicesHere() async {
+    if (!canAdminRemote) return 0;
+    try {
+      final view = RemoteAccessView.read(
+          await (host as DesktopHost).remoteAdminRequest('clients'));
+      return view?.clients
+              .where((client) => client.connections > 0 && !client.waiting)
+              .length ??
+          0;
+    } catch (error) {
+      // Without an answer the user can still quit.
+      debugPrint('Could not read the connected devices: $error');
+      return 0;
+    }
+  }
+
   @override
   Future<void> setRemoteAccess(RemoteAccessEdit edit) async {
     if (_disposed || !canShareMixer || _remotePending) return;
