@@ -1322,7 +1322,17 @@ class _RecorderPageState extends State<RecorderPage> {
           setState(() => _transferLabel = 'Saving export to destination…');
         }
         await _placeExport(staged, destination);
-        _snapshotMessage('Take exported to $destination');
+        // The name first: a narrow notice cuts off the end.
+        final name = path.basename(destination);
+        final size = mounted ? MediaQuery.sizeOf(context) : Size.zero;
+        final roomy =
+            size.width >= AppDesign.phoneBreakpoint &&
+            !AppDesign.landscapePhone(size);
+        _snapshotMessage(
+          roomy
+              ? 'Exported $name to ${path.dirname(destination)}'
+              : 'Exported $name',
+        );
       } else {
         await _selectImportedTake(id, selected, format);
       }
