@@ -4,6 +4,7 @@ abstract interface class _AppStorePreparedContract
     implements PreparedShowStore {
   void _pollPrepared(double now);
   void _receivePrepared(Map<String, dynamic> frame);
+  void _interruptPrepared();
 }
 
 class _PreparedRequest {
@@ -590,6 +591,14 @@ mixin _AppStorePrepared on _AppStoreContext {
       } else if (value.deadline case final deadline? when now >= deadline) {
         _failPrepared(key, 'No answer. Try again.');
       }
+    }
+  }
+
+  /// The answers were on their way over a connection that is gone.
+  @override
+  void _interruptPrepared() {
+    for (final id in _pendingPrepared.keys.toList()) {
+      _failPrepared(id, 'The connection was interrupted. Check the mixer.');
     }
   }
 

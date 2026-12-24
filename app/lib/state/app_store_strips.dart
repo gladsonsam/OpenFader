@@ -2107,13 +2107,8 @@ mixin _AppStoreStrips on _AppStoreContext {
             ))) {
       return;
     }
-    engine.solos.clear();
-    for (final n in _soloNotes.values) {
-      if (n.value) n.value = false;
-    }
+    // Each solo goes off here when the engine says that it is off.
     _send(Cmds.clearSolo());
-    _invalidateDerived();
-    notifyListeners();
   }
 
   @override

@@ -342,6 +342,7 @@ mixin _AppStorePoll on _AppStoreContext {
         _libraryRequests.clear();
         _libraryRecalls.clear();
         _libraryGeneration++;
+        _interruptPrepared();
       }
       dirty = true;
     }
