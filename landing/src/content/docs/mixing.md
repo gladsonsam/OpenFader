@@ -133,7 +133,7 @@ Pick a bus and the faders turn into sends to that bus, so you can mix someone's 
 - **Copy mix** copies the level, pan, pre/post and on/off of every send to another mix. You see the changes first and choose the channels.
 - **Pre/post** sets all sends of the mix at once. It reads **Mixed** when they differ.
 - **Presets** saves the mix on this device and brings it back. You can also import and export presets.
-- **Groups** moves several channels of the mix together. **On faders** puts the groups on the faders. When a computer with OpenFader shares the mixer, it keeps the groups of the main mix for every device. Who may change the whole mixer can change them. Otherwise they are saved on this device. To give such a group to every device later, open it and tap **More**, **Share group**.
+- **Groups** moves several channels of the mix together. **On faders** puts the groups on the faders. When a computer with OpenFader shares the mixer, it keeps the groups of the main mix for every device. Changing them needs **Full access**. Groups that this device already has can be shared at once, or later with **More**, **Share group**. Without such a computer, and in other mixes, they are saved on this device.
 - **Mix draft** is for the main mix. Change levels and mutes without sending them, compare them with the mixer, then apply what you choose.
 
 **Copy mix** and **Pre/post** ask before they change anything. **Undo** takes each back in one step.

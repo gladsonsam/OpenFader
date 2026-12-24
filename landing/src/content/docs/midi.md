@@ -21,7 +21,7 @@ Connect a MIDI control surface to move levels, mute, solo, select channels and p
 1. Under **What it controls**, choose:
    - **On screen** follows the strips you see. The first fader moves the first strip on every page.
    - **Channels** always moves the same channel, on any page. [Group faders](/docs/own-pages#group-faders) of the open page are here too.
-   - **Buttons** has mute groups, pages, effects and other actions.
+   - **Buttons** has mute groups, pages, effects, the recorder and other actions. Under **Levels**, a key sets a fader to the level it has now.
 2. For **On screen** and **Channels**, choose **Fader**, **Mute**, **Solo** or **Select**.
 3. Tap a name. It shows **Move it now**.
 4. Move the fader or press the key on your device.
