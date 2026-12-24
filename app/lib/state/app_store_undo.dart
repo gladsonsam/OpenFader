@@ -149,7 +149,7 @@ mixin _AppStoreUndo on _AppStoreContext {
       _ => false,
     },
     'native_library' => switch (command['action']) {
-      {'op': 'recall'} => true,
+      {'op': 'recall' || 'import_archive'} => true,
       _ => false,
     },
     _ => false,
