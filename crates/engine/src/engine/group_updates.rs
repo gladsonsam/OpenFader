@@ -302,6 +302,12 @@ impl Engine {
             Cmd::SubgroupFader { group, .. } => (*group as u16, "_subgroup_fader".to_string()),
             Cmd::SubgroupMute { group, .. } => (*group as u16, "_subgroup_mute".to_string()),
             Cmd::MuteGroup { group, .. } => (*group as u16, "_mute_group".to_string()),
+            // Its echo is only what was asked. The next read has to be told even
+            // where it is what was known before.
+            Cmd::Solo { ch, key, .. } => (
+                self.resolve_strip(*ch, key.as_deref()).ok()?,
+                "solo".to_string(),
+            ),
             Cmd::MuteGroupAssign { ch, group, key, .. } => (
                 self.resolve_strip(*ch, key.as_deref()).ok()?,
                 format!("_mg{}", u16::from(*group) + 1),
