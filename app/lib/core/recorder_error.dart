@@ -248,7 +248,7 @@ String pluginError(
       : said;
 }
 
-final _step = RegExp(r'^(The [^":]+): (.+)$', dotAll: true);
+final _step = RegExp(r'^(Th(?:e|is) [^":]+): (.+)$', dotAll: true);
 final _said = RegExp('^["“A-Z0-9]');
 final _raw = RegExp(
   r'\bos error\b|\berrno\b|\w(Exception|Error)\b|^Bad state|[{}\n]',

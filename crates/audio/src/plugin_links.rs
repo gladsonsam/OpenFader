@@ -18,6 +18,8 @@ use std::{
 
 /// How often the list of chains is looked at.
 const LOOK: Duration = Duration::from_millis(200);
+/// Where the list is, in the data folder.
+pub(crate) const PLUGIN_LINKS: &str = "plugins/links.json";
 /// A list larger than this is not ours.
 const LONGEST_LIST: u64 = 1 << 20;
 

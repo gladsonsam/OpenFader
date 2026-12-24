@@ -132,6 +132,12 @@ impl Rack {
         chains.find(|chain| chain.channels.contains(&channel))
     }
 
+    /// The channels with at least one plugin.
+    pub fn filled(&self) -> Vec<u16> {
+        let chains = self.chains.iter().filter(|chain| !chain.slots.is_empty());
+        chains.flat_map(|chain| chain.channels.clone()).collect()
+    }
+
     fn slot_mut(&mut self, id: &str) -> Done<&mut Slot> {
         let mut slots = self.chains.iter_mut().flat_map(|chain| &mut chain.slots);
         slots.find(|slot| slot.id == id).map_or_else(no_slot, Ok)
@@ -418,6 +424,30 @@ impl Rack {
         })
     }
 
+    /// The plugins of one chain on other channels, instead of those there.
+    pub fn copy_chain(&mut self, id: &str, channels: &[u16]) -> Done {
+        let chain = self.chains.iter().find(|chain| chain.id == id);
+        let Some(chain) = chain.filter(|chain| !chain.slots.is_empty()) else {
+            return Err("There are no plugins to copy.".into());
+        };
+        let (on, mut done) = (chain.on, chain.channels.clone());
+        let slots: Vec<_> = chain.slots.iter().map(|slot| self.file(slot)).collect();
+        self.change("Copy plugins".into(), |rack| {
+            for channel in channels {
+                if done.contains(channel) {
+                    continue;
+                }
+                let copies = slots.iter().map(|slot| rack.copy(slot)).collect();
+                let chain = rack.make_chain(*channel);
+                chain.slots = copies;
+                chain.on = on;
+                // Both of a pair.
+                done.extend_from_slice(&chain.channels);
+            }
+            Ok(())
+        })
+    }
+
     fn copy(&mut self, slot: &SlotFile) -> Slot {
         self.new_slot(slot.plugin.clone(), slot.bypass, slot.state.clone())
     }
@@ -612,6 +642,16 @@ pub struct RackFile {
     pub version: u64,
     next: u64,
     pub chains: Vec<ChainFile>,
+}
+
+impl RackFile {
+    /// See [`Rack::filled`].
+    pub fn filled(&self) -> Vec<u16> {
+        let chains = self.chains.iter().filter(|chain| !chain.slots.is_empty());
+        let mut channels: Vec<u16> = chains.flat_map(|chain| chain.channels.clone()).collect();
+        channels.sort_unstable();
+        channels
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

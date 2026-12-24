@@ -1,15 +1,17 @@
 //! The rack's files: racks, plugin states, presets, scan results and the list
 //! of audio links. Whatever is read from disk is checked before it is used.
 use super::rack::{valid_slot, Rack, RackFile, SlotFile};
+use crate::take_folders::{on_network, TakeFolders};
 use openfader_plugins::{link::LinkInfo, model::MAX_SLOTS, scan::ScanCache};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashSet},
     fs::{self, File},
     io::{self, Read, Write},
     path::{Path, PathBuf},
+    sync::{Mutex, MutexGuard, PoisonError},
 };
 
 const VERSION: u64 = 1;
@@ -17,8 +19,19 @@ const LARGEST_RACK: u64 = 16 << 20;
 const LARGEST_SCAN: u64 = 128 << 20;
 const LARGEST_STATE: u64 = 256 << 20;
 const MOST_PRESETS: usize = 10_000;
+const MOST_FOLDERS: usize = 32;
 /// Start of the names of states that have not been taken in yet.
 const INCOMING: &str = "incoming-";
+
+pub const NO_TAKE: &str = "This recording could not be read.";
+
+/// States that a transfer reads or writes, which the service does not know.
+/// They stay until the next start.
+static KEPT: Mutex<BTreeMap<PathBuf, HashSet<String>>> = Mutex::new(BTreeMap::new());
+
+fn kept() -> MutexGuard<'static, BTreeMap<PathBuf, HashSet<String>>> {
+    KEPT.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// What a rack belongs to.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -43,6 +56,13 @@ impl Scope {
         match self {
             Self::Live => json!("live"),
             Self::Take(id) => json!({ "take": id }),
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Live => "live",
+            Self::Take(id) => id,
         }
     }
 }
@@ -126,7 +146,6 @@ pub enum Found {
 }
 
 pub struct Store {
-    root: PathBuf,
     folder: PathBuf,
     next_incoming: u64,
     /// States first seen since the start. One of them that nothing names any
@@ -138,11 +157,9 @@ impl Store {
     pub fn open(root: &Path) -> Result<Self, String> {
         let folder = root.join("plugins");
         if folder.to_str().is_none() {
-            return Err("Plugins do not work with the name of the recordings folder.".into());
-        }
-        for part in ["racks", "state", "presets"] {
-            fs::create_dir_all(folder.join(part))
-                .map_err(|e| format!("The folder for plugins could not be made: {e}"))?;
+            return Err(
+                "Plugins do not work because of the name of OpenFader's data folder.".into(),
+            );
         }
         let store = Self::at(root);
         store.remove_links();
@@ -152,7 +169,6 @@ impl Store {
 
     fn at(root: &Path) -> Self {
         Self {
-            root: root.to_owned(),
             folder: root.join("plugins"),
             next_incoming: 0,
             fresh: HashSet::new(),
@@ -169,11 +185,26 @@ impl Store {
         self.folder.join("racks").join(name)
     }
 
-    /// Rate and track count of a recording.
-    pub fn take(&self, id: &str) -> Result<(u32, u16), String> {
-        let manifest = openfader_audio::read_manifest(self.root.join(id))
-            .map_err(|_| "This recording could not be read.".to_string())?;
-        Ok((manifest.sample_rate, manifest.channels))
+    /// The channels with plugins, by the name of the take or `live`.
+    pub fn racked(&self) -> BTreeMap<String, Vec<u16>> {
+        let entries = fs::read_dir(self.folder.join("racks"));
+        let names = entries.into_iter().flatten().flatten().filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            let name = name.strip_suffix(".json")?;
+            match name.strip_prefix("take-") {
+                Some(id) => Some(Scope::Take(id.to_owned())),
+                None => (name == "live").then_some(Scope::Live),
+            }
+        });
+        names
+            .filter_map(|scope| Some((scope.name().to_owned(), self.racked_in(&scope)?)))
+            .collect()
+    }
+
+    /// `None` without any plugin.
+    pub fn racked_in(&self, scope: &Scope) -> Option<Vec<u16>> {
+        let file: RackFile = read_json(&self.rack_file(scope), LARGEST_RACK)?;
+        Some(file.filled()).filter(|channels| !channels.is_empty())
     }
 
     pub fn read_rack(&self, scope: &Scope) -> Found {
@@ -206,7 +237,7 @@ impl Store {
             .find(|path| fs::symlink_metadata(path).is_err());
         match free.map(|free| fs::rename(path, free)) {
             Some(Ok(())) => Found::Damaged(
-                "The saved plugins were damaged. The file was kept and an empty rack opened."
+                "The saved plugins were damaged. A copy was kept, and you start without plugins."
                     .into(),
             ),
             _ => Found::Unusable("The saved plugins are damaged.".into()),
@@ -236,7 +267,10 @@ impl Store {
     pub fn incoming(&mut self) -> String {
         self.next_incoming += 1;
         let name = format!("{INCOMING}{}", self.next_incoming);
-        let path = self.folder.join("state").join(name);
+        let folder = self.folder.join("state");
+        // Without it the plugin host says what is wrong.
+        let _ = fs::create_dir_all(&folder);
+        let path = folder.join(name);
         path.to_string_lossy().into_owned()
     }
 
@@ -250,8 +284,11 @@ impl Store {
     /// after all racks were written: until then a file may still name them.
     pub fn sweep(&mut self, used: &HashSet<&str>) {
         let folder = self.folder.join("state");
+        // Held until the end, so that no transfer begins to use one meanwhile.
+        let kept = kept();
+        let kept = kept.get(&self.folder);
         self.fresh.retain(|sha| {
-            let keep = used.contains(sha.as_str());
+            let keep = used.contains(sha.as_str()) || kept.is_some_and(|kept| kept.contains(sha));
             if !keep {
                 let _ = fs::remove_file(folder.join(sha));
             }
@@ -259,13 +296,21 @@ impl Store {
         });
     }
 
+    fn keep<'a>(&self, states: impl Iterator<Item = &'a str>) {
+        let mut kept = kept();
+        let kept = kept.entry(self.folder.clone()).or_default();
+        kept.extend(states.map(str::to_owned));
+    }
+
     /// At the start: states that no file names, also none that was set aside
     /// or that a newer version wrote.
     fn remove_unused(&self) {
         let mut named = HashSet::new();
         for part in ["racks", "presets"] {
-            let Ok(entries) = fs::read_dir(self.folder.join(part)) else {
-                return;
+            let entries = match fs::read_dir(self.folder.join(part)) {
+                Ok(entries) => entries,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(_) => return,
             };
             for entry in entries {
                 let bytes = entry.and_then(|entry| read(&entry.path(), LARGEST_RACK));
@@ -340,6 +385,19 @@ impl Store {
         write(&self.folder.join("scan.json"), cache, true)
     }
 
+    // Folders of the user
+
+    pub fn read_folders(&self) -> Vec<PathBuf> {
+        let folders: Vec<PathBuf> =
+            read_json(&self.folder.join("folders.json"), LARGEST_RACK).unwrap_or_default();
+        folders.into_iter().take(MOST_FOLDERS).collect()
+    }
+
+    pub fn write_folders(&self, folders: &[PathBuf]) -> Result<(), String> {
+        write(&self.folder.join("folders.json"), &folders, true)
+            .map_err(|e| format!("The folders could not be saved: {e}"))
+    }
+
     // Links
 
     pub fn write_links(&self, scope: &Scope, revision: u64, chains: &[Linked]) -> io::Result<()> {
@@ -357,34 +415,92 @@ impl Store {
     }
 }
 
-/// Whether a take has plugins or marks, which no sound file can hold.
-pub fn more_than_sound(root: &Path, take: &str) -> bool {
-    if !valid_take(take) {
-        return false;
-    }
-    let marks = fs::symlink_metadata(root.join(take).join("annotations.jsonl"));
-    let rack = Store::at(root).rack_file(&Scope::Take(take.into()));
-    marks.is_ok_and(|meta| meta.len() > 0)
-        || read_json::<RackFile>(&rack, LARGEST_RACK).is_some_and(|rack| !rack.chains.is_empty())
+// These read the disks of the takes, which can take long. Not for the service
+// thread.
+
+/// Rate and track count of a recording.
+pub fn take(root: &Path, id: &str) -> Result<(u32, u16), String> {
+    let folders = TakeFolders::read(root);
+    let manifest = openfader_audio::read_manifest(folders.of(id).join(id)).map_err(|_| NO_TAKE)?;
+    Ok((manifest.sample_rate, manifest.channels))
 }
 
-/// Put the plugins of a take and their settings into its exported folder.
-/// Not for the service thread, and only after everything was saved.
-pub fn pack(root: &Path, take: &str, transfer: &str) -> Result<(), String> {
+/// Which takes have plugins or marks, which no sound file can hold.
+pub fn more_than_sound(root: &Path, takes: &[String]) -> Vec<bool> {
+    let (store, folders) = (Store::at(root), TakeFolders::read(root));
+    let more = |take: &String| {
+        if !valid_take(take) {
+            return false;
+        }
+        let marks = folders.of(take).join(take).join("annotations.jsonl");
+        fs::symlink_metadata(marks).is_ok_and(|meta| meta.len() > 0)
+            || store.racked_in(&Scope::Take(take.clone())).is_some()
+    };
+    takes.iter().map(more).collect()
+}
+
+/// The folders of a request to look for plugins in them too. Those that are
+/// in use already may be on a disk that is away now.
+pub fn check_folders(root: &Path, asked: &Value) -> Result<Vec<PathBuf>, String> {
+    let used = Store::at(root).read_folders();
+    let asked = asked.as_array().ok_or("The request needs \"folders\".")?;
+    if asked.len() > MOST_FOLDERS {
+        return Err(format!("You can add {MOST_FOLDERS} folders at most."));
+    }
+    let mut folders = Vec::new();
+    for folder in asked {
+        let folder = PathBuf::from(folder.as_str().unwrap_or_default().trim());
+        if folders.contains(&folder) {
+            continue;
+        }
+        if !used.contains(&folder) {
+            check_folder(&folder)?;
+        }
+        folders.push(folder);
+    }
+    Ok(folders)
+}
+
+fn check_folder(folder: &Path) -> Result<(), String> {
+    const ON_NETWORK: &str = "This folder is on the network. Choose one on this computer.";
+    if !folder.is_absolute() {
+        return Err("Choose a folder with its full path.".into());
+    }
+    if folder.parent().is_none() {
+        return Err("Choose a folder, not a whole disk.".into());
+    }
+    // Before anything is asked of it.
+    if on_network(folder) {
+        return Err(ON_NETWORK.into());
+    }
+    if !folder.is_dir() {
+        return Err("This folder was not found.".into());
+    }
+    if folder.canonicalize().is_ok_and(|place| on_network(&place)) {
+        return Err(ON_NETWORK.into());
+    }
+    Ok(())
+}
+
+/// Put the plugins of a take and their settings into its exported folder, only
+/// after everything was saved.
+pub fn pack(root: &Path, take: &str, to: &Path) -> Result<(), String> {
     let store = Store::at(root);
     let failed = |e: io::Error| format!("the plugins of a take were not exported: {e}");
-    if !valid_take(take) || !valid_take(transfer) {
+    if !valid_take(take) {
         return Err(failed(io::ErrorKind::InvalidInput.into()));
     }
     let bytes = read(&store.rack_file(&Scope::Take(take.into())), LARGEST_RACK);
     let Some(bytes) = bytes.map_err(failed)? else {
         return Ok(());
     };
-    let file = rack_of(&bytes).ok_or_else(|| failed(io::ErrorKind::InvalidData.into()))?;
+    let mut file = rack_of(&bytes).ok_or_else(|| failed(io::ErrorKind::InvalidData.into()))?;
     if file.chains.is_empty() {
         return Ok(());
     }
-    let folder = root.join("transfers").join(transfer).join("plugins");
+    store.keep(states(&file));
+    forget_paths(&mut file);
+    let folder = to.join("plugins");
     let packed = || -> io::Result<()> {
         fs::create_dir(&folder)?;
         fs::create_dir(folder.join("state"))?;
@@ -405,13 +521,13 @@ pub fn pack(root: &Path, take: &str, transfer: &str) -> Result<(), String> {
 
 /// Take in what [`pack`] put into the folder an imported take came from. The
 /// plugins themselves may not be on this computer; their settings are kept.
-pub fn unpack(root: &Path, take: &str, transfer: &str) -> Result<(), String> {
+pub fn unpack(root: &Path, take: &str, from: &Path) -> Result<(), String> {
     let store = Store::at(root);
     let failed = |e: io::Error| format!("the plugins of a take were not imported: {e}");
-    if !valid_take(take) || !valid_take(transfer) {
+    if !valid_take(take) {
         return Err(failed(io::ErrorKind::InvalidInput.into()));
     }
-    let folder = root.join("transfers").join(transfer).join("plugins");
+    let folder = from.join("plugins");
     if fs::symlink_metadata(&folder).is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
         return Ok(());
     }
@@ -422,14 +538,15 @@ pub fn unpack(root: &Path, take: &str, transfer: &str) -> Result<(), String> {
             openfader_audio::transfer::reject_link(path)?;
         }
         let bytes = read(&folder.join("rack.json"), LARGEST_RACK)?.unwrap_or_default();
-        let file = rack_of(&bytes).ok_or(io::ErrorKind::InvalidData)?;
+        let mut file = rack_of(&bytes).ok_or(io::ErrorKind::InvalidData)?;
+        forget_paths(&mut file);
+        store.keep(states(&file));
         let named: Vec<String> = states(&file).map(str::to_owned).collect();
         let rack = Rack::from_file(file).ok_or(io::ErrorKind::InvalidData)?;
         if fs::symlink_metadata(store.rack_file(&scope)).is_ok() {
             return Err(io::ErrorKind::AlreadyExists.into());
         }
         fs::create_dir_all(&to)?;
-        fs::create_dir_all(store.folder.join("racks"))?;
         for sha in named {
             let old = from.join(&sha);
             let size = match fs::symlink_metadata(&old) {
@@ -457,6 +574,13 @@ fn rack_of(bytes: &[u8]) -> Option<RackFile> {
     let file: RackFile = serde_json::from_slice(bytes).ok()?;
     let mut slots = file.chains.iter().flat_map(|chain| &chain.slots);
     (file.version == VERSION && slots.all(valid_slot)).then_some(file)
+}
+
+/// Where a plugin is on one computer says nothing on another, and names the
+/// user.
+fn forget_paths(file: &mut RackFile) {
+    let slots = file.chains.iter_mut().flat_map(|chain| &mut chain.slots);
+    slots.for_each(|slot| slot.plugin.path.clear());
 }
 
 fn states(file: &RackFile) -> impl Iterator<Item = &str> {
@@ -541,6 +665,9 @@ fn read_json<T: DeserializeOwned>(path: &Path, limit: u64) -> Option<T> {
 /// Whole or not at all: the old file stays until the new one is complete.
 fn write(path: &Path, value: &impl Serialize, lasting: bool) -> io::Result<()> {
     let new = path.with_extension("new");
+    if let Some(folder) = path.parent() {
+        fs::create_dir_all(folder)?;
+    }
     let mut bytes = serde_json::to_vec(value)?;
     bytes.push(b'\n');
     let written = File::create(&new).and_then(|mut file| {
