@@ -1408,10 +1408,7 @@ async fn worker_with_config(
             }
             break;
         }
-        let recording = client.is_some()
-            && capture_status
-                .as_ref()
-                .is_some_and(|status| status["transport"] == "recording");
+        let recording = client.is_some() && recording!();
         let playing = cached_backend
             .as_ref()
             .is_some_and(|(state, _)| state.transport == "playing");
@@ -2964,22 +2961,20 @@ async fn worker_with_config(
                                 continue;
                             }
                             // Nothing else gets the interface while they are on.
-                            let excluded = matches!(
-                                action,
-                                "start_monitor"
-                                    | "enter_soundcheck"
-                                    | "enter_manual_soundcheck"
-                                    | "play"
-                                    | "select_device"
-                                    | "probe_output"
-                            );
+                            let excluded = enters_playback(action)
+                                || matches!(
+                                    action,
+                                    "start_monitor" | "play" | "select_device" | "probe_output"
+                                );
                             let needs_stop = matches!(
                                 action,
                                 "delete_take"
                                     | "set_take_gain"
+                                    | "rename_take"
                                     | "recover_take"
                                     | "import_take"
                                     | "export_take"
+                                    | "set_recordings_folder"
                             );
                             let excluded = excluded || needs_stop && !recording!();
                             if excluded && insert_client.is_some() {
@@ -4122,11 +4117,14 @@ async fn worker_with_config(
                                             .as_ref()
                                             .and_then(|status| status["transport"].as_str())
                                             == Some("recording");
-                                        if capture_status.is_none() {
+                                        if capture_status.is_none()
+                                            || take_unsure == Some(c.generation())
+                                        {
                                             // Unknown cached transport cannot authorize a
                                             // terminal stop; confirm with the helper first.
                                             match c.status().await {
                                                 Ok(value) => {
+                                                    take_unsure = None;
                                                     recording = value["status"]["transport"]
                                                         == "recording";
                                                     capture_status =
