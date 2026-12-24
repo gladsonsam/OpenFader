@@ -13,6 +13,7 @@ import '../../ui/controls/console_button.dart';
 import '../../ui/overlays/console_dialogs.dart';
 import '../../ui/text/console_text.dart';
 import 'graph_touch_surface.dart';
+import 'graph_axis.dart';
 import 'graph_node.dart';
 import 'eq_line.dart';
 
@@ -219,31 +220,24 @@ class EqCurvePainter extends CustomPainter {
       label(db > 0 ? '+${db.toStringAsFixed(0)}' : db.toStringAsFixed(0),
           Offset(-24, y));
     }
-    // The ends of the scale first, then what still fits between them.
-    final taken = <({double left, double right})>[];
-    for (final f in [20.0, 20000.0, 100.0, 1000.0, 10000.0, ..._freqTicks]) {
-      final text = TextPainter(
-        text: TextSpan(
-          text: f >= 1000
-              ? '${(f / 1000).toStringAsFixed(0)}k'
-              : f.toStringAsFixed(0),
-          style: AppDesign.type(
-            AppDesign.caption,
-            color: palette.mutedText,
-            weight: FontWeight.w500,
+    paintAxisLabels(
+      canvas,
+      [
+        for (final f in [20.0, 20000.0, 100.0, 1000.0, 10000.0, ..._freqTicks])
+          (
+            f >= 1000
+                ? '${(f / 1000).toStringAsFixed(0)}k'
+                : f.toStringAsFixed(0),
+            (EqGraphGeom.xOf(f) * sx).clamp(6.0, size.width - 8),
           ),
-        ),
-        textDirection: TextDirection.ltr,
-      )..layout();
-      final x = (EqGraphGeom.xOf(f) * sx).clamp(6.0, size.width - 8);
-      final left = x - text.width / 2, right = x + text.width / 2;
-      const gap = AppDesign.spaceSm;
-      if (taken.every((t) => right + gap <= t.left || left - gap >= t.right)) {
-        taken.add((left: left, right: right));
-        text.paint(canvas, Offset(left, size.height + 16 - text.height / 2));
-      }
-      text.dispose();
-    }
+      ],
+      centreY: size.height + 16,
+      style: AppDesign.type(
+        AppDesign.caption,
+        color: palette.mutedText,
+        weight: FontWeight.w500,
+      ),
+    );
     canvas.save();
     canvas.clipRect(Offset.zero & size);
     // Shade each active filter using the same response as the combined curve.

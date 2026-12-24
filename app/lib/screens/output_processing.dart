@@ -271,7 +271,10 @@ class _OutputProcessingPageState extends State<OutputProcessingPage> {
           final title = eq?.active == OutputEqKind.graphic
               ? 'Graphic EQ'
               : surface == 'output_comp'
-              ? 'Compressor'
+              // Whole on the key beside the controls.
+              ? AppDesign.landscapePhone(MediaQuery.sizeOf(context))
+                  ? 'Comp'
+                  : 'Compressor'
               : labels[surface] ?? 'Output';
           final power = eq?.active == OutputEqKind.graphic &&
                   strip != null &&

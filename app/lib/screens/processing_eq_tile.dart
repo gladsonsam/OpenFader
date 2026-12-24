@@ -245,7 +245,9 @@ class _EqValueTileState extends State<_EqValueTile> {
             Expanded(
                 child: Row(spacing: AppDesign.spaceSm, children: [
               Expanded(child: name),
-              Flexible(child: value),
+              Flexible(
+                  child:
+                      Align(alignment: Alignment.centerRight, child: value)),
             ])),
             SizedBox(height: AppDesign.spaceXl, child: track),
           ]);

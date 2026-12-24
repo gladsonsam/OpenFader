@@ -543,7 +543,8 @@ class _EqTabState extends State<_EqTab> {
           children: [
             Padding(
                 padding: _sideways
-                    ? const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd)
+                    ? const EdgeInsets.fromLTRB(AppDesign.spaceMd, 0,
+                        AppDesign.spaceMd, AppDesign.spaceSm)
                     : AppDesign.panelPadding,
                 child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,

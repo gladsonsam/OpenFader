@@ -276,7 +276,8 @@ class _DynTab extends StatelessWidget {
       });
       return _ProcessorFrame(
           store: store,
-          title: title,
+          // Whole on the key beside the controls.
+          title: sideways && kind == DynKind.comp ? 'Comp' : title,
           on: d.on,
           onToggle: store.supports('${kind.name}_on')
               ? () {
@@ -746,12 +747,18 @@ class _DynamicsGeometry {
   double get metersWidth => meterWidth * 3 + meterGap * 2;
   double get width => math.max(
       1, size.width - left - gutter - metersWidth - AppDesign.spaceMd);
+
+  /// Without room to read a curve and to hold its handles there are only the
+  /// meters.
+  bool get hasPlot => width >= AppDesign.touchTarget * 1.5;
   double get height => math.max(1, size.height - top - bottomPad);
   double x(double db) => left + (db + 80) / 80 * width;
   double y(double db) => top - db.clamp(-80, 0) / 80 * height;
   double get scaleX => left + width + handleRadius + AppDesign.spaceXs + labelWidth / 2;
   double get labelY => top + height + handleRadius + AppDesign.spaceSm + AppDesign.spaceXs;
-  double meterX(int i) => left + width + gutter + i * (meterWidth + meterGap);
+  double meterX(int i) =>
+      (hasPlot ? left + width + gutter : (size.width - metersWidth) / 2) +
+      i * (meterWidth + meterGap);
   Offset anchor(ChannelDynVm d, String prop) => switch (prop) {
         'thr' =>
           Offset(x(d.thr), y(d.thr + (d.kind == DynKind.comp ? d.makeup : 0))),
@@ -779,7 +786,7 @@ class _DynamicsGeometry {
     return Offset(x, point.dy);
   }
 
-  List<String> handles(ChannelDynVm d) => [
+  List<String> handles(ChannelDynVm d) => !hasPlot ? const [] : [
         if (d.kind == DynKind.gate &&
             d.steppedGate &&
             d.ranges['range'] != null &&
@@ -906,8 +913,10 @@ class _DynamicsGraphState extends State<_DynamicsGraph> {
               Positioned.fill(
                   child: Semantics(
                       container: true,
-                      label: 'Dynamics graph',
-                      hint: 'Drag a handle, or set the same values in the controls beside it.',
+                      label: geom.hasPlot ? 'Dynamics graph' : 'Dynamics meters',
+                      hint: geom.hasPlot
+                          ? 'Drag a handle, or set the same values in the controls beside it.'
+                          : null,
                       child: CustomPaint(
                       painter: _DisplayPainter(ConsolePalette.of(context)),
                       foregroundPainter: _DynamicsPainter(
@@ -1040,17 +1049,24 @@ class _DynamicsPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final g = _DynamicsGeometry(size, compact);
-    void text(String value, Offset at, {Color? color, double? font}) {
+    final font = compact ? 10.0 : 14.0;
+    void text(String value, Offset at, {Color? color}) {
       final t = TextPainter(
           text: TextSpan(
               text: value,
-              style: AppDesign.type(font ?? (compact ? 10 : 14),
+              style: AppDesign.type(font,
                   color: color ?? palette.mutedText, weight: FontWeight.w500)),
           textDirection: TextDirection.ltr)
         ..layout();
       t.paint(canvas, at - Offset(t.width / 2, t.height / 2));
     }
 
+    if (g.hasPlot) _paintPlot(canvas, g, text, font);
+    _paintMeters(canvas, g, text);
+  }
+
+  void _paintPlot(Canvas canvas, _DynamicsGeometry g,
+      void Function(String, Offset) text, double font) {
     for (var db = -80.0; db <= 0; db += 10) {
       canvas.drawLine(Offset(g.x(db), g.top), Offset(g.x(db), g.top + g.height),
           Paint()..color = palette.linePanel);
@@ -1058,15 +1074,19 @@ class _DynamicsPainter extends CustomPainter {
           Offset(g.left, g.y(db)),
           Offset(g.left + g.width, g.y(db)),
           Paint()..color = palette.linePanel);
-      // Thin the labels to every 20 dB when 10 dB steps would touch.
-      final fits = g.width / 8 >= (compact ? 30 : 40);
-      if (fits || db % 20 == 0) {
-        text('${db.toInt()}${db == 0 ? ' dB' : ''}', Offset(g.x(db), g.labelY));
-      }
       if (g.height / 8 >= (compact ? 14 : 18) || db % 20 == 0) {
         text('${db.toInt()}', Offset(g.scaleX, g.y(db)));
       }
     }
+    paintAxisLabels(
+        canvas,
+        [
+          for (final db in const [-80, 0, -40, -20, -60, -10, -30, -50, -70])
+            (db == 0 ? '0 dB' : '$db', g.x(db.toDouble())),
+        ],
+        centreY: g.labelY,
+        style: AppDesign.type(font,
+            color: palette.mutedText, weight: FontWeight.w500));
     canvas.drawLine(
         Offset(g.x(-80), g.y(-80)),
         Offset(g.x(0), g.y(0)),
@@ -1138,6 +1158,10 @@ class _DynamicsPainter extends CustomPainter {
                   ? GraphNodeState.focused
                   : GraphNodeState.rest);
     }
+  }
+
+  void _paintMeters(Canvas canvas, _DynamicsGeometry g,
+      void Function(String, Offset, {Color? color}) text) {
     // No synthetic detector: missing GR also leaves derived OUT unavailable.
     final out = measured
         ? output
