@@ -1264,7 +1264,8 @@ impl Chain {
         Ok(())
     }
 
-    fn receive_all(&mut self) {
+    /// Take in what the audio side has reported until now.
+    pub fn receive_all(&mut self) {
         while let Ok(back) = self.returned.pop() {
             match back {
                 Returned::Plan(plan) => {

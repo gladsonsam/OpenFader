@@ -556,7 +556,12 @@ impl Host {
             Op::LoadState { slot, path } => self.entry(id)?.chain.load_state(&slot, &path)?,
             Op::OpenWindow { slot, title } => self.entry(id)?.chain.open_window(&slot, &title)?,
             Op::CloseWindow { slot } => self.entry(id)?.chain.close_window(&slot)?,
-            Op::Status => reply.status = Some(self.entry(id)?.status()),
+            Op::Status => {
+                let entry = self.entry(id)?;
+                // A failure of the last blocks belongs in the answer.
+                entry.chain.receive_all();
+                reply.status = Some(entry.status());
+            }
             Op::Close => {
                 self.entry(id)?;
                 if let Some(mut entry) = self.chains.remove(&id) {
