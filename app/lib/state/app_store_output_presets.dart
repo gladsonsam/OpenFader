@@ -423,7 +423,6 @@ mixin _AppStoreOutputPresets on _AppStoreContext {
     var total = 0;
     var confirmed = 0;
     var sent = 0;
-    var accepted = 0;
     var acquired = false;
     try {
       final ready = draft == null
@@ -542,7 +541,6 @@ mixin _AppStoreOutputPresets on _AppStoreContext {
             onApplied: guardedEq ? (row) => receipt = row : null,
           );
           if (error != null) throw StateError(error);
-          accepted++;
           final identity = draftIdentity() ?? _outputIdentityError(target);
           if (identity != null) throw StateError(identity);
           final live = engine.destinationControls
@@ -583,14 +581,15 @@ mixin _AppStoreOutputPresets on _AppStoreContext {
       return ProcessorPresetResult(
         error: confirmed == total
             ? null
-            : '$accepted changes accepted; $confirmed of $total settings verified by mixer readback. Remaining values are unconfirmed.',
+            : partlyConfirmed(confirmed, total),
         confirmed: confirmed,
         total: total,
       );
     } catch (error) {
       return ProcessorPresetResult(
-        error:
-            '$error $sent writes attempted, $accepted accepted; $confirmed of $total settings verified. No changes were rolled back.',
+        error: sent == 0 || confirmed == total
+            ? plainError(error)
+            : partlyConfirmed(confirmed, total),
         confirmed: confirmed,
         total: total,
       );

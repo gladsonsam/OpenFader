@@ -342,7 +342,7 @@ mixin _AppStoreFxPresets on _AppStoreContext {
       }
       return result;
     } catch (e) {
-      return 'FX $action failed: $e; result uncertain.';
+      return 'FX $action failed. ${plainError(e)} Check the mixer.';
     } finally {
       _fxRequests.remove(id);
       _fxBusy.remove(target.target);

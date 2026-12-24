@@ -568,7 +568,7 @@ mixin _AppStorePresets on _AppStoreContext {
     try {
       preset = _captureInputProcessor(target, name);
     } catch (error) {
-      return '$error';
+      return plainError(error);
     }
     try {
       await _processorPresets.save(preset);
@@ -577,7 +577,7 @@ mixin _AppStorePresets on _AppStoreContext {
       notifyListeners();
       return null;
     } catch (error) {
-      return 'Could not save preset: $error';
+      return 'Could not save preset. ${plainError(error)}';
     }
   }
 
@@ -609,7 +609,7 @@ mixin _AppStorePresets on _AppStoreContext {
       if (!_presetDisposed) notifyListeners();
       return null;
     } catch (error) {
-      return 'Could not copy preset: $error';
+      return 'Could not copy preset. ${plainError(error)}';
     }
   }
 
@@ -637,7 +637,7 @@ mixin _AppStorePresets on _AppStoreContext {
       notifyListeners();
       return null;
     } catch (error) {
-      return 'Could not copy processor: $error';
+      return 'Could not copy processor. ${plainError(error)}';
     }
   }
 
@@ -674,7 +674,7 @@ mixin _AppStorePresets on _AppStoreContext {
       if (!_presetDisposed) notifyListeners();
       return null;
     } catch (error) {
-      return 'Could not rename preset: $error';
+      return 'Could not rename preset. ${plainError(error)}';
     }
   }
 
@@ -692,7 +692,7 @@ mixin _AppStorePresets on _AppStoreContext {
       if (!_presetDisposed) notifyListeners();
       return null;
     } catch (error) {
-      return 'Could not delete preset: $error';
+      return 'Could not delete preset. ${plainError(error)}';
     }
   }
 
@@ -786,7 +786,7 @@ mixin _AppStorePresets on _AppStoreContext {
           _validateInputSnapshot(recall.target, snapshot,
               processing: recall.processing);
         } catch (error) {
-          recall.stop('$error');
+          recall.stop(plainError(error));
           continue;
         }
         // Keep our own observed values aligned with the correlated result.
