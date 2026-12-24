@@ -310,14 +310,41 @@ class _Part extends StatelessWidget {
     BuildContext context,
     List<DestinationControlVm> controls, {
     bool small = false,
-  }) => ConsoleKeys(
-    fill: true,
-    leastWidth: AppDesign.touchTarget * (small ? 1.5 : 2),
-    most: small ? 6 : _mostKeys,
-    children: [for (final control in controls) _switchKey(context, control)],
-  );
+  }) {
+    final names = {for (final control in controls) _label(control)};
+    final fit = ConsoleSharedFit(names);
+    final scale = MediaQuery.textScalerOf(context).scale(100) / 100;
+    final longest = names.fold(
+      0.0,
+      (most, name) => math.max(
+        most,
+        consoleTextWidth(
+          context,
+          name,
+          AppDesign.type(AppDesign.controlLabel, weight: FontWeight.w600),
+        ),
+      ),
+    );
+    return ConsoleKeys(
+      fill: true,
+      leastWidth: small
+          ? AppDesign.touchTarget * 1.5
+          : math.max(
+              AppDesign.touchTarget * 2,
+              (longest + 2 * AppDesign.spaceSm) / scale,
+            ),
+      most: small ? 6 : _mostKeys,
+      children: [
+        for (final control in controls) _switchKey(context, control, fit),
+      ],
+    );
+  }
 
-  Widget _switchKey(BuildContext context, DestinationControlVm control) {
+  Widget _switchKey(
+    BuildContext context,
+    DestinationControlVm control,
+    ConsoleSharedFit fit,
+  ) {
     final on = store.value(control) == 1;
     final label = _label(control);
     return ConsoleKey(
@@ -325,6 +352,7 @@ class _Part extends StatelessWidget {
       toggle: true,
       horizontalPadding: AppDesign.spaceXs,
       label: label,
+      fit: fit,
       semanticLabel: '$title, $label',
       tone: control.isMute || control.id == 'mute'
           ? ConsoleKeyTone.mute
@@ -337,7 +365,7 @@ class _Part extends StatelessWidget {
     );
   }
 
-  /// What a player can do, with what it does now lit.
+  /// What a player can do, with a line around what it does now.
   Widget _transport(BuildContext context, DestinationControlVm control) {
     final now = store.value(control);
     return ConsoleKeys(
@@ -351,7 +379,7 @@ class _Part extends StatelessWidget {
             horizontalPadding: AppDesign.spaceXs,
             label: choice.label,
             semanticLabel: '$title, ${choice.label}',
-            tone: ConsoleKeyTone.accent,
+            outlined: true,
             on: choice.value == now,
             unavailableReason: _reason(control),
             onPressed: _usable(control)
