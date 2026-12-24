@@ -102,6 +102,28 @@ fn route_prefix(strip: StripId, target: &str) -> anyhow::Result<String> {
     ))
 }
 
+/// Read a source after writing it. An answer from before the write can still be
+/// on its way, so another source counts only when it is read twice in a row.
+pub(crate) async fn settled<F>(wanted: &str, read: impl Fn() -> F) -> anyhow::Result<String>
+where
+    F: std::future::Future<Output = anyhow::Result<String>>,
+{
+    const LOOKS: usize = 3;
+    const PAUSE: std::time::Duration = std::time::Duration::from_millis(30);
+    let mut now = read().await?;
+    for _ in 0..LOOKS {
+        if now == wanted {
+            break;
+        }
+        tokio::time::sleep(PAUSE).await;
+        let before = std::mem::replace(&mut now, read().await?);
+        if before == now {
+            break;
+        }
+    }
+    Ok(now)
+}
+
 /// The sources with a preamp that can be set from here.
 fn has_preamp(group: &str) -> bool {
     matches!(group, "LCL" | "A" | "B" | "C")
@@ -291,7 +313,7 @@ impl WingDriver {
                     vec![OscType::String(node.clone())],
                 )
                 .await?;
-            actual = self.routing_source(strip, target).await?;
+            actual = settled(&expected, || self.routing_source(strip, target)).await?;
             if actual == expected {
                 break;
             }

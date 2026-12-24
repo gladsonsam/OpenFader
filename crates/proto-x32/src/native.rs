@@ -375,7 +375,7 @@ impl NativeState {
             "export_op": "export_archive", "inspect_op": "inspect_archive",
             "import_op": "import_archive",
             "import_confirm_title": "Import archive to mixer?",
-            "import_confirm_message": "Write archived values to the mixer. A rollback backup is returned with the result.",
+            "import_confirm_message": "The values in the file replace those on the mixer.",
             "kinds": [
                 {"id": "scene", "label": "current mix"},
                 {"id": "routing", "label": "Routing archive"},

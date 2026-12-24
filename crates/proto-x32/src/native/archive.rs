@@ -81,6 +81,42 @@ async fn write_node_text(
     Ok(())
 }
 
+/// A lost answer must not make a setting look missing.
+const READ_ROUNDS: usize = 3;
+/// How often settings that the mixer did not take are sent again.
+const SEND_AGAIN: usize = 2;
+
+async fn read_node(session: &Arc<OscSession>, path: &str) -> anyhow::Result<String> {
+    let mut read = read_node_text(session, path).await;
+    for _ in 1..READ_ROUNDS {
+        if read.is_ok() {
+            break;
+        }
+        read = read_node_text(session, path).await;
+    }
+    read
+}
+
+/// The values of a node line, without its path.
+fn node_values<'a>(path: &str, text: &'a str) -> &'a str {
+    text.strip_prefix(path).unwrap_or(text).trim()
+}
+
+/// The nodes that every mixer has, and those that only later firmware has.
+fn kind_nodes(kind: &str) -> anyhow::Result<(&'static [&'static str], &'static [&'static str])> {
+    match kind {
+        "scene" => Ok((tables::SCENE_NODES, tables::SCENE_NODES_LATER)),
+        "routing" => Ok((tables::ROUTE_NODES, tables::ROUTE_NODES_LATER)),
+        _ => anyhow::bail!("x32 native: unknown archive kind {kind:?} (scene|routing)"),
+    }
+}
+
+/// The first few of a list, for a message.
+fn some_of(paths: &[String]) -> String {
+    let more = if paths.len() > 8 { ", …" } else { "" };
+    format!("{}{more}", paths[..paths.len().min(8)].join(", "))
+}
+
 /// Node paths accepted for archive export/import. Anything outside this
 /// allowlist (scene set, routing set, channel/fx preset templates, plus the
 /// `/-show` inventory leaves themselves) is rejected before any write.
@@ -91,7 +127,10 @@ fn node_allowlisted(path: &str) -> bool {
     if path.starts_with("/-show/showfile/") || path.starts_with("/config/") {
         return true;
     }
-    if tables::SCENE_NODES.contains(&path) || tables::ROUTE_NODES.contains(&path) {
+    if tables::SCENE_NODES.contains(&path)
+        || tables::SCENE_NODES_LATER.contains(&path)
+        || tables::ROUTE_NODES.contains(&path)
+    {
         return true;
     }
     for fam in ["/ch/", "/auxin/", "/fxrtn/", "/bus/", "/mtx/", "/fx/"] {
@@ -121,11 +160,7 @@ pub fn validate_archive(archive: &Value) -> anyhow::Result<Value> {
         !nodes.is_empty() && nodes.len() <= 4096,
         "x32 native: archive node count out of bounds"
     );
-    let allow: &[&str] = match kind {
-        "scene" => tables::SCENE_NODES,
-        "routing" => tables::ROUTE_NODES,
-        _ => anyhow::bail!("x32 native: unknown archive kind {kind:?} (scene|routing)"),
-    };
+    let (always, later) = kind_nodes(kind)?;
     for node in nodes {
         let path = node["path"]
             .as_str()
@@ -134,7 +169,7 @@ pub fn validate_archive(archive: &Value) -> anyhow::Result<Value> {
             .as_str()
             .ok_or_else(|| anyhow::anyhow!("x32 native: archive node without text"))?;
         anyhow::ensure!(
-            allow.contains(&path) && node_allowlisted(path),
+            (always.contains(&path) || later.contains(&path)) && node_allowlisted(path),
             "x32 native: archive path {path:?} outside the {kind} allowlist"
         );
         anyhow::ensure!(
@@ -160,17 +195,12 @@ impl X32Driver {
         check: Check<'_>,
     ) -> anyhow::Result<Value> {
         let kind = action_str(action, "kind")?;
-        let paths: &[&str] = match kind {
-            "scene" => {
-                anyhow::ensure!(
-                    action.get("slot").is_none(),
-                    "x32 native: stored-scene export is unavailable; reopen Export current mix"
-                );
-                tables::SCENE_NODES
-            }
-            "routing" => tables::ROUTE_NODES,
-            _ => anyhow::bail!("x32 native: unknown export kind {kind:?} (scene|routing)"),
-        };
+        let (always, later) = kind_nodes(kind)?;
+        anyhow::ensure!(
+            kind != "scene" || action.get("slot").is_none(),
+            "x32 native: stored-scene export is unavailable; reopen Export current mix"
+        );
+        let paths = [later, always].concat();
         anyhow::ensure!(
             valid_export_expectation(expected),
             "x32 native: refresh first"
@@ -181,15 +211,19 @@ impl X32Driver {
         // Bounded concurrent node reads; failures are collected, never hidden.
         let mut nodes = Vec::new();
         let mut failed: Vec<String> = Vec::new();
-        for (path, got) in fan_out_simple(paths.to_vec(), |path: &str| {
+        let mut absent: Vec<String> = Vec::new();
+        let mut read = fan_out_simple(paths.clone(), |path: &'static str| {
             let session = session.clone();
-            async move { (path.to_string(), read_node_text(&session, path).await) }
+            async move { (path, read_node(&session, path).await) }
         })
-        .await
-        {
+        .await;
+        // Answers come in any order. An import sends them in the order of the file.
+        read.sort_by_key(|(path, _)| paths.iter().position(|p| p == path));
+        for (path, got) in read {
             match got {
                 Ok(text) => nodes.push(json!({"path": path, "text": text})),
-                Err(_) => failed.push(path),
+                Err(_) if later.contains(&path) => absent.push(path.into()),
+                Err(_) => failed.push(path.into()),
             }
         }
         anyhow::ensure!(check(), "x32 native: session changed during export");
@@ -206,9 +240,9 @@ impl X32Driver {
             "uncertain"
         };
         let source_label = if kind == "scene" { "mix" } else { "routing" };
-        let message = if failed.is_empty() {
+        let mut message = if failed.is_empty() {
             format!(
-                "Exported {} current {source_label} node lines locally. This is an OpenFader-side copy, not a desk USB file.",
+                "Read {} node lines of the current {source_label}. This is an OpenFader file, not a file for the USB drive of the mixer.",
                 nodes.len()
             )
         } else {
@@ -216,14 +250,15 @@ impl X32Driver {
                 "Partial current {source_label} export: {} node lines captured, {} unreadable ({}). Not a desk USB file; re-export on a reliable link before relying on it.",
                 nodes.len(),
                 failed.len(),
-                failed
-                    .iter()
-                    .take(8)
-                    .cloned()
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                some_of(&failed)
             )
         };
+        if !absent.is_empty() {
+            message.push_str(&format!(
+                " This mixer does not report {}, so the file is without them.",
+                some_of(&absent)
+            ));
+        }
         let mut result =
             openfader_core::native_library::receipt(status, message, self.inventory_or_null(state));
         result["archive"] = archive;
@@ -262,7 +297,7 @@ impl X32Driver {
             let session = session.clone();
             async move {
                 let path = node["path"].as_str().unwrap_or("").to_string();
-                let got = read_node_text(&session, &path).await;
+                let got = read_node(&session, &path).await;
                 (path, got)
             }
         })
@@ -277,31 +312,25 @@ impl X32Driver {
                 }
             }
         }
+        // Going back needs the same order as the import.
+        backup.sort_by_key(|saved| nodes.iter().position(|node| node["path"] == saved["path"]));
         anyhow::ensure!(check(), "x32 native: session changed during backup");
         self.ensure_current(session)?;
         // Phase 2: write each node line sequentially. A mid-sequence
         // failure stops the sequence; progress (applied vs pending) plus
         // the backup captured above are reported so the caller can roll
-        // back by re-importing it. Node writes are fire-and-forget on this
-        // wire, so a completed import is still reported uncertain.
+        // back by re-importing it.
         let mut applied: Vec<String> = Vec::new();
         let mut failed: Vec<String> = Vec::new();
         for node in &nodes {
             let path = node["path"].as_str().unwrap_or("");
             let text = node["text"].as_str().unwrap_or("");
-            // Node text is `/<path> <values>\n`; strip our own echo prefix
-            // and trailing newline before sending the value half.
-            let values = text
-                .strip_prefix(path)
-                .unwrap_or(text)
-                .trim_start()
-                .trim_end_matches(['\n', '\r'])
-                .to_string();
+            let values = node_values(path, text);
             if !check() || self.ensure_current(session).is_err() {
                 failed.push(format!("{path} (session changed; stopped)"));
                 break;
             }
-            match write_node_text(session, path, &values).await {
+            match write_node_text(session, path, values).await {
                 Ok(()) => applied.push(path.to_string()),
                 Err(error) => {
                     failed.push(format!("{path} ({error:#})"));
@@ -309,21 +338,29 @@ impl X32Driver {
                 }
             }
         }
-        // Phase 3: spot-verify the first, middle and last applied paths.
-        let mut unverified: Vec<String> = Vec::new();
-        if !applied.is_empty() {
-            for path in [
-                applied.first().cloned().unwrap_or_default(),
-                applied.get(applied.len() / 2).cloned().unwrap_or_default(),
-                applied.last().cloned().unwrap_or_default(),
-            ] {
-                if path.is_empty() {
+        // Phase 3: the mixer does not answer a node write, and a packet can get
+        // lost. Read everything back and send again what did not arrive.
+        let mut unverified = self.differing(session, &nodes, &applied).await;
+        for _ in 0..SEND_AGAIN {
+            if unverified.is_empty() || !failed.is_empty() {
+                break;
+            }
+            for node in &nodes {
+                let path = node["path"].as_str().unwrap_or("");
+                if !unverified.iter().any(|p| p == path) {
                     continue;
                 }
-                if read_node_text(session, &path).await.is_err() {
-                    unverified.push(path);
+                let values = node_values(path, node["text"].as_str().unwrap_or(""));
+                if !check() || self.ensure_current(session).is_err() {
+                    failed.push(format!("{path} (session changed; stopped)"));
+                    break;
+                }
+                if let Err(error) = write_node_text(session, path, values).await {
+                    failed.push(format!("{path} ({error:#})"));
+                    break;
                 }
             }
+            unverified = self.differing(session, &nodes, &applied).await;
         }
         self.scene_names.lock().unwrap().read_again(0..SCENE_SLOTS as u8);
         if let Ok(mut cache) = state.lock() {
@@ -331,17 +368,31 @@ impl X32Driver {
             cache.generation = cache.revision;
             cache.complete = false;
         }
-        let mut result = openfader_core::native_library::receipt(
-            "uncertain",
-            format!(
-                "Import attempted on {} paths: {} writes dispatched, {} failed, {} spot-reads unverified. Node writes are fire-and-forget on this wire; nothing here proves audio state. Roll back by importing the bundled backup.",
-                nodes.len(),
+        let (status, message) = if !failed.is_empty() {
+            let message = format!(
+                "Import stopped after {} of {} node lines at {}.",
                 applied.len(),
-                failed.len(),
+                nodes.len(),
+                some_of(&failed)
+            );
+            ("uncertain", message)
+        } else if !unverified.is_empty() {
+            let message = format!(
+                "Imported {} node lines, but the mixer reports other values for {}: {}.",
+                nodes.len(),
                 unverified.len(),
-            ),
-            self.inventory_or_null(state),
-        );
+                some_of(&unverified)
+            );
+            ("uncertain", message)
+        } else {
+            let message = format!(
+                "Imported {} node lines. The mixer reports all of them.",
+                nodes.len()
+            );
+            ("confirmed", message)
+        };
+        let mut result =
+            openfader_core::native_library::receipt(status, message, self.inventory_or_null(state));
         result["progress"] = json!({
             "attempted": nodes.len(), "applied": applied.len(),
             "failed": failed, "unverified": unverified,
@@ -349,6 +400,37 @@ impl X32Driver {
         result["backup"] = json!({"schema": ARCHIVE_SCHEMA, "kind": summary["kind"],
             "nodes": backup, "note": "Pre-import values. Re-import to roll back."});
         Ok(result)
+    }
+
+    /// The sent nodes that the mixer does not report as they are in the file.
+    async fn differing(
+        &self,
+        session: &Arc<OscSession>,
+        nodes: &[Value],
+        sent: &[String],
+    ) -> Vec<String> {
+        let read: std::collections::HashMap<String, String> =
+            fan_out_simple(sent.to_vec(), |path: String| {
+                let session = session.clone();
+                async move {
+                    let read = read_node(&session, &path).await.ok();
+                    read.map(|text| (path, text))
+                }
+            })
+            .await
+            .into_iter()
+            .flatten()
+            .collect();
+        let differs = |path: &str, text: &str| {
+            let now = read.get(path).map(|now| node_values(path, now));
+            now != Some(node_values(path, text))
+        };
+        nodes
+            .iter()
+            .filter_map(|node| Some((node["path"].as_str()?, node["text"].as_str()?)))
+            .filter(|(path, text)| sent.iter().any(|p| p == path) && differs(path, text))
+            .map(|(path, _)| path.to_string())
+            .collect()
     }
 }
 
