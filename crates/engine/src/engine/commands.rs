@@ -314,6 +314,7 @@ impl Engine {
             ch,
             result,
         } = applied;
+        let refused = group_write.clone().filter(|_| result.is_err());
         if matches!(result, Ok(None)) && generation == self.connection_gen.load(Ordering::Acquire) {
             if let Some((index, field)) = group_write {
                 self.retire_group_observation(index, &field, started);
@@ -326,14 +327,19 @@ impl Engine {
         match result {
             Ok(Some(reply)) => self.unicast(writer, reply),
             Ok(None) => {}
-            Err(e) => self.unicast(
-                writer,
-                Event::Error {
-                    message: e.to_string(),
-                    locked_by: None,
-                    ch,
-                },
-            ),
+            Err(e) => {
+                self.unicast(
+                    writer,
+                    Event::Error {
+                        message: e.to_string(),
+                        locked_by: None,
+                        ch,
+                    },
+                );
+                if let Some((index, field)) = refused {
+                    self.tell_known(writer, index, &field);
+                }
+            }
         }
         let mut sync = self.sync_state.lock().unwrap();
         if !connecting && generation != self.connection_gen.load(Ordering::Acquire) {

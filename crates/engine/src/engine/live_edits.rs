@@ -524,6 +524,9 @@ impl Engine {
         if let Some(control) = self.group_write_field(cmd).or(ch.zip(field)) {
             let (ch, field) = control.clone();
             self.unsent.lock().unwrap().insert(control);
+            if field.starts_with('_') {
+                return self.tell_known(writer, ch, &field);
+            }
             let known = self
                 .param_cache
                 .read()
@@ -531,7 +534,7 @@ impl Engine {
                 .get(&ch)
                 .and_then(|values| values.get(&field))
                 .cloned();
-            if let Some(value) = known.filter(|_| !field.starts_with('_')) {
+            if let Some(value) = known {
                 self.unicast(
                     writer,
                     Event::Param {
@@ -544,6 +547,31 @@ impl Engine {
                     },
                 );
             }
+        }
+    }
+
+    /// Tell the client what the mixer had for a master or a group, which it
+    /// already shows as it was asked for.
+    pub(super) fn tell_known(&self, writer: &str, index: u16, field: &str) {
+        // Some mixers have their masters as strips.
+        let strip = self.master_strip(index, field);
+        let known = {
+            let cache = self.param_cache.read().unwrap();
+            let read = |ch: u16, field: &str| cache.get(&ch)?.get(field).cloned();
+            read(index, field).or_else(|| {
+                read(strip?, if field.ends_with("_mute") { "mute" } else { "fader" })
+            })
+        };
+        let value = match known {
+            Some(Value::Bool(on)) => ParamValue::Bool(on),
+            Some(Value::Number(number)) => match number.as_f64() {
+                Some(number) => ParamValue::Float(number as f32),
+                None => return,
+            },
+            _ => return,
+        };
+        if let Some(event) = self.group_update_event(index, field, &value) {
+            self.unicast(writer, event);
         }
     }
 
