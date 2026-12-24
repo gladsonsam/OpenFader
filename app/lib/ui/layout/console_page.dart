@@ -59,7 +59,7 @@ class ConsoleLinkRow extends StatelessWidget {
     final off = onPressed == null;
     final tone = off ? ConsoleTextTone.subtle : ConsoleTextTone.normal;
     final body = Row(
-      spacing: AppDesign.spaceLg,
+      spacing: AppDesign.spaceMd,
       children: [
         if (icon case final icon?)
           Icon(
@@ -68,26 +68,33 @@ class ConsoleLinkRow extends StatelessWidget {
             color: off ? p.disabledText : p.mutedText,
           ),
         Expanded(
-          child: ConsoleText(
-            label,
-            role: ConsoleTextRole.rowLabel,
-            weight: FontWeight.w500,
-            tone: tone,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            spacing: AppDesign.spaceMd,
+            children: [
+              Flexible(
+                child: ConsoleText(
+                  label,
+                  role: ConsoleTextRole.rowLabel,
+                  weight: FontWeight.w500,
+                  tone: tone,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (value.isNotEmpty)
+                Flexible(
+                  child: ConsoleText(
+                    value,
+                    role: ConsoleTextRole.controlLabel,
+                    tone: off ? tone : ConsoleTextTone.muted,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+            ],
           ),
         ),
-        if (value.isNotEmpty)
-          Flexible(
-            child: ConsoleText(
-              value,
-              role: ConsoleTextRole.controlLabel,
-              tone: off ? tone : ConsoleTextTone.muted,
-              textAlign: TextAlign.end,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
         if (end == null)
           Icon(
             Icons.chevron_right,

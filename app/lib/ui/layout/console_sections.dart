@@ -40,13 +40,13 @@ class ConsoleSections extends StatelessWidget {
       decoration: BoxDecoration(
         borderRadius: corners,
         border: Border.all(
-          color: selected ? p.selectedLine : p.lineCtl,
+          color: selected ? p.selectedLine : p.panelLine,
           width: selected ? p.selectedWidth : 1,
         ),
       ),
       child: Material(
         animationDuration: Duration.zero,
-        color: p.chip,
+        color: p.well,
         borderRadius: corners,
         clipBehavior: clip ? Clip.antiAlias : Clip.none,
         child: ConsoleSectionColumn(children: children),
