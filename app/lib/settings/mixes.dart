@@ -226,15 +226,46 @@ class LocalMixStore extends ChangeNotifier {
 
   Future<void> snapshotBackup() async {
     final file = await _backupFile();
+    final (:mixes, :damaged) = await backupMixes();
     await writeWhole(
       file,
       utf8.encode(jsonEncode({
         'format': 'open-fader-backup',
         'version': 1,
         'createdAt': DateTime.now().toIso8601String(),
-        'mixes': (await backupMixes()).mixes,
+        'mixes': [
+          ...mixes,
+          if (damaged.isNotEmpty) ...await _lastGood(file, damaged, mixes),
+        ],
       })),
     );
+  }
+
+  /// What the backup [file] still has of the [damaged] mix files. It is not
+  /// already in [mixes].
+  static Future<List<Map<String, dynamic>>> _lastGood(File file,
+      List<String> damaged, List<Map<String, dynamic>> mixes) async {
+    if (!await file.exists()) return const [];
+    final Object? old;
+    try {
+      old = jsonDecode(utf8.decode(await file.readAsBytes()));
+    } on FormatException {
+      return const [];
+    }
+    final rows = old is Map ? old['mixes'] : null;
+    final present = {for (final mix in mixes) jsonEncode(mix)};
+    bool lost(Map<String, dynamic> mix) {
+      // The file of a second mix with this name has a number.
+      final name = RegExp.escape(sanitize('${mix['name']}'));
+      final own = RegExp('^$name( \\d+)?\\.json\$');
+      return damaged.any(own.hasMatch) && !present.contains(jsonEncode(mix));
+    }
+
+    return [
+      if (rows is List)
+        for (final row in rows)
+          if (validateMix(row).mix case final mix? when lost(mix)) mix,
+    ];
   }
 
   /// Adds mixes of a backup beside the present ones. One that is here already
