@@ -57,6 +57,11 @@ class ButtonAction {
   /// The mix of a send, by the key the mixer has for it. Null is the fader of
   /// the strip itself.
   final String? mix;
+
+  /// How many seconds the fader takes to [level], one of [fades]. Null goes
+  /// there at once. A send always does.
+  final int? fade;
+  static const fades = [1, 2, 5, 10];
   const ButtonAction(
     this.kind,
     this.target,
@@ -65,6 +70,7 @@ class ButtonAction {
     this.ask = true,
     this.level,
     this.mix,
+    this.fade,
   });
 
   /// One of several steps can always go to the same side.
@@ -79,6 +85,16 @@ class ButtonAction {
   ButtonAction withAsk(bool ask) => _with(to: to, ask: ask);
   ButtonAction withTarget(String target) =>
       _with(target: target, to: to, ask: ask);
+  ButtonAction withFade(int? fade) => ButtonAction(
+    kind,
+    target,
+    name,
+    to: to,
+    ask: ask,
+    level: level,
+    mix: mix,
+    fade: fade,
+  );
   ButtonAction _with({String? target, required bool? to, required bool ask}) =>
       ButtonAction(
         kind,
@@ -88,6 +104,7 @@ class ButtonAction {
         ask: ask,
         level: level,
         mix: mix,
+        fade: fade,
       );
 
   /// Whether both work the same control.
@@ -101,7 +118,7 @@ class ButtonAction {
         .firstOrNull;
     final target = data['on'], name = data['name'];
     if (kind == null || target is! String || target.isEmpty) return null;
-    final to = data['to'], mix = data['mix'];
+    final to = data['to'], mix = data['mix'], fade = data['fade'];
     final level = switch (data['level']) {
       _ when kind != ButtonKind.level => null,
       'off' => double.negativeInfinity,
@@ -120,6 +137,13 @@ class ButtonAction {
       ask: !kind.recalls || data['ask'] != false,
       level: level,
       mix: kind == ButtonKind.level && mix is String ? mix : null,
+      fade:
+          kind == ButtonKind.level &&
+              mix == null &&
+              fade is int &&
+              fades.contains(fade)
+          ? fade
+          : null,
     );
     return action.sides && to is bool ? action.withTo(to) : action;
   }
@@ -132,6 +156,7 @@ class ButtonAction {
     if (!ask) 'ask': false,
     if (level case final level?) 'level': level.isFinite ? level : 'off',
     'mix': ?mix,
+    'fade': ?fade,
   };
 
   @override
@@ -143,10 +168,12 @@ class ButtonAction {
       to == other.to &&
       ask == other.ask &&
       level == other.level &&
-      mix == other.mix;
+      mix == other.mix &&
+      fade == other.fade;
 
   @override
-  int get hashCode => Object.hash(kind, target, name, to, ask, level, mix);
+  int get hashCode =>
+      Object.hash(kind, target, name, to, ask, level, mix, fade);
 }
 
 class CustomButton {
@@ -210,12 +237,17 @@ class CustomButton {
     List<ButtonAction>? actions,
     bool? hold,
     String? name,
-  }) => CustomButton(
-    id,
-    actions ?? this.actions,
-    hold: (hold ?? this.hold) && _holds(actions ?? this.actions),
-    name: name ?? this.name,
-  );
+  }) {
+    final next = actions ?? this.actions;
+    final holds = (hold ?? this.hold) && _holds(next);
+    return CustomButton(
+      id,
+      // Held, a level is there at once.
+      holds ? [for (final action in next) action.withFade(null)] : next,
+      hold: holds,
+      name: name ?? this.name,
+    );
+  }
 
   Map<String, Object> toJson() => {
     'id': id,
