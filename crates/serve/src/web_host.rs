@@ -111,7 +111,13 @@ async fn origin_guard(
     } else {
         None
     };
-    if (path.starts_with("/api/") || expected.is_some())
+    let needs_client = path.starts_with("/api/") || expected.is_some();
+    if needs_client && !app.remote.access.is_enabled() {
+        // The host closes. That ends no sign-in, so the page may try again.
+        return error_reply(StatusCode::SERVICE_UNAVAILABLE, "remote access disabled")
+            .into_response();
+    }
+    if needs_client
         && !authorized_client(&app, request.headers())
             .is_some_and(|(_, id)| expected.as_ref().is_none_or(|expected| *expected == id))
     {

@@ -94,13 +94,17 @@ impl Engine {
     /// The local simulator intentionally starts without a selected desk.
     pub async fn connect(&self, driver: &str, addr: Option<&str>) -> anyhow::Result<()> {
         self.run_connection_intent(async {
-            let generation = self
-                .select_driver(driver, addr, LinkTarget::Bootstrap)
+            let _session = self.command_session.write().await;
+            self.select_driver(driver, addr, LinkTarget::Bootstrap)
                 .await?;
             if self.tasks_started.load(Ordering::Acquire) {
-                self.publish_selection(generation);
-                if self.can_snapshot_desk() {
-                    self.kick_fill();
+                // Clients are here already and load like after their own connect.
+                let started = Instant::now();
+                let mut out = Vec::new();
+                self.post_switch("", &mut out, false).await?;
+                let sync = self.sync_state.lock().unwrap();
+                for event in out {
+                    self.broadcast_reconciled(event, &sync, started);
                 }
             }
             Ok(())
