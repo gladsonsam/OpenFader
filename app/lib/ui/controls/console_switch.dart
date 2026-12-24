@@ -97,7 +97,11 @@ class _SwitchPainter extends CustomPainter {
         ),
         AppDesign.actionCorners.topLeft - const Radius.circular(_air),
       ),
-      Paint()..color = enabled ? palette.panKnob : palette.lineCtl,
+      Paint()
+        ..color = enabled
+            // As dark on the lit body as the text of a lit key.
+            ? Color.lerp(palette.panKnob, palette.onAccent, at)!
+            : palette.lineCtl,
     );
   }
 
