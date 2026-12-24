@@ -1291,6 +1291,7 @@ class EngineState {
     final shared = _sharedValues;
     for (final (name, key) in _keptShared) {
       if (name == 'main fader') mainFader = null;
+      _readMasterFaders.remove((name, key));
       if (name == 'main mute') mainMuted = null;
       shared[name]?.remove(key);
     }
@@ -1474,12 +1475,31 @@ class EngineState {
     error = '';
   }
 
+  /// The master faders as the mixer had them last.
+  final _readMasterFaders = <(String, Object), double>{};
+
+  /// Takes back the master faders that were moved here and not confirmed.
+  void restoreMasterFaders() {
+    for (final MapEntry(key: (name, key), :value)
+        in _readMasterFaders.entries) {
+      if (name == 'main fader') {
+        mainFader = value;
+      } else {
+        _sharedValues[name]?[key] = value;
+      }
+    }
+  }
+
   void _masterRead(String family, int index, Object? fader, Object? mute) {
-    if (fader is num) _keptShared.remove(('$family fader', index));
+    if (fader is num) {
+      _keptShared.remove(('$family fader', index));
+      _readMasterFaders[('$family fader', index)] = fader.toDouble();
+    }
     if (mute is bool) _keptShared.remove(('$family mute', index));
   }
 
   void _clearMasterValues() {
+    _readMasterFaders.clear();
     mainFader = null;
     mainMuted = null;
     busFaders.clear();
@@ -1799,7 +1819,10 @@ class EngineState {
           }
         }
         final mf = e['main_fader'];
-        if (mf is num) mainFader = mf.toDouble().clamp(0.0, 1.0);
+        if (mf is num) {
+          final read = mainFader = mf.toDouble().clamp(0.0, 1.0);
+          _readMasterFaders[('main fader', 0)] = read;
+        }
         if (_waitingForHello && clientId.isNotEmpty &&
             e['driver'] is String && e['strips'] is List) {
           _hostStateSeen = true;

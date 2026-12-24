@@ -18,6 +18,7 @@ abstract interface class _AppStoreEqMotionContract {
   bool _retryLinkedEdit(Map<String, dynamic> frame);
   void _pollLinkedMotions();
   void _releaseLinkedMotions();
+  void _dropLinkedMotions();
 
   /// Forget what this device changed, on every strip or on settled ones.
   void _forgetReviewed({bool settled = false});
@@ -812,6 +813,20 @@ mixin _AppStoreEqMotion on _AppStoreContext {
     _eqWait?.poll();
     for (final motion in _linkedMotions.toList()) {
       motion.settle();
+    }
+  }
+
+  /// The mixer is gone. What it did not confirm is not tried again.
+  @override
+  void _dropLinkedMotions() {
+    final shown = {
+      for (final motion in _linkedMotions) (motion.ch, motion.desired.keys),
+      if (_eqWait case final wait?) (wait.ch, wait.ids.values),
+    };
+    _eqWait = null;
+    _linkedMotions.clear();
+    for (final (ch, fields) in shown) {
+      _showEq(ch, fields);
     }
   }
 

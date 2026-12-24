@@ -126,7 +126,7 @@ class _LookDetailState extends State<_LookDetail> {
                 ),
                 if (desktop.startupSupported)
                   _switch(
-                    'Start at sign-in in the tray',
+                    'Start in tray at sign-in',
                     desktop.startAtSignIn,
                     (on) => _ofDesktop(desktop.setStartAtSignIn(on)),
                   ),

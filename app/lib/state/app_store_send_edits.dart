@@ -50,6 +50,7 @@ abstract interface class _AppStoreSendEditsContract {
   EditNotSent? _observeNotSent(Map<String, dynamic> frame);
   void _pollScopedSends();
   void _interruptScopedSends([String? reason]);
+  void _dropScopedSends();
 }
 
 /// An edit that was dropped because the mixer did not answer. The control
@@ -222,16 +223,21 @@ mixin _AppStoreSendEdits on _AppStoreContext {
   @override
   void _interruptScopedSends([String? reason]) {
     if (reason == null) {
-      for (final key in _sendEdits.keys) {
-        _maps.pending.remove(key);
-      }
-      _sendEdits.clear();
+      _dropScopedSends();
       _sendNotice.value = null;
       return;
     }
     for (final key in _sendEdits.keys.toList()) {
       _finishSend(key, reason);
     }
+  }
+
+  @override
+  void _dropScopedSends() {
+    for (final key in _sendEdits.keys) {
+      _maps.pending.remove(key);
+    }
+    _sendEdits.clear();
   }
 
   /// Put the control back and say that its last change was not sent. A drag of

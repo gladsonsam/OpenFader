@@ -1170,7 +1170,7 @@ class _DynamicsPainter extends CustomPainter {
       text(
           value == null || !value.isFinite
               ? '-'
-              : value.toStringAsFixed(compact ? 0 : 1),
+              : _number(value, compact ? 0 : 1),
           Offset(x + w / 2, g.labelY),
           color: palette.text);
     }
@@ -1187,6 +1187,12 @@ class _DynamicsPainter extends CustomPainter {
       old.compact != compact ||
       old.held != held ||
       old.focused != focused;
+}
+
+/// Without the minus of a value that is rounded to nothing.
+String _number(double value, int digits) {
+  final text = value.toStringAsFixed(digits);
+  return double.parse(text) == 0 ? 0.0.toStringAsFixed(digits) : text;
 }
 
 class _EqPreviewPainter extends CustomPainter {

@@ -3528,7 +3528,7 @@ class _RecorderPageState extends State<RecorderPage> {
               height: ConsoleLinkRow.heightOf(context),
               child: Padding(
                 padding: const EdgeInsets.symmetric(
-                  horizontal: AppDesign.spaceLg,
+                  horizontal: AppDesign.spaceMd,
                 ),
                 child: Row(
                   spacing: AppDesign.spaceSm,

@@ -154,6 +154,9 @@ class _MixerFaderState extends State<MixerFader> {
   /// It left the place it was put down, so it is no tap.
   bool _strayed = false;
   bool _secondTap = false;
+
+  /// The drag was taken away. The cap is back at once, not over a moment.
+  bool _taken = false;
   Duration? _lastTapUp;
   Offset? _lastTapPosition;
   bool get _held => _pointer != null;
@@ -228,6 +231,7 @@ class _MixerFaderState extends State<MixerFader> {
     _lastTapPosition = null;
     setState(() {
       _pointer = event.pointer;
+      _taken = false;
       _origin = event.position;
       _downAt = event.timeStamp;
       _lastPosition = event.position;
@@ -330,6 +334,7 @@ class _MixerFaderState extends State<MixerFader> {
   void _cancel(PointerCancelEvent event) {
     _contacts.remove(event.pointer);
     if (event.pointer != _pointer) return;
+    _taken = true;
     _lastTapUp = null;
     _lastTapPosition = null;
     // Taken by the system right away, as for a swipe from the edge of the
@@ -598,7 +603,8 @@ class _MixerFaderState extends State<MixerFader> {
                             child: TweenAnimationBuilder<double>(
                               tween: Tween(end: _held ? 1 : 0),
                               duration:
-                                  MediaQuery.disableAnimationsOf(context)
+                                  _taken ||
+                                      MediaQuery.disableAnimationsOf(context)
                                   ? Duration.zero
                                   : const Duration(milliseconds: 40),
                               curve: Curves.easeOutCubic,

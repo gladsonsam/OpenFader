@@ -304,6 +304,10 @@ class AppStore extends _AppStoreContext
   /// are gone once this is done.
   @override
   Future<void> Function()? beforeLoss;
+
+  /// Set by the shell. Ends what fingers and the mouse hold on the page.
+  @override
+  void Function()? letGo;
   @override
   String _clientId;
   @override

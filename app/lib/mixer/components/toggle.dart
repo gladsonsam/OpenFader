@@ -334,7 +334,25 @@ class MixerToggle extends StatelessWidget {
               decorate: (button) =>
                   _mark(ConsolePalette.of(context), button),
               // One letter where the word does not fit.
-              child: _ToggleWord(label, short, initial, fontSize)))));
+              child: _besideMarks(
+                  context, _ToggleWord(label, short, initial, fontSize))))));
+
+  /// A word as tall as the key would lie under the marks in its corners.
+  Widget _besideMarks(BuildContext context, Widget word) {
+    if (mutedBy == null && !locked) return word;
+    final mark = locked ? AppDesign.spaceMd : AppDesign.spaceSm;
+    final depth = section == null
+        ? mark / 2
+        : AppDesign.spaceXs + (AppDesign.spaceMd + mark) / 2;
+    final line =
+        MediaQuery.textScalerOf(context).scale(fontSize) * AppDesign.textHeight;
+    if ((visualHeight - line) / 2 >= depth) return word;
+    return Padding(
+      // On both sides, so that the word stays in the middle.
+      padding: EdgeInsets.symmetric(horizontal: mark),
+      child: word,
+    );
+  }
 
   RubberKeySkin _sectionSkin(ConsolePalette p) => RubberKeySkin(
       fill: on
