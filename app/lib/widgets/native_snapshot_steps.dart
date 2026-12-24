@@ -80,7 +80,7 @@ class _SnapshotStepsState extends State<_SnapshotSteps>
   bool get _ready =>
       _sameEndpoint &&
       !store.busy &&
-      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+      appInSight(WidgetsBinding.instance.lifecycleState);
 
   @override
   bool get _slotContextActive =>
@@ -106,7 +106,7 @@ class _SnapshotStepsState extends State<_SnapshotSteps>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed &&
+    if (!appInSight(state) &&
         (_reading || _reviewing || _view != null)) {
       final pending = _request != null && store.nativeBusy && _sameEndpoint;
       _revision++;

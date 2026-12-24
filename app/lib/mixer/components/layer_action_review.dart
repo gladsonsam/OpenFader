@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/in_sight.dart';
 import '../../core/layer_action.dart';
 import '../../core/plain_key.dart';
 import '../../ui/console.dart';
@@ -146,7 +147,7 @@ class _ReviewState extends State<_Review> with WidgetsBindingObserver {
           mounted &&
           widget.visible() &&
           route?.isCurrent == true &&
-          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed,
+          appInSight(WidgetsBinding.instance.lifecycleState),
       (next) {
         if (mounted && !closed) setState(() => review = next);
       },
@@ -155,7 +156,7 @@ class _ReviewState extends State<_Review> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) handle?.cancelActions();
+    if (!appInSight(state)) handle?.cancelActions();
   }
 
   void _close() {

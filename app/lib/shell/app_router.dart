@@ -11,6 +11,7 @@ import '../boot/host_transport.dart';
 import '../core/app_window.dart';
 import '../core/client_policy.dart';
 import '../core/held_pointers.dart';
+import '../core/in_sight.dart';
 import '../core/wifi_net.dart';
 import '../core/join_link.dart';
 import '../boot/browser_place.dart';
@@ -285,11 +286,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
-    final lifecycle = WidgetsBinding.instance.lifecycleState;
-    widget.store.monitorVisibilityChanged(
-      lifecycle == AppLifecycleState.resumed,
-    );
-    widget.store.gainVisibilityChanged(lifecycle == AppLifecycleState.resumed);
+    final seen = appInSight(WidgetsBinding.instance.lifecycleState);
+    widget.store.monitorVisibilityChanged(seen);
+    widget.store.gainVisibilityChanged(seen);
     final host = widget.api;
     _recorder = ShellRecorderStore(
       host: host is HostTransport ? host : null,
@@ -1521,16 +1520,19 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   // again under the page that is open. One that was ended by hand stays ended.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // This applies to remote and desktop writers too, before resume probing.
-    widget.store.monitorVisibilityChanged(state == AppLifecycleState.resumed);
-    widget.store.gainVisibilityChanged(state == AppLifecycleState.resumed);
+    // This applies to remote and desktop writers too, before resume probing. A
+    // window that only lost the focus is still seen, and a change of several
+    // steps must not stop half way because of a click somewhere else.
+    final seen = appInSight(state);
+    widget.store.monitorVisibilityChanged(seen);
+    widget.store.gainVisibilityChanged(seen);
+    if (!seen) _scenes.closeReviews();
     if (state != AppLifecycleState.resumed) {
       // A window that only lost the focus keeps a latched talkback.
       state == AppLifecycleState.inactive
           ? _settings.cancelTalkback()
           : _settings.letGoTalkback();
       _mixer.midi.release();
-      _scenes.closeReviews();
     }
     if (state == AppLifecycleState.hidden ||
         state == AppLifecycleState.paused) {
@@ -1731,9 +1733,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       _conn.look(
         enabled:
             (_lastView != null && _viewFailed || _startWaits) &&
-            (lifecycle == null ||
-                lifecycle == AppLifecycleState.resumed ||
-                lifecycle == AppLifecycleState.inactive),
+            appInSight(lifecycle),
         found: () {
           if (_lastView != null) return _retryView();
           // Something else may have been touched since it was asked.
