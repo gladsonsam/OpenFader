@@ -104,9 +104,14 @@ class _KeyListenButtonState extends State<KeyListenButton>
     } else {
       _wanted = false;
       _failed = true;
+      _follow(row);
     }
     _changed();
   }
+
+  /// It can still be on, also after this is closed.
+  void _follow(DestinationControlVm row) =>
+      _store.followSwitch(row, again: () => !_closed && (_busy || _owned != null));
 
   void _stop() {
     _held = false;
@@ -116,6 +121,7 @@ class _KeyListenButtonState extends State<KeyListenButton>
     if (row == null) return;
     _owned = null;
     if (!_store.destinationControlIsCurrent(row)) {
+      _follow(row);
       _changed();
       return;
     }
@@ -125,6 +131,7 @@ class _KeyListenButtonState extends State<KeyListenButton>
       _store.setDestinationControlWithReceipt(row, 0).then((result) {
         _busy = false;
         _failed = result.error != null;
+        if (_failed) _follow(row);
         if (_failed && _store.destinationControlIsCurrent(row)) _owned = row;
         _changed();
       }),

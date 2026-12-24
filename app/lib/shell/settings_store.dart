@@ -79,6 +79,10 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
         },
         nowMilliseconds: () => _gestureClock.elapsedMilliseconds,
         changed: () => scheduleMicrotask(forwardChange),
+        mayStayOn: (row) => app.followSwitch(
+          row,
+          again: () => _talkback[key]?.talks == true,
+        ),
       ),
     );
   }

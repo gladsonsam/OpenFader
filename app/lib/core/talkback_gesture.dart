@@ -21,6 +21,9 @@ class TalkbackGestureController {
   final int Function() nowMilliseconds;
   final void Function() changed;
 
+  /// It was let go, or the connection was lost, and it can still be on.
+  final void Function(DestinationControlVm row) mayStayOn;
+
   TalkbackGestureController(
       {required this.session,
       required this.sessionActive,
@@ -28,7 +31,8 @@ class TalkbackGestureController {
       required this.isCurrent,
       required this.write,
       required this.nowMilliseconds,
-      required this.changed});
+      required this.changed,
+      required this.mayStayOn});
 
   _TalkbackPress? _press;
   _TalkbackPress? _activation;
@@ -46,6 +50,9 @@ class TalkbackGestureController {
   bool _disposed = false;
   String? _error;
   bool get held => _press != null || _waiting != null;
+
+  /// This device has it on, or is about to.
+  bool get talks => held || _busy || _owned != null;
   bool get busy => _busy;
   String? get error => _error;
   bool get canPress {
@@ -117,8 +124,10 @@ class TalkbackGestureController {
         press.abandoned = true;
       }
       if (activation != null) activation.abandoned = true;
+      final row = owned ?? activation?.initial;
       _press = null;
       _owned = null;
+      if (row != null) mayStayOn(row);
       _error =
           'Connection lost. Talkback may still be on.';
       _notify();
@@ -178,6 +187,7 @@ class TalkbackGestureController {
       press.abandoned = true;
       press.cancelled = true;
       press.stop = true;
+      if (_owned ?? _activation?.initial case final row?) mayStayOn(row);
       _owned = null;
       _error =
           'Connection lost. Talkback may still be on.';
@@ -271,6 +281,7 @@ class TalkbackGestureController {
       _owned = null;
       _error =
           'Connection lost. Talkback may still be on.';
+      mayStayOn(press.initial);
     } else if (result.error != null ||
         receipt == null ||
         receipt.target != press.initial.target ||
@@ -285,6 +296,7 @@ class TalkbackGestureController {
       _owned = null;
       _error = result.error ??
           'Talkback may be on. Check the mixer.';
+      mayStayOn(press.initial);
     } else {
       _owned = receipt;
       _ownedSession = press.session;
@@ -324,6 +336,7 @@ class TalkbackGestureController {
       _forget();
       _error =
           'Talkback may still be on. Check the mixer.';
+      mayStayOn(owned);
       _notify();
       return;
     }
@@ -337,6 +350,7 @@ class TalkbackGestureController {
       _owned = null;
       _forget();
       _error = 'Talkback may still be on. Check the mixer.';
+      mayStayOn(captured);
       _notify();
       return;
     }
@@ -361,6 +375,7 @@ class TalkbackGestureController {
       _forget();
       _error = result.error ??
           'Talkback may still be on. Check the mixer.';
+      mayStayOn(captured);
     } else {
       final again = _wish == true && !_disposed;
       _wish = null;
