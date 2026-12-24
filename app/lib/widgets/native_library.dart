@@ -460,6 +460,8 @@ class NativeLibraryPanel extends StatelessWidget with _SlotActions {
     MixerFileBackup backup,
     String label,
   ) => _file(context, () async {
+    // The one that is open now, whatever comes while this is read.
+    final mixer = store.writableMixer();
     final ok = await showConsoleConfirmation(
       context,
       title: 'Put these settings back?',
@@ -468,7 +470,7 @@ class NativeLibraryPanel extends StatelessWidget with _SlotActions {
           'mixer, also what was changed since.',
       confirmLabel: 'Put back',
     );
-    return ok ? store.putBackMixerFile(backup) : null;
+    return ok ? store.putBackMixerFile(backup, mixer) : null;
   });
 
   /// Integer-argument prompt driven by a provider-described copy form.
@@ -1637,13 +1639,24 @@ class _DescriptorBanks extends StatelessWidget {
                       guard(() async {
                         int? slot;
                         if (kind.slotMin case final min?) {
-                          final input = await onSlotName(
-                            'Export ${kind.label}',
-                            min,
-                            kind.slotMax!,
+                          final input = await onCopy(
+                            NativeCopyForm(
+                              id: kind.id,
+                              op: archive.exportOp,
+                              title: 'Export ${kind.label}',
+                              submitLabel: 'Export',
+                              fields: [
+                                NativeCopyField(
+                                  key: 'slot',
+                                  label: 'Slot',
+                                  min: min,
+                                  max: kind.slotMax!,
+                                ),
+                              ],
+                            ),
                           );
                           if (input == null) return;
-                          slot = input['slot'] as int;
+                          slot = input['slot'];
                         }
                         await onExport(kind, slot);
                       }),

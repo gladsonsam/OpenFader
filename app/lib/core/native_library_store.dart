@@ -30,6 +30,9 @@ abstract interface class NativeLibraryStore {
   /// ones below throw a sentence for the person.
   Future<String?> exportMixerFile(NativeArchiveKind kind, {int? slot});
 
+  /// The open mixer, if this device may change all of it.
+  MixerIdentity writableMixer();
+
   /// Null when the person closed the dialog.
   Future<PickedMixerFile?> pickMixerFile();
 
@@ -38,7 +41,9 @@ abstract interface class NativeLibraryStore {
 
   /// What imports to this kind of mixer replaced, newest first.
   List<MixerFileBackup> get mixerFileBackups;
-  Future<String> putBackMixerFile(MixerFileBackup backup);
+
+  /// Changes nothing when [mixer] is not the open one any more.
+  Future<String> putBackMixerFile(MixerFileBackup backup, MixerIdentity mixer);
   bool get hasNativeFile;
   Future<void> importNativeFile();
   Future<void> exportNativeFile();

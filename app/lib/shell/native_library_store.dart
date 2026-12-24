@@ -202,7 +202,7 @@ mixin ShellNativeLibrary on ShellStoreAdapter {
     ),
   };
 
-  MixerIdentity _writableMixer() {
+  MixerIdentity writableMixer() {
     final mixer = _mixer;
     if (mixer == null) throw StateError('Connect to a mixer first.');
     if (!nativeWritable) {
@@ -260,7 +260,7 @@ mixin ShellNativeLibrary on ShellStoreAdapter {
   }
 
   Future<String?> exportMixerFile(NativeArchiveKind kind, {int? slot}) async {
-    final mixer = _writableMixer();
+    final mixer = writableMixer();
     final document = await _withFile(() async {
       final offer = await _fileOffer();
       final (:outcome, :result) = await _fileStep({
@@ -290,7 +290,7 @@ mixin ShellNativeLibrary on ShellStoreAdapter {
   }
 
   Future<PickedMixerFile?> pickMixerFile() async {
-    final mixer = _writableMixer();
+    final mixer = writableMixer();
     final file = await MixerFile.pick();
     return file == null
         ? null
@@ -304,9 +304,12 @@ mixin ShellNativeLibrary on ShellStoreAdapter {
     done: 'File imported',
   );
 
-  Future<String> putBackMixerFile(MixerFileBackup backup) async => _importFile(
+  Future<String> putBackMixerFile(
+    MixerFileBackup backup,
+    MixerIdentity mixer,
+  ) async => _importFile(
     backup.document,
-    _writableMixer(),
+    mixer,
     done: 'Settings put back',
   );
 
@@ -347,7 +350,7 @@ mixin ShellNativeLibrary on ShellStoreAdapter {
     required String done,
   }) => _withFile(() async {
     void sameMixer() {
-      if (_writableMixer() != mixer) {
+      if (writableMixer() != mixer) {
         throw StateError('This is another mixer now. Nothing was changed.');
       }
     }
