@@ -37,6 +37,11 @@ fn refused(error: impl Into<Box<dyn std::error::Error>>) -> String {
     let detail = error
         .source()
         .map_or_else(|| error.to_string(), |s| s.to_string());
+    // Windows says no more than "%1 is not a valid Win32 application" about a
+    // file for another processor.
+    if cfg!(windows) && detail.ends_with("(os error 193)") {
+        return "This plugin is not made for this kind of computer.".into();
+    }
     let detail: String = detail.chars().take(300).collect();
     format!("This plugin file could not be loaded: {detail}")
 }

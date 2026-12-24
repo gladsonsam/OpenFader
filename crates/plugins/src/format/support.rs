@@ -8,7 +8,8 @@ use std::{
 };
 
 /// Limits for numbers a plugin gives us.
-pub const MAX_PLUGINS: u32 = 1024;
+/// One file can hold hundreds, and two or more classes for each.
+pub const MAX_PLUGINS: u32 = 16_384;
 pub const MAX_PARAMS: u32 = 65_536;
 pub const MAX_PORTS: u32 = 64;
 pub const MAX_PORT_CHANNELS: u32 = 64;
