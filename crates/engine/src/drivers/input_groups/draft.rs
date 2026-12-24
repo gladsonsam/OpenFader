@@ -71,6 +71,8 @@ pub(in crate::drivers) async fn input<D: GroupedInputs>(
 pub(in crate::drivers) struct DraftReview<D> {
     drv: Arc<D>,
     rows: Vec<(StripId, DraftInput)>,
+    /// Nothing was sent yet.
+    first: bool,
 }
 
 pub(in crate::drivers) async fn review<D: GroupedInputs>(
@@ -82,6 +84,7 @@ pub(in crate::drivers) async fn review<D: GroupedInputs>(
     let review = DraftReview {
         drv,
         rows: rows.to_vec(),
+        first: true,
     };
     check()?;
     review.verify().await?;
@@ -150,7 +153,13 @@ impl<D: GroupedInputs> PreparedMixDraft for DraftReview<D> {
         ensure!(was != *desired, "Already set");
         let field = desired.control();
         check(false)?;
-        self.verify_one(at).await?;
+        if self.first {
+            // Nothing goes out when any input changed since the comparison.
+            self.verify().await?;
+            self.first = false;
+        } else {
+            self.verify_one(at).await?;
+        }
         check(true)?;
         self.drv
             .set_param(strip, field.field(), desired.parameter())
