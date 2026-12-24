@@ -4,6 +4,7 @@ import 'dart:convert';
 
 import '../core/access_limits.dart';
 import '../core/destination_controls.dart';
+import '../core/error_log.dart';
 import '../core/layout_file_store.dart';
 import '../core/plain_error.dart';
 import '../core/talkback_gesture.dart';
@@ -465,6 +466,7 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
       },
       'localMixCount': _mixes.mixes.length,
       'savedMixerCount': _recents.items.length,
+      'errors': ErrorLog.entries,
     };
     await LocalMixStore.exportFile(
         'Save diagnostics',
