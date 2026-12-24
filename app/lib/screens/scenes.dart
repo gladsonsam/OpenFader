@@ -457,14 +457,11 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
     final name = store.show ?? (shows.isEmpty ? 'No shows' : 'Choose show');
     final choose = store.canBrowseShows && (_ready || shows.length > 1);
     return Builder(
-        builder: (anchor) => ConsoleKey(
-            expand: true,
-            height: AppDesign.controlHeight,
-            label: name,
-            semanticLabel: 'Show, $name',
+        builder: (anchor) => ConsoleTitleChoice(
+            label: 'Show',
+            value: name,
             unavailableReason: shows.isEmpty ? null : store.heldReason,
-            glyph: ConsoleSelectFace(name),
-            onPressed: choose ? () => _chooseShow(anchor) : null));
+            onTap: choose ? () => _chooseShow(anchor) : null));
   }
 
   Widget _scenes(BuildContext context) {

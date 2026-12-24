@@ -223,12 +223,17 @@ class _U4FxPageState extends State<U4FxPage> {
               for (final slot in store.slots)
                 _FxTarget('slot:${slot.slot}', slot: slot),
             ];
-            final fallback = groups.isNotEmpty || store.slots.isEmpty
-                ? targets.firstOrNull
-                : targets[store.selected.clamp(0, targets.length - 1)];
+            // The store has the open slot: a button or an address can choose
+            // another one, and the settings belong to that.
+            final slots = targets.length - groups.length;
+            final open = slots == 0
+                ? null
+                : targets[groups.length + store.selected.clamp(0, slots - 1)];
             final selected =
-                targets.where((t) => t.key == _selection).firstOrNull ??
-                fallback;
+                groups.isEmpty || _selection?.startsWith('slot:') == true
+                ? open ?? targets.firstOrNull
+                : targets.where((t) => t.key == _selection).firstOrNull ??
+                      targets.first;
             final focusContext = (
               store.controlSession,
               store.controlAccessEpoch,
@@ -269,13 +274,6 @@ class _U4FxPageState extends State<U4FxPage> {
 
             // What one effect has keeps its place for the others.
             final frame = _FxFrame(
-              switches:
-                  store.stateControlsSupported ||
-                  targets.any(
-                    (t) =>
-                        t.slot?.effect != null ||
-                        _headSwitch(t.controls) != null,
-                  ),
               levels: store.slots.any((s) => s.processorMeters.isNotEmpty),
               contentKey: ValueKey((selected?.key, selected?.slot?.type)),
             );
@@ -961,12 +959,11 @@ class _FxLevels extends StatelessWidget {
 /// What every effect of a mixer keeps a place for, so that nothing moves from
 /// one to the next.
 class _FxFrame {
-  final bool switches, levels;
+  final bool levels;
 
   /// Of the open effect. Another one starts at its first setting.
   final Key contentKey;
   const _FxFrame({
-    required this.switches,
     required this.levels,
     required this.contentKey,
   });
@@ -1007,10 +1004,10 @@ class _FxSurface extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(
+              padding: EdgeInsets.fromLTRB(
                 AppDesign.spaceMd,
                 AppDesign.spaceXs,
-                AppDesign.spaceXs,
+                more.isEmpty ? AppDesign.spaceMd : AppDesign.spaceXs,
                 0,
               ),
               child: ConstrainedBox(
@@ -1021,15 +1018,8 @@ class _FxSurface extends StatelessWidget {
                   spacing: AppDesign.spaceSm,
                   children: [
                     Expanded(child: name),
-                    if (frame.switches)
-                      SizedBox(
-                        width: AppDesign.toggleWidth,
-                        child: power == null ? null : Center(child: power),
-                      ),
-                    SizedBox(
-                      width: AppDesign.touchTarget,
-                      child: ConsoleMoreKey(actions: more),
-                    ),
+                    ?power,
+                    if (more.isNotEmpty) ConsoleMoreKey(actions: more),
                   ],
                 ),
               ),
@@ -1089,22 +1079,6 @@ class _FxName extends StatelessWidget {
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
     ),
-  );
-}
-
-/// The name of an effect as the key that opens the others.
-class _FxNameKey extends StatelessWidget {
-  final String name;
-  final VoidCallback? onTap;
-  const _FxNameKey({required this.name, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) => ConsoleKey(
-    expand: true,
-    label: name,
-    semanticLabel: 'Effect type, $name',
-    glyph: ConsoleSelectFace(name),
-    onPressed: onTap,
   );
 }
 
@@ -1321,8 +1295,10 @@ class _NativeFxDetail extends StatelessWidget {
       height: height,
       name: chooses
           ? Builder(
-              builder: (anchor) => _FxNameKey(
-                name: selector.valueLabel ?? 'Choose effect',
+              builder: (anchor) => ConsoleTitleChoice(
+                label: 'Effect type',
+                value: selector.valueLabel ?? 'Choose effect',
+                unavailableReason: 'Not possible now',
                 onTap: store.destinationControlIsCurrent(selector)
                     ? () => _choose(anchor, selector)
                     : null,
@@ -1577,8 +1553,10 @@ class _SlotDetail extends StatelessWidget {
       height: height,
       name: store.typeShown
           ? Builder(
-              builder: (anchor) => _FxNameKey(
-                name: store.typeLabel(slot.type),
+              builder: (anchor) => ConsoleTitleChoice(
+                label: 'Effect type',
+                value: store.typeLabel(slot.type),
+                unavailableReason: 'Not possible now',
                 onTap: store.typeOptions.isEmpty
                     ? null
                     : () => _chooseType(anchor),
