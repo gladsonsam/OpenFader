@@ -61,7 +61,11 @@ abstract class OutputProcessingStore extends ChangeNotifier
   List<DestinationControlVm> get outputProcessingControls;
   String? get outputProcessingTarget;
   OutputEqSelector? get outputEqSelector;
+  /// The edit of a graphic EQ band goes on after another output is opened.
   OutputEqEdit? captureOutputEqEdit(DestinationControlVm control);
+
+  /// Tells about an edit whose page is closed.
+  void reportOutputEdit(String message);
   void openOutputProcessing(String target);
   @override
   bool destinationControlIsCurrent(DestinationControlVm control);

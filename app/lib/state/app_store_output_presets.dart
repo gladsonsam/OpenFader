@@ -152,6 +152,11 @@ mixin _AppStoreOutputPresets on _AppStoreContext {
       outputGeqDraftError(target);
 
   @override
+  void reportOutputEdit(String message) {
+    if (!_presetDisposed) _reportControlNotice(message);
+  }
+
+  @override
   OutputEqEdit? captureOutputEqEdit(DestinationControlVm control) {
     final mode = outputEqSelector;
     if (mode == null ||
@@ -166,13 +171,20 @@ mixin _AppStoreOutputPresets on _AppStoreContext {
     final index = snapshot.indexOf(control);
     if (index < 0 || control.authority != 'verified') return null;
     final access = controlAccessEpoch;
+    final locks = _outputLockRevision;
+    final band = mode.control != control;
     var busy = false;
     var closed = false;
     const changed = 'EQ changed. Select again.';
+    // The last step of a band still goes to its own output after another one
+    // is opened.
+    bool allowed() =>
+        access == controlAccessEpoch &&
+        locks == _outputLockRevision &&
+        (band || _outputDraftIdentityError(target) == null);
     bool current() =>
         !closed &&
-        access == controlAccessEpoch &&
-        _outputDraftIdentityError(target) == null &&
+        allowed() &&
         _outputSnapshotError(target, snapshot) == null &&
         destinationControlIsCurrent(snapshot[index]) &&
         !_destinationHasPending(control.target);
@@ -182,8 +194,7 @@ mixin _AppStoreOutputPresets on _AppStoreContext {
     /// value from someone else.
     Future<List<DestinationControlVm>?> readAgain(double value, int tried) async {
       await Future<void>.delayed(Duration(milliseconds: ps.moveRetryMs * tried));
-      if (access != controlAccessEpoch ||
-          _outputDraftIdentityError(target) != null ||
+      if (!allowed() ||
           _outputIdentityError(target) != null ||
           _destinationHasPending(control.target)) {
         return null;

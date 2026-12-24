@@ -43,7 +43,7 @@ class _OutputGeqBankState extends State<OutputGeqBank> {
 
   @override
   void dispose() {
-    _active = null;
+    // The last position still goes to the mixer.
     _scroll.dispose();
     super.dispose();
   }
@@ -86,14 +86,20 @@ class _OutputGeqBankState extends State<OutputGeqBank> {
 
   Future<void> _flush(_Move move) async {
     move.busy = true;
-    while (mounted && identical(_active, move) && move.next != null) {
+    final store = widget.store;
+    // With the page closed only the last position is left to send.
+    while (identical(_active, move) && move.next != null) {
       final value = move.next!;
       move.next = null;
       final error = move.age.elapsedMilliseconds > lateMoveMs
           ? 'EQ response delayed. Check the level.'
           : await move.send(value);
-      if (!mounted || !identical(_active, move)) return;
+      if (!identical(_active, move)) return;
       if (error != null) {
+        if (!mounted) {
+          store.reportOutputEdit(error);
+          return;
+        }
         setState(() => _active = null);
         InlineFeedbackScope.show(context, error);
         return;
