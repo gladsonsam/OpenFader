@@ -30,145 +30,109 @@ class _LookDetailState extends State<_LookDetail> {
     final prefs = store.prefs;
     final own = widget.ownMix;
     final soloScope = own ? null : store.exclusiveSoloScope;
-    return _Form([
-      ConsoleFormRow('Appearance', [
-        ..._choices('Appearance', prefs.appearance, const [
-          ('dark', 'Dark'),
-          ('light', 'Light'),
-        ], prefs.setAppearance),
-        _toggle(
-          'High contrast',
-          'High contrast',
-          prefs.highContrast,
-          prefs.setHighContrast,
-        ),
-      ]),
-      ConsoleFormRow('Accent color', _accents(context, prefs)),
-      ConsoleFormRow(
-        'Interface size',
-        _choices('Interface size', prefs.interfaceSize, const [
-          ('compact', 'Compact'),
-          ('comfortable', 'Comfortable'),
-          ('large', 'Large'),
-          ('larger', 'Larger'),
-          ('largest', 'Largest'),
-        ], prefs.setInterfaceSize),
-      ),
-      ConsoleFormRow('Screen', [
-        _toggle(
-          'Keep screen awake',
-          'Keep awake',
-          prefs.keepAwake,
-          prefs.setKeepAwake,
-        ),
-        if (!own)
-          _toggle(
-            'Hold clip indicators',
-            'Hold clip lights',
-            prefs.holdClips,
-            prefs.setHoldClips,
-          ),
-      ]),
-      ConsoleFormRow(
-        'Refresh rate',
-        _choices('Refresh rate', prefs.meterRate, const [
-          (30, '30 fps'),
-          (60, '60 fps'),
-        ], prefs.setMeterRate),
-      ),
-      if (!own)
-        ConsoleFormRow(
-          'Peak hold',
-          _choices('Peak hold', prefs.peakHold, const [
-            (1, '1 second'),
-            (3, '3 seconds'),
-            (5, '5 seconds'),
-          ], prefs.setPeakHold),
-        ),
-      ConsoleFormRow('Faders', [
-        _toggle(
-          'Larger fader touch targets',
-          'Large targets',
-          prefs.largeTargets,
-          prefs.setLargeTargets,
-        ),
-        if (!own)
-          _toggle(
-            'Select on fader touch',
-            'Select on touch',
-            prefs.selectOnFaderTouch,
-            prefs.setSelectOnFaderTouch,
-          ),
-      ]),
-      if (!own) ...[
-        ConsoleFormRow('Selected channel', [
-          _toggle(
-            'Follow last solo',
-            'Follow solo',
-            prefs.followLastSolo,
-            prefs.setFollowLastSolo,
-          ),
-          _toggle(
-            'Same channel on devices',
-            'Same on devices',
-            prefs.followSelection,
-            prefs.setFollowSelection,
-          ),
+    return ConsoleForm(
+      sections: [
+        ConsoleFormSection('Look', [
+          _choice('Appearance', prefs.appearance, const [
+            ('dark', 'Dark'),
+            ('light', 'Light'),
+          ], prefs.setAppearance),
+          _switch('High contrast', prefs.highContrast, prefs.setHighContrast),
+          _accent(context, prefs),
+          _choice('Interface size', prefs.interfaceSize, const [
+            ('compact', 'Compact'),
+            ('comfortable', 'Comfortable'),
+            ('large', 'Large'),
+            ('larger', 'Larger'),
+            ('largest', 'Largest'),
+          ], prefs.setInterfaceSize),
+          _switch('Keep screen awake', prefs.keepAwake, prefs.setKeepAwake),
         ]),
-        if (soloScope != null)
-          ConsoleFormRow('Solo', [
-            _toggle(
-              'Exclusive solo',
-              'One at a time',
-              prefs.exclusiveSolo(soloScope),
-              (on) async {
-                if (store.exclusiveSoloScope != soloScope) {
-                  throw StateError('Mixer changed. Reopen this setting.');
-                }
-                await prefs.setExclusiveSolo(soloScope, on);
-              },
+        ConsoleFormSection('Meters', [
+          _choice('Refresh rate', prefs.meterRate, const [
+            (30, '30 fps'),
+            (60, '60 fps'),
+          ], prefs.setMeterRate),
+          if (!own) ...[
+            _choice('Peak hold', prefs.peakHold, const [
+              (1, '1 second'),
+              (3, '3 seconds'),
+              (5, '5 seconds'),
+            ], prefs.setPeakHold),
+            _switch(
+              'Hold clip indicators',
+              prefs.holdClips,
+              prefs.setHoldClips,
             ),
-          ]),
-        ConsoleFormRow('Channel names', _names(prefs)),
-        ConsoleFormRow(
-          'Start on',
-          _choices('Start on', prefs.startupDest, const [
-            ('connections', 'Connections'),
-            ('last', 'Last mixer'),
-          ], prefs.setStartupDest),
-        ),
-        ConsoleFormRow('When it starts', [
-          _toggle(
-            'Find mixers automatically',
-            'Find mixers',
-            prefs.autoFind,
-            prefs.setAutoFind,
-          ),
-          _toggle(
-            'Reconnect to the last mixer',
-            'Reconnect',
-            prefs.reconnectLast,
-            prefs.setReconnectLast,
-          ),
+          ],
         ]),
-        if (widget.desktop case final desktop?)
-          ConsoleFormRow('Tray', [
-            _toggle(
-              'Close to tray',
-              'Close to tray',
-              desktop.closeToTray,
-              (on) => _ofDesktop(desktop.setCloseToTray(on)),
+        ConsoleFormSection('Faders and selecting', [
+          _switch(
+            'Larger fader touch targets',
+            prefs.largeTargets,
+            prefs.setLargeTargets,
+          ),
+          if (!own) ...[
+            _switch(
+              'Select on fader touch',
+              prefs.selectOnFaderTouch,
+              prefs.setSelectOnFaderTouch,
             ),
-            if (desktop.startupSupported)
-              _toggle(
-                'Start at sign-in in the tray',
-                'Start at sign-in',
-                desktop.startAtSignIn,
-                (on) => _ofDesktop(desktop.setStartAtSignIn(on)),
+            _switch(
+              'Follow last solo',
+              prefs.followLastSolo,
+              prefs.setFollowLastSolo,
+            ),
+            _switch(
+              'Same channel on devices',
+              prefs.followSelection,
+              prefs.setFollowSelection,
+            ),
+          ],
+          if (soloScope != null)
+            _switch('Exclusive solo', prefs.exclusiveSolo(soloScope), (
+              on,
+            ) async {
+              if (store.exclusiveSoloScope != soloScope) {
+                throw StateError('Mixer changed. Reopen this setting.');
+              }
+              await prefs.setExclusiveSolo(soloScope, on);
+            }),
+        ]),
+        if (!own) ...[
+          ConsoleFormSection('Touching a channel name', _names(prefs)),
+          ConsoleFormSection('Startup', [
+            _choice('Start on', prefs.startupDest, const [
+              ('connections', 'Connections'),
+              ('last', 'Last mixer'),
+            ], prefs.setStartupDest),
+            _switch(
+              'Find mixers automatically',
+              prefs.autoFind,
+              prefs.setAutoFind,
+            ),
+            _switch(
+              'Reconnect to the last mixer',
+              prefs.reconnectLast,
+              prefs.setReconnectLast,
+            ),
+            if (widget.desktop case final desktop?) ...[
+              _switch(
+                'Close to tray',
+                desktop.closeToTray,
+                (on) => _ofDesktop(desktop.setCloseToTray(on)),
               ),
+              if (desktop.startupSupported)
+                _switch(
+                  'Start at sign-in in the tray',
+                  desktop.startAtSignIn,
+                  (on) => _ofDesktop(desktop.setStartAtSignIn(on)),
+                ),
+            ],
           ]),
+        ],
       ],
-    ]);
+    );
   }
 
   /// What a tap, a double tap and a hold on the name of a channel do.
@@ -183,24 +147,15 @@ class _LookDetailState extends State<_LookDetail> {
       ),
       ('Hold', prefs.nameGestures.hold, NameAction.select, prefs.setNameHold),
     ])
-      _Key(
-        '$label on a channel name',
-        label: label,
-        value: value.label,
-        trailing: Icons.arrow_drop_down,
-        onTap: (key) async {
-          final chosen = await showAnchoredMenu<NameAction>(key, [
-            for (final action in NameAction.values)
-              if (action != unused)
-                CheckedPopupMenuItem(
-                  value: action,
-                  checked: action == value,
-                  height: AppDesign.controlHeight,
-                  child: Text(action.label),
-                ),
-          ]);
-          if (chosen != null && chosen != value) await set(chosen.name);
-        },
+      _choice(
+        label,
+        value,
+        [
+          for (final action in NameAction.values)
+            if (action != unused) (action, action.label),
+        ],
+        (action) => set(action.name),
+        semanticLabel: '$label on a channel name',
       ),
   ];
 }

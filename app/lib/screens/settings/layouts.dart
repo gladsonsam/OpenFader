@@ -18,98 +18,95 @@ class _LayoutDetail extends StatelessWidget {
     final layouts = store.layouts;
     final ready = layouts.unavailable == null;
     final backups = ready ? layouts.backups : const <LayoutBackup>[];
-    return _Form([
-      ConsoleFormRow('Layout', [
-        _Key(
-          'Edit mixer',
-          label: 'Edit',
-          trailing: Icons.chevron_right,
-          unavailableReason: onEdit == null ? 'Open a mixer first' : null,
-          onTap: (_) => onEdit?.call(),
-        ),
-      ]),
-      if (ready) ...[
-        ConsoleFormRow('Setups', [
-          for (final setup in layouts.setups)
-            _Key(
-              'Setup ${setup.name}',
-              label: setup.name,
-              on: setup.id == layouts.setup,
-              choice: true,
-              onTap: (key) => _setup(context, key, setup),
-            ),
-          _Key(
-            'New setup',
-            label: 'New',
-            trailing: Icons.add,
-            onTap: (_) async {
-              final name = await _name(context);
-              if (name == null) return;
-              await layouts.addSetup(name);
-              toast('“$name” is in use');
-            },
+    return ConsoleForm(
+      sections: [
+        ConsoleFormSection('Layout', [
+          _Line(
+            'Edit mixer',
+            icon: Icons.chevron_right,
+            unavailableReason: onEdit == null ? 'Open a mixer first' : null,
+            onTap: (_) => onEdit?.call(),
           ),
         ]),
-        ConsoleFormRow('Starting layouts', [
-          for (final start in StartLayout.values)
-            _Key(
-              'Starting layout ${start.label}',
-              label: start.label,
-              onTap: (_) => _startFrom(context, start),
-            ),
-        ]),
-        ConsoleFormRow('Layout file', [
-          _Key(
-            'Save to a file',
-            label: 'Save',
-            onTap: (_) async {
-              if (await layouts.save()) toast('Layout saved');
-            },
-          ),
-          _Key(
-            'Open a file',
-            label: 'Open',
-            onTap: (_) async {
-              final picked = await layouts.pick();
-              if (picked == null || !context.mounted) return;
-              final open = await showConsoleConfirmation(
-                context,
-                title: 'Open this layout?',
-                message:
-                    '“${picked.name}” replaces the pages, strips, buttons and colors of this mixer. You can go back to the present layout.',
-                confirmLabel: 'Open layout',
-              );
-              if (open == true) toast(await layouts.open(picked.file));
-            },
-          ),
-          if (layouts.canShare)
-            _Key(
-              'Share',
+        if (ready) ...[
+          ConsoleFormSection('Setups', [
+            for (final setup in layouts.setups)
+              _Line(
+                setup.name,
+                semanticLabel: 'Setup ${setup.name}',
+                value: setup.id == layouts.setup ? 'In use' : '',
+                icon: Icons.more_horiz,
+                onTap: (key) => _setup(context, key, setup),
+              ),
+            _Line(
+              'New setup',
+              icon: Icons.add,
               onTap: (_) async {
-                if (await layouts.share()) toast('Layout shared');
+                final name = await _name(context);
+                if (name == null) return;
+                await layouts.addSetup(name);
+                toast('“$name” is in use');
               },
             ),
-        ]),
+          ]),
+          ConsoleFormSection('Starting layouts', [
+            for (final start in StartLayout.values)
+              _Line(
+                start.label,
+                semanticLabel: 'Starting layout ${start.label}',
+                onTap: (_) => _startFrom(context, start),
+              ),
+          ]),
+          ConsoleFormSection('Layout file', [
+            _Line(
+              'Save to a file',
+              onTap: (_) async {
+                if (await layouts.save()) toast('Layout saved');
+              },
+            ),
+            _Line(
+              'Open a file',
+              onTap: (_) async {
+                final picked = await layouts.pick();
+                if (picked == null || !context.mounted) return;
+                final open = await showConsoleConfirmation(
+                  context,
+                  title: 'Open this layout?',
+                  message:
+                      '“${picked.name}” replaces the pages, strips, buttons and colors of this mixer. You can go back to the present layout.',
+                  confirmLabel: 'Open layout',
+                );
+                if (open == true) toast(await layouts.open(picked.file));
+              },
+            ),
+            if (layouts.canShare)
+              _Line(
+                'Share',
+                onTap: (_) async {
+                  if (await layouts.share()) toast('Layout shared');
+                },
+              ),
+          ]),
+        ],
+        if (layouts.hasPrevious || backups.isNotEmpty)
+          ConsoleFormSection('Earlier', [
+            if (layouts.hasPrevious)
+              _Line(
+                'Go back to previous layout',
+                onTap: (_) async {
+                  await layouts.goBack();
+                  toast('Previous layout is back');
+                },
+              ),
+            if (backups.isNotEmpty)
+              _Line(
+                'Earlier layouts',
+                icon: Icons.arrow_drop_down,
+                onTap: (key) => _earlier(context, key, backups),
+              ),
+          ]),
       ],
-      if (layouts.hasPrevious || backups.isNotEmpty)
-        ConsoleFormRow('Go back to', [
-          if (layouts.hasPrevious)
-            _Key(
-              'Go back to previous layout',
-              label: 'Previous layout',
-              onTap: (_) async {
-                await layouts.goBack();
-                toast('Previous layout is back');
-              },
-            ),
-          if (backups.isNotEmpty)
-            _Key(
-              'Earlier layouts',
-              trailing: Icons.arrow_drop_down,
-              onTap: (key) => _earlier(context, key, backups),
-            ),
-        ]),
-    ]);
+    );
   }
 
   Future<void> _startFrom(BuildContext context, StartLayout start) async {

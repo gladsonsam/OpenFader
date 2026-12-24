@@ -23,74 +23,65 @@ class _HelpDetail extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    Widget page(SettingsSection section) => _Key(
+    Widget page(SettingsSection section) => _Line(
       section.label,
-      trailing: Icons.chevron_right,
+      icon: Icons.chevron_right,
       onTap: (_) => onOpen(section),
     );
-    Widget site(String name, String url, [String? label]) => _Key(
-      name,
-      label: label,
-      trailing: Icons.open_in_new,
-      onTap: (_) => _openSite(url),
-    );
+    Widget site(String name, String url) =>
+        _Line(name, icon: Icons.open_in_new, onTap: (_) => _openSite(url));
     return _Column([
-      _Form([
-        ConsoleFormRow('Guides', [
-          page(SettingsSection.connectionHelp),
-          if (_KeyboardKeys.useful) page(SettingsSection.keyboard),
-        ]),
-        ConsoleFormRow('Tell us', [
-          site('Report a bug', '$_repo/issues/new?labels=bug'),
-          site(
-            'Request a feature',
-            '$_repo/issues/new?labels=enhancement',
-            'Suggest an idea',
-          ),
-        ]),
-        ConsoleFormRow('Diagnostics', [
-          for (final link in links)
-            if (link.row == SettingsLinkPlace.help)
-              _Key(
-                '${link.label}, open',
-                label: 'Open',
-                trailing: Icons.chevron_right,
-                onTap: (_) => link.onOpen(),
+      ConsoleForm(
+        sections: [
+          ConsoleFormSection('Guides', [
+            page(SettingsSection.connectionHelp),
+            if (_KeyboardKeys.useful) page(SettingsSection.keyboard),
+          ]),
+          ConsoleFormSection('Support', [
+            site('Report a bug', '$_repo/issues/new?labels=bug'),
+            site('Request a feature', '$_repo/issues/new?labels=enhancement'),
+
+            for (final link in links)
+              if (link.row == SettingsLinkPlace.help)
+                _Line(
+                  link.label,
+                  icon: Icons.chevron_right,
+                  onTap: (_) => link.onOpen(),
+                ),
+            if (store.mixes.unavailableReason == null)
+              _Line(
+                'Export diagnostics',
+                onTap: (_) async {
+                  await store.exportDiagnostics();
+                  toast('Diagnostics exported');
+                },
               ),
-          if (store.mixes.unavailableReason == null)
-            _Key(
-              'Export diagnostics',
-              label: 'Export',
-              onTap: (_) async {
-                await store.exportDiagnostics();
-                toast('Diagnostics exported');
-              },
-            ),
-        ]),
-        ConsoleFormRow('About OpenFader', [
-          site('Source code', _repo),
-          site('Contributors', '$_repo/graphs/contributors'),
-          _Key(
-            'Licences & credits',
-            onTap: (_) => showConsoleDialog<void>(
-              context,
-              builder: (context) => const ConsoleToolPanel(
-                title: 'Licences & credits',
-                children: [
-                  Flexible(
-                    child: SingleChildScrollView(
-                      child: ConsoleText(
-                        'OpenFader is free and open source. The project repository contains the current licence and contributor information.\n\n'
-                        'Interface typeface: Barlow. Toolbar symbols and the OpenFader logo are vector artwork.',
+          ]),
+          ConsoleFormSection('About OpenFader', [
+            site('Source code', _repo),
+            site('Contributors', '$_repo/graphs/contributors'),
+            _Line(
+              'Licences & credits',
+              onTap: (_) => showConsoleDialog<void>(
+                context,
+                builder: (context) => const ConsoleToolPanel(
+                  title: 'Licences & credits',
+                  children: [
+                    Flexible(
+                      child: SingleChildScrollView(
+                        child: ConsoleText(
+                          'OpenFader is free and open source. The project repository contains the current licence and contributor information.\n\n'
+                          'Interface typeface: Barlow. Toolbar symbols and the OpenFader logo are vector artwork.',
+                        ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
-          ),
-        ]),
-      ]),
+          ]),
+        ],
+      ),
       Padding(
         padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
         child: Row(

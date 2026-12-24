@@ -126,43 +126,41 @@ class _AccessLimitsDetailState extends State<AccessLimitsDetail> {
             child: ConsoleText(summary, tone: ConsoleTextTone.muted),
           ),
         ConsoleForm(
-          rows: [
-            ConsoleFormRow('Passcode', [
-              ConsoleFormKey(
+          sections: [
+            ConsoleFormSection('Passcode', [
+              ConsoleFormLine(
                 locked
                     ? 'Unlock'
                     : store.accessHasPasscode
                     ? 'Lock'
                     : 'Set passcode',
-                trailing: locked ? Icons.lock_open : Icons.lock_outline,
+                icon: locked ? Icons.lock_open : Icons.lock_outline,
                 onPressed: (_) => _lock(),
               ),
             ]),
-            for (final (label, outputs) in const [
+            for (final (title, outputs) in const [
               ('Blocked', false),
               ('Blocked outputs', true),
             ])
-              if (options.any((o) => o.key.startsWith('target:') == outputs))
-                ConsoleFormRow(label, [
-                  for (final option in options)
-                    if (option.key.startsWith('target:') == outputs)
-                      Semantics(
-                        hint: option.coverage,
-                        child: ConsoleFormKey(
-                          option.label,
-                          semanticLabel: 'Block ${option.label}',
-                          on: blocked.contains(option.key),
-                          tone: ConsoleKeyTone.danger,
-                          unavailableReason: locked ? 'Unlock first' : null,
-                          onPressed: (_) => _run(
-                            () => store.setAccessBlocked(
-                              option.key,
-                              !blocked.contains(option.key),
-                            ),
+              ConsoleFormSection(title, [
+                for (final option in options)
+                  if (option.key.startsWith('target:') == outputs)
+                    Semantics(
+                      hint: option.coverage,
+                      child: ConsoleFormLine(
+                        option.label,
+                        semanticLabel: 'Block ${option.label}',
+                        on: blocked.contains(option.key),
+                        unavailableReason: locked ? 'Unlock first' : null,
+                        onPressed: (_) => _run(
+                          () => store.setAccessBlocked(
+                            option.key,
+                            !blocked.contains(option.key),
                           ),
                         ),
                       ),
-                ]),
+                    ),
+              ]),
           ],
         ),
         ConsoleFeedback(message: _error),

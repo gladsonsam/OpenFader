@@ -4,157 +4,154 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../design.dart';
 import '../../palette.dart';
-import '../controls/console_key.dart';
+import '../controls/console_switch.dart';
+import '../overlays/console_notice.dart';
 import '../text/console_text.dart';
 import 'console_sections.dart';
 
-/// Settings as rows: a name at the left and its keys beside it. All keys of a
-/// form have the same width and stand in the same columns.
+/// Settings under headings, in as many columns as have room. A name and its
+/// value stay near each other, however wide the window is.
 class ConsoleForm extends StatelessWidget {
-  final List<ConsoleFormRow> rows;
+  final List<ConsoleFormSection> sections;
+  const ConsoleForm({super.key, required this.sections});
 
-  /// Around each row, over its full width.
-  final Widget Function(ConsoleFormRow row, Widget child)? frame;
-  const ConsoleForm({super.key, required this.rows, this.frame});
-
-  static const _gap = AppDesign.spaceSm;
-  static const _least = AppDesign.touchTarget * 3;
-  static const _widest = AppDesign.touchTarget * 4.5;
-  static const _name = AppDesign.touchTarget * 3.5;
-
-  /// Below this the name stands over its keys.
-  static const _beside = AppDesign.narrowBreakpoint;
+  static const _least = AppDesign.touchTarget * 8;
+  static const _widest = AppDesign.touchTarget * 12;
+  static const _gap = AppDesign.spaceXl;
+  static const _most = 4;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) {
-      final scale = MediaQuery.textScalerOf(context).scale;
-      final beside = box.maxWidth >= scale(_beside);
-      final name = beside ? scale(_name) : 0.0;
-      final room = box.maxWidth - AppDesign.spaceMd * 2 - name;
-      final columns = ((room + _gap) / (scale(_least) + _gap)).floor().clamp(
-        math.min(2, (room / AppDesign.touchTarget).floor()),
-        8,
+      final least = MediaQuery.textScalerOf(context).scale(_least);
+      final fit = ((box.maxWidth + _gap) / (least + _gap)).floor().clamp(
+        1,
+        _most,
       );
+      final columns = _columns(fit);
       final width = math.min(
-        (room - _gap * (columns - 1)) / columns,
-        scale(_widest),
+        (box.maxWidth - _gap * (fit - 1)) / fit,
+        fit == 1 ? double.infinity : _widest,
       );
-      return ConsoleSections(
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: _gap,
         children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: AppDesign.spaceSm),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              spacing: beside ? 0 : AppDesign.spaceXs,
-              children: [
-                for (final row in rows)
-                  _framed(
-                    row,
-                    Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AppDesign.spaceMd,
-                        vertical: AppDesign.spaceXs,
-                      ),
-                      child: beside
-                          ? Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                SizedBox(
-                                  width: name,
-                                  height: ConsoleSectionRow.heightOf(context),
-                                  child: Align(
-                                    alignment: Alignment.centerLeft,
-                                    child: _label(row),
-                                  ),
-                                ),
-                                Expanded(child: _keys(row, width)),
-                              ],
-                            )
-                          : Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              spacing: AppDesign.spaceXs,
-                              children: [_label(row), _keys(row, width)],
-                            ),
-                    ),
-                  ),
-              ],
+          for (final column in columns)
+            SizedBox(
+              width: width,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: AppDesign.spaceXl,
+                children: column,
+              ),
             ),
-          ),
         ],
       );
     },
   );
 
-  Widget _framed(ConsoleFormRow row, Widget child) {
-    final shown = row.dim
-        ? Opacity(opacity: AppDesign.lastKnownOpacity, child: child)
-        : child;
-    return frame?.call(row, shown) ?? shown;
+  /// The sections in reading order, in columns as even as can be. A section
+  /// longer than a column goes on in the next one.
+  List<List<ConsoleFormSection>> _columns(int most) {
+    final filled = [
+      for (final section in sections)
+        if (section.lines.isNotEmpty) section,
+    ];
+    if (most == 1) return [filled];
+    final all = filled.fold(0, (sum, section) => sum + section._size);
+    final share = math.max((all / most).ceil(), 8);
+    final parts = [for (final section in filled) ...section._parts(share)];
+    for (var limit = share; ; limit++) {
+      final columns = <List<ConsoleFormSection>>[[]];
+      var used = 0;
+      for (final part in parts) {
+        if (used > 0 && used + part._size > limit) {
+          columns.add([]);
+          used = 0;
+        }
+        columns.last.add(part);
+        used += part._size;
+      }
+      if (columns.length <= most) return columns;
+    }
   }
+}
 
-  Widget _label(ConsoleFormRow row) => ConsoleText(
-    row.label,
-    tone: ConsoleTextTone.muted,
-    weight: FontWeight.w500,
-    maxLines: 1,
-    overflow: TextOverflow.ellipsis,
-  );
+/// Lines under one heading. All lines have the same height.
+class ConsoleFormSection extends StatelessWidget {
+  final String title;
+  final List<Widget> lines;
+  const ConsoleFormSection(this.title, this.lines, {super.key});
 
-  Widget _keys(ConsoleFormRow row, double width) => Wrap(
-    spacing: _gap,
-    runSpacing: AppDesign.spaceXs,
+  /// In lines, with the heading and the space under it.
+  int get _size => lines.length + 2;
+
+  List<ConsoleFormSection> _parts(int share) => _size <= share
+      ? [this]
+      : [
+          for (var i = 0; i < lines.length; i += share - 2)
+            ConsoleFormSection(
+              title,
+              lines.sublist(i, math.min(i + share - 2, lines.length)),
+            ),
+        ];
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      for (final key in row.keys) SizedBox(width: width, child: key),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(
+          AppDesign.spaceMd,
+          0,
+          AppDesign.spaceMd,
+          AppDesign.spaceXs,
+        ),
+        child: Semantics(
+          header: true,
+          child: ConsoleText(
+            title,
+            role: ConsoleTextRole.smallLabel,
+            tone: ConsoleTextTone.muted,
+            weight: FontWeight.w600,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      ),
+      ConsoleSections(children: lines),
     ],
   );
 }
 
-/// One row of a [ConsoleForm].
-class ConsoleFormRow {
+/// One setting: its name, and at the right end its value or its switch.
+class ConsoleFormLine extends StatelessWidget {
   final String label;
-  final List<Widget> keys;
+  final String value;
 
-  /// As it was last known.
-  final bool dim;
-  const ConsoleFormRow(this.label, this.keys, {this.dim = false});
-}
-
-/// A key of a [ConsoleForm].
-class ConsoleFormKey extends StatelessWidget {
-  final String label;
-
-  /// Under [label], for a key that sets more than on and off.
-  final String? value;
-
-  /// On or off. Null for a key that opens or does something.
+  /// On or off. Null where there is no switch.
   final bool? on;
 
-  /// One of a few, instead of on and off.
-  final bool choice;
-  final bool danger;
+  /// Behind the value: what a tap leads to.
+  final IconData? icon;
 
-  /// When it is on.
-  final ConsoleKeyTone tone;
-
-  /// A color before [label], for a key that sets it.
+  /// A color before the value, for a line that sets it.
   final Color? swatch;
-  final IconData? trailing;
+  final bool danger;
   final String? semanticLabel;
   final String? unavailableReason;
 
-  /// Gets the key, for a menu beside it.
-  final ValueChanged<BuildContext> onPressed;
-  const ConsoleFormKey(
+  /// Gets the line, for a menu beside it. Null for one that is only read.
+  final ValueChanged<BuildContext>? onPressed;
+  const ConsoleFormLine(
     this.label, {
     super.key,
-    this.value,
+    this.value = '',
     this.on,
-    this.choice = false,
-    this.danger = false,
-    this.tone = ConsoleKeyTone.accent,
+    this.icon,
     this.swatch,
-    this.trailing,
+    this.danger = false,
     this.semanticLabel,
     this.unavailableReason,
     required this.onPressed,
@@ -163,75 +160,91 @@ class ConsoleFormKey extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
-    final off = unavailableReason != null;
-    final value = this.value;
+    final reason = unavailableReason;
+    final press = reason == null ? onPressed : null;
     final name = semanticLabel ?? label;
-    return ConsoleKey(
-      label: label,
-      semanticLabel: value == null ? name : '$name, $value',
-      width: double.infinity,
-      height: ConsoleSectionRow.heightOf(context),
-      horizontalPadding: AppDesign.spaceSm,
-      toggle: on != null,
-      on: on ?? false,
-      tone: tone,
-      outlined: choice,
-      foreground: danger && !off ? p.readable(p.mute) : null,
-      unavailableReason: unavailableReason,
-      onPressed: off ? null : () => onPressed(context),
-      trailing: switch (trailing) {
-        final icon? => Icon(
-          icon,
-          size: AppDesign.removeIconSize,
-          color: p.mutedText,
-        ),
-        null => null,
-      },
-      glyph: value == null
-          ? _swatched(context)
-          : FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerLeft,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  ConsoleText(
-                    label,
-                    role: ConsoleTextRole.caption,
-                    tone: ConsoleTextTone.muted,
-                    maxLines: 1,
-                  ),
-                  ConsoleText(
-                    value,
-                    weight: FontWeight.w600,
-                    tone: off ? ConsoleTextTone.subtle : ConsoleTextTone.normal,
-                    maxLines: 1,
-                  ),
-                ],
+    final on = this.on;
+    final body = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
+      child: Row(
+        spacing: AppDesign.spaceSm,
+        children: [
+          Expanded(
+            child: ExcludeSemantics(
+              excluding: on != null,
+              child: ConsoleText(
+                label,
+                tone: reason != null
+                    ? ConsoleTextTone.subtle
+                    : danger
+                    ? ConsoleTextTone.danger
+                    : ConsoleTextTone.normal,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
             ),
-    );
-  }
-
-  Widget? _swatched(BuildContext context) {
-    final color = swatch;
-    if (color == null) return null;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      spacing: AppDesign.spaceSm,
-      children: [
-        DecoratedBox(
-          decoration: BoxDecoration(
-            color: color,
-            borderRadius: AppDesign.actionCorners,
           ),
-          child: const SizedBox.square(dimension: AppDesign.spaceLg),
+          if (swatch case final color?)
+            DecoratedBox(
+              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+              child: const SizedBox.square(dimension: AppDesign.spaceMd),
+            ),
+          if (value.isNotEmpty)
+            Flexible(
+              child: ConsoleText(
+                value,
+                tone: ConsoleTextTone.muted,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          if (icon case final icon?)
+            Icon(icon, size: AppDesign.removeIconSize, color: p.mutedText),
+          if (on != null)
+            ConsoleSwitch(
+              label: name,
+              value: on,
+              onChanged: press == null ? null : (_) => press(context),
+            ),
+        ],
+      ),
+    );
+    return SizedBox(
+      height: ConsoleSectionRow.heightOf(context),
+      child: Semantics(
+        hint: reason,
+        child: ConsoleReasonTap(
+          reason: reason,
+          child: on != null
+              ? Material(
+                  type: MaterialType.transparency,
+                  child: InkWell(
+                    // The switch is what gets the focus and is read out.
+                    excludeFromSemantics: true,
+                    canRequestFocus: false,
+                    onTap: press == null ? null : () => press(context),
+                    child: body,
+                  ),
+                )
+              : onPressed == null
+              ? body
+              : Semantics(
+                  button: true,
+                  enabled: press != null,
+                  label: name,
+                  value: value.isEmpty ? null : value,
+                  onTap: press == null ? null : () => press(context),
+                  excludeSemantics: true,
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: InkWell(
+                      onTap: press == null ? null : () => press(context),
+                      child: body,
+                    ),
+                  ),
+                ),
         ),
-        Flexible(
-          child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
-        ),
-      ],
+      ),
     );
   }
 }

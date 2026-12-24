@@ -21,147 +21,134 @@ class _FilesDetail extends StatelessWidget {
     // A browser keeps no files of its own.
     final files = store.mixes.unavailableReason == null;
     final saved = store.recents.items;
-    return _Form([
-      if (files) ...[
-        ConsoleFormRow('Backup', [
-          _Key(
-            'Export backup',
-            label: 'Export',
-            onTap: (_) async {
-              await store.exportBackup();
-              toast('Backup exported');
-            },
-          ),
-          _Key('Import backup', label: 'Import', onTap: (_) => _add(context)),
-          _toggle(
-            'Back up automatically',
-            'Automatic',
-            store.prefs.autoBackup,
-            _automatic,
-          ),
-        ]),
-        ConsoleFormRow('Local mixes', [
-          for (final mix in store.mixes.mixes)
-            _Key(
-              'Mix ${mix.name}',
-              label: mix.mixerModel,
-              value: mix.name,
-              trailing: Icons.more_horiz,
-              onTap: (key) => _mix(context, key, mix),
+    return ConsoleForm(
+      sections: [
+        if (files) ...[
+          ConsoleFormSection('Backup', [
+            _Line(
+              'Export backup',
+              onTap: (_) async {
+                await store.exportBackup();
+                toast('Backup exported');
+              },
             ),
-          _Key('Import mix', label: 'Import', onTap: (_) => _importMix()),
-          _Key(
-            'Open offline mixer',
-            label: 'Work offline',
-            onTap: (_) => onOpenMixer(),
+            _Line('Import backup', onTap: (_) => _add(context)),
+            _switch(
+              'Back up automatically',
+              store.prefs.autoBackup,
+              _automatic,
+            ),
+          ]),
+          ConsoleFormSection('Local mixes', [
+            for (final mix in store.mixes.mixes)
+              _Line(
+                mix.name,
+                semanticLabel: 'Mix ${mix.name}',
+                value: mix.mixerModel,
+                icon: Icons.more_horiz,
+                onTap: (key) => _mix(context, key, mix),
+              ),
+            _Line('Import mix', onTap: (_) => _importMix()),
+            _Line('Open offline mixer', onTap: (_) => onOpenMixer()),
+          ]),
+        ],
+        if (saved.isNotEmpty)
+          ConsoleFormSection('Saved mixers', [
+            for (final mixer in saved)
+              _Line(
+                mixer.title,
+                semanticLabel: 'Forget ${mixer.title}',
+                value: mixer.detail,
+                icon: Icons.close,
+                onTap: (_) => confirm(
+                  title: 'Forget ${mixer.title}?',
+                  body: 'Remove this saved address from this device. Your mixes will stay.',
+                  action: 'Forget mixer',
+                  onConfirm: () async {
+                    await store.recents.forget(mixer.addr);
+                    toast('Mixer forgotten');
+                  },
+                ),
+              ),
+          ]),
+        ConsoleFormSection('App data', [
+          if (files)
+            FutureBuilder<int>(
+              future: store.appStorageBytes(),
+              builder: (context, size) => _action(
+                'Clear cache',
+                value: size.hasData ? _bytes(size.data!) : '–',
+                title: 'Clear cache?',
+                body: 'Temporary app files will be removed. Local mixes, scenes/shows, saved mixers and preferences will stay.',
+                confirmLabel: 'Clear cache',
+                run: store.clearCache,
+                done: 'Cache cleared',
+              ),
+            ),
+          if (saved.isNotEmpty)
+            _action(
+              'Forget saved mixers',
+              title: 'Forget saved mixers?',
+              body:
+                  '${saved.length} saved mixer(s) will be removed from this device. Your mixes will stay.',
+              confirmLabel: 'Forget mixers',
+              run: store.forgetMixers,
+              done: 'Saved mixers forgotten',
+            ),
+          _action(
+            'Reset preferences',
+            title: 'Reset preferences?',
+            body: 'Display, control, meter and connection preferences will return to their defaults. Pages, saved layouts, mixes and mixer addresses will stay.',
+            confirmLabel: 'Reset preferences',
+            run: store.resetPrefs,
+            done: 'Preferences reset',
+          ),
+          _action(
+            'Delete layouts',
+            danger: true,
+            title: 'Delete all layouts?',
+            body: 'Every page, setup, saved layout and strip setting will be removed for every mixer. You can go back to it on Mixer page.',
+            confirmLabel: 'Delete layouts',
+            run: store.deleteLayouts,
+            done: 'Layouts deleted',
+          ),
+          if (files)
+            _action(
+              'Delete local mixes',
+              danger: true,
+              title: 'Delete local mixes?',
+              body:
+                  '${store.mixes.mixes.length} local mix(es) and local backups will be removed. Scenes/shows and processor presets will stay. Export a backup first if you want to keep them.',
+              confirmLabel: 'Delete mixes',
+              run: store.deleteMixes,
+              done: 'Local mixes deleted',
+            ),
+          _action(
+            'Reset all app data',
+            danger: true,
+            title: 'Reset all app data?',
+            body: 'Scenes, shows, local mixes, processor presets, saved mixers and preferences will be removed. So will every page, setup and saved layout, and their backups. Access limits and their passcode will stay. A connected mixer will not change.',
+            confirmLabel: 'Reset app data',
+            run: store.fullReset,
+            done: 'App data reset',
           ),
         ]),
       ],
-      if (saved.isNotEmpty)
-        ConsoleFormRow('Saved mixers', [
-          for (final mixer in saved)
-            _Key(
-              'Forget ${mixer.title}',
-              label: mixer.detail,
-              value: mixer.title,
-              trailing: Icons.close,
-              onTap: (_) => confirm(
-                title: 'Forget ${mixer.title}?',
-                body:
-                    'Remove this saved address from this device. Your mixes will stay.',
-                action: 'Forget mixer',
-                onConfirm: () async {
-                  await store.recents.forget(mixer.addr);
-                  toast('Mixer forgotten');
-                },
-              ),
-            ),
-        ]),
-      ConsoleFormRow('App data', [
-        if (files)
-          FutureBuilder<int>(
-            future: store.appStorageBytes(),
-            builder: (context, size) => _action(
-              'Clear cache',
-              value: size.hasData ? _bytes(size.data!) : '–',
-              title: 'Clear cache?',
-              body: 'Temporary app files will be removed. Local mixes, scenes/shows, saved mixers and preferences will stay.',
-              confirmLabel: 'Clear cache',
-              run: store.clearCache,
-              done: 'Cache cleared',
-            ),
-          ),
-        if (saved.isNotEmpty)
-          _action(
-            'Forget saved mixers',
-            label: 'Forget mixers',
-            title: 'Forget saved mixers?',
-            body:
-                '${saved.length} saved mixer(s) will be removed from this device. Your mixes will stay.',
-            confirmLabel: 'Forget mixers',
-            run: store.forgetMixers,
-            done: 'Saved mixers forgotten',
-          ),
-        _action(
-          'Reset preferences',
-          title: 'Reset preferences?',
-          body: 'Display, control, meter and connection preferences will return to their defaults. Pages, saved layouts, mixes and mixer addresses will stay.',
-          confirmLabel: 'Reset preferences',
-          run: store.resetPrefs,
-          done: 'Preferences reset',
-        ),
-      ]),
-      ConsoleFormRow('Delete', [
-        _action(
-          'Delete layouts',
-          label: 'Layouts',
-          danger: true,
-          title: 'Delete all layouts?',
-          body: 'Every page, setup, saved layout and strip setting will be removed for every mixer. You can go back to it on Mixer page.',
-          confirmLabel: 'Delete layouts',
-          run: store.deleteLayouts,
-          done: 'Layouts deleted',
-        ),
-        if (files)
-          _action(
-            'Delete local mixes',
-            label: 'Local mixes',
-            danger: true,
-            title: 'Delete local mixes?',
-            body:
-                '${store.mixes.mixes.length} local mix(es) and local backups will be removed. Scenes/shows and processor presets will stay. Export a backup first if you want to keep them.',
-            confirmLabel: 'Delete mixes',
-            run: store.deleteMixes,
-            done: 'Local mixes deleted',
-          ),
-        _action(
-          'Reset all app data',
-          label: 'All app data',
-          danger: true,
-          title: 'Reset all app data?',
-          body: 'Scenes, shows, local mixes, processor presets, saved mixers and preferences will be removed. So will every page, setup and saved layout, and their backups. Access limits and their passcode will stay. A connected mixer will not change.',
-          confirmLabel: 'Reset app data',
-          run: store.fullReset,
-          done: 'App data reset',
-        ),
-      ]),
-    ]);
+    );
   }
 
   /// Asks before it does something that cannot be undone.
   Widget _action(
     String name, {
-    String? label,
-    String? value,
+    String value = '',
     bool danger = false,
     required String title,
     required String body,
     required String confirmLabel,
     required Future<void> Function() run,
     required String done,
-  }) => _Key(
+  }) => _Line(
     name,
-    label: label,
     value: value,
     danger: danger,
     onTap: (_) => confirm(

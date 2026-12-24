@@ -1,36 +1,42 @@
 part of '../settings.dart';
 
 /// The accents to choose from and one of your own.
-List<Widget> _accents(BuildContext context, PrefsService prefs) {
-  final p = ConsolePalette.of(context);
-  final own = ConsolePalette.isAccentCode(prefs.accent);
-  return [
-    for (final (value, label) in const [
-      ('lime', 'Lime'),
-      ('ocean', 'Ocean'),
-      ('violet', 'Violet'),
-    ])
-      _Key(
-        'Accent color, $label',
-        label: label,
-        swatch: p.copyWith(accentName: value).accentFill,
-        on: prefs.accent == value,
-        choice: true,
-        onTap: (_) => prefs.setAccent(value),
-      ),
-    _Key(
-      'Your own color',
-      label: 'Your own',
-      swatch: own ? p.accentFill : p.mutedText,
-      on: own,
-      choice: true,
-      onTap: (key) => showAnchoredPopover<void>(
-        label: 'Your own color',
-        key,
-        (_) => _AccentPicker(prefs),
-      ),
-    ),
+Widget _accent(BuildContext context, PrefsService prefs) {
+  const own = 'own';
+  final name = ConsolePalette.isAccentCode(prefs.accent) ? own : prefs.accent;
+  const options = [
+    ('lime', 'Lime'),
+    ('ocean', 'Ocean'),
+    ('violet', 'Violet'),
+    (own, 'Your own'),
   ];
+  return _Line(
+    'Accent color',
+    swatch: ConsolePalette.of(context).accentFill,
+    value: [
+      for (final (option, label) in options)
+        if (option == name) label,
+    ].join(),
+    icon: Icons.arrow_drop_down,
+    onTap: (line) async {
+      final chosen = await showAnchoredMenu<String>(line, [
+        for (final (option, label) in options)
+          CheckedPopupMenuItem(
+            value: option,
+            checked: option == name,
+            height: AppDesign.controlHeight,
+            child: Text(label),
+          ),
+      ]);
+      if (chosen == null || !line.mounted) return;
+      if (chosen != own) return prefs.setAccent(chosen);
+      await showAnchoredPopover<void>(
+        label: 'Your own color',
+        line,
+        (_) => _AccentPicker(prefs),
+      );
+    },
+  );
 }
 
 /// Two bars to drag: the color and how strong it is. The keys above show it.

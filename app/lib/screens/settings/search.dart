@@ -25,7 +25,7 @@ const _settingsRows = <(SettingsSection, List<(String, String)>)>[
   (
     SettingsSection.mixer,
     [
-      ('Mixer name', 'rename'),
+      ('Name', 'rename mixer'),
       ('Stored LAN settings', 'network ip address'),
     ],
   ),
@@ -37,8 +37,8 @@ const _settingsRows = <(SettingsSection, List<(String, String)>)>[
     SettingsSection.layout,
     [
       ('Edit mixer', 'layout strips pages bars buttons meters customize'),
-      ('Setups', 'layout name person venue'),
-      ('Starting layouts', 'front of house monitors template reset default'),
+      ('New setup', 'setups layout name person venue'),
+      ('Front of house', 'starting layouts template reset default'),
       ('Save to a file', 'layout export'),
       ('Open a file', 'layout import load'),
       ('Share', 'layout send'),
@@ -62,7 +62,9 @@ const _settingsRows = <(SettingsSection, List<(String, String)>)>[
       ('Follow last solo', 'pfl'),
       ('Same channel on devices', 'follow select sync'),
       ('Exclusive solo', 'pfl one'),
-      ('Channel names', 'touching gesture tap double hold rename mute solo'),
+      ('Tap', 'touching a channel name gesture rename mute solo'),
+      ('Double tap', 'touching a channel name gesture'),
+      ('Hold', 'touching a channel name gesture'),
       ('Start on', 'open startup screen'),
       ('Find mixers automatically', 'discover search network'),
       ('Reconnect to the last mixer', 'automatic connect'),
@@ -76,12 +78,10 @@ const _settingsRows = <(SettingsSection, List<(String, String)>)>[
       ('Export backup', 'save file copy shows scenes layouts presets mixes'),
       ('Import backup', 'restore add file open'),
       ('Back up automatically', 'backup mixes'),
-      ('Local mixes', 'export saved offline'),
-      ('Import mix', 'add file open'),
+      ('Import mix', 'local mixes add file open'),
       ('Open offline mixer', 'work'),
-      ('Saved mixers', 'recent forget address'),
       ('Clear cache', 'app storage size free space'),
-      ('Forget saved mixers', 'delete recent'),
+      ('Forget saved mixers', 'delete recent address'),
       ('Reset preferences', 'default settings'),
       ('Delete layouts', 'reset remove'),
       ('Delete local mixes', 'remove'),
@@ -110,7 +110,11 @@ const _settingsRows = <(SettingsSection, List<(String, String)>)>[
 List<(String, String)> _mixerRows(SettingsStore store) => [
   for (final MapEntry(key: title, value: group)
       in _setupGroups(store).entries) ...[
-    if (group.controls.isNotEmpty) (title, group.words),
+    for (final control in group.controls)
+      (
+        _MixerDetail._short(control, title),
+        '$title ${control.label} ${control.targetLabel}',
+      ),
     for (final action in group.actions) (action.label, title),
   ],
 ];
@@ -130,7 +134,6 @@ List<_Found> _findSettings(
     'Export backup',
     'Import backup',
     'Back up automatically',
-    'Local mixes',
     'Import mix',
     'Open offline mixer',
     'Clear cache',
@@ -139,10 +142,10 @@ List<_Found> _findSettings(
   };
   const ofLayout = {
     'Save to a file',
-    'Setups',
+    'New setup',
+    'Front of house',
     'Share',
     'Open a file',
-    'Starting layouts',
     'Earlier layouts',
   };
   final files = store.mixes.unavailableReason == null;
@@ -180,7 +183,7 @@ List<_Found> _findSettings(
                 store.layouts.hasPrevious) &&
             (row != 'Earlier layouts' || store.layouts.backups.isNotEmpty) &&
             (row != 'Stored LAN settings' || store.storedLan.lanOffered) &&
-            (row != 'Saved mixers' && row != 'Forget saved mixers' ||
+            (row != 'Forget saved mixers' ||
                 store.recents.items.isNotEmpty) &&
             (row != 'Exclusive solo' || store.exclusiveSoloScope != null))
           own(
