@@ -520,8 +520,15 @@ impl Rack {
     }
 
     /// One step back or forward. A parameter has to be set by the caller;
-    /// `loaded` says whether that is possible for a slot.
-    pub fn step(&mut self, back: bool, loaded: impl Fn(&str) -> bool) -> Done<Option<Turn>> {
+    /// `loaded` says whether that is possible for a slot. `missing` are slots
+    /// whose plugins are not installed. Their steps are left out, or none of
+    /// the steps before could be reached.
+    pub fn step(
+        &mut self,
+        back: bool,
+        loaded: impl Fn(&str) -> bool,
+        missing: impl Fn(&str) -> bool,
+    ) -> Done<Option<Turn>> {
         if let Some(reason) = &self.locked {
             return Err(reason.clone());
         }
@@ -532,7 +539,16 @@ impl Rack {
             return Err(format!("There is nothing to {word}."));
         };
         let mut turn = None;
+        let mut left_out = None;
         match &step.change {
+            Change::Param { slot, .. } if missing(slot) => {
+                let plugin = self.slot(slot).map(|(_, slot)| slot.plugin.name.as_str());
+                let word = if back { "undone" } else { "redone" };
+                left_out = Some(format!(
+                    "This step cannot be {word}: {} is not installed.",
+                    plugin.unwrap_or("the plugin")
+                ));
+            }
             Change::Rack { before, after } => {
                 self.chains = if back { before } else { after }.clone();
                 self.unsaved = true;
@@ -561,7 +577,7 @@ impl Rack {
         } else {
             self.undo.extend(self.redo.pop());
         }
-        Ok(turn)
+        left_out.map_or(Ok(turn), Err)
     }
 
     // Files
