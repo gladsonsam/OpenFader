@@ -1356,6 +1356,8 @@ struct RemoteHost {
     web_dir: Option<PathBuf>,
     web_preferences: Option<PathBuf>,
     web_startup_error: std::sync::Mutex<Option<String>>,
+    /// Why app connections that are wanted do not run.
+    app_startup_error: std::sync::Mutex<Option<String>>,
     microphone_authorized: std::sync::atomic::AtomicBool,
 }
 /// The desktop toggle and headless CLI start the same native TLS service.
@@ -1370,7 +1372,7 @@ async fn enable_app_listener(
     }
     let bound = tokio::net::TcpListener::bind((ip, port))
         .await
-        .map_err(|e| format!("Could not bind app port: {e}"))?;
+        .map_err(|e| web_host::bind_error(port, "app connections", e))?;
     let addr = bound.local_addr().map_err(|e| e.to_string())?;
     let (tx, rx) = tokio::sync::oneshot::channel();
     app.remote.access.set_enabled(true);
@@ -1403,7 +1405,7 @@ async fn remote_admin(
     let result = match (method.as_str(), uri.path()) {
         ("GET", "/api/remote/v1/status") => {
             let mut status = web_host::status(&app).await;
-            status.as_object_mut().unwrap().extend(serde_json::json!({"enabled":listener.is_some(),"port":listener.as_ref().map(|v| v.0.port()),"fingerprint":app.remote.access.fingerprint(),"password_required":app.remote.access.password_required(),"paired":app.remote.access.paired(),"waiting":app.remote.access.waiting(&app.engine)}).as_object().unwrap().clone());
+            status.as_object_mut().unwrap().extend(serde_json::json!({"enabled":listener.is_some(),"app_reason":app.remote.app_startup_error.lock().unwrap().clone(),"port":listener.as_ref().map(|v| v.0.port()),"fingerprint":app.remote.access.fingerprint(),"password_required":app.remote.access.password_required(),"paired":app.remote.access.paired(),"waiting":app.remote.access.waiting(&app.engine)}).as_object().unwrap().clone());
             status
         }
         ("POST", "/api/remote/v1/web_enable") => {
@@ -1487,6 +1489,7 @@ async fn remote_admin(
                     return error_reply(StatusCode::INTERNAL_SERVER_ERROR, error);
                 }
             }
+            *app.remote.app_startup_error.lock().unwrap() = None;
             let address = listener.as_ref().unwrap().0;
             if let Err(error) = web_host::save_app_preference(&app, Some(address)) {
                 return error_reply(StatusCode::CONFLICT, error);
@@ -1505,6 +1508,7 @@ async fn remote_admin(
                 }
             }
             stop_listener(listener.take()).await;
+            *app.remote.app_startup_error.lock().unwrap() = None;
             if let Err(error) = web_host::save_app_preference(&app, None) {
                 return error_reply(StatusCode::CONFLICT, error);
             }
@@ -1946,6 +1950,7 @@ pub async fn run_with_full(
             .filter(|_| desktop_instance.is_some())
             .map(|root| root.join("web-host.json")),
         web_startup_error: std::sync::Mutex::new(None),
+        app_startup_error: std::sync::Mutex::new(None),
         // Only macOS requires authorization relayed from the desktop UI. ASIO
         // reports its own device access failures when the stream is opened.
         microphone_authorized: std::sync::atomic::AtomicBool::new(!cfg!(target_os = "macos")),
@@ -2015,6 +2020,7 @@ pub async fn run_with_full(
         let mut listener = remote.listener.lock().await;
         if let Err(error) = web_host::restore_app(&state, &mut listener).await {
             eprintln!("openfader-serve: {error}");
+            *remote.app_startup_error.lock().unwrap() = Some(error);
             waits = true;
         }
     }
@@ -2346,6 +2352,7 @@ mod remote_router_tests {
             web_dir: None,
             web_preferences: None,
             web_startup_error: std::sync::Mutex::new(None),
+            app_startup_error: std::sync::Mutex::new(None),
             microphone_authorized: std::sync::atomic::AtomicBool::new(false),
         });
         let app = AppState {
@@ -2428,6 +2435,7 @@ mod remote_router_tests {
             web_dir: None,
             web_preferences: None,
             web_startup_error: std::sync::Mutex::new(None),
+            app_startup_error: std::sync::Mutex::new(None),
             microphone_authorized: std::sync::atomic::AtomicBool::new(false),
         });
         let app = AppState {

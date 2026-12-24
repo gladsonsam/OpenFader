@@ -220,6 +220,7 @@ class _JoinHostPageState extends State<JoinHostPage> {
         label:
             store.error ??
             store.webReason ??
+            store.webProblem ??
             'Opens the mixer in a browser on this network',
         action: store.webReason != null ? null : 'Start web access',
         onAction: store.busy ? null : store.startWebAccess,
@@ -228,7 +229,9 @@ class _JoinHostPageState extends State<JoinHostPage> {
     if (!_browser && !store.appAccess) {
       return _Empty(
         icon: Icons.phonelink_lock,
-        label: store.error ?? 'Lets devices on this network join',
+        label: store.error ??
+            store.appProblem ??
+            'Lets devices on this network join',
         action: 'Allow other devices',
         onAction: store.busy ? null : store.startAppAccess,
       );

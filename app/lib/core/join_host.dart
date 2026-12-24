@@ -48,6 +48,10 @@ abstract interface class JoinHostStore implements Listenable {
 
   /// Why there cannot be one, or null.
   String? get webReason;
+
+  /// Why app or browser access is wanted but could not start, or null.
+  String? get appProblem;
+  String? get webProblem;
   bool get passwordRequired;
   bool get busy;
   String? get error;
