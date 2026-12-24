@@ -97,6 +97,28 @@ impl ReportedFx {
     }
 }
 
+/// How far apart two readings of the same setting can be.
+fn reading_eps(code: &str, param: u8) -> f32 {
+    match catalogue::param_info(code, param + 1)
+        .and_then(|info| info.options)
+        .map(|options| options.len())
+    {
+        Some(n) if n >= 2 => 1.0 / (2 * (n - 1)) as f32 + 1e-6,
+        // Continuous: float roundoff only.
+        _ => crate::codec::WIRE_EPS,
+    }
+}
+
+/// Half of the widest step. The mixer keeps continuous settings in 6 to some
+/// hundred steps, and the protocol does not tell which setting has how many.
+const HALF_STEP: f32 = 0.1;
+/// Half a step of most settings.
+const SMALL_STEP: f32 = 0.025;
+
+fn is_continuous(code: &str, param: u8) -> bool {
+    catalogue::param_info(code, param + 1).is_some_and(|info| info.options.is_none())
+}
+
 fn decode_reply(code: &str, param: u8, reply: &rosc::OscMessage) -> anyhow::Result<f32> {
     let [arg] = reply.args.as_slice() else {
         anyhow::bail!("x32: FX parameter reply must carry exactly one argument");
@@ -165,10 +187,9 @@ impl X32Driver {
     /// Encoded single-param write for scene recall: sends the already
     /// validated `arg`, then re-reads the type leaf (a change mid-row fails
     /// with the expected code named) and the value leaf. Enum readback
-    /// must land on the requested option index (half-step window);
-    /// continuous FX params carry no documented desk steps (Effects
-    /// Parameters pp88-118 list ranges only), so they agree within
-    /// float roundoff — never a guessed quantum.
+    /// must land on the requested option index. A continuous value is sent
+    /// again until it reads back exactly; what then still differs is the
+    /// mixer's own rounding, up to [`HALF_STEP`].
     pub async fn write_fx_par_encoded(
         &self,
         slot: u8,
@@ -181,14 +202,7 @@ impl X32Driver {
         check_slot(slot)?;
         check_par(param)?;
         let addr = Self::fx_par_addr(slot, param)?;
-        let eps = match catalogue::param_info(code, param + 1)
-            .and_then(|info| info.options)
-            .map(|options| options.len())
-        {
-            Some(n) if n >= 2 => 1.0 / (2 * (n - 1)) as f32 + 1e-6,
-            // Continuous: no documented steps, float roundoff only.
-            _ => crate::codec::WIRE_EPS,
-        };
+        let eps = reading_eps(code, param);
         let agrees = |reply: &rosc::OscMessage| {
             let read = reply.args.first().map(|arg| wire::decode_fx_par(code, param + 1, arg));
             matches!(read, Some(Ok(live)) if (live - value).abs() <= eps)
@@ -208,8 +222,10 @@ impl X32Driver {
             "x32: FX {slot} type changed during recall (expected {code})"
         );
         let actual = decode_reply(code, param, &reply)?;
+        // It was sent several times, so what is left is rounding.
+        let off = (actual - value).abs();
         ensure!(
-            (actual - value).abs() <= eps,
+            off <= eps || is_continuous(code, param) && off <= HALF_STEP,
             "x32: FX {slot}/{code}/par{:02} readback did not match requested value {value} (observed {actual}, tolerance {eps})",
             param + 1
         );
@@ -273,6 +289,7 @@ impl X32Driver {
         let code = Self::fx_effect_code(slot, index)?;
         let arg = wire::encode_fx_par(code, param + 1, value)?;
         let addr = Self::fx_par_addr(slot, param)?;
+        let before = self.read_fx_par_typed(slot, param, Some(index)).await?;
         self.send(&addr, arg).await?;
         let index_after = self.get_fx_type_index(slot).await?;
         ensure!(
@@ -281,14 +298,7 @@ impl X32Driver {
             fx_type_name(slot, index).unwrap_or("?"),
             fx_type_name(slot, index_after).unwrap_or("?")
         );
-        let steps = catalogue::param_info(code, param + 1)
-            .and_then(|info| info.options)
-            .map(|options| options.len());
-        let eps = match steps {
-            Some(n) if n >= 2 => 1.0 / (2 * (n - 1)) as f32 + 1e-6,
-            // Continuous: no documented steps, float roundoff only.
-            _ => crate::codec::WIRE_EPS,
-        };
+        let eps = reading_eps(code, param);
         let agrees = |reply: &rosc::OscMessage| {
             decode_reply(code, param, reply).is_ok_and(|read| (read - value).abs() <= eps)
         };
@@ -296,8 +306,16 @@ impl X32Driver {
         let reply = session.query_written(&addr, crate::QUERY_TIMEOUT, &agrees).await?;
         self.ensure_current(&session)?;
         let actual = decode_reply(code, param, &reply)?;
+        let off = (actual - value).abs();
+        // The mixer rounds to its own steps. The value from before the write
+        // counts only where it can be that step.
+        let nearest = if (actual - before).abs() > crate::codec::WIRE_EPS {
+            HALF_STEP
+        } else {
+            SMALL_STEP
+        };
         ensure!(
-            (actual - value).abs() <= eps,
+            off <= eps || is_continuous(code, param) && off <= nearest,
             "x32: FX {slot}/{code}/par{:02} readback did not match requested value {value} (observed {actual}, tolerance {eps})",
             param + 1
         );

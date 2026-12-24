@@ -126,6 +126,15 @@ impl FxParameter {
         anyhow::ensure!(unit.is_finite(), "invalid WING FX range");
         Ok(unit.clamp(0., 1.))
     }
+    /// Whether a reading can be this value. Another firmware can have other
+    /// steps, and then rounds to its own.
+    fn agrees(self, read: f32, wanted: f32) -> bool {
+        let half_step = match self.kind {
+            FxKind::Linear | FxKind::Log if self.steps > 1 => 0.5 / (self.steps - 1) as f32,
+            _ => 0.,
+        };
+        (read - wanted).abs() <= half_step.max(0.002)
+    }
     /// The unit as it is written behind a value.
     pub fn unit_symbol(self) -> &'static str {
         match self.unit {
@@ -312,7 +321,7 @@ impl WingDriver {
                 let now = def.decode(reply)?;
                 // A write that got lost leaves the value from before it. Any
                 // other value is what somebody set since, and it stays.
-                if (now - *wanted).abs() <= 0.002 || before.is_some_and(|before| before != now) {
+                if def.agrees(now, *wanted) || before.is_some_and(|before| before != now) {
                     continue;
                 }
                 *before = Some(now);
@@ -371,7 +380,7 @@ impl WingDriver {
         session.send(&path, vec![arg]).await?;
         let reply = session
             .query_written(&path, QUERY_TIMEOUT, &|reply: &rosc::OscMessage| {
-                def.decode(reply).is_ok_and(|read| (read - encoded).abs() <= 0.002)
+                def.decode(reply).is_ok_and(|read| def.agrees(read, encoded))
             })
             .await?;
         let actual = def.decode(&reply).with_context(|| {
@@ -386,7 +395,7 @@ impl WingDriver {
         );
         self.ensure_current(&session)?;
         ensure!(
-            (actual - encoded).abs() <= 0.002,
+            def.agrees(actual, encoded),
             "WING: FX slot {slot} model {} parameter {} readback mismatch: expected {encoded}, got {actual}, reply {:?}",
             MODELS[model as usize].id, def.name, reply.args
         );

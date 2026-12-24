@@ -484,15 +484,28 @@ impl WingDriver {
         let session = self.session()?;
         let _guard = self.writes.write().await;
         self.ensure_current(&session)?;
-        for strip in 0..STRIPS as u16 {
-            session
-                .send(
-                    &format!("{}/$solo", root(StripId(strip))?.0),
-                    vec![OscType::Int(0)],
-                )
-                .await?;
+        let mut left = (0..STRIPS as u16)
+            .map(|strip| Ok(format!("{}/$solo", root(StripId(strip))?.0)))
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        // The mixer reports nothing by itself, so a lost packet would leave a
+        // solo on without a word.
+        for _ in 0..3 {
+            for path in &left {
+                session.send(path, vec![OscType::Int(0)]).await?;
+            }
+            let replies = session.query_all(&left, QUERY_TIMEOUT).await?;
+            self.ensure_current(&session)?;
+            let on: Vec<bool> = replies
+                .iter()
+                .map(|(_, reply)| !matches!(reply.args.last(), Some(OscType::Int(0))))
+                .collect();
+            let mut on = on.into_iter();
+            left.retain(|_| on.next().unwrap_or(true));
+            if left.is_empty() {
+                return Ok(());
+            }
         }
-        Ok(())
+        anyhow::bail!("WING: {} solos are still on", left.len())
     }
 }
 
