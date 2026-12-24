@@ -163,6 +163,17 @@ pub fn library_file(data_dir: Option<&Path>) -> Option<PathBuf> {
     data_dir.map(|d| d.join(LIBRARY_FILE_NAME))
 }
 
+/// When the library file was written, and its size. Two apps that use the same
+/// folder see from it that the other one saved.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct FileStamp(std::time::SystemTime, u64);
+
+/// `None` without a file, or when the system does not say.
+pub fn file_stamp(data_dir: Option<&Path>) -> Option<FileStamp> {
+    let file = std::fs::metadata(library_file(data_dir)?).ok()?;
+    Some(FileStamp(file.modified().ok()?, file.len()))
+}
+
 /// Current bytes owned by the embedded engine, including interrupted
 /// library-write artifacts and remembered addresses. Unknown files are
 /// excluded. A missing directory is an empty store; unreadable metadata

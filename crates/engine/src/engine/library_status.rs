@@ -183,7 +183,10 @@ impl Engine {
                 None => None,
             };
             if let Some(file) = &mut file {
+                self.ensure_library_ours()?;
                 file.replace()?;
+                *self.lib_seen.lock().unwrap() =
+                    local_library::file_stamp(self.data_dir.as_deref());
             }
             *self.scenes_lib.write().unwrap() = numbered;
             *self.shows.write().unwrap() = shows;
@@ -213,6 +216,18 @@ impl Engine {
             None => CommitDisposition::Committed { revision },
             Some(error) => CommitDisposition::Uncertain { revision, error },
         })
+    }
+
+    /// A second open app reads the same file. Saving would remove what it
+    /// saved in the meantime.
+    fn ensure_library_ours(&self) -> Result<(), String> {
+        let now = local_library::file_stamp(self.data_dir.as_deref());
+        if now.is_some() && now != *self.lib_seen.lock().unwrap() {
+            return Err(
+                "Another open OpenFader saved shows. Close it, then restart this one".to_string(),
+            );
+        }
+        Ok(())
     }
 
     /// The `sync_state` barrier, when the desk is still the one that the
