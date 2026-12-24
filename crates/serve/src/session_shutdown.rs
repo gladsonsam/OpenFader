@@ -8,18 +8,44 @@ pub(crate) async fn finalize(recorder: &crate::recorder::Recorder) -> Result<(),
 }
 
 #[cfg(any(windows, unix, test))]
+async fn stop(recorder: &crate::recorder::Recorder) -> Result<serde_json::Value, String> {
+    let id = getrandom::u64().map_err(|e| e.to_string())?;
+    Ok(recorder
+        .request(serde_json::json!({
+            "op": "command", "command": {
+                "request_id": format!("session-end-{id}"),
+                "action": "stop", "args": {}
+            }
+        }))
+        .await)
+}
+
+/// Waits while the inputs are being changed. True when they were. The caller
+/// limits the time.
+#[cfg(any(windows, unix, test))]
+async fn inputs_settled(recorder: &crate::recorder::Recorder) -> bool {
+    let mut waited = false;
+    loop {
+        let state = recorder.request(serde_json::json!({"op":"state"})).await;
+        if state["soundcheck_pending"] != true {
+            return waited;
+        }
+        waited = true;
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+}
+
+#[cfg(any(windows, unix, test))]
 async fn finalize_with_annotations(
     recorder: &crate::recorder::Recorder,
     annotations: Option<&crate::recording_annotations::AnnotationService>,
 ) -> Result<(), String> {
-    let response = recorder
-        .request(serde_json::json!({
-            "op": "command", "command": {
-                "request_id": format!("session-end-{}", getrandom::u64().map_err(|e| e.to_string())?),
-                "action": "stop", "args": {}
-            }
-        }))
-        .await;
+    let mut response = stop(recorder).await?;
+    // A change of the inputs that runs is only told to end, and puts the live
+    // ones back by itself.
+    if inputs_settled(recorder).await && response["ok"] != true {
+        response = stop(recorder).await?;
+    }
     if response["ok"] != true {
         return Err(response["error"]
             .as_str()
