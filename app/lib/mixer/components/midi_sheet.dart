@@ -29,7 +29,12 @@ Future<void> showMidiControls(
 /// way to move it. Nothing otherwise.
 class MidiStatusButton extends StatelessWidget {
   final MixerController controller;
-  const MidiStatusButton(this.controller, {super.key});
+  final EdgeInsetsGeometry margin;
+  const MidiStatusButton(
+    this.controller, {
+    super.key,
+    this.margin = EdgeInsets.zero,
+  });
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -37,7 +42,7 @@ class MidiStatusButton extends StatelessWidget {
     builder: (context, _) {
       final pickup = controller.midi.pickup;
       if (pickup == null) return const SizedBox.shrink();
-      return ConsoleIconButton(
+      return Padding(padding: margin, child: ConsoleIconButton(
         label: 'Move ${pickup.name} ${pickup.up ? 'up' : 'down'}',
         filled: true,
         onPressed: () => showMidiControls(context, controller),
@@ -46,7 +51,7 @@ class MidiStatusButton extends StatelessWidget {
           size: AppDesign.iconSize,
           color: ConsolePalette.of(context).amber,
         ),
-      );
+      ));
     },
   );
 }

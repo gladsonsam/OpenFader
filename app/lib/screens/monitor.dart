@@ -614,14 +614,19 @@ class _TalkKeyState extends State<_TalkKey> {
 /// In the bar of every page while an oscillator is heard.
 class OscillatorStopKey extends StatelessWidget {
   final MonitorStore store;
-  const OscillatorStopKey(this.store, {super.key});
+  final EdgeInsetsGeometry margin;
+  const OscillatorStopKey(
+    this.store, {
+    super.key,
+    this.margin = EdgeInsets.zero,
+  });
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: store,
     builder: (context, _) {
       if (!store.oscillatorRuns) return const SizedBox.shrink();
-      return ConsoleIconButton(
+      return Padding(padding: margin, child: ConsoleIconButton(
         label: 'Stop oscillator',
         filled: true,
         onPressed: () async {
@@ -638,7 +643,7 @@ class OscillatorStopKey extends StatelessWidget {
           size: AppDesign.iconSize,
           color: ConsolePalette.of(context).amber,
         ),
-      );
+      ));
     },
   );
 }
