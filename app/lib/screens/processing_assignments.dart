@@ -546,6 +546,8 @@ class _AutomixWeight extends StatelessWidget {
           onFocus: focus,
           onChanged: release ? (_) {} : commit,
           onChangeEnd: release ? commit : null,
+          // Nothing was sent yet.
+          onChangeCancel: release ? () {} : null,
         );
   }
 }
@@ -951,7 +953,6 @@ class _ProcessingSendState extends State<_ProcessingSend> {
                 onChanged: (v) {
                   if (!current()) return;
                   store.setSendLevel(send.slot, v);
-                  focusSend();
                 });
           });
     final pan = !store.supports(panField)
@@ -1016,7 +1017,6 @@ class _ProcessingSendState extends State<_ProcessingSend> {
                       onChanged: (v) {
                         if (!current()) return;
                         store.setSendPan(send.slot, v);
-                        focusPan();
                       });
             });
     if (widget.panOnly) {

@@ -1611,7 +1611,8 @@ class _InputPreampControl extends StatelessWidget {
         return;
       }
       store.setPreamp(leaf, increment?.snap(v) ?? v);
-      focusPreamp();
+      // The value in the bar follows by itself, but not one that was dragged.
+      if (release) focusPreamp();
     }
 
     return ConsoleSlider(

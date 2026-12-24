@@ -1158,7 +1158,6 @@ class _NativeFxDetail extends StatelessWidget {
     DestinationControlVm control,
     double candidate,
   ) async {
-    if (!store.destinationControlIsCurrent(control)) return;
     final value = control.wireValue(candidate);
     if (value == null) return;
     await _report(context, store.setDestinationControl(control, value));

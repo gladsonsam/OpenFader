@@ -108,7 +108,6 @@ class _DynTab extends StatelessWidget {
         return;
       }
       store.setDynParam(kind, k.prop, v);
-      focus(k);
     }
 
     String controlText(_KnobDef k) =>
@@ -163,7 +162,9 @@ class _DynTab extends StatelessWidget {
           color: sliderColor(),
           onFocus: () => focus(k),
           onChanged: release ? (_) {} : choose,
-          onChangeEnd: release ? choose : null);
+          onChangeEnd: release ? choose : null,
+          // Nothing was sent yet.
+          onChangeCancel: release ? () {} : null);
     }
 
     Widget controlNow(_KnobDef k) {
@@ -197,7 +198,8 @@ class _DynTab extends StatelessWidget {
           trailing: edit?.paired == true ? const _LinkedEditIcon() : null,
           onFocus: () => focus(k),
           onChanged: edit == null ? commit : (_) {},
-          onChangeEnd: edit == null ? null : commit);
+          onChangeEnd: edit == null ? null : commit,
+          onChangeCancel: edit == null ? null : () {});
     }
 
     // A drag moves its own row and the graph, not the page.
@@ -500,7 +502,6 @@ class _AdvancedDynamics extends StatelessWidget {
       void commit(double v) {
         if (current != target(leaf) || !store.supports(leaf)) return;
         store.cmdParam(leaf, grid?.snap(v) ?? v);
-        focus();
       }
       controls.add(ListenableBuilder(
           listenable: store.valueChangesOf(leaf),
@@ -525,7 +526,8 @@ class _AdvancedDynamics extends StatelessWidget {
               onFocus: focus,
               // A linked edit commits once on release to every reviewed input.
               onChanged: edit == null ? commit : (_) {},
-              onChangeEnd: edit == null ? null : commit)));
+              onChangeEnd: edit == null ? null : commit,
+              onChangeCancel: edit == null ? null : () {})));
     }
     return controls;
   }
