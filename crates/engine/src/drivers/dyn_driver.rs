@@ -1877,6 +1877,10 @@ pub trait DynDriver: Send + Sync {
     fn scene_strips_at_once(&self) -> usize {
         1
     }
+    /// Whether it takes the input sources of several strips at the same time.
+    fn scene_sources_together(&self) -> bool {
+        false
+    }
     /// Routes with the same group can move each other. A recall sets them one
     /// after the other.
     fn scene_route_group<'a>(&self, target: &'a str) -> &'a str {

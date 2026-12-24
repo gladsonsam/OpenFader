@@ -607,24 +607,25 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
         let mut live = live.into_iter();
         values.retain(|(_, value, _)| !matches!(live.next(), Some(Ok(now)) if now == *value));
         // The recall sets all slots at the same time, and they share its limit.
-        use futures::stream::StreamExt;
         let at_once = (self.scene_strips_at_once() / self.fx_slot_count()).max(1);
         let total = values.len();
-        let writes: Vec<_> = values
-            .into_iter()
-            .map(|(param, value, arg)| {
-                self.write_fx_par_encoded(slot, param, code, index, value, arg)
-            })
-            .collect();
-        let mut writes = futures::stream::iter(writes).buffer_unordered(at_once);
-        let mut applied = 0;
-        while let Some(written) = writes.next().await {
-            if let Err(error) = written {
-                anyhow::bail!(
-                    "x32: FX slot {slot} {code} recall partial ({applied}/{total} params applied): {error:#}"
-                );
-            }
-            applied += 1;
+        let applied = std::sync::atomic::AtomicUsize::new(0);
+        let mut writes = Vec::<Vec<crate::side_by_side::Step<'_>>>::with_capacity(total);
+        for (param, value, arg) in values {
+            let applied = &applied;
+            let step: crate::side_by_side::Step<'_> = Box::pin(async move {
+                self.write_fx_par_encoded(slot, param, code, index, value, arg).await?;
+                applied.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                Ok(())
+            });
+            writes.push(vec![step]);
+        }
+        let written = crate::side_by_side::side_by_side(writes, at_once).await;
+        if let Err(error) = written {
+            let applied = applied.into_inner();
+            anyhow::bail!(
+                "x32: FX slot {slot} {code} recall partial ({applied}/{total} params applied): {error:#}"
+            );
         }
         Ok(())
     }
@@ -776,6 +777,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
     /// A long round trip allows more of them, for the same number of packets
     /// per second.
     fn scene_strips_at_once(&self) -> usize { (self.load_window() / 2).clamp(8, 64) }
+    fn scene_sources_together(&self) -> bool { true }
     fn scene_route_group<'a>(&self, target: &'a str) -> &'a str { x32_routing::route_group(target) }
     async fn scene_link_state(&self) -> anyhow::Result<Option<openfader_core::link_settings::SceneLinkState>> {
         self.read_scene_link_state().await.map(Some)

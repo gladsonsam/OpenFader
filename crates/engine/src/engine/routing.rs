@@ -530,12 +530,14 @@ impl Engine {
         }
         let unchanged = std::sync::Mutex::new(Vec::new());
         let events = std::sync::Mutex::new(BTreeMap::new());
-        let mut work = Vec::<futures::future::BoxFuture<'_, anyhow::Result<()>>>::new();
+        let turn = tokio::sync::Mutex::new(());
+        let mut work = Vec::<Vec<crate::side_by_side::Step<'_>>>::new();
         for rows in lanes.into_values() {
             let (drv, outputs, strip_of) = (drv.as_ref(), &outputs, &strip_of);
-            let (unchanged, events) = (&unchanged, &events);
-            work.push(Box::pin(async move {
-                for (place, row) in rows {
+            let (unchanged, events, turn) = (&unchanged, &events, &turn);
+            let mut lane = Vec::<crate::side_by_side::Step<'_>>::new();
+            for (place, row) in rows {
+                lane.push(Box::pin(async move {
                     check()?;
                     if let Some(dest) = outputs.get(row.target.as_str()) {
                         let source = if row.group.is_empty() && row.index == 0 {
@@ -553,11 +555,11 @@ impl Engine {
                         let state = drv.read_output_route(&row.target).await?;
                         if state.source == source {
                             unchanged.lock().unwrap().push((row, state));
-                            continue;
+                            return Ok(());
                         }
                         drv.set_output_route(&row.target, &source, &state, &|| check().is_ok())
                             .await?;
-                        continue;
+                        return Ok(());
                     }
                     anyhow::ensure!(
                         !row.target.starts_with("output/") && !row.target.starts_with("physical/"),
@@ -565,26 +567,28 @@ impl Engine {
                         row.target
                     );
                     let strip = strip_of(row);
+                    // Look again after the wait, as somebody may have stopped it.
+                    let alone = match drv.scene_sources_together() {
+                        true => None,
+                        false => Some(turn.lock().await),
+                    };
+                    check()?;
                     let patch = if row.group.is_empty() && row.index == 0 {
                         drv.patch_target_clear(StripId(strip), &row.target).await?
                     } else {
                         drv.patch_target_set(StripId(strip), &row.target, &row.group, row.index)
                             .await?
                     };
+                    drop(alone);
                     let mut told = Vec::new();
                     self.project_routing_patch(strip, writer, &patch, &mut told).await;
                     events.lock().unwrap().insert(place, told);
-                }
-                Ok(())
-            }));
+                    Ok(())
+                }));
+            }
+            work.push(lane);
         }
-        let set = {
-            use futures::stream::{StreamExt, TryStreamExt};
-            futures::stream::iter(work)
-                .buffer_unordered(at_once)
-                .try_collect::<()>()
-                .await
-        };
+        let set = crate::side_by_side::side_by_side(work, at_once).await;
         // The clients hear of these also when another route fails.
         out.extend(events.into_inner().unwrap().into_values().flatten());
         set?;

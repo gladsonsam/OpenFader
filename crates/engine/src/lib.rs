@@ -33,6 +33,7 @@ pub mod local_library;
 pub mod midi;
 pub mod mixer_check;
 pub mod protocol;
+mod side_by_side;
 
 pub use drivers::SoundcheckProfile;
 pub use engine::{ClientHandle, ClientMailbox, Engine, EngineConfig, RecallScope, SceneLoad};

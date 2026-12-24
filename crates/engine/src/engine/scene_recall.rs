@@ -1603,11 +1603,11 @@ impl Engine {
                         saved.target
                     );
                 }
-                let mut sets = Vec::<futures::future::BoxFuture<'_, anyhow::Result<()>>>::new();
+                let mut sets = Vec::<Vec<crate::side_by_side::Step<'_>>>::new();
                 for saved in &taps.values {
                     let row = live.iter().find(|v| v.target == saved.target).unwrap();
                     let (drv, check) = (drv.as_ref(), &check);
-                    sets.push(Box::pin(async move {
+                    let step: crate::side_by_side::Step<'_> = Box::pin(async move {
                         check()?;
                         let route = match drv.output_route(&saved.target) {
                             Ok(route) => route,
@@ -1643,15 +1643,10 @@ impl Engine {
                         })
                         .await?;
                         check()
-                    }));
+                    });
+                    sets.push(vec![step]);
                 }
-                {
-                    use futures::stream::TryStreamExt;
-                    futures::stream::iter(sets)
-                        .buffer_unordered(drv.scene_strips_at_once().max(1))
-                        .try_collect::<()>()
-                        .await?;
-                }
+                crate::side_by_side::side_by_side(sets, drv.scene_strips_at_once()).await?;
                 // Each changed target is independently checked/read back by its
                 // native write. Confirm the complete final state once, including
                 // targets that did not need a write.

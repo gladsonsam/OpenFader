@@ -84,6 +84,8 @@ pub struct WingDriver {
     /// plain settings, which only exclude others on the same strip.
     writes: tokio::sync::RwLock<()>,
     strip_writes: Vec<tokio::sync::Mutex<()>>,
+    /// The same for outputs, by group and number.
+    output_writes: Vec<tokio::sync::Mutex<()>>,
     updates: broadcast::Sender<ParamUpdate>,
     last_control: Arc<Mutex<Option<Instant>>>,
     name_changes: watch::Sender<openfader_core::mixer_name::Change>,
@@ -118,6 +120,7 @@ impl WingDriver {
             rta_resting: watch::channel(false).0,
             writes: tokio::sync::RwLock::new(()),
             strip_writes: (0..mapping::STRIPS).map(|_| Default::default()).collect(),
+            output_writes: (0..outputs::WRITE_LANES).map(|_| Default::default()).collect(),
             updates: broadcast::channel(2048).0,
             last_control: Arc::new(Mutex::new(None)),
             name_changes: watch::channel(Default::default()).0,
