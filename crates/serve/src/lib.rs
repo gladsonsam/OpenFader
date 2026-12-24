@@ -1257,6 +1257,13 @@ async fn static_file(
     let Some(dir) = app.static_dir.as_deref() else {
         return api_only();
     };
+    // Only files below the UI folder.
+    if !StdPath::new(&path)
+        .components()
+        .all(|part| matches!(part, std::path::Component::Normal(_)))
+    {
+        return StatusCode::NOT_FOUND.into_response();
+    }
     // Fall back to index.html for unknown paths (SPA).
     match tokio::fs::read(dir.join(&path)).await {
         Ok(bytes) => ([(header::CONTENT_TYPE, content_type(&path))], bytes).into_response(),
