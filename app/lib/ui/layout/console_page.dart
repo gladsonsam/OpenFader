@@ -27,6 +27,58 @@ class ConsolePageRow extends StatelessWidget {
   );
 }
 
+/// The name of what a page shows now, where a page can show several. A tap
+/// opens the others.
+class ConsoleTitleChoice extends StatelessWidget {
+  /// What is chosen, for a screen reader.
+  final String label;
+  final String value;
+  final VoidCallback? onTap;
+  const ConsoleTitleChoice({
+    super.key,
+    required this.label,
+    required this.value,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    enabled: onTap != null,
+    label: label,
+    value: value,
+    onTap: onTap,
+    excludeSemantics: true,
+    child: Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        onTap: onTap,
+        child: SizedBox(
+          height: ConsolePageRow.height,
+          child: Row(
+            children: [
+              Flexible(
+                child: ConsoleText(
+                  value,
+                  role: ConsoleTextRole.dialogTitle,
+                  weight: FontWeight.w500,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (onTap != null)
+                Icon(
+                  Icons.arrow_drop_down,
+                  color: ConsolePalette.of(context).mutedText,
+                ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
 /// A large row that opens something: its name, what is set now, and an arrow.
 /// What it opens lies over the page, so nothing under the row moves.
 class ConsoleLinkRow extends StatelessWidget {

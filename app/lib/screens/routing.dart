@@ -365,10 +365,9 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
           .where((target) => target.key == store.target)
           .firstOrNull;
       return Builder(
-        builder: (anchor) => ConsoleChoiceRow(
-          label: 'Patch',
+        builder: (anchor) => ConsoleTitleChoice(
+          label: 'Routing group',
           value: open?.label ?? 'Choose group',
-          semanticLabel: 'Routing group',
           onTap: () async {
             final key = await showAnchoredMenu<String>(anchor, [
               for (final target in store.targets)
@@ -401,23 +400,12 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
     store.selectTarget(key);
   }
 
-  /// What is routed, and below it the destinations on a surface of their own.
-  Widget _page(Widget body, {bool columns = false}) => Padding(
+  /// What is routed, and below it the destinations.
+  Widget _page(Widget body) => Padding(
     padding: const EdgeInsets.all(AppDesign.spaceMd),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: AppDesign.spaceMd,
-      children: [
-        ConsoleSections(children: [_targetBar()]),
-        Expanded(
-          child: Align(
-            alignment: Alignment.topCenter,
-            child: ConsoleSections(
-              children: [if (columns) const _RouteColumns(), body],
-            ),
-          ),
-        ),
-      ],
+    child: Align(
+      alignment: Alignment.topCenter,
+      child: ConsoleSections(children: [_targetBar(), body]),
     ),
   );
 
@@ -525,15 +513,20 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
   Widget _targetBar() => Stack(
     children: [
       Padding(
-        padding: AppDesign.panelPadding,
-        child: Row(spacing: AppDesign.spaceSm, children: [
-          Expanded(child: _targetSelector()),
-          // Without a mode that every row has there is nothing to map.
-          if (!store.isModeSelector ||
-              store.strips.isEmpty ||
-              _commonModes().isNotEmpty)
-            _mapButton(),
-        ]),
+        padding: const EdgeInsets.only(
+          left: AppDesign.spaceMd,
+          right: AppDesign.spaceXs,
+        ),
+        child: ConsolePageRow(
+          more: [
+            if (!_confirming &&
+                (store.isModeSelector
+                    ? _commonModes().isNotEmpty
+                    : store.strips.isNotEmpty && store.allSrcTiles.isNotEmpty))
+              ConsoleMoreAction('Patch all', Icons.alt_route, _quickMap),
+          ],
+          child: _targetSelector(),
+        ),
       ),
       if (_progress case final progress?)
         Positioned.fill(
@@ -543,21 +536,6 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
           ),
         ),
     ],
-  );
-
-  Widget _mapButton() => Builder(
-    builder: (anchor) {
-      final unavailable =
-          _confirming ||
-          (store.isModeSelector
-              ? _commonModes().isEmpty
-              : store.strips.isEmpty || store.allSrcTiles.isEmpty);
-      return ConsoleKey(
-        onPressed: unavailable ? null : () => _quickMap(anchor),
-        icon: Icons.alt_route,
-        label: 'Patch all',
-      );
-    },
   );
 
   Future<void> _quickMap(BuildContext anchor) async {
@@ -809,7 +787,6 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
   Widget _mobileRoutes() {
     final strips = store.strips;
     return _page(
-      columns: strips.isNotEmpty,
       strips.isEmpty
           ? const Expanded(
               child: ConsoleStatus(
@@ -1704,37 +1681,6 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
       store.clearPatch(strip, operationKey: key);
     }
   }
-}
-
-/// What the two sides of [_RouteRow] are.
-class _RouteColumns extends StatelessWidget {
-  const _RouteColumns();
-
-  @override
-  Widget build(BuildContext context) => const Padding(
-    padding: EdgeInsets.fromLTRB(
-      AppDesign.touchTarget - AppDesign.spaceSm,
-      AppDesign.spaceMd,
-      AppDesign.iconSize + AppDesign.spaceXs,
-      AppDesign.spaceSm,
-    ),
-    child: Row(
-      children: [
-        Expanded(
-          child: ConsoleText(
-            'Destination',
-            role: ConsoleTextRole.caption,
-            tone: ConsoleTextTone.muted,
-          ),
-        ),
-        ConsoleText(
-          'Source',
-          role: ConsoleTextRole.caption,
-          tone: ConsoleTextTone.muted,
-        ),
-      ],
-    ),
-  );
 }
 
 /// One destination on a phone: its name, and the source it takes.
