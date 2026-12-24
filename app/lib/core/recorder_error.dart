@@ -35,6 +35,10 @@ bool _ended(String low) =>
     low.contains('take saved') ||
     low.contains('capture interrupted');
 
+/// Whether [error] tells that a running recording ended by itself.
+bool recordingEnded(Object? error) =>
+    error != null && _ended('$error'.toLowerCase());
+
 /// What went wrong with a recording, without the words of the recorder itself.
 /// Short enough for two lines beside a key on a phone.
 String recordingProblem(String error) {
@@ -44,16 +48,24 @@ String recordingProblem(String error) {
           low.startsWith('capture commit: '))) {
     return recorderError(error, 'start_recording');
   }
+  final saved = low.contains('take saved');
+  String ended(String why) => saved
+      ? 'Recording ended: $why. The take is saved.'
+      : 'Recording stopped: $why.';
   return low.contains('disk full')
       ? low.contains('recover take')
             ? 'Recording stopped: disk full. Recover the take.'
             : 'Recording ended: disk full. The take is saved.'
       : low.contains('queue overflow')
-      ? 'Recording stopped: computer too slow.'
+      ? ended('computer too slow')
       : low.contains('channel layout')
-      ? 'Recording stopped: audio inputs changed.'
+      ? ended('audio inputs changed')
       : low.contains('device failed')
-      ? 'Recording stopped: audio interface lost.'
+      ? ended('audio interface lost')
+      : low.contains('recorder failed')
+      ? ended('recorder failed')
+      : saved
+      ? 'The recording was cut short. The take is saved.'
       : low.contains('interrupted')
       ? 'The recording was interrupted.'
       : low.contains('recover take')

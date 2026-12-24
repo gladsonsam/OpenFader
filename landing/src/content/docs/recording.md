@@ -107,7 +107,7 @@ To let someone join by scanning a code, see [Joining with a code](/docs/joining)
 ## Limits
 
 - There are no markers yet.
-- A take marked **Recovery needed** was interrupted, for example because the interface was unplugged. **Recover** in **Takes** keeps the audio up to the last saved point.
+- A take marked **Recovery needed** was interrupted, for example because the computer lost power. **Recover** in **Takes** keeps the audio up to the last saved point.
 - Recording and playback have not been tested with every interface and mixer.
 
 ## Messages you might see

@@ -2469,6 +2469,9 @@ class _RecorderPageState extends State<RecorderPage> {
                       ConsoleText(
                         remaining,
                         role: ConsoleTextRole.sectionTitle,
+                        tone: recorderLastMinutes(s) == null
+                            ? ConsoleTextTone.normal
+                            : ConsoleTextTone.warning,
                         maxLines: 1,
                       ),
                       const ConsoleText(
@@ -2801,10 +2804,29 @@ class _RecorderPageState extends State<RecorderPage> {
           !_takeAvailable('${s['selected_take_id']}') &&
           '${s['capture_error']}'.toLowerCase().contains('recover take');
 
+      // The program or the computer ended in the middle of the newest take.
+      // Nothing else tells of it after the next start.
+      final newest = store.takes.isEmpty
+          ? null
+          : store.takes.reduce(
+              (a, b) => _takeTimestamp(b) > _takeTimestamp(a) ? b : a,
+            );
+      final cutShort =
+          newest != null &&
+          newest['complete'] == false &&
+          newest['duration_frames'] is num &&
+          (newest['duration_frames'] as num) > 0 &&
+          newest['id'] != s['selected_take_id'] &&
+          store.canAdminRemote &&
+          store.error == null &&
+          s['capture_error'] == null &&
+          !_startingRecord &&
+          _canPrepare;
+
       final problem = ConsoleFeedback(
         problem: true,
-        action: canRecover ? 'Recover' : null,
-        onAction: canRecover ? _openFailedTake : null,
+        action: canRecover || cutShort ? 'Recover' : null,
+        onAction: canRecover || cutShort ? _openFailedTake : null,
         message: !store.connected
             ? 'Recorder computer unavailable. Check that it is on.'
             // The last failure is no news while the next try runs.
@@ -2822,6 +2844,8 @@ class _RecorderPageState extends State<RecorderPage> {
                         )
                       : s['error'] != null
                       ? recordingProblem('${s['error']}')
+                      : cutShort
+                      ? 'The last recording was cut short.'
                       : null),
       );
 
@@ -3473,6 +3497,27 @@ class _WebHostingSettingsState extends State<_WebHostingSettings> {
 
 /// Remaining capture time on [freeBytes] of disk for 24-bit WAV segments of
 /// [channels] at [rate]; null when any input is unknown.
+/// How many minutes a running recording still has, once they are few.
+int? recorderLastMinutes(Map state) {
+  final free = state['disk_free_bytes'], rate = state['sample_rate'];
+  final peaks = state['live_peaks'];
+  final known = recorderChannelCount(state);
+  final channels = known > 0
+      ? known
+      : peaks is List
+      ? peaks.length
+      : 0;
+  if (state['transport'] != 'recording' ||
+      free is! num ||
+      rate is! num ||
+      rate <= 0 ||
+      channels <= 0) {
+    return null;
+  }
+  final minutes = (free / (channels * rate * 3) / 60).floor();
+  return minutes < 15 ? minutes : null;
+}
+
 String? recorderRemainingLabel(dynamic freeBytes, int channels, dynamic rate) {
   if (freeBytes is! num || rate is! num || rate <= 0 || channels <= 0) {
     return null;

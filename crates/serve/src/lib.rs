@@ -23,6 +23,7 @@
 //!   (`{"cmd":"hello","binary_meters":true}` → [`openfader_engine::Event::to_binary`]).
 
 mod automation;
+mod awake;
 pub mod capture_client;
 pub mod coordinator_backend;
 pub mod engine_adapter;
