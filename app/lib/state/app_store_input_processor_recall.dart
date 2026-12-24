@@ -15,6 +15,18 @@ class _InputProcessorPlan {
   );
 }
 
+/// The change that was sent last and got no answer, or null.
+(String, Object)? _unsureWrite(
+  List<String> changes,
+  Map<String, Object> values,
+  int attempted,
+  int answered,
+) {
+  if (attempted == answered) return null;
+  final field = changes[answered];
+  return (field, values[field]!);
+}
+
 extension _InputProcessorRecall on _AppStorePresets {
   int _presetFieldOrder(String field) {
     if (field.endsWith('_mode') || field == 'comp_auto') return 0;
@@ -218,7 +230,8 @@ extension _InputProcessorRecall on _AppStorePresets {
     _processorReviews[review] = null;
     _PresetRecall? recall;
     var confirmed = 0;
-    var attempted = 0;
+    var attempted = 0, answered = 0;
+    final undoRun = _undoRun;
     var before = const <String, Object?>{};
     try {
       if (plan == null) throw StateError('Review the changes again.');
@@ -252,6 +265,7 @@ extension _InputProcessorRecall on _AppStorePresets {
           field: field,
           value: value,
         );
+        answered++;
         _validateInputSnapshot(target, snapshot);
         final row = (snapshot['rows'] as List).singleWhere(
           (r) => r['id'] == field,
@@ -283,7 +297,17 @@ extension _InputProcessorRecall on _AppStorePresets {
         _noteUndoPaste(
           plan.clipboard ? 'paste on' : 'preset on',
           plan.target.channel,
-          before,
+          {
+            for (final field in plan.changes.take(attempted))
+              field: before[field],
+          },
+          run: undoRun,
+          unsure: _unsureWrite(
+            plan.changes,
+            plan.preset.values,
+            attempted,
+            answered,
+          ),
         );
       }
       if (recall != null) _endInputProcessor(recall);

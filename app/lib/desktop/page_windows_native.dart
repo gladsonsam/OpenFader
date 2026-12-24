@@ -67,7 +67,7 @@ Iterable<String> _keys(Object? data) =>
 class PageWindows {
   PageWindows({required this.onAsked}) {
     PrefsService.instance.addListener(_send);
-    SettingsFile.instance.onPlainChange = _send;
+    SettingsFile.instance.onChange = _send;
   }
 
   /// A sandboxed app may not start itself again.
@@ -258,8 +258,8 @@ class PageWindows {
   void dispose() {
     _disposed = true;
     PrefsService.instance.removeListener(_send);
-    if (SettingsFile.instance.onPlainChange == _send) {
-      SettingsFile.instance.onPlainChange = null;
+    if (SettingsFile.instance.onChange == _send) {
+      SettingsFile.instance.onChange = null;
     }
     closeAll();
     unawaited(

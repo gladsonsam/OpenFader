@@ -69,6 +69,7 @@ class _LayoutDetail extends StatelessWidget {
               onTap: (_) async {
                 final picked = await layouts.pick();
                 if (picked == null || !context.mounted) return;
+                final mixer = layouts.mixer;
                 final fit = layouts.fitOf(picked.file);
                 final open = await showConsoleConfirmation(
                   context,
@@ -77,7 +78,9 @@ class _LayoutDetail extends StatelessWidget {
                       '“${picked.name}” replaces the pages, strips, buttons and colors of this mixer. ${fit == null ? '' : '$fit '}You can go back to the present layout.',
                   confirmLabel: 'Open layout',
                 );
-                if (open == true) toast(await layouts.open(picked.file));
+                if (open == true) {
+                  toast(await layouts.open(picked.file, on: mixer));
+                }
               },
             ),
             if (layouts.canShare)
@@ -111,6 +114,7 @@ class _LayoutDetail extends StatelessWidget {
   }
 
   Future<void> _startFrom(BuildContext context, StartLayout start) async {
+    final mixer = store.layouts.mixer;
     final open = await showConsoleConfirmation(
       context,
       title: 'Use this layout?',
@@ -119,7 +123,7 @@ class _LayoutDetail extends StatelessWidget {
       confirmLabel: 'Use layout',
     );
     if (open != true) return;
-    await store.layouts.startFrom(start);
+    await store.layouts.startFrom(start, on: mixer);
     toast('${start.label} layout is on');
   }
 
@@ -150,6 +154,7 @@ class _LayoutDetail extends StatelessWidget {
         ),
     ]);
     if (chosen == null || !context.mounted) return;
+    final mixer = store.layouts.mixer;
     final fit = store.layouts.fitOf(chosen.file);
     final open = await showConsoleConfirmation(
       context,
@@ -158,7 +163,9 @@ class _LayoutDetail extends StatelessWidget {
           'The layout from ${when(chosen.at)} replaces the present one. ${fit == null ? '' : '$fit '}You can go back to the present layout.',
       confirmLabel: 'Open layout',
     );
-    if (open == true) toast(await store.layouts.open(chosen.file));
+    if (open == true) {
+      toast(await store.layouts.open(chosen.file, on: mixer));
+    }
   }
 
   Future<String?> _name(BuildContext context, [LayoutSetup? setup]) async {

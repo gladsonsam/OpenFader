@@ -264,7 +264,7 @@ mixin _AppStoreLibrary on _AppStoreContext {
     final request = _libraryRecalls
         .where((r) => r.id == frame['request_id'] && r.sent)
         .firstOrNull;
-    if (request == null) {
+    void tellEnded() {
       final scene = frame['scene'], missed = frame['missed'] ?? const [];
       if (frame['status'] == 'partial' &&
           frame['driver'] == engine.driver &&
@@ -275,9 +275,13 @@ mixin _AppStoreLibrary on _AppStoreContext {
         onRecallEnded?.call(
             scene['name'] as String, missed.whereType<int>().toList());
       }
-      return;
     }
+
+    if (request == null) return tellEnded();
     _checkLibraryRecall(request, _nowMs());
+    // Nobody waits for it any more, as after a change of access. The page first
+    // ends its own notice about the recall.
+    if (request.done.isCompleted) Timer.run(tellEnded);
     final result = LocalRecallResult.fromJson(frame,
         request.id, request.driver, request.epoch, request.target);
     if (result == null) {

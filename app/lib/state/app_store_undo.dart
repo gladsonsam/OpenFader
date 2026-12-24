@@ -25,6 +25,9 @@ class _OpenChange {
   /// The press of a button that made it, see [_AppStoreUndo.asOneChange].
   Object? press;
   final before = <_UndoKey, Object>{};
+
+  /// What was sent and not confirmed. Another value there is not from here.
+  (_UndoKey, Object)? unsure;
   double at = 0;
 
   /// What the mixer made of it, read as soon as it has answered. What somebody
@@ -58,7 +61,14 @@ abstract interface class _AppStoreUndoContract {
     List<({String key, String field, Object before, Object after})> sends, {
     List<String> muted = const [],
   });
-  void _noteUndoPaste(String name, int ch, Map<String, Object?> before);
+  void _noteUndoPaste(
+    String name,
+    int ch,
+    Map<String, Object?> before, {
+    required int run,
+    (String, Object)? unsure,
+  });
+  int get _undoRun;
   void _pollUndo(double now);
   void _dropClosedUndo();
   void _clearUndo();
@@ -106,6 +116,7 @@ mixin _AppStoreUndo on _AppStoreContext {
   }
 
   /// Counts how often the list was emptied.
+  @override
   int _undoRun = 0;
 
   static final _undoFields = RegExp(
@@ -138,7 +149,7 @@ mixin _AppStoreUndo on _AppStoreContext {
       _ => false,
     },
     'native_library' => switch (command['action']) {
-      {'op': 'recall'} => true,
+      {'op': 'recall' || 'import_archive'} => true,
       _ => false,
     },
     _ => false,
@@ -228,9 +239,18 @@ mixin _AppStoreUndo on _AppStoreContext {
   }
 
   /// Processing that was put on [ch] in one go. [name] stands before the name
-  /// of the channel. [before] is what the mixer had, in the order of the change.
+  /// of the channel. [before] is what the mixer had, in the order of the change,
+  /// for what was sent only. The mixer did not confirm [unsure]. [run] is the
+  /// [_undoRun] in which it began, as a recall since then counts more.
   @override
-  void _noteUndoPaste(String name, int ch, Map<String, Object?> before) {
+  void _noteUndoPaste(
+    String name,
+    int ch,
+    Map<String, Object?> before, {
+    required int run,
+    (String, Object)? unsure,
+  }) {
+    if (run != _undoRun) return;
     final change = _OpenChange(
       'paste',
       false,
@@ -245,6 +265,9 @@ mixin _AppStoreUndo on _AppStoreContext {
       }
     }
     if (change.before.isEmpty) return;
+    if (unsure case (final field, final value)) {
+      change.unsure = ((ch: ch, output: '', field: field), value);
+    }
     // A paste over a paste that has not come to rest is a change of its own.
     _openChanges['$ch:paste:${change.at}'] = change;
   }
@@ -333,7 +356,9 @@ mixin _AppStoreUndo on _AppStoreContext {
       final values = change.values ?? <_UndoValue>[
         for (final MapEntry(:key, value: before) in change.before.entries)
           if (_undoValue(key) case final after?
-              when !sameSetting(after, before))
+              when !sameSetting(after, before) &&
+                  (change.unsure?.$1 != key ||
+                      sameSetting(after, change.unsure?.$2)))
             (
               key: key,
               before: before,

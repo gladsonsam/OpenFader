@@ -295,6 +295,9 @@ class LinkLostBar extends StatelessWidget {
   /// Nobody looks for the mixer any more.
   final bool stopped;
 
+  /// The mixer is there, and what the page shows is being read again.
+  final bool reading;
+
   /// Null where this device cannot connect the mixer itself.
   final VoidCallback? onReconnect;
   final VoidCallback? onConnections;
@@ -312,9 +315,19 @@ class LinkLostBar extends StatelessWidget {
     this.onConnections,
     this.onTryAgain,
     this.onSignIn,
-  });
+  }) : reading = false;
 
-  String get text => onSignIn != null
+  const LinkLostBar.reading({super.key})
+    : stopped = false,
+      reading = true,
+      onReconnect = null,
+      onConnections = null,
+      onTryAgain = null,
+      onSignIn = null;
+
+  String get text => reading
+      ? 'Reading the mixer…'
+      : onSignIn != null
       ? 'Signed out'
       : stopped
       ? 'Mixer disconnected'

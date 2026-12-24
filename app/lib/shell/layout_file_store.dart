@@ -94,7 +94,17 @@ class ShellLayoutFileStore implements LayoutFileStore {
   }
 
   @override
-  Future<String> open(LayoutFile file) async {
+  String get mixer => _mixer.mixerScope;
+
+  void _sameMixer(String on) {
+    if (on != mixer) {
+      throw StateError('This is another mixer now. Nothing was changed.');
+    }
+  }
+
+  @override
+  Future<String> open(LayoutFile file, {required String on}) async {
+    _sameMixer(on);
     final fit = _fit(file);
     await _prefs.openLayout(
       LayoutFile(fit.setup, appearance: file.appearance, accent: file.accent),
@@ -107,8 +117,9 @@ class ShellLayoutFileStore implements LayoutFileStore {
   }
 
   @override
-  Future<void> startFrom(StartLayout start) async {
+  Future<void> startFrom(StartLayout start, {required String on}) async {
     _check();
+    _sameMixer(on);
     await _prefs.openLayout(start.file, _mixer.mixerScope);
   }
 

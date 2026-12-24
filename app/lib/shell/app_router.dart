@@ -1147,7 +1147,14 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     if (waiting
         ? !_hold.has(context, _placeOf(_tab))
         : engine.connected && !widget.store.hostLost) {
-      return null;
+      return !waiting &&
+              _tellsOld &&
+              _mixerPages.contains(_tab) &&
+              // These have the same place, and a Stop.
+              _scenes.recallNotice?.pending != true &&
+              !_prepared.writing
+          ? const LinkLostBar.reading()
+          : null;
     }
     final stopped = _linkStopped;
     // Nothing was connected yet.
@@ -1697,6 +1704,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   /// The page shows levels from before a sleep. Nobody can grab them until they
   /// have been read again.
   final _oldLevels = ValueNotifier(false);
+
+  /// It takes long enough to say why the page takes no touch.
+  bool _tellsOld = false;
+  final _oldFor = Stopwatch();
   final _backFor = Stopwatch();
 
   /// The answers there were before the engine heard that somebody looks again.
@@ -1723,8 +1734,17 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       _hellosBefore = null;
       _backFor.stop();
     }
-    _oldLevels.value =
-        _hellosBefore != null || engine.connected && engine.unread;
+    final old = _hellosBefore != null || engine.connected && engine.unread;
+    _oldLevels.value = old;
+    if (old) {
+      _oldFor.start();
+    } else {
+      _oldFor
+        ..stop()
+        ..reset();
+    }
+    final tells = _oldFor.elapsed > const Duration(milliseconds: 300);
+    if (tells != _tellsOld) setState(() => _tellsOld = tells);
   }
 
   Widget _onceRead(Widget page) => ValueListenableBuilder(
@@ -2629,6 +2649,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   void _leaveTab() {
+    if (_tab == AppTab.recorder) _seenEnd = _recorder.state['capture_error'];
     _settings.cancelTalkback();
     _mixer.midi.release();
     _channelFocus.value = null;
@@ -3171,18 +3192,19 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final mode = '${state['input_mode']}';
     void open() => _go(AppTab.recorder);
     final ended = state['capture_error'];
-    if (_tab == AppTab.recorder) _seenEnd = ended;
-    if (recorderLastMinutes(state) case final minutes?) {
+    // The next recording can end with the same words.
+    if (ended == null) _seenEnd = null;
+    if (recorderTrouble(_recorder) case final trouble?) {
       return (
-        label: 'Recording, $minutes min of disk left',
+        label: trouble,
         icon: Icons.warning_amber_outlined,
         color: palette.amber,
         onOpen: open,
       );
     }
-    if (recorderTrouble(_recorder) case final trouble?) {
+    if (recorderLastMinutes(state) case final minutes?) {
       return (
-        label: trouble,
+        label: 'Recording, $minutes min of disk left',
         icon: Icons.warning_amber_outlined,
         color: palette.amber,
         onOpen: open,
