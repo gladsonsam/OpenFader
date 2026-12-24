@@ -20,9 +20,10 @@ fn boot_state() -> &'static tokio::sync::Mutex<BootState> {
 
 /// Boot the device-local engine on `sim`, with durable libraries under
 /// the application-support directory supplied by Dart. A directory that cannot
-/// be used fails before the engine is published. Repeated calls reuse the app
-/// client and replay state; they never attach another client or change the
-/// singleton's directory. No mixer connection is made here.
+/// be used fails before the engine is published. A repeated call comes from an
+/// app that was opened again while its process lived on: it gets a client of
+/// its own in place of the one before, and the directory stays. No mixer
+/// connection is made here.
 #[flutter_rust_bridge::frb]
 pub async fn boot(data_dir: String) -> anyhow::Result<String> {
     // Keep the engine's background tasks on the bridge-owned runtime,
@@ -83,22 +84,19 @@ async fn boot_inner(data_dir: String) -> anyhow::Result<String> {
         }
     };
     state.directory = Some(directory);
-    let existing = state
-        .client_id
-        .as_ref()
-        .filter(|id| clients().lock().unwrap().contains_key(*id))
-        .cloned();
-    if let Some(id) = existing {
-        eng.push_snapshot(&id).await;
-        return Ok(id);
-    }
+    // What the app before asked for, such as no meters while it was hidden, and
+    // what it held ends with its client.
     let handle = eng.attach(Some("app".to_string())).await;
     let id = handle.id.clone();
-    clients()
-        .lock()
-        .unwrap()
-        .insert(id.clone(), BridgeClient::new(handle));
-    state.client_id = Some(id.clone());
+    let before = {
+        let mut clients = clients().lock().unwrap();
+        clients.insert(id.clone(), BridgeClient::new(handle));
+        state
+            .client_id
+            .replace(id.clone())
+            .and_then(|old| clients.remove(&old))
+    };
+    drop(before);
     Ok(id)
 }
 

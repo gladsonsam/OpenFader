@@ -11,10 +11,11 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 // These functions are ignored (category: IgnoreBecauseOwnerTyShouldIgnore): `default`
 
 /// Boot the device-local engine on `sim`, with durable libraries under
-/// the application-support directory supplied by Dart. Storage failures
-/// propagate before the engine is published. Repeated calls reuse the app
-/// client and replay state; they never attach another client or change the
-/// singleton's directory. No mixer connection is made here.
+/// the application-support directory supplied by Dart. A directory that cannot
+/// be used fails before the engine is published. A repeated call comes from an
+/// app that was opened again while its process lived on: it gets a client of
+/// its own in place of the one before, and the directory stays. No mixer
+/// connection is made here.
 Future<String> boot({required String dataDir}) =>
     OpenfaderBridge.instance.api.crateApiBoot(dataDir: dataDir);
 
