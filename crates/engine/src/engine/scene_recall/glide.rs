@@ -12,7 +12,7 @@ const SHOWN: Duration = Duration::from_millis(90);
 /// The coarsest step it may round to.
 const ROUNDED: f32 = 0.01;
 /// Mixer writes at the same time.
-const AT_ONCE: usize = 8;
+pub(super) const AT_ONCE: usize = 8;
 
 /// One level on its way.
 pub(in crate::engine) struct Row {

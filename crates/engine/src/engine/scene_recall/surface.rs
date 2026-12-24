@@ -155,6 +155,16 @@ impl ScopedSceneFade<'_> {
         self.pin_inputs(strips).await?;
         let levels = self.levels(strips.iter().map(|(_, index)| *index)).await?;
         self.presses.copied();
+        let driver = self.driver.clone();
+        let mut looks = Vec::new();
+        for (_, index) in strips {
+            for (field, enabled) in [("fader", want_fader), ("mute", want_mute)] {
+                if enabled {
+                    looks.push(driver.control_members(StripId(*index), field));
+                }
+            }
+        }
+        let mut groups = futures::future::try_join_all(looks).await?.into_iter();
         for (&(saved, index), (start, muted)) in strips.iter().zip(levels) {
             let strip = StripId(index);
             (self.check)()?;
@@ -168,8 +178,7 @@ impl ScopedSceneFade<'_> {
                     continue;
                 }
                 let field = control.field();
-                *group = self.driver.control_members(strip, field).await?;
-                (self.check)()?;
+                *group = groups.next().unwrap_or_default();
                 if self
                     .input_links
                     .as_ref()
@@ -364,14 +373,23 @@ impl ScopedSceneFade<'_> {
                 break;
             }
         }
-        for ((&index, row), (level, muted)) in self.positions.iter().zip(levels) {
-            let strip = StripId(index);
-            if !released && row.muted && !row.target_mute {
-                // Refuse a changed send scope before opening any earlier
-                // source. The same check runs again at actual dispatch.
-                let members = self.driver.control_members(strip, "mute").await?;
-                row.check(self.driver.as_ref(), strip, "mute", &members)?;
+        if !released {
+            // Refuse a changed send scope before opening any earlier
+            // source. The same check runs again at actual dispatch.
+            let opens: Vec<_> = self
+                .positions
+                .iter()
+                .filter(|(_, row)| row.muted && !row.target_mute)
+                .collect();
+            let members = opens
+                .iter()
+                .map(|(index, _)| self.driver.control_members(StripId(**index), "mute"));
+            let members = futures::future::try_join_all(members).await?;
+            for ((index, row), members) in opens.into_iter().zip(members) {
+                row.check(self.driver.as_ref(), StripId(*index), "mute", &members)?;
             }
+        }
+        for ((&index, row), (level, muted)) in self.positions.iter().zip(levels) {
             ensure!(
                 (self.by_hand(index) || row.matches_level(self.driver.as_ref(), level))
                     && (muted || !row.target_mute),
@@ -506,6 +524,91 @@ impl ScopedSceneFade<'_> {
             }
         }
         anyhow::bail!("Scene level changed on strip {}", usize::from(index) + 1)
+    }
+
+    /// Set the levels and close what the scene mutes, as many strips at the same
+    /// time as the mixer takes. Without a fade the mutes come first, so that no
+    /// strip gets louder before it closes. With one they come at its end.
+    pub(super) async fn set_levels(
+        &self,
+        targets: &[(StripId, f32, bool)],
+        fade_ms: u64,
+    ) -> Result<()> {
+        use openfader_core::show::FadeDriver;
+        if fade_ms == 0 {
+            self.together(targets, Some, true).await?;
+        } else {
+            let starts = targets.iter().map(|row| self.fade_get_fader(row.0));
+            // One that does not answer jumps.
+            let starts: BTreeMap<u16, f32> = targets
+                .iter()
+                .zip(futures::future::join_all(starts).await)
+                .map(|(row, start)| (row.0 .0, start.unwrap_or(row.1)))
+                .collect();
+            let fade = Duration::from_millis(fade_ms);
+            let pause = (fade / 20).min(Duration::from_millis(50));
+            let started = Instant::now();
+            loop {
+                // A slow network takes fewer steps in the same time.
+                let way = (started.elapsed() + pause).as_secs_f32() / fade.as_secs_f32();
+                if way >= 1.0 {
+                    break;
+                }
+                let step = |row: (StripId, f32, bool)| {
+                    let start = starts[&row.0 .0];
+                    let level = openfader_core::clamp_fader(start + (row.1 - start) * way);
+                    // One that stays is only set at the end.
+                    (start != row.1).then_some((row.0, level, row.2))
+                };
+                self.together(targets, step, false).await?;
+                tokio::time::sleep(pause).await;
+            }
+        }
+        self.together(targets, Some, false).await?;
+        if fade_ms > 0 {
+            self.together(targets, Some, true).await?;
+        }
+        Ok(())
+    }
+
+    /// Set one level, or close one mute, of each of these strips. The two of a
+    /// stereo pair stay in order.
+    pub(super) async fn together(
+        &self,
+        targets: &[(StripId, f32, bool)],
+        now: impl Fn((StripId, f32, bool)) -> Option<(StripId, f32, bool)>,
+        closes: bool,
+    ) -> Result<()> {
+        use futures::stream::{StreamExt, TryStreamExt};
+        use openfader_core::show::FadeDriver;
+        let mut pairs = BTreeMap::<u16, Vec<(StripId, f32, bool)>>::new();
+        for row in targets.iter().filter_map(|row| now(*row)) {
+            if !closes || row.2 {
+                pairs.entry(row.0 .0 / 2).or_default().push(row);
+            }
+        }
+        let mut work = Vec::<futures::future::BoxFuture<'_, Result<()>>>::new();
+        for rows in pairs.into_values() {
+            work.push(Box::pin(async move {
+                for (strip, level, _) in rows {
+                    if closes {
+                        self.fade_set_mute(strip, true).await?;
+                    } else {
+                        self.fade_set_fader(strip, level).await?;
+                    }
+                }
+                Ok(())
+            }));
+        }
+        // A long fade moves as many.
+        let at_once = match self.driver.fades_scene_levels() {
+            true => self.driver.scene_strips_at_once().max(glide::AT_ONCE),
+            false => 1,
+        };
+        futures::stream::iter(work)
+            .buffer_unordered(at_once)
+            .try_collect::<()>()
+            .await
     }
 
     pub(super) async fn after_levels(&self) -> Result<()> {
