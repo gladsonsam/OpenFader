@@ -427,8 +427,11 @@ class _GroupThresholdsState extends State<_GroupThresholds> {
                   ? ConsoleTextTone.accent
                   : ConsoleTextTone.warning,
             ),
-          Visibility.maintain(
+          Visibility(
             visible: !reading,
+            maintainState: true,
+            maintainAnimation: true,
+            maintainSize: true,
             child: _footer(review, colors),
           ),
         ],
