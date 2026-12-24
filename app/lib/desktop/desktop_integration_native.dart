@@ -116,7 +116,14 @@ class DesktopIntegration {
             await File(
               '$startup\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\OpenFader.lnk',
             ).exists();
-        if (desktop.startAtSignIn) await desktop.setStartAtSignIn(true);
+        // The app may be in another folder now. The window does not wait.
+        if (desktop.startAtSignIn) {
+          unawaited(
+            desktop.setStartAtSignIn(true).catchError((Object error) {
+              debugPrint('Could not refresh sign-in startup: $error');
+            }),
+          );
+        }
       }
     } catch (error) {
       debugPrint('Desktop window integration unavailable: $error');
@@ -301,6 +308,7 @@ class DesktopIntegration {
         _deferMaximize = false;
         _window!.maximize();
       }
+      if (_hidden && _offScreen) _restoreBounds();
       _window!.show();
       if (_window!.isMinimized) _window!.restore();
       _window!.focus();
@@ -410,11 +418,11 @@ class DesktopIntegration {
     }
   }
 
-  void _restoreBounds() {
+  /// The free part of every screen.
+  static List<Rect> _screens() {
     final displays = DisplayManager.instance.getAll();
-    final List<Rect> areas;
     try {
-      areas = displays
+      return displays
           .map((display) => display.workArea.toRect())
           .where((area) => area.width > 0 && area.height > 0)
           .toList();
@@ -423,6 +431,27 @@ class DesktopIntegration {
         display.dispose();
       }
     }
+  }
+
+  static double _shared(Rect a, Rect b) {
+    if (!a.overlaps(b)) return 0;
+    final both = a.intersect(b);
+    return both.width * both.height;
+  }
+
+  /// A screen can be unplugged while the window is in the tray.
+  bool get _offScreen {
+    // Where a window is stays unknown on some Linux desktops, which also place
+    // it themselves.
+    if (Platform.isLinux || _window!.isMinimized) return false;
+    final areas = _screens(), bounds = _window!.bounds.toRect();
+    return areas.isNotEmpty &&
+        !bounds.isEmpty &&
+        areas.every((area) => _shared(area, bounds) == 0);
+  }
+
+  void _restoreBounds() {
+    final areas = _screens();
     if (areas.isEmpty) return;
     final saved = _prefs?.getStringList('desktop.window.bounds');
     final values = saved?.map(double.tryParse).toList();
@@ -434,10 +463,13 @@ class DesktopIntegration {
         values[3]! > 0) {
       previous = Rect.fromLTWH(values[0]!, values[1]!, values[2]!, values[3]!);
     }
-    final area = areas.firstWhere(
-      (r) => previous != null && r.contains(previous.topLeft),
-      orElse: () => areas.first,
-    );
+    // Not by a corner: a window beside an edge can lie a little over it.
+    var area = areas.first;
+    if (previous case final previous?) {
+      for (final other in areas.skip(1)) {
+        if (_shared(other, previous) > _shared(area, previous)) area = other;
+      }
+    }
     final minSize = Size(math.min(720, area.width), math.min(560, area.height));
     final width = (previous?.width ?? 1280).clamp(minSize.width, area.width);
     final height = (previous?.height ?? 800).clamp(minSize.height, area.height);
