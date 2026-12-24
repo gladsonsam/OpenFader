@@ -13,7 +13,7 @@ Tap **Tools**, then **Settings**. On a tablet or computer the gear in the top ba
 
 ## This mixer
 
-What the connected mixer itself can set, such as clock rate, USB audio channels and power-on safe levels. What appears here depends on the mixer. **Access limits** and, where the mixer has them, **Console controls** are here too.
+What the connected mixer itself can set, such as clock rate, USB audio channels and power-on safe levels. What appears here depends on the mixer, and the page is in the list once a mixer is open. **Access limits** and, where the mixer has them, **Console controls** are here too.
 
 Changes to the settings of the mixer affect the mixer itself. Mute the main output before you change the sample rate.
 
