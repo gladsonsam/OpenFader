@@ -34,11 +34,27 @@ ChannelSegment _segment(Object? name) =>
 bool _value(Object? value) =>
     value is bool || SendReceipt.number(value) != null;
 
+/// One spelling for a number. A browser keeps no difference between `1` and
+/// `1.0`, so the fingerprint would be another one there.
+Object? _plain(Object? value) => switch (value) {
+  final num n when n.isFinite && n.abs() < 1e15 && n == n.truncateToDouble() =>
+    n.toInt(),
+  Map() => {for (final entry in value.entries) entry.key: _plain(entry.value)},
+  List() => [for (final item in value) _plain(item)],
+  _ => value,
+};
+
+String _digest(Object? value) =>
+    sha256.convert(utf8.encode(jsonEncode(value))).toString();
+
 /// Read exactly one current, provider-segmented channel block. Coupling,
 /// endpoint and lock witnesses belong to a live review only. The compatibility
 /// fingerprint covers the actual fields, options, ranges and segment map.
 final class ChannelPresetScope {
   final String driver, family, domain;
+
+  /// The fingerprint that apps up to 0.1.6 stored.
+  final String _oldDomain;
   final Map<String, ChannelSegment> _fields;
   final Map<String, Object> values;
   final Set<ChannelSegment> segments;
@@ -48,6 +64,7 @@ final class ChannelPresetScope {
     this.driver,
     this.family,
     this.domain,
+    this._oldDomain,
     this._fields,
     Map<String, Object> values,
     this._limits,
@@ -134,19 +151,14 @@ final class ChannelPresetScope {
       }
       values[id] = row['value'] as Object;
     }
-    final digest = sha256
-        .convert(
-          utf8.encode(
-            jsonEncode([
-              for (final id in ids.toList()..sort()) [native[id], metadata[id]],
-            ]),
-          ),
-        )
-        .toString();
+    final facts = [
+      for (final id in ids.toList()..sort()) [native[id], metadata[id]],
+    ];
     final scope = ChannelPresetScope._(
       target.driver,
       target.family,
-      digest,
+      _digest(_plain(facts)),
+      _digest(facts),
       groups,
       values,
       limits,
@@ -174,7 +186,7 @@ final class ChannelPresetScope {
   bool fits(SavedChannelPreset saved) =>
       saved.driver == driver &&
       saved.family == family &&
-      saved.domain == domain &&
+      (saved.domain == domain || saved.domain == _oldDomain) &&
       segments.containsAll(saved.segments) &&
       _valid(saved.values) &&
       _fields.entries.every(
