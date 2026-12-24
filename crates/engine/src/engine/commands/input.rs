@@ -525,7 +525,12 @@ impl Engine {
                 //
                 // Cache alongside the echo (see `apply_inbound`): the poll
                 // diff then stays quiet instead of re-emitting this state.
-                if !drv.is_hardware() {
+                if drv.is_hardware() {
+                    // What was read before counts no more. Otherwise nobody is
+                    // told when the mixer still has it, or has it again.
+                    self.evict_param_unless_fresh(StripId(ch), "solo", Instant::now());
+                    self.settle_read(ch, "solo");
+                } else {
                     self.apply_inbound(ch, "solo", &ParamValue::Bool(soloed));
                 }
                 out.push(Event::Solo {
