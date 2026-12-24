@@ -1083,11 +1083,9 @@ async fn recorder_request(
         .request_with_permit(request, automatic_permit)
         .await;
     if let Some((plugins, recorder)) = live.filter(|_| value["ok"] == true) {
-        // The block size is known when the outputs run.
-        tokio::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-            plugins.prepare_live(&recorder).await;
-        });
+        // The outputs run now, so the block size is known. The return is silent
+        // until its plugins are open for it.
+        tokio::spawn(async move { plugins.prepare_live(&recorder).await });
     }
     if value["ok"] == true {
         if let Some((plugins, take)) = plugins {

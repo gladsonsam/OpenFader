@@ -18,7 +18,7 @@ use crate::{
 use openfader_plugins::{
     fallback::CEILING,
     link::{Block, ChainClient, PLACES},
-    model::MAX_CHAIN_CHANNELS,
+    model::{MAX_BLOCK, MAX_CHAIN_CHANNELS},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -55,6 +55,10 @@ const LOWEST_DB: f64 = -60.0;
 /// Seconds: a return waits for its chain before it starts without it, and a
 /// chain that left the list is still replaced instead of played around.
 const PATIENCE: usize = 3;
+/// A chain that is not open for the block of the device is about to be opened
+/// again. A return that was just turned on is silent meanwhile, so that this is
+/// not heard; after this time it takes the chain as it is.
+const SETTLE: Duration = Duration::from_secs(2);
 
 const PUMP: Duration = Duration::from_millis(10);
 /// The device has stopped calling.
@@ -157,7 +161,7 @@ pub struct InsertStatus {
     /// Why all of them ended, when it was not the user.
     pub reason: Option<String>,
     pub sample_rate: u32,
-    /// Frames the device asks for at once; 0 while unknown.
+    /// Most frames the device asked for at once; 0 while unknown.
     pub block: u32,
     /// What this adds to the delay of the interface and the plugins.
     pub delay_frames: u32,
@@ -745,7 +749,9 @@ impl Engine {
         } else if frames > LARGEST {
             self.shared.fail(TOO_LARGE);
         } else if frames > 0 {
-            self.shared.block.store(frames as u32, Ordering::Relaxed);
+            self.shared
+                .block
+                .fetch_max(frames as u32, Ordering::Relaxed);
             live = self.receive(frames);
         }
         let play = self.at - self.delay as u64;
@@ -991,6 +997,7 @@ struct Entry {
     back: bool,
     /// When a chain for it was last in the list.
     covered: Option<Instant>,
+    since: Instant,
 }
 
 struct Control {
@@ -1004,6 +1011,7 @@ struct Control {
     outputs: usize,
     inputs: usize,
     rate: u32,
+    exact: bool,
     input_failed: Arc<AtomicBool>,
     output_failed: Arc<AtomicBool>,
     beat: (u64, Instant),
@@ -1119,9 +1127,22 @@ impl Control {
             }
             self.placed[index] = Some(want);
         }
+        let block = self
+            .shared
+            .block
+            .load(Ordering::Relaxed)
+            .min(MAX_BLOCK as u32);
+        let (entries, exact) = (&self.entries, self.exact && block != 0);
+        let settles = |want: &Want| {
+            let new = |entry: &Entry| {
+                want.channels.contains(&entry.input) && entry.since.elapsed() < SETTLE
+            };
+            exact && want.link.max_block != block && entries.iter().any(new)
+        };
         let placed = &self.placed;
-        self.links
-            .connect(|want| needed(want) && placed.iter().flatten().all(|placed| placed != want));
+        self.links.connect(|want| {
+            needed(want) && !settles(want) && placed.iter().flatten().all(|placed| placed != want)
+        });
     }
 
     fn arm(&mut self, request: &InsertRequest, stamp: u32) -> io::Result<()> {
@@ -1171,6 +1192,7 @@ impl Control {
             stamp,
             back: false,
             covered: None,
+            since: Instant::now(),
         });
         // Says whether a chain covers it, before it is there.
         self.follow();
@@ -1269,6 +1291,8 @@ pub(crate) struct InsertSetup {
     /// Both callbacks are known to come in turn on one thread. Else the engine
     /// looks; on two threads the output stays a block behind, against jitter.
     pub(crate) together: bool,
+    /// Whoever writes the list opens the chains for the block of this device.
+    pub(crate) exact: bool,
     pub(crate) switch: InsertSwitch,
     pub(crate) input_failed: Arc<AtomicBool>,
     pub(crate) output_failed: Arc<AtomicBool>,
@@ -1290,6 +1314,7 @@ impl LiveInserts {
             outputs,
             rate,
             together,
+            exact,
             switch,
             input_failed,
             output_failed,
@@ -1370,6 +1395,7 @@ impl LiveInserts {
             outputs,
             inputs,
             rate,
+            exact,
             input_failed,
             output_failed,
             beat: (0, Instant::now()),
@@ -1490,6 +1516,7 @@ impl BareInsert {
             outputs,
             rate,
             together,
+            exact: false,
             switch: switch.clone(),
             input_failed: input_failed.clone(),
             output_failed: output_failed.clone(),
