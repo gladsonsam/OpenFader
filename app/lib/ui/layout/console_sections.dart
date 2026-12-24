@@ -24,7 +24,9 @@ class ConsoleSections extends StatelessWidget {
     this.clip = true,
   });
 
-  static const corners = BorderRadius.all(Radius.circular(AppDesign.spaceMd));
+  static const corners = BorderRadius.all(
+    Radius.circular(AppDesign.panelRadius),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -38,13 +40,13 @@ class ConsoleSections extends StatelessWidget {
       decoration: BoxDecoration(
         borderRadius: corners,
         border: Border.all(
-          color: selected ? p.selectedLine : p.panelLine,
+          color: selected ? p.selectedLine : p.lineCtl,
           width: selected ? p.selectedWidth : 1,
         ),
       ),
       child: Material(
         animationDuration: Duration.zero,
-        color: p.well,
+        color: p.chip,
         borderRadius: corners,
         clipBehavior: clip ? Clip.antiAlias : Clip.none,
         child: ConsoleSectionColumn(children: children),

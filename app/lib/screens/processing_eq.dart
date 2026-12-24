@@ -578,7 +578,7 @@ class _EqTabState extends State<_EqTab> {
                                     color: on ? p.inkOn(color) : p.text))))),
           Expanded(
               child: ConsoleText(band == 0 ? 'Low cut' : 'Band $band',
-                  role: ConsoleTextRole.sectionTitle, maxLines: 1,
+                  role: ConsoleTextRole.dialogTitle, weight: FontWeight.w500, maxLines: 1,
                   overflow: TextOverflow.ellipsis)),
           ...keys,
         ]));
@@ -932,7 +932,7 @@ class _EqTabState extends State<_EqTab> {
         onTap: store.supports(leaf)
             ? () => store.cmdParam(leaf, store.paramBool(leaf) != true)
             : null);
-    final filters = [
+    List<Widget> filters(ValueChanged<ChannelFocus> onFocus) => [
             if (store.paramApplies('hpf_slope') &&
                 parameterChoices(store.paramMetadata('hpf_slope')).isNotEmpty)
               _ParameterChoices(
@@ -949,7 +949,7 @@ class _EqTabState extends State<_EqTab> {
                   leaf: 'provider:hcf_freq',
                   label: 'High cut',
                   section: 'Input filters',
-                  onFocus: widget.onFocus,
+                  onFocus: onFocus,
                   trailing: onButton('provider:hcf_on', 'High cut')),
               _ParameterChoices(
                   store: store,
@@ -960,7 +960,7 @@ class _EqTabState extends State<_EqTab> {
                       store.cmdParam('provider:hcf_slope', value)),
             ],
     ];
-    final tool = [
+    List<Widget> tool(ValueChanged<ChannelFocus> onFocus) => [
             if (store.paramApplies('provider:filter_model')) ...[
               _ParameterChoices(
                   store: store,
@@ -984,7 +984,7 @@ class _EqTabState extends State<_EqTab> {
                           leaf: control.$1,
                           label: control.$2,
                           section: 'Tool filter',
-                          onFocus: widget.onFocus),
+                          onFocus: onFocus),
             ],
     ];
     final analyzer = ListenableBuilder(
@@ -1005,6 +1005,30 @@ class _EqTabState extends State<_EqTab> {
           onToggle: _power(store),
           presets: ProcessorPresetKind.eq,
           end: analyzer,
+          more: [
+            for (final (label, icon, parts, leaf) in [
+              ('Filters', Icons.show_chart, filters, null),
+              ('Tool filter', Icons.tune, tool, 'provider:filter_on'),
+            ])
+              if (parts(widget.onFocus).isNotEmpty)
+                ConsoleMoreAction(
+                    label,
+                    icon,
+                    (context) => _openPart(context, store,
+                        title: label,
+                        onFocus: widget.onFocus,
+                        parts: (_, onFocus) => [
+                              if (leaf != null)
+                                ConsoleSwitchRow(
+                                    label: 'On',
+                                    semanticLabel: label,
+                                    value: store.paramBool(leaf) == true,
+                                    onChanged: store.supports(leaf)
+                                        ? (on) => store.cmdParam(leaf, on)
+                                        : null),
+                              ...parts(onFocus),
+                            ])),
+          ],
           note: eq.responseNote,
           graph: _plot(store, eq),
           panels: [
@@ -1030,13 +1054,6 @@ class _EqTabState extends State<_EqTab> {
                           child: _panel(band.band,
                               () => _bandSections(band, alone: false))),
                   ])),
-            if (filters.isNotEmpty)
-              ConsoleGroup(title: 'Filters', children: filters),
-            if (tool.isNotEmpty)
-              ConsoleGroup(
-                  title: 'Tool filter',
-                  end: onButton('provider:filter_on', 'Tool filter'),
-                  children: tool),
           ]);
     });
   }

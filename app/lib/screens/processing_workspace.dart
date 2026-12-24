@@ -114,6 +114,57 @@ class _ValueKey extends StatelessWidget {
       onPressed: onTap);
 }
 
+/// Opens one part of a channel over its page. It stays with the channel it was
+/// opened for.
+Future<void> _openPart(
+  BuildContext context,
+  ChannelStore store, {
+  required String title,
+  required ValueChanged<ChannelFocus> onFocus,
+  required List<Widget> Function(
+    BuildContext context,
+    ValueChanged<ChannelFocus> onFocus,
+  )
+  parts,
+}) {
+  final same = _sameStrip(store);
+  return showConsoleDialog<void>(
+    context,
+    builder: (_) => _TypedValues(
+      onFocus: onFocus,
+      builder: (onFocus) => ListenableBuilder(
+        listenable: store,
+        builder: (context, _) => ConsoleToolPanel(
+          title: title,
+          children: [
+            Flexible(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppDesign.spaceXs,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: AppDesign.spaceMd,
+                  children: same()
+                      ? parts(context, onFocus)
+                      : const [
+                          ConsoleText(
+                            'The channel changed. Open this again.',
+                            role: ConsoleTextRole.body,
+                            tone: ConsoleTextTone.muted,
+                          ),
+                        ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
 // Focus-aware sliders hand typed entry to the page's topbar.
 
 /// EQ, Gate and Compressor share this frame, so switching between them moves
@@ -126,8 +177,11 @@ class _ProcessorFrame extends StatelessWidget {
   /// Null where the mixer has no switch for it.
   final VoidCallback? onToggle;
 
-  /// A key after the presets.
+  /// A key before the menu.
   final Widget? end;
+
+  /// In the menu after the presets.
+  final List<ConsoleMoreAction> more;
   final ProcessorPresetKind presets;
   final ChannelStore store;
 
@@ -144,6 +198,7 @@ class _ProcessorFrame extends StatelessWidget {
     required this.on,
     required this.onToggle,
     this.end,
+    this.more = const [],
     required this.presets,
     this.panels = const [],
     this.note,
@@ -184,7 +239,8 @@ class _ProcessorFrame extends StatelessWidget {
                   Expanded(
                     child: ConsoleText(
                       title,
-                      role: ConsoleTextRole.sectionTitle,
+                      role: ConsoleTextRole.dialogTitle,
+                      weight: FontWeight.w500,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
@@ -193,22 +249,22 @@ class _ProcessorFrame extends StatelessWidget {
               ),
             ),
           ),
-          Builder(
-            builder: (context) => ConsoleIconButton(
-              label: 'Presets',
-              onPressed: () => showProcessorPresetLibrary(
-                context,
-                store,
-                presets,
-                store.capturePresetTarget(presets),
-              ),
-              child: const Icon(
-                Icons.folder_outlined,
-                size: AppDesign.iconSize,
-              ),
-            ),
-          ),
           ?end,
+          ConsoleMoreKey(
+            actions: [
+              ConsoleMoreAction(
+                'Presets',
+                Icons.folder_outlined,
+                (context) => showProcessorPresetLibrary(
+                  context,
+                  store,
+                  presets,
+                  store.capturePresetTarget(presets),
+                ),
+              ),
+              ...more,
+            ],
+          ),
         ],
       ),
     ),

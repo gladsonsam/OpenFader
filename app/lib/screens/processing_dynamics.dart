@@ -211,6 +211,9 @@ class _DynTab extends StatelessWidget {
           return controlNow(now ?? k);
         });
 
+    final hasMore = _AdvancedDynamics(store: store, kind: kind, onFocus: onFocus)
+        .controls(context)
+        .isNotEmpty;
     return LayoutBuilder(builder: (context, bounds) {
       final kneeMeta = store.paramMetadata('comp_knee');
       final hasKnee = kind == DynKind.comp &&
@@ -286,6 +289,19 @@ class _DynTab extends StatelessWidget {
           end: listen == null
               ? null
               : KeyListenButton(store: store, control: listen),
+          more: [
+            if (hasMore)
+              ConsoleMoreAction(
+                  'Advanced',
+                  Icons.tune,
+                  (context) => _openPart(context, store,
+                      title: title,
+                      onFocus: onFocus,
+                      parts: (_, onFocus) => [
+                            _AdvancedDynamics(
+                                store: store, kind: kind, onFocus: onFocus),
+                          ])),
+          ],
           note: store.dynamicsMetersUnavailableReason,
           graph: plot,
           panels: [
@@ -338,8 +354,6 @@ class _DynTab extends StatelessWidget {
                 ])),
                     ]);
                   }))]),
-            _AdvancedDynamics(
-                store: store, kind: kind, compact: compact, onFocus: onFocus),
           ]);
     });
   }
@@ -349,16 +363,21 @@ class _DynTab extends StatelessWidget {
 class _AdvancedDynamics extends StatelessWidget {
   final ChannelStore store;
   final DynKind kind;
-  final bool compact;
   final ValueChanged<ChannelFocus> onFocus;
   const _AdvancedDynamics(
       {required this.store,
       required this.kind,
-      required this.compact,
       required this.onFocus});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: AppDesign.spaceMd,
+        children: controls(context),
+      );
+
+  /// Empty where the mixer has none.
+  List<Widget> controls(BuildContext context) {
     final prefix = kind.name;
     final palette = ConsolePalette.of(context);
     final enums = <(String, String)>[
@@ -508,56 +527,7 @@ class _AdvancedDynamics extends StatelessWidget {
               onChanged: edit == null ? commit : (_) {},
               onChangeEnd: edit == null ? null : commit)));
     }
-    if (controls.isEmpty) return const SizedBox.shrink();
-    final summary = [
-      for (final (prop, _) in enums)
-        if ((prop == 'mode' || prop == 'det') &&
-            store.supports('${prefix}_$prop'))
-          _choiceText(store, '${prefix}_$prop', ''),
-      if (kind == DynKind.comp &&
-          store.supports('comp_auto') &&
-          store.paramBool('comp_auto') == true)
-        'Auto',
-    ].where((text) => text.isNotEmpty).join(' · ');
-    return ConsoleSections(children: [ExpansionTile(
-            shape: const Border(),
-            key: PageStorageKey(('advanced-dynamics', store.stripKey, kind)),
-            title: Semantics(
-                button: true,
-                label: 'Advanced',
-                value: summary,
-                excludeSemantics: true,
-                child: Row(children: [
-              const ConsoleText('Advanced',
-                  role: ConsoleTextRole.sectionTitle),
-              if (summary.isNotEmpty) ...[
-                const SizedBox(width: AppDesign.spaceSm),
-                Expanded(
-                    child: Text(summary,
-                        textAlign: TextAlign.end,
-                        style: consoleTextStyle(
-                            context, ConsoleTextRole.body))),
-              ],
-            ])),
-            tilePadding:
-                const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
-            childrenPadding: const EdgeInsets.fromLTRB(
-                AppDesign.spaceMd, 0, AppDesign.spaceMd, AppDesign.spaceMd),
-            children: [
-              LayoutBuilder(builder: (context, bounds) {
-                final columns = compact
-                    ? 1
-                    : bounds.maxWidth >= AppDesign.settingsSidebarBreakpoint
-                        ? 3
-                        : 2;
-                const gap = AppDesign.spaceMd;
-                final width = (bounds.maxWidth - gap * (columns - 1)) / columns;
-                return Wrap(spacing: gap, runSpacing: gap, children: [
-                  for (final control in controls)
-                    SizedBox(width: width, child: control),
-                ]);
-              }),
-            ])]);
+    return controls;
   }
 }
 

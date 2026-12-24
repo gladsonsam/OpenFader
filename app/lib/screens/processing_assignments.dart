@@ -1,17 +1,43 @@
 part of 'channel.dart';
 
-class _InputAssignments extends StatelessWidget {
+/// Where a channel goes: the main mix and its groups.
+class _InputGroups extends StatelessWidget {
   final ChannelStore store;
-  final ValueChanged<ChannelFocus> onFocus;
-  const _InputAssignments({required this.store, required this.onFocus});
+  const _InputGroups({required this.store});
+
+  static bool exists(ChannelStore store) =>
+      store.paramApplies('lr_assign') ||
+      store.subgroupCount > 0 ||
+      store.dcaCount > 0 ||
+      store.muteGroupCount > 0;
+
+  /// What it is in now, for the row that opens this.
+  static String summary(ChannelStore store) {
+    String numbers(int count, bool? Function(int) value) => [
+          for (var g = 0; g < count; g++)
+            if (value(g) == true) '${g + 1}',
+        ].join(', ');
+    final subs = numbers(store.subgroupCount, store.subgroupAssigned);
+    final groups = numbers(store.dcaCount, store.dcaAssigned);
+    final mutes = numbers(store.muteGroupCount, store.muteGroupAssigned);
+    final all = [
+      if (store.paramApplies('lr_assign') && store.mainAssigned == true) 'Main',
+      if (subs.isNotEmpty) 'Sub $subs',
+      if (groups.isNotEmpty) '${_family(store)} $groups',
+      if (mutes.isNotEmpty) 'Mute $mutes',
+    ];
+    return all.isEmpty ? 'None' : all.join(', ');
+  }
+
+  static String _family(ChannelStore store) => store.dcaCount > 0 &&
+          store.dcaGroupLabel(0).toUpperCase().startsWith('DCA')
+      ? 'DCA'
+      : 'VCA';
 
   @override
   Widget build(BuildContext context) {
     const assignmentFont = AppDesign.body;
-    final controlGroup = store.dcaCount > 0 &&
-            store.dcaGroupLabel(0).toUpperCase().startsWith('DCA')
-        ? 'DCA'
-        : 'VCA';
+    final controlGroup = _family(store);
     final main = store.mainAssigned;
     final link = store.linkedEditContext('lr_assign');
     final identity =
@@ -74,9 +100,7 @@ class _InputAssignments extends StatelessWidget {
     }
 
     final rows = <Widget>[];
-    final selected = <String>[];
     if (store.paramApplies('lr_assign')) {
-      if (main == true) selected.add('Main');
       rows.add(Row(children: [
         Expanded(
             child: _ProcessingButton(
@@ -102,7 +126,6 @@ class _InputAssignments extends StatelessWidget {
       bool? Function(int) value,
     ) {
       final buttons = <Widget>[];
-      final active = <String>[];
       var numbered = true;
       var linked = false;
       for (var g = 0; g < count; g++) {
@@ -113,7 +136,6 @@ class _InputAssignments extends StatelessWidget {
             name == '$title group $number';
         final short = plain ? number : name;
         final observed = value(g);
-        if (observed == true) active.add(short);
         numbered &= plain;
         final picker = id(g);
         final scope = store.linkedEditContext(picker);
@@ -121,7 +143,6 @@ class _InputAssignments extends StatelessWidget {
         buttons.add(membership(picker, name, short, observed, scope));
       }
       if (buttons.isEmpty) return;
-      if (active.isNotEmpty) selected.add('$title ${active.join(', ')}');
       rows.add(_AssignmentRow(
           title: title, linked: linked, numbered: numbered, buttons: buttons));
     }
@@ -132,36 +153,40 @@ class _InputAssignments extends StatelessWidget {
         store.dcaGroupLabel, store.dcaAssigned);
     family('Mute', store.muteGroupCount, (g) => 'mute_group:$g',
         store.muteGroupLabel, store.muteGroupAssigned);
-    final assignments = Theme(
-        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-        child: ExpansionTile(
-            // Keep the bool expansion state separate from the enclosing
-            // processing scroll view's double scroll offset in PageStorage.
-            key: PageStorageKey('input-assignments-${store.stripKey}'),
-            minTileHeight: 44,
-            dense: true,
-            tilePadding: EdgeInsets.zero,
-            childrenPadding: const EdgeInsets.only(bottom: AppDesign.spaceSm),
-            shape: const Border(),
-            title: Semantics(
-                button: true,
-                label: 'Groups',
-                value: selected.join(', '),
-                excludeSemantics: true,
-                child: Row(children: [
-              const ConsoleText('Groups', role: ConsoleTextRole.sectionTitle),
-              const SizedBox(width: 8),
-              Expanded(
-                  child: Text(selected.join(' · '),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: TextAlign.right,
-                      style: consoleTextStyle(context, ConsoleTextRole.caption).copyWith(color: ConsolePalette.of(context).mutedText))),
-            ])),
-            children: [
-              for (final row in rows)
-                Padding(padding: const EdgeInsets.only(top: 8), child: row),
-            ]));
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: AppDesign.spaceMd,
+      children: rows,
+    );
+  }
+}
+
+/// The channel's part in the automatic mix.
+class _InputAutomix extends StatelessWidget {
+  final ChannelStore store;
+  final ValueChanged<ChannelFocus> onFocus;
+  const _InputAutomix({required this.store, required this.onFocus});
+
+  static bool exists(ChannelStore store) =>
+      store.paramApplies('automix_group') ||
+      store.paramApplies('automix_weight');
+
+  static String summary(ChannelStore store) {
+    if (store.paramApplies('automix_group')) {
+      final choices = automixGroupChoices(store.paramMetadata('automix_group'));
+      final index =
+          parameterStepIndex(choices, store.paramNum('automix_group'));
+      return index < 0 ? '–' : choices[index].label;
+    }
+    return switch (store.automixSwitch?.control.value) {
+      null => '',
+      0 => 'Off',
+      _ => 'On',
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final automix = [
       if (store.paramApplies('automix_group')) _AutomixGroups(store: store),
       if (store.paramApplies('automix_weight'))
@@ -184,29 +209,7 @@ class _InputAssignments extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: AppDesign.spaceMd,
-      children: [
-        if (rows.isNotEmpty)
-          ConsoleSections(
-            children: [
-              Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppDesign.spaceMd,
-                  vertical: AppDesign.spaceXs,
-                ),
-                child: assignments,
-              ),
-            ],
-          ),
-        if (automix.isNotEmpty)
-          _InputSection(
-            title: 'Automix',
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              spacing: AppDesign.spaceSm,
-              children: automix,
-            ),
-          ),
-      ],
+      children: automix,
     );
   }
 }
@@ -282,20 +285,12 @@ Object _automixTarget(ChannelStore store) => (
 Object _automixContext(ChannelStore store, String leaf) =>
     (_automixTarget(store), store.linkedEditContext(leaf));
 
-class _AutomixGroups extends StatefulWidget {
+class _AutomixGroups extends StatelessWidget {
   final ChannelStore store;
   const _AutomixGroups({required this.store});
 
   @override
-  State<_AutomixGroups> createState() => _AutomixGroupsState();
-}
-
-class _AutomixGroupsState extends State<_AutomixGroups> {
-  bool _expanded = false;
-
-  @override
   Widget build(BuildContext context) {
-    final store = widget.store;
     const leaf = 'automix_group';
     final palette = ConsolePalette.of(context);
     final choices = automixGroupChoices(store.paramMetadata(leaf));
@@ -371,20 +366,9 @@ class _AutomixGroupsState extends State<_AutomixGroups> {
                                 : off == null
                                     ? () {}
                                     : () => choose(off))),
-              if (settings.isNotEmpty)
-                MergeSemantics(child: Semantics(
-                    expanded: _expanded,
-                    child: ConsoleKey(
-                        label: 'Settings',
-                        semanticLabel: 'Automix settings',
-                        toggle: true,
-                        on: _expanded,
-                        outlined: true,
-                        onPressed: () =>
-                            setState(() => _expanded = !_expanded)))),
             ]),
           ]),
-      if (_expanded && settings.isNotEmpty) ...[
+      if (settings.isNotEmpty) ...[
         const SizedBox(height: 8),
         LayoutBuilder(builder: (context, box) {
           final fit = (box.maxWidth / 128).floor().clamp(1, settings.length);
@@ -662,10 +646,20 @@ class _ProcessingSend extends StatefulWidget {
   final ChannelStore store;
   final ChannelSendVm send;
   final ValueChanged<ChannelFocus> onFocus;
+
+  /// Where the send is taken from, instead of its level.
+  final bool taps;
   const _ProcessingSend(
       {required this.store,
       required this.send,
-      required this.onFocus});
+      required this.onFocus,
+      this.taps = false});
+
+  static bool hasTaps(ChannelStore store, ChannelSendVm send) =>
+      send.tapOptions.isNotEmpty &&
+          store.paramApplies('send${send.slot}_tap') ||
+      store.supports('send${send.slot}_pre') ||
+      send.destinationControls.isNotEmpty;
 
   @override
   State<_ProcessingSend> createState() => _ProcessingSendState();
@@ -780,31 +774,72 @@ class _ProcessingSendState extends State<_ProcessingSend> {
           control: control,
         ),
     ];
-    // Keep useful fader travel before placing selectors on the same row.
-    final minInlineWidth = AppDesign.inlineLabelWidth + AppDesign.spaceSm +
-        AppDesign.touchTarget * 6 +
-        choices.length * (AppDesign.compactSelectMaxWidth + AppDesign.spaceSm);
-    // The keys at the end of the row.
-    Widget? ends(bool inlineSelectors) =>
-        !inlineSelectors && position == null && mute == null && !linked
-            ? null
-            : Row(mainAxisSize: MainAxisSize.min,
-                spacing: AppDesign.spaceSm, children: [
-                if (inlineSelectors) ...selectors,
+    if (widget.taps) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: AppDesign.spaceSm,
+        children: [
+          if (position != null || selectors.isNotEmpty)
+            Row(
+              spacing: AppDesign.spaceSm,
+              children: [
+                Expanded(child: ConsoleRowName(send.destName)),
+                ...selectors,
                 ?position,
-                if (mute != null) mute else if (linked) const _LinkedEditIcon(),
-              ]);
-    // The same room without the keys, so that pan and level end in line.
-    Widget? endsRoom(bool inlineSelectors) => switch (ends(inlineSelectors)) {
-          final keys? => Visibility(
+              ],
+            ),
+          if (store.supports('send${send.slot}_pre'))
+            _ProcessingButton(
+                label: store.paramBool('send${send.slot}_pre') == true
+                    ? 'Pre-fader'
+                    : 'Post-fader',
+                semanticsLabel: '${send.destName} send position',
+                onTap: () {
+                  if (!current() || !store.supports('send${send.slot}_pre')) {
+                    return;
+                  }
+                  final value = store.paramBool('send${send.slot}_pre');
+                  if (value != null) {
+                    store.cmdParam('send${send.slot}_pre', !value);
+                  }
+                }),
+          for (final control
+              in send.destinationControls.where((c) => c.choices.isEmpty))
+            _ProcessingButton(
+                label:
+                    '${control.label}: ${control.valueLabel ?? '–'}'
+                    '${control.authority == 'accepted' ? ' (unconfirmed)' : ''}',
+                detail: 'All inputs feeding ${control.destinationName}',
+                semanticsLabel: '${control.destinationName} ${control.label}, '
+                    '${control.valueLabel ?? 'unavailable'}, shared by all inputs',
+                fontSize: AppDesign.caption,
+                onTap: store.destinationControlIsCurrent(control)
+                    ? () => showConsoleDialog<void>(
+                        context,
+                        barrierDismissible: false,
+                        builder: (_) => DestinationControlEditor(
+                            accessEpoch: () => store.controlAccessEpoch,
+                            changes: store,
+                            isCurrent: store.destinationControlIsCurrent,
+                            apply: store.setDestinationControl,
+                            control: control))
+                    : null),
+        ],
+      );
+    }
+    // The key at the end of the row.
+    Widget? end() => mute ?? (linked ? const _LinkedEditIcon() : null);
+    // The same room without the key, so that pan and level end in line.
+    Widget? endRoom() => switch (end()) {
+          final key? => Visibility(
               visible: false,
               maintainState: true,
               maintainAnimation: true,
               maintainSize: true,
-              child: keys),
+              child: key),
           null => null,
         };
-    Widget content(bool inlineSelectors) => Column(
+    return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       ValueListenableBuilder<double?>(
           valueListenable: store.sendParamNote(send.slot, 'level'),
@@ -828,21 +863,17 @@ class _ProcessingSendState extends State<_ProcessingSend> {
                   max: 1,
                   text: '–',
                   onChanged: (_) {},
-                  trailing: ends(inlineSelectors));
+                  trailing: end());
             }
             if (db == null || range == null) {
               final disabled =
                   consoleTextStyle(context, ConsoleTextRole.body).copyWith(color: ConsolePalette.of(context).mutedText);
-              final tapEnabled = position != null && store.supports(tapField);
               return ConstrainedBox(
                   constraints: const BoxConstraints(minHeight: 44),
                   child: Row(children: [
                     Expanded(child: Text(send.destName, style: disabled)),
                     const SizedBox(width: 8),
-                    if (tapEnabled)
-                      Flexible(child: position)
-                    else
-                      Expanded(
+                    Expanded(
                           child: Text(send.inactiveMode ?? '–',
                               textAlign: TextAlign.end, style: disabled)),
                     ?assignment,
@@ -903,20 +934,8 @@ class _ProcessingSendState extends State<_ProcessingSend> {
                   store.setSendLevel(send.slot, v);
                   focusSend();
                 },
-                trailing: ends(inlineSelectors));
+                trailing: end());
           }),
-      if (!inlineSelectors && selectors.isNotEmpty)
-        Padding(
-          padding: const EdgeInsets.only(top: AppDesign.spaceXs),
-          child: Align(
-            alignment: Alignment.centerRight,
-            child: Wrap(
-              spacing: AppDesign.spaceSm,
-              runSpacing: AppDesign.spaceXs,
-              children: selectors,
-            ),
-          ),
-        ),
       if (store.supports(panField))
         ValueListenableBuilder<double?>(
             valueListenable: store.sendParamNote(send.slot, 'pan'),
@@ -972,7 +991,7 @@ class _ProcessingSendState extends State<_ProcessingSend> {
                       spoken: panText,
                       headed: true,
                       oneLine: true,
-                      trailing: endsRoom(inlineSelectors),
+                      trailing: endRoom(),
                       onFocus: focusPan,
                       onChanged: (v) {
                         if (!current()) return;
@@ -987,48 +1006,7 @@ class _ProcessingSendState extends State<_ProcessingSend> {
                   style: consoleTextStyle(context, ConsoleTextRole.body).copyWith(color: ConsolePalette.of(context).mutedText))),
           assignment,
         ]),
-      if (store.supports('send${send.slot}_pre'))
-        Padding(
-            padding: const EdgeInsets.only(top: AppDesign.spaceSm),
-            child: _ProcessingButton(
-                label: store.paramBool('send${send.slot}_pre') == true
-                    ? 'Pre-fader'
-                    : 'Post-fader',
-                semanticsLabel: '${send.destName} send position',
-                onTap: () {
-                  if (!current() || !store.supports('send${send.slot}_pre')) {
-                    return;
-                  }
-                  final value = store.paramBool('send${send.slot}_pre');
-                  if (value != null) {
-                    store.cmdParam('send${send.slot}_pre', !value);
-                  }
-                })),
-      for (final control in send.destinationControls.where((c) => c.choices.isEmpty))
-        Padding(
-            padding: const EdgeInsets.only(top: AppDesign.spaceSm),
-            child: _ProcessingButton(
-                label:
-                    '${control.label}: ${control.valueLabel ?? '–'}'
-                    '${control.authority == 'accepted' ? ' (unconfirmed)' : ''}',
-                detail: 'All inputs feeding ${control.destinationName}',
-                semanticsLabel: '${control.destinationName} ${control.label}, '
-                    '${control.valueLabel ?? 'unavailable'}, shared by all inputs',
-                fontSize: AppDesign.caption,
-                onTap: store.destinationControlIsCurrent(control)
-                    ? () => showConsoleDialog<void>(
-                        context,
-                        barrierDismissible: false,
-                        builder: (_) => DestinationControlEditor(
-                            accessEpoch: () => store.controlAccessEpoch,
-                            changes: store,
-                            isCurrent: store.destinationControlIsCurrent,
-                            apply: store.setDestinationControl,
-                            control: control))
-                    : null)),
     ]);
-    return LayoutBuilder(builder: (context, box) =>
-        content(box.maxWidth >= minInlineWidth));
   }
 }
 

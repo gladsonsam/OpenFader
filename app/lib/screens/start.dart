@@ -766,64 +766,46 @@ class _MoreKey extends StatelessWidget {
     required this.drafts,
   });
 
-  Future<void> _open(BuildContext anchor) async {
-    final draft = drafts?.mixDraft.value;
-    final hasDraft =
-        draft != null &&
-        !draft.busy &&
-        (draft.draft != null || draft.storageError != null);
-    PopupMenuItem<VoidCallback> item(
-      String label,
-      IconData icon,
-      VoidCallback action,
-    ) => PopupMenuItem(
-      value: action,
-      child: Row(
-        spacing: AppDesign.spaceMd,
-        children: [
-          Icon(
-            icon,
-            size: AppDesign.iconSize,
-            color: ConsolePalette.of(anchor).mutedText,
-          ),
-          Text(label),
-        ],
-      ),
-    );
-    final chosen = await showAnchoredMenu<VoidCallback>(anchor, [
-      item('Settings', Icons.settings_outlined, onSettings),
-      if (onAddDevice case final add?)
-        item('Add device', Icons.qr_code_2, add),
-      if (onPrepare case final prepare?)
-        item(
-          'Prepare a show',
-          Icons.edit_calendar_outlined,
-          () => prepare(anchor),
-        ),
-      if (hasDraft)
-        item(
-          'Open draft',
-          Icons.edit_note_outlined,
-          () => showMixDraft(anchor, drafts!),
-        ),
-      if (onOpenFile case final open?)
-        item('Open file', Icons.folder_open_outlined, open),
-      item('Help', Icons.help_outline, onHelp),
-    ]);
-    if (anchor.mounted) chosen?.call();
-  }
-
   @override
-  Widget build(BuildContext context) => Builder(
-    builder: (anchor) => ConsoleIconButton(
-      label: 'More',
-      onPressed: () => unawaited(_open(anchor)),
-      child: Icon(
-        Icons.more_vert,
-        size: AppDesign.spaceXl + AppDesign.spaceXs,
-        color: ConsolePalette.of(context).mutedText,
+  Widget build(BuildContext context) => switch (drafts) {
+    final drafts? => ValueListenableBuilder(
+      valueListenable: drafts.mixDraft,
+      builder: (context, state, _) => _key(
+        !state.busy && (state.draft != null || state.storageError != null),
       ),
     ),
+    null => _key(false),
+  };
+
+  Widget _key(bool hasDraft) => ConsoleMoreKey(
+    actions: [
+      ConsoleMoreAction(
+        'Settings',
+        Icons.settings_outlined,
+        (_) => onSettings(),
+      ),
+      if (onAddDevice case final add?)
+        ConsoleMoreAction('Add device', Icons.qr_code_2, (_) => add()),
+      if (onPrepare case final prepare?)
+        ConsoleMoreAction(
+          'Prepare a show',
+          Icons.edit_calendar_outlined,
+          prepare,
+        ),
+      if (hasDraft)
+        ConsoleMoreAction(
+          'Open draft',
+          Icons.edit_note_outlined,
+          (context) => showMixDraft(context, drafts!),
+        ),
+      if (onOpenFile case final open?)
+        ConsoleMoreAction(
+          'Open file',
+          Icons.folder_open_outlined,
+          (_) => open(),
+        ),
+      ConsoleMoreAction('Help', Icons.help_outline, (_) => onHelp()),
+    ],
   );
 }
 

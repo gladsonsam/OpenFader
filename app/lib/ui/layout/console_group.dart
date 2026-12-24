@@ -81,9 +81,9 @@ class ConsoleGroupSliver extends StatelessWidget {
     final p = ConsolePalette.of(context);
     return DecoratedSliver(
       decoration: BoxDecoration(
-        color: p.well,
+        color: p.chip,
         borderRadius: ConsoleSections.corners,
-        border: Border.all(color: p.panelLine),
+        border: Border.all(color: p.lineCtl),
       ),
       sliver: SliverPadding(
         padding: end == null
@@ -128,7 +128,8 @@ class ConsoleGroupTitle extends StatelessWidget {
               header: true,
               child: ConsoleText(
                 title,
-                role: ConsoleTextRole.sectionTitle,
+                role: ConsoleTextRole.dialogTitle,
+                weight: FontWeight.w500,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),

@@ -1,0 +1,139 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../design.dart';
+import '../../palette.dart';
+import '../overlays/console_more.dart';
+import '../text/console_text.dart';
+import 'console_sections.dart';
+
+/// The first row of a page: what it is about, and the three dots at the right
+/// end. It has the same height on every page and does not scroll away.
+class ConsolePageRow extends StatelessWidget {
+  static const height = AppDesign.controlHeight + AppDesign.spaceSm;
+  final Widget child;
+  final List<ConsoleMoreAction> more;
+  const ConsolePageRow({super.key, required this.child, this.more = const []});
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    height: height,
+    child: Row(
+      spacing: AppDesign.spaceSm,
+      children: [
+        Expanded(child: child),
+        if (more.isNotEmpty) ConsoleMoreKey(actions: more),
+      ],
+    ),
+  );
+}
+
+/// A large row that opens something: its name, what is set now, and an arrow.
+/// What it opens lies over the page, so nothing under the row moves.
+class ConsoleLinkRow extends StatelessWidget {
+  final String label;
+
+  /// What is set now, in a few words.
+  final String value;
+  final IconData? icon;
+
+  /// Gets the row, for a menu or a panel beside it.
+  final ValueChanged<BuildContext>? onPressed;
+
+  /// A key at the right end instead of the arrow, such as a switch.
+  final Widget? end;
+  const ConsoleLinkRow({
+    super.key,
+    required this.label,
+    this.value = '',
+    this.icon,
+    required this.onPressed,
+    this.end,
+  });
+
+  static double heightOf(BuildContext context) =>
+      ConsoleSectionRow.twoLinesOf(context);
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ConsolePalette.of(context);
+    final off = onPressed == null;
+    final tone = off ? ConsoleTextTone.subtle : ConsoleTextTone.normal;
+    final body = Row(
+      spacing: AppDesign.spaceLg,
+      children: [
+        if (icon case final icon?)
+          Icon(
+            icon,
+            size: AppDesign.iconSize,
+            color: off ? p.disabledText : p.mutedText,
+          ),
+        Expanded(
+          child: ConsoleText(
+            label,
+            role: ConsoleTextRole.rowLabel,
+            weight: FontWeight.w500,
+            tone: tone,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        if (value.isNotEmpty)
+          Flexible(
+            child: ConsoleText(
+              value,
+              role: ConsoleTextRole.controlLabel,
+              tone: off ? tone : ConsoleTextTone.muted,
+              textAlign: TextAlign.end,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        if (end == null)
+          Icon(
+            Icons.chevron_right,
+            size: AppDesign.iconSize,
+            color: off ? p.disabledText : p.mutedText,
+          ),
+      ],
+    );
+    return SizedBox(
+      height: heightOf(context),
+      child: Row(
+        children: [
+          Expanded(
+            child: Builder(
+              builder: (anchor) {
+                final open = off ? null : () => onPressed!(anchor);
+                return Semantics(
+                  button: true,
+                  enabled: !off,
+                  label: label,
+                  value: value.isEmpty ? null : value,
+                  onTap: open,
+                  excludeSemantics: true,
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: InkWell(
+                      onTap: open,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppDesign.spaceLg,
+                        ),
+                        child: body,
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+          if (end case final end?)
+            Padding(
+              padding: const EdgeInsets.only(right: AppDesign.spaceLg),
+              child: end,
+            ),
+        ],
+      ),
+    );
+  }
+}
