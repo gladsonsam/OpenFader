@@ -124,21 +124,21 @@ impl Engine {
     /// A stopped fade may have moved levels without reaching its final
     /// per-strip echo. Retire pre-fade proof even for clients attaching now,
     /// then promote the affected levels ahead of the strip-major repair.
-    fn repair_interrupted_fade(
+    pub(super) fn repair_interrupted_fade(
         &self,
-        req: &LocalRecallCommand,
+        (driver, epoch): (&str, u64),
         strips: &HashSet<usize>,
         out: &mut Vec<Event>,
     ) {
         let keys = self
-            .core_poll_list(&req.driver)
+            .core_poll_list(driver)
             .into_iter()
             .filter(|(ch, field)| {
                 strips.contains(&usize::from(*ch)) && matches!(*field, "fader" | "mute")
             })
             .collect::<Vec<_>>();
         let mut sync = self.sync_state.lock().unwrap();
-        if req.epoch != self.connection_gen.load(Ordering::Acquire) {
+        if epoch != self.connection_gen.load(Ordering::Acquire) {
             return;
         }
         let mut invalidated = BTreeMap::<u16, Vec<String>>::new();
@@ -160,14 +160,14 @@ impl Engine {
         // cannot reassert a cached value across the barrier above.
         {
             let mut queue = self.focus_queue.write().unwrap();
-            queue.retain(|(driver, ch, field, _)| {
-                *driver != req.driver
+            queue.retain(|(queued, ch, field, _)| {
+                queued != driver
                     || !invalidated
                         .get(ch)
                         .is_some_and(|fields| fields.contains(field))
             });
             for &(ch, field) in keys.iter().rev() {
-                queue.push_front((req.driver.clone(), ch, field.to_owned(), String::new()));
+                queue.push_front((driver.to_owned(), ch, field.to_owned(), String::new()));
             }
         }
         out.retain(|event| {
@@ -294,7 +294,8 @@ impl Engine {
                         *engine.scenes_current.write().unwrap() = None;
                         engine.broadcast(engine.scenes_message());
                     }
-                    engine.repair_interrupted_fade(&req, &glide.strips(), &mut Vec::new());
+                    let session = (req.driver.as_str(), req.epoch);
+                    engine.repair_interrupted_fade(session, &glide.strips(), &mut Vec::new());
                 }
                 (LocalRecallStatus::Partial, Some(error.to_string()))
             }
@@ -400,7 +401,7 @@ impl Engine {
                 self.note_write(writer);
                 if applied.is_err() {
                     left_muted = self.left_muted(&scene, &protected, &access).await;
-                    self.repair_interrupted_fade(&req, &strips, out);
+                    self.repair_interrupted_fade((&req.driver, req.epoch), &strips, out);
                     if !scene.routing.is_empty() {
                         self.routing_dirty.store(true, Ordering::Release);
                     }

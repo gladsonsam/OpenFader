@@ -17,6 +17,7 @@ mod input_processor;
 pub(crate) use input_processor::ProcessorGroups;
 mod layer_action;
 pub(crate) use layer_action::LayerActions;
+mod level_fade;
 mod library;
 mod local_recall;
 mod local_group;
@@ -568,6 +569,9 @@ impl Engine {
             // together. Never queue a live recall behind a soundcheck.
             Cmd::LocalLibraryRecall(request) => Ok(self
                 .apply_local_recall(request, writer, policy_revision, out)
+                .await),
+            Cmd::LevelFade(request) => Ok(self
+                .apply_level_fade(request, writer, (&policy, policy_revision), out)
                 .await),
             Cmd::ProcessorGroup(request) => Ok(Some(
                 self.apply_processor_group(request, writer, policy_revision).await,

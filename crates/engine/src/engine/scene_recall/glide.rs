@@ -433,6 +433,20 @@ impl Engine {
         glide
     }
 
+    /// One level starts on its way, on its own.
+    pub(in crate::engine) fn begin_fade(
+        &self,
+        strip: u16,
+        levels: (f32, f32),
+        members: &[StripId],
+        guarded: bool,
+    ) -> Arc<Glide> {
+        let row = Row::new(strip, levels, members, guarded, None, false);
+        let glide = Glide::begin([(strip, row)].into(), &Levels::default());
+        self.glides.lock().unwrap().push(glide.clone());
+        glide
+    }
+
     /// The levels are there, or do not go on.
     pub(in crate::engine) fn finish_glide(&self, glide: &Arc<Glide>) {
         let mut running = self.glides.lock().unwrap();

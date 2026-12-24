@@ -77,7 +77,9 @@ impl Hidden {
             | Event::Subgroup { .. }
             | Event::MuteGroup { .. }
             | Event::MuteGroupName { .. } => Shown::Whole,
-            Event::Master { target: key, .. } | Event::StripSelected { key } => {
+            Event::Master { target: key, .. }
+            | Event::StripSelected { key }
+            | Event::LevelFadeResult { key, .. } => {
                 if self.keys.contains(key) {
                     Shown::Nothing
                 } else {
@@ -526,7 +528,8 @@ fn for_everyone(cmd: &Cmd) -> bool {
         | Cmd::Scan
         | Cmd::RefreshDevices { .. }
         | Cmd::DiscoverDevices { .. }
-        | Cmd::ForgetSavedMixers { .. } => true,
+        | Cmd::ForgetSavedMixers { .. }
+        | Cmd::LevelFade(_) => true,
         _ => false,
     }
 }
