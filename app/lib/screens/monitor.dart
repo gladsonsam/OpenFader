@@ -18,6 +18,9 @@ abstract interface class MonitorStore implements Listenable {
   List<MonitorPart> get oscillator;
   List<MonitorPart> get player;
 
+  /// Why there are no parts at all.
+  String get nothing;
+
   /// What was asked for, until the mixer reports it. Null when not read yet.
   double? value(DestinationControlVm control);
 
@@ -117,8 +120,8 @@ class _MonitorPageState extends State<MonitorPage> {
         ],
       ].where((group) => group.isNotEmpty).toList();
       if (groups.isEmpty && talks.isEmpty) {
-        return const ConsoleStatus(
-          label: 'No monitor on this mixer',
+        return ConsoleStatus(
+          label: store.nothing,
           icon: Icons.headphones,
         );
       }

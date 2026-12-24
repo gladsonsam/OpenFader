@@ -238,7 +238,13 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
       return;
     }
     _preview(strip, tile);
-    if (tile.current) return;
+    if (tile.current) {
+      setState(() {
+        _previewStrip = null;
+        _previewSource = null;
+      });
+      return;
+    }
     _confirming = true;
     final target = store.target;
     final epoch = store.controlAccessEpoch;
@@ -285,7 +291,9 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                   ),
                   const SizedBox(height: AppDesign.spaceLg),
                   if (!valid) const Text('Routing changed. Select again.'),
-                  _reviewActions(sheetContext, valid, () => store.patch(tile)),
+                  _reviewActions(sheetContext, valid, () {
+                    if (!store.patch(tile)) _report(_refused);
+                  }),
                 ],
               );
             },
@@ -784,17 +792,17 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
     }
   }
 
+  Widget _nothing(String loading) => ConsoleStatus(
+    label: store.loading ? loading : 'Nothing to route here',
+    loading: store.loading,
+    framed: false,
+  );
+
   Widget _mobileRoutes() {
     final strips = store.strips;
     return _page(
       strips.isEmpty
-          ? const Expanded(
-              child: ConsoleStatus(
-                label: 'Loading destinations',
-                loading: true,
-                framed: false,
-              ),
-            )
+          ? Expanded(child: _nothing('Loading destinations'))
           : _rows(
               strips.length,
               (index) => _RouteRow(
@@ -1212,11 +1220,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
     return _page(
       Expanded(
         child: sources.isEmpty || strips.isEmpty
-            ? const ConsoleStatus(
-                label: 'Loading routing',
-                loading: true,
-                framed: false,
-              )
+            ? _nothing('Loading routing')
             : LayoutBuilder(
                 builder: (context, box) {
                   _measure(
@@ -1674,8 +1678,9 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
       message: 'This removes its current source.',
       confirmLabel: 'Unpatch',
     );
-    if (confirmed == true && mounted && strip != null) {
-      store.clearPatch(strip, operationKey: key);
+    if (confirmed != true || !mounted) return;
+    if (strip == null || !store.clearPatch(strip, operationKey: key)) {
+      _report(_refused);
     }
   }
 }

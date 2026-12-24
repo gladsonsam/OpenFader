@@ -89,6 +89,9 @@ abstract class RoutingStore extends ChangeNotifier {
   List<RouteSrcTile> get allSrcTiles => srcTiles;
   bool get routingSupported;
 
+  /// The mixer has not told what it can route yet.
+  bool get loading => false;
+
   /// Why the selected plane has nothing to route on this mixer.
   String? get unavailableReason => null;
   bool get isModeSelector;
@@ -113,8 +116,10 @@ abstract class RoutingStore extends ChangeNotifier {
       'Routing tap unavailable.';
 
   void selectStrip(int strip);
-  void patch(RouteSrcTile tile);
-  void clearPatch(int strip, {String? operationKey});
+
+  /// Whether the change was sent. False when it is not allowed any more.
+  bool patch(RouteSrcTile tile);
+  bool clearPatch(int strip, {String? operationKey});
   List<RouteChange>? planMappings(List<(int, RouteSrcTile)> mappings);
   bool planIsCurrent(List<RouteChange> plan);
   Future<RouteProgress> applyPlan(List<RouteChange> plan,

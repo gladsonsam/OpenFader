@@ -313,8 +313,12 @@ class _OutputProcessingPageState extends State<OutputProcessingPage> {
                   );
                 }
                 if (processor.isEmpty) {
-                  return const Center(
-                    child: Text('Output processing is unavailable.'),
+                  return Center(
+                    child: Text(
+                      strip?.capabilitiesReady == false
+                          ? 'Reading the mixer'
+                          : 'Output processing is unavailable.',
+                    ),
                   );
                 }
                 return _scrolled(

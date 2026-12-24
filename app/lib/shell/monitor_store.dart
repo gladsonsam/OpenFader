@@ -114,6 +114,13 @@ class ShellMonitorStore extends ShellStoreAdapter implements MonitorStore {
   @override
   List<MonitorPart> get player => engine.monitorPage.player(_controls);
 
+  @override
+  String get nothing => engine.clientPolicy?.allowsSharedChanges == false
+      ? 'Limited for you'
+      : engine.capsReady
+      ? 'No monitor on this mixer'
+      : 'Reading the mixer';
+
   bool get offered =>
       monitor.isNotEmpty ||
       talkback.isNotEmpty ||

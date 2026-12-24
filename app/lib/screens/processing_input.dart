@@ -1068,10 +1068,12 @@ class _InputTab extends StatelessWidget {
 
     if (store.sends.isEmpty) {
       return empty
-          ? const Padding(
-              padding: EdgeInsets.all(AppDesign.spaceLg),
+          ? Padding(
+              padding: const EdgeInsets.all(AppDesign.spaceLg),
               child: ConsoleText(
-                'Only a fader on this channel',
+                store.capabilitiesReady
+                    ? 'Only a fader on this channel'
+                    : 'Reading the mixer',
                 role: ConsoleTextRole.body,
                 tone: ConsoleTextTone.muted,
                 textAlign: TextAlign.center,

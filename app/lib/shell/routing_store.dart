@@ -75,6 +75,9 @@ class ShellRoutingStore extends ShellStoreAdapter implements RoutingStore {
       engine.routingCaps['supported'] == true && _planes.isNotEmpty;
 
   @override
+  bool get loading => !engine.capsReady;
+
+  @override
   String? get unavailableReason => _plane?['unavailable'] as String?;
 
   @override
@@ -399,9 +402,9 @@ class ShellRoutingStore extends ShellStoreAdapter implements RoutingStore {
     notifyListeners();
   }
 
-  void _write(Map<String, Object>? source) {
+  bool _write(Map<String, Object>? source) {
     final d = _selected;
-    if (!canPatch || d == null || (source == null && !canClear)) return;
+    if (!canPatch || d == null || (source == null && !canClear)) return false;
     send(
       jsonEncode({
         'cmd': 'route_patch',
@@ -417,10 +420,11 @@ class ShellRoutingStore extends ShellStoreAdapter implements RoutingStore {
     // authority or treating an unrelated event as an acknowledgement.
     _selection = null;
     notifyListeners();
+    return true;
   }
 
   @override
-  void patch(RouteSrcTile tile) {
+  bool patch(RouteSrcTile tile) {
     if (tile.operationKey == null ||
         tile.operationKey != _selection ||
         !allSrcTiles.any(
@@ -429,9 +433,9 @@ class ShellRoutingStore extends ShellStoreAdapter implements RoutingStore {
               t.index == tile.index &&
               t.operationKey == tile.operationKey,
         )) {
-      return;
+      return false;
     }
-    _write({'group': tile.group, 'index': tile.index});
+    return _write({'group': tile.group, 'index': tile.index});
   }
 
   bool _sourceAllowed(Map d, RouteSrcTile source) =>
@@ -532,10 +536,10 @@ class ShellRoutingStore extends ShellStoreAdapter implements RoutingStore {
   }
 
   @override
-  void clearPatch(int strip, {String? operationKey}) {
+  bool clearPatch(int strip, {String? operationKey}) {
     if (strip != _sel || operationKey == null || operationKey != _selection) {
-      return;
+      return false;
     }
-    _write(null);
+    return _write(null);
   }
 }
