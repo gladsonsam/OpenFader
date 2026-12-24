@@ -13,12 +13,14 @@
 //! - Load is whole-document strict: unknown/newer schema versions, unknown
 //!   fields, duplicate IDs/names, integer overflow, non-finite or
 //!   out-of-domain normalized faders, and malformed required values all
-//!   fail the load. A failed load latches a visible library error, empties
-//!   the in-memory libraries, keeps the source file byte-identical, and
-//!   BLOCKS every later write that would overwrite it (only an explicit
-//!   `reset` — or a restart, which re-reads the file — recovers).
-//! - Missing file means empty (ready). Permission/decode errors latch like
-//!   any other load failure.
+//!   fail the load.
+//! - A damaged file is kept under another name. The library is then as it was
+//!   at the last start that could read it (`scenes.copy.json`), or empty, and
+//!   a notice says so.
+//! - A file that is newer, too large or unreadable stays where it is. The
+//!   error is latched, the in-memory libraries are empty, and every write that
+//!   would overwrite it is BLOCKED until an explicit `reset` or a restart.
+//! - Missing file means empty (ready).
 //! - Commits are atomic: build the candidate, validate it, write a sibling
 //!   temp file (`create_new` + `write_all` + `flush` + `sync_all`), rename
 //!   it over the library and swap the in-memory libraries, sync the
@@ -49,14 +51,16 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::engine::{
-    StoredAutomix, StoredFx, StoredFxInsert, StoredLinkSettings, StoredMonitor, StoredMonitorValue,
-    StoredMuteGroupMembership, StoredMuteGroups, StoredOutputEq, StoredOutputEqTarget,
-    StoredOutputTaps, StoredRoute, StoredRta, StoredScene, StoredShow as Show, StoredStrip,
-    SCENE_MAX, SCENE_MIN,
+    KeptScene, StoredAutomix, StoredFx, StoredFxInsert, StoredLinkSettings, StoredMonitor,
+    StoredMonitorValue, StoredMuteGroupMembership, StoredMuteGroups, StoredNamedScene,
+    StoredOutputEq, StoredOutputEqTarget, StoredOutputTaps, StoredRoute, StoredRta, StoredScene,
+    StoredShow as Show, StoredStrip, SCENE_MAX, SCENE_MIN,
 };
 
 /// Combined library file name under the engine data dir.
 pub const LIBRARY_FILE_NAME: &str = "scenes.json";
+/// The library as it was at the last start that could read it.
+const LIBRARY_COPY_NAME: &str = "scenes.copy.json";
 /// Current combined document version.
 pub const LIBRARY_VERSION: u64 = 12;
 const LIBRARY_VERSION_V11: u64 = 11;
@@ -75,8 +79,8 @@ const LIBRARY_VERSION_V1: u64 = 1;
 /// Generous explicit resource guards. Every bound ERRORS (never silent
 /// truncation); each is far above any real desk (largest topology: sim at
 /// 77 strips; 999 numbered slots is the protocol range itself).
-/// The file holds about 90 scenes of a large mixer. Every change copies the
-/// whole library in memory, so it must not grow without an end.
+/// The file holds about 90 scenes of a large mixer. Every change writes all of
+/// it and every start reads all of it, so it must not grow without an end.
 pub const MAX_FILE_BYTES: usize = 16 << 20;
 pub const MAX_NUMBERED_SCENES: usize = 999;
 pub const MAX_SHOWS: usize = 512;
@@ -151,13 +155,38 @@ pub struct LibraryStatusView {
     pub bytes: Option<u64>,
 }
 
-/// Whole-document load outcome: validated libraries plus health. On any
-/// failure the libraries are empty, the error is latched, and the source
-/// file is untouched.
+/// Whole-document load outcome: validated libraries plus health.
 pub struct LoadOutcome {
-    pub numbered: HashMap<u16, StoredScene>,
+    pub numbered: HashMap<u16, KeptScene>,
     pub shows: Vec<Show>,
     pub health: LibraryHealth,
+    /// The file that was read, or put in the place of a damaged one.
+    pub seen: Option<FileStamp>,
+    /// What became of a damaged file, in words for the operator.
+    pub notice: Option<String>,
+}
+
+impl LoadOutcome {
+    fn new(mode: LibraryMode, (numbered, shows): ParsedLibrary) -> Self {
+        Self {
+            numbered,
+            shows,
+            health: LibraryHealth {
+                mode,
+                state: LibraryStatus::Ready,
+                error: None,
+            },
+            seen: None,
+            notice: None,
+        }
+    }
+
+    fn blocked(error: String) -> Self {
+        let mut outcome = Self::new(LibraryMode::Device, ParsedLibrary::default());
+        outcome.health.state = LibraryStatus::Error;
+        outcome.health.error = Some(error);
+        outcome
+    }
 }
 
 /// Library file path under the data dir.
@@ -195,18 +224,24 @@ pub fn storage_bytes(data_dir: Option<&Path>) -> Result<Option<u64>, String> {
         let name = entry.file_name();
         let Some(name) = name.to_str() else { continue };
         if name != LIBRARY_FILE_NAME
+            && name != LIBRARY_COPY_NAME
             && name != "desks.json"
             && !name.starts_with(".scenes.json.tmp-")
             && !name.starts_with(".desks.json.tmp-")
         {
             continue;
         }
-        let metadata = entry.metadata().map_err(|e| {
-            format!(
-                "engine storage {} metadata unavailable: {e}",
-                entry.path().display()
-            )
-        })?;
+        let metadata = match entry.metadata() {
+            Ok(metadata) => metadata,
+            // A save ended meanwhile.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => {
+                return Err(format!(
+                    "engine storage {} metadata unavailable: {e}",
+                    entry.path().display()
+                ));
+            }
+        };
         if !metadata.is_file() {
             return Err(format!(
                 "engine storage {} is not a file",
@@ -220,73 +255,161 @@ pub fn storage_bytes(data_dir: Option<&Path>) -> Result<Option<u64>, String> {
     Ok(Some(bytes))
 }
 
-/// Strict whole-document load (see module docs). Missing file means empty;
-/// anything else unreadable/undecodable/invalid latches `error`.
-pub fn load_library(data_dir: Option<&Path>) -> LoadOutcome {
-    let empty = |mode: LibraryMode| LoadOutcome {
-        numbered: HashMap::new(),
-        shows: Vec::new(),
-        health: LibraryHealth {
-            mode,
-            state: LibraryStatus::Ready,
-            error: None,
-        },
-    };
-    let Some(path) = library_file(data_dir) else {
-        return empty(LibraryMode::Memory);
-    };
-    data_dir.into_iter().for_each(remove_left_over);
-    let damaged = |detail: String| {
-        openfader_core::diagnostic!("engine: local library {}: {detail}", path.display());
-        "The file with shows is damaged".to_string()
-    };
-    let fail = |error: String| LoadOutcome {
-        numbered: HashMap::new(),
-        shows: Vec::new(),
-        health: LibraryHealth {
-            mode: LibraryMode::Device,
-            state: LibraryStatus::Error,
-            error: Some(error),
-        },
-    };
-    let raw = match std::fs::read(&path) {
+/// What is in the place of a library.
+enum Found {
+    Nothing,
+    Library(ParsedLibrary, Vec<u8>),
+    /// Not one that this version knows.
+    Damaged,
+    /// Nobody knows whether it is damaged, so it is left alone.
+    Blocked(String),
+}
+
+fn read_library(path: &Path) -> Found {
+    let raw = match std::fs::read(path) {
         Ok(raw) => raw,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return empty(LibraryMode::Device),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Found::Nothing,
         Err(e) => {
             openfader_core::diagnostic!(
                 "engine: local library {} unreadable: {e}",
                 path.display()
             );
-            return fail("The file with shows could not be read".to_string());
+            return Found::Blocked("The file with shows could not be read".to_string());
         }
     };
     if raw.len() > MAX_FILE_BYTES {
-        return fail(format!(
+        return Found::Blocked(format!(
             "The file with shows and snapshots is too large, the limit is {} MB",
             MAX_FILE_BYTES >> 20
         ));
     }
-    let doc: Value = match serde_json::from_slice(&raw) {
-        Ok(doc) => doc,
-        Err(e) => {
-            return fail(damaged(format!("not JSON: {e}")));
+    let parsed = serde_json::from_slice::<Value>(&raw)
+        .map_err(|e| format!("not JSON: {e}"))
+        .and_then(|doc| {
+            if is_newer(&doc) {
+                return Ok(None);
+            }
+            parse_library_doc(&doc).map(Some)
+        });
+    match parsed {
+        Ok(Some(library)) => Found::Library(library, raw),
+        Ok(None) => Found::Blocked(NEWER_LIBRARY.to_string()),
+        Err(detail) => {
+            openfader_core::diagnostic!("engine: local library {}: {detail}", path.display());
+            Found::Damaged
+        }
+    }
+}
+
+/// Strict whole-document load (see module docs).
+pub fn load_library(data_dir: Option<&Path>) -> LoadOutcome {
+    let Some(dir) = data_dir else {
+        return LoadOutcome::new(LibraryMode::Memory, ParsedLibrary::default());
+    };
+    remove_left_over(dir);
+    // Before it is read, so that a save of another app in between is noticed.
+    let seen = file_stamp(data_dir);
+    let library = match read_library(&dir.join(LIBRARY_FILE_NAME)) {
+        Found::Nothing => ParsedLibrary::default(),
+        Found::Library(library, raw) => {
+            keep_copy(dir.to_path_buf(), raw);
+            library
+        }
+        Found::Blocked(error) => {
+            return LoadOutcome {
+                seen,
+                ..LoadOutcome::blocked(error)
+            };
+        }
+        Found::Damaged => {
+            return recover(dir).unwrap_or_else(|error| {
+                openfader_core::diagnostic!("engine: damaged library not replaced: {error}");
+                LoadOutcome {
+                    seen,
+                    ..LoadOutcome::blocked("The file with shows is damaged".to_string())
+                }
+            });
         }
     };
-    if is_newer(&doc) {
-        return fail(NEWER_LIBRARY.to_string());
+    LoadOutcome {
+        seen,
+        ..LoadOutcome::new(LibraryMode::Device, library)
     }
-    match parse_library_doc(&doc) {
-        Ok((numbered, shows)) => LoadOutcome {
-            numbered,
-            shows,
-            health: LibraryHealth {
-                mode: LibraryMode::Device,
-                state: LibraryStatus::Ready,
-                error: None,
-            },
-        },
-        Err(e) => fail(damaged(format!("invalid: {e}"))),
+}
+
+/// Keep the damaged library under another name, and go on with the copy of the
+/// last start. On an error it is still in its place.
+fn recover(dir: &Path) -> Result<LoadOutcome, String> {
+    // The copy is written first, so that a full disk changes nothing.
+    let (library, file) = match read_library(&dir.join(LIBRARY_COPY_NAME)) {
+        Found::Library(library, raw) => {
+            let file = write_beside(dir, LIBRARY_FILE_NAME, &raw, 0)?;
+            (Some(library), Some(file))
+        }
+        _ => (None, None),
+    };
+    let damaged = dir.join(LIBRARY_FILE_NAME);
+    let name = set_aside(&damaged, "damaged").map_err(|e| e.to_string())?;
+    if let Some(mut file) = file {
+        if let Err(error) = file.replace() {
+            let _ = std::fs::rename(dir.join(&name), &damaged);
+            return Err(error);
+        }
+        if let CommitResult::Uncertain { error } = file.confirm() {
+            openfader_core::diagnostic!("engine: {error}");
+        }
     }
+    let now = match library {
+        Some(_) => "Shows are as at the last start",
+        None => "Shows start empty",
+    };
+    Ok(LoadOutcome {
+        seen: file_stamp(Some(dir)),
+        notice: Some(format!(
+            "The file with shows was damaged. {now}. The damaged file is kept as {name}."
+        )),
+        ..LoadOutcome::new(LibraryMode::Device, library.unwrap_or_default())
+    })
+}
+
+/// Keep the library of a good start. Nobody waits for it.
+fn keep_copy(dir: PathBuf, raw: Vec<u8>) {
+    std::thread::spawn(move || {
+        if std::fs::read(dir.join(LIBRARY_COPY_NAME)).is_ok_and(|old| old == raw) {
+            return;
+        }
+        let kept = write_beside(&dir, LIBRARY_COPY_NAME, &raw, 0).and_then(|mut f| f.replace());
+        if let Err(error) = kept {
+            openfader_core::diagnostic!("engine: no copy of the library: {error}");
+        }
+    });
+}
+
+/// Give a file a name that no other one has.
+pub(crate) fn set_aside(file: &Path, word: &str) -> anyhow::Result<String> {
+    use anyhow::Context as _;
+    let stem = file.file_stem().and_then(|name| name.to_str());
+    let stem = stem.context("The file has no name")?;
+    for number in 1..1000 {
+        let name = format!("{stem}.{word}-{number}.json");
+        let target = file.with_file_name(&name);
+        // Claims the name, so that an older one is never replaced.
+        let claimed = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&target);
+        match claimed {
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            claimed => drop(claimed?),
+        }
+        if let Err(error) = std::fs::rename(file, &target) {
+            // Only the empty file that was made just now.
+            let _ = std::fs::remove_file(&target);
+            return Err(error.into());
+        }
+        return Ok(name);
+    }
+    anyhow::bail!("There are too many files with this name")
 }
 
 const NEWER_LIBRARY: &str = "These shows are from a newer OpenFader";
@@ -501,7 +624,7 @@ fn default_true() -> bool {
     true
 }
 
-type ParsedLibrary = (HashMap<u16, StoredScene>, Vec<Show>);
+type ParsedLibrary = (HashMap<u16, KeptScene>, Vec<Show>);
 
 fn parse_library_doc(doc: &Value) -> Result<ParsedLibrary, String> {
     let obj = doc
@@ -555,7 +678,7 @@ fn parse_library_doc(doc: &Value) -> Result<ParsedLibrary, String> {
     Ok((numbered, shows))
 }
 
-fn parse_numbered(scenes: &[Value], version: u64) -> Result<HashMap<u16, StoredScene>, String> {
+fn parse_numbered(scenes: &[Value], version: u64) -> Result<HashMap<u16, KeptScene>, String> {
     let mut out = HashMap::new();
     for (i, raw) in scenes.iter().enumerate() {
         let has = |key| raw.as_object().is_some_and(|s| s.contains_key(key));
@@ -830,7 +953,8 @@ fn parse_numbered(scenes: &[Value], version: u64) -> Result<HashMap<u16, StoredS
                 output_eq,
                 link_settings,
                 native_processors: doc.native_processors,
-            },
+            }
+            .into(),
         );
     }
     Ok(out)
@@ -901,7 +1025,7 @@ fn parse_shows(named: &[Value], version: u64) -> Result<Vec<Show>, String> {
                 return Err(format!("{what}: duplicate scene name {scene_name:?}"));
             }
             if let Some(full) = full_scenes.remove(&j) {
-                scenes.push(super::engine::StoredNamedScene::from_full(full));
+                scenes.push(StoredNamedScene::from_full(full));
                 continue;
             }
             let main_fader = match sc.main_fader {
@@ -1239,11 +1363,112 @@ fn check_named_params(
 
 // ================= candidate validation + rendering =================
 
+/// What a scene has to be before it may go to the disk.
+fn check_scene(s: &StoredScene, what: &str) -> Result<(), String> {
+    check_name(&s.name, &format!("{what}.name"))?;
+    if let Some(native) = &s.native_processors {
+        provider_library_validation::native_processors(
+            native,
+            &format!("{what}.native_processors"),
+        )?;
+    }
+    if let Some(link) = &s.link_settings {
+        validate_stored_link_settings(link, &format!("{what}.link_settings"))?;
+    }
+    if let Some(eq) = &s.output_eq {
+        validate_stored_output_eq(eq, &format!("{what}.output_eq"))?;
+    }
+    if let Some(r) = &s.rta {
+        validate_stored_rta(r, &format!("{what}.rta"))?;
+    }
+    if let Some(m) = &s.monitor {
+        validate_stored_monitor(m, &format!("{what}.monitor"))?;
+    }
+    if let Some(t) = &s.output_taps {
+        validate_output_taps(t, &format!("{what}.output_taps"))?;
+    }
+    if let Some(a) = &s.automix {
+        check_name(&a.provider, &format!("{what}.automix.provider"))?;
+    }
+    if let Some(groups) = &s.mute_groups {
+        validate_mute_groups(groups, &format!("{what}.mute_groups"))?;
+    }
+    if let Some(m) = s.main_fader {
+        if !m.is_finite() || !(0.0..=1.0).contains(&m) {
+            return Err(format!("{what}.main_fader out of range 0.0..=1.0"));
+        }
+    }
+    if s.strips.len() > MAX_STRIPS_PER_SCENE {
+        return Err(format!("{what}: too many strips"));
+    }
+    let mut seen = std::collections::HashSet::new();
+    for st in &s.strips {
+        if !seen.insert(st.strip) {
+            return Err(format!("{what}: duplicate strip {}", st.strip));
+        }
+        check_key(st.key.as_deref(), &format!("{what}.strip key"))?;
+        check_name_len(&st.name, MAX_NAME_LEN, &format!("{what}.strip name"))?;
+        if !st.fader.is_finite() || !(0.0..=1.0).contains(&st.fader) {
+            return Err(format!("{what}: strip {} fader out of range", st.strip));
+        }
+        if st.params.len() > MAX_PARAMS_PER_STRIP {
+            return Err(format!("{what}: too many params"));
+        }
+        for (id, v) in &st.params {
+            check_param_id(id, what)?;
+            check_primitive_value(v, &format!("{what}[{id:?}]"))?;
+        }
+    }
+    if s.fx.len() > MAX_FX_ROWS_PER_SCENE {
+        return Err(format!("{what}: too many fx rows"));
+    }
+    for f in &s.fx {
+        if f.slot == 0 {
+            return Err(format!("{what}: fx slot 0 invalid"));
+        }
+        check_name(&f.fx_type, &format!("{what}.fx type"))?;
+        if let Some(insert) = &f.insert {
+            check_name_len(
+                &insert.provider,
+                MAX_FX_TYPE_LEN,
+                &format!("{what}.fx insert provider"),
+            )?;
+            check_name(&insert.provider, &format!("{what}.fx insert provider"))?;
+        }
+        if f.params.len() > MAX_FX_PARAMS_PER_SLOT {
+            return Err(format!("{what}: too many fx params"));
+        }
+        for (id, v) in &f.params {
+            check_param_id(id, what)?;
+            if !v.is_finite() || !(0.0..=1.0).contains(v) {
+                return Err(format!("{what}: fx param {id:?} out of range"));
+            }
+        }
+    }
+    if s.routing.len() > MAX_ROUTES_PER_SCENE {
+        return Err(format!("{what}: too many routing rows"));
+    }
+    for r in &s.routing {
+        check_key(r.key.as_deref(), &format!("{what}.routing key"))?;
+        if !r.target.is_empty() {
+            check_name(&r.target, &format!("{what}.routing target"))?;
+        }
+        if !r.group.is_empty() || r.index != 0 {
+            check_name(&r.group, &format!("{what}.routing group"))?;
+            if r.index == 0 {
+                return Err(format!("{what}: patched source index must be positive"));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Validate a commit candidate built from live memory (same strictness as
 /// load, minus file-shape concerns). Runs before every durable write so a
-/// corrupt in-memory state can never reach the disk.
+/// corrupt in-memory state can never reach the disk. A scene that has its text
+/// was checked before and did not change since.
 pub fn validate_candidate(
-    numbered: &HashMap<u16, StoredScene>,
+    numbered: &HashMap<u16, KeptScene>,
     shows: &[Show],
 ) -> Result<(), String> {
     if numbered.len() > MAX_NUMBERED_SCENES {
@@ -1260,101 +1485,10 @@ pub fn validate_candidate(
         if s.number != *n {
             return Err(format!("{what}: key/number mismatch"));
         }
-        check_name(&s.name, &format!("{what}.name"))?;
-        if let Some(native) = &s.native_processors {
-            provider_library_validation::native_processors(
-                native,
-                &format!("{what}.native_processors"),
-            )?;
-        }
-        if let Some(link) = &s.link_settings {
-            validate_stored_link_settings(link, &format!("{what}.link_settings"))?;
-        }
-        if let Some(eq) = &s.output_eq {
-            validate_stored_output_eq(eq, &format!("{what}.output_eq"))?;
-        }
-        if let Some(r) = &s.rta {
-            validate_stored_rta(r, &format!("{what}.rta"))?;
-        }
-        if let Some(m) = &s.monitor {
-            validate_stored_monitor(m, &format!("{what}.monitor"))?;
-        }
-        if let Some(t) = &s.output_taps {
-            validate_output_taps(t, &format!("{what}.output_taps"))?;
-        }
-        if let Some(a) = &s.automix {
-            check_name(&a.provider, &format!("{what}.automix.provider"))?;
-        }
-        if let Some(groups) = &s.mute_groups {
-            validate_mute_groups(groups, &format!("{what}.mute_groups"))?;
-        }
-        if let Some(m) = s.main_fader {
-            if !m.is_finite() || !(0.0..=1.0).contains(&m) {
-                return Err(format!("{what}.main_fader out of range 0.0..=1.0"));
-            }
-        }
-        if s.strips.len() > MAX_STRIPS_PER_SCENE {
-            return Err(format!("{what}: too many strips"));
-        }
-        let mut seen = std::collections::HashSet::new();
-        for st in &s.strips {
-            if !seen.insert(st.strip) {
-                return Err(format!("{what}: duplicate strip {}", st.strip));
-            }
-            check_key(st.key.as_deref(), &format!("{what}.strip key"))?;
-            check_name_len(&st.name, MAX_NAME_LEN, &format!("{what}.strip name"))?;
-            if !st.fader.is_finite() || !(0.0..=1.0).contains(&st.fader) {
-                return Err(format!("{what}: strip {} fader out of range", st.strip));
-            }
-            if st.params.len() > MAX_PARAMS_PER_STRIP {
-                return Err(format!("{what}: too many params"));
-            }
-            for (id, v) in &st.params {
-                check_param_id(id, &what)?;
-                check_primitive_value(v, &format!("{what}[{id:?}]"))?;
-            }
-        }
-        if s.fx.len() > MAX_FX_ROWS_PER_SCENE {
-            return Err(format!("{what}: too many fx rows"));
-        }
-        for f in &s.fx {
-            if f.slot == 0 {
-                return Err(format!("{what}: fx slot 0 invalid"));
-            }
-            check_name(&f.fx_type, &format!("{what}.fx type"))?;
-            if let Some(insert) = &f.insert {
-                check_name_len(
-                    &insert.provider,
-                    MAX_FX_TYPE_LEN,
-                    &format!("{what}.fx insert provider"),
-                )?;
-                check_name(&insert.provider, &format!("{what}.fx insert provider"))?;
-            }
-            if f.params.len() > MAX_FX_PARAMS_PER_SLOT {
-                return Err(format!("{what}: too many fx params"));
-            }
-            for (id, v) in &f.params {
-                check_param_id(id, &what)?;
-                if !v.is_finite() || !(0.0..=1.0).contains(v) {
-                    return Err(format!("{what}: fx param {id:?} out of range"));
-                }
-            }
-        }
-        if s.routing.len() > MAX_ROUTES_PER_SCENE {
-            return Err(format!("{what}: too many routing rows"));
-        }
-        for r in &s.routing {
-            check_key(r.key.as_deref(), &format!("{what}.routing key"))?;
-            if !r.target.is_empty() {
-                check_name(&r.target, &format!("{what}.routing target"))?;
-            }
-            if !r.group.is_empty() || r.index != 0 {
-                check_name(&r.group, &format!("{what}.routing group"))?;
-                if r.index == 0 {
-                    return Err(format!("{what}: patched source index must be positive"));
-                }
-            }
-        }
+        s.text_or(|s| {
+            check_scene(s, &what)?;
+            scene_text(s)
+        })?;
     }
     if shows.len() > MAX_SHOWS {
         return Err(format!("too many shows ({} > {MAX_SHOWS})", shows.len()));
@@ -1386,12 +1520,13 @@ pub fn validate_candidate(
                     ));
                 }
             }
-            if let Some(full) = scene.full() {
-                let mut one = HashMap::new();
-                one.insert(1, full.clone());
-                validate_candidate(&one, &[])?;
-                // Also exercise the strict decoder used on reload.
-                parse_numbered(&[render_numbered(full)], LIBRARY_VERSION)?;
+            if let Some(full) = scene.kept() {
+                full.text_or(|full| {
+                    check_scene(full, &format!("show {:?} scene {:?}", show.name, scene.name))?;
+                    // Also exercise the strict decoder used on reload.
+                    parse_numbered(&[render_numbered(full)], LIBRARY_VERSION)?;
+                    scene_text(full)
+                })?;
             }
             if scene.strips.len() > MAX_STRIPS_PER_SCENE {
                 return Err(format!(
@@ -1454,17 +1589,16 @@ pub(crate) fn param_value_json(pv: &ParamValue) -> Value {
 }
 
 /// Render v12 for protected strips, v11 for native processors, v10 for full named snapshots, v9 for link settings, v8 for output EQ, v7 for RTA settings, v6 for monitor settings, v5 for output taps, v4 for automix, v3 for FX insert or mute-group state, otherwise retain v2.
-/// Numbered slots and parameter keys are sorted for stable bytes.
-pub fn build_library_doc(numbered: &HashMap<u16, StoredScene>, shows: &[Show]) -> Value {
-    let mut slots: Vec<&StoredScene> = numbered.values().collect();
-    slots.sort_by_key(|s| s.number);
-    let has_native = slots.iter().any(|s| s.native_processors.is_some())
+/// The lowest version that can hold these scenes, so that older builds can
+/// still read what they know.
+fn library_version(numbered: &HashMap<u16, KeptScene>, shows: &[Show]) -> u64 {
+    let has_native = numbered.values().any(|s| s.native_processors.is_some())
         || shows.iter().any(|show| {
             show.scenes
                 .iter()
                 .any(|s| s.full().is_some_and(|f| f.native_processors.is_some()))
         });
-    let version = if shows.iter().any(|show| !show.protected.is_empty()) {
+    if shows.iter().any(|show| !show.protected.is_empty()) {
         LIBRARY_VERSION
     } else if has_native {
         LIBRARY_VERSION_V11
@@ -1473,51 +1607,135 @@ pub fn build_library_doc(numbered: &HashMap<u16, StoredScene>, shows: &[Show]) -
         .any(|show| show.scenes.iter().any(|s| s.full().is_some()))
     {
         LIBRARY_VERSION_V10
-    } else if slots.iter().any(|s| s.link_settings.is_some()) {
+    } else if numbered.values().any(|s| s.link_settings.is_some()) {
         LIBRARY_VERSION_V9
-    } else if slots.iter().any(|s| s.output_eq.is_some()) {
+    } else if numbered.values().any(|s| s.output_eq.is_some()) {
         LIBRARY_VERSION_V8
-    } else if slots.iter().any(|s| s.rta.is_some()) {
+    } else if numbered.values().any(|s| s.rta.is_some()) {
         LIBRARY_VERSION_V7
-    } else if slots.iter().any(|s| s.monitor.is_some()) {
+    } else if numbered.values().any(|s| s.monitor.is_some()) {
         LIBRARY_VERSION_V6
-    } else if slots.iter().any(|s| s.output_taps.is_some()) {
+    } else if numbered.values().any(|s| s.output_taps.is_some()) {
         LIBRARY_VERSION_V5
-    } else if slots.iter().any(|s| s.automix.is_some()) {
+    } else if numbered.values().any(|s| s.automix.is_some()) {
         LIBRARY_VERSION_V4
-    } else if slots
-        .iter()
+    } else if numbered
+        .values()
         .any(|s| s.mute_groups.is_some() || s.fx.iter().any(|f| f.insert.is_some()))
     {
         LIBRARY_VERSION_V3
     } else {
         LIBRARY_VERSION_V2
-    };
-    let scenes: Vec<Value> = slots.iter().map(|s| render_numbered(s)).collect();
+    }
+}
+
+/// Numbered slots are sorted for stable bytes.
+fn in_order(numbered: &HashMap<u16, KeptScene>) -> Vec<&KeptScene> {
+    let mut slots: Vec<&KeptScene> = numbered.values().collect();
+    slots.sort_by_key(|s| s.number);
+    slots
+}
+
+pub fn build_library_doc(numbered: &HashMap<u16, KeptScene>, shows: &[Show]) -> Value {
+    let version = library_version(numbered, shows);
+    let scenes: Vec<Value> = in_order(numbered)
+        .into_iter()
+        .map(|s| render_numbered(s))
+        .collect();
     let show_docs: Vec<Value> = shows.iter().map(render_show).collect();
     serde_json::json!({ "version": version, "scenes": scenes, "shows": show_docs })
+}
+
+fn json_text(value: &impl serde::Serialize) -> Result<String, String> {
+    serde_json::to_string(value).map_err(|e| format!("library serialize failed: {e}"))
+}
+
+/// A scene without its number and name, as it is in the file.
+fn scene_text(scene: &StoredScene) -> Result<String, String> {
+    let mut doc = render_numbered(scene);
+    if let Some(fields) = doc.as_object_mut() {
+        fields.remove("number");
+        fields.remove("name");
+    }
+    json_text(&doc)
+}
+
+/// The same document as `build_library_doc`, put together from the texts of
+/// the scenes. Only a scene that changed is written out anew.
+fn library_text(numbered: &HashMap<u16, KeptScene>, shows: &[Show]) -> Result<String, String> {
+    let list = |rows: Result<Vec<String>, String>| rows.map(|rows| rows.join(","));
+    let scenes = list(
+        in_order(numbered)
+            .into_iter()
+            .map(|scene| {
+                // The text is an object that is never empty.
+                let fields = &scene.text_or(scene_text)?[1..];
+                let name = json_text(&scene.name)?;
+                Ok(format!(
+                    "{{\"number\":{},\"name\":{name},{fields}",
+                    scene.number
+                ))
+            })
+            .collect(),
+    )?;
+    let shows_text = list(
+        shows
+            .iter()
+            .map(|show| {
+                let scenes = list(show.scenes.iter().map(named_text).collect())?;
+                let protected = if show.protected.is_empty() {
+                    String::new()
+                } else {
+                    format!(",\"protected\":{}", json_text(&show.protected)?)
+                };
+                let name = json_text(&show.name)?;
+                Ok(format!(
+                    "{{\"name\":{name},\"scenes\":[{scenes}]{protected}}}"
+                ))
+            })
+            .collect(),
+    )?;
+    let version = library_version(numbered, shows);
+    Ok(format!(
+        "{{\"version\":{version},\"scenes\":[{scenes}],\"shows\":[{shows_text}]}}"
+    ))
+}
+
+fn named_text(scene: &StoredNamedScene) -> Result<String, String> {
+    match scene.kept() {
+        Some(full) => Ok(format!(
+            "{{\"name\":{},\"snapshot\":{}}}",
+            json_text(&scene.name)?,
+            full.text_or(scene_text)?
+        )),
+        None => json_text(&render_named(scene)),
+    }
+}
+
+fn render_named(scene: &StoredNamedScene) -> Value {
+    if let Some(full) = scene.full() {
+        let mut snapshot = render_numbered(full);
+        let obj = snapshot.as_object_mut().unwrap();
+        obj.remove("number");
+        obj.remove("name");
+        return serde_json::json!({"name": scene.name, "snapshot": snapshot});
+    }
+    serde_json::json!({
+        "name": scene.name,
+        "main_fader": scene.main_fader,
+        "strips": scene.strips.iter().map(|st| {
+            let mut params = BTreeMap::new();
+            for (id, pv) in &st.params { params.insert(id.clone(), param_value_json(pv)); }
+            serde_json::json!({"strip": st.strip.0, "name": st.name, "fader": st.fader, "mute": st.mute, "params": params})
+        }).collect::<Vec<_>>(),
+        "notes": scene.notes,
+    })
 }
 
 fn render_show(show: &Show) -> Value {
     let mut doc = serde_json::json!({
         "name": show.name,
-        "scenes": show.scenes.iter().map(|scene| {
-            if let Some(full) = scene.full() {
-                let mut snapshot = render_numbered(full);
-                let obj = snapshot.as_object_mut().unwrap();
-                obj.remove("number"); obj.remove("name");
-                return serde_json::json!({"name": scene.name, "snapshot": snapshot});
-            }
-            serde_json::json!({
-            "name": scene.name,
-            "main_fader": scene.main_fader,
-            "strips": scene.strips.iter().map(|st| {
-                let mut params = BTreeMap::new();
-                for (id, pv) in &st.params { params.insert(id.clone(), param_value_json(pv)); }
-                serde_json::json!({"strip": st.strip.0, "name": st.name, "fader": st.fader, "mute": st.mute, "params": params})
-            }).collect::<Vec<_>>(),
-            "notes": scene.notes,
-        }) }).collect::<Vec<_>>(),
+        "scenes": show.scenes.iter().map(render_named).collect::<Vec<_>>(),
     });
     if !show.protected.is_empty() {
         doc["protected"] = serde_json::json!(show.protected);
@@ -1532,7 +1750,7 @@ fn render_show(show: &Show) -> Value {
 /// filled, so callers pass a copy.
 pub(crate) fn merge_library_doc(
     document: &Value,
-    numbered: &mut HashMap<u16, StoredScene>,
+    numbered: &mut HashMap<u16, KeptScene>,
     shows: &mut Vec<Show>,
 ) -> Result<(), String> {
     if is_newer(document) {
@@ -1548,7 +1766,7 @@ pub(crate) fn merge_library_doc(
         content.as_object_mut().unwrap().remove("number");
         content
     };
-    let mut new_numbered: Vec<StoredScene> = new_numbered.into_values().collect();
+    let mut new_numbered: Vec<KeptScene> = new_numbered.into_values().collect();
     new_numbered.sort_by_key(|scene| scene.number);
     for mut scene in new_numbered {
         let same = content(&scene);
@@ -1805,14 +2023,13 @@ fn remove_left_over(dir: &Path) {
 /// memory are untouched.
 pub fn prepare_file(
     data_dir: &Path,
-    numbered: &HashMap<u16, StoredScene>,
+    numbered: &HashMap<u16, KeptScene>,
     shows: &[Show],
     temp_id: u64,
 ) -> Result<PreparedFile, String> {
     validate_candidate(numbered, shows)?;
-    let doc = build_library_doc(numbered, shows);
-    let bytes = serde_json::to_vec(&doc).map_err(|e| format!("library serialize failed: {e}"))?;
-    if bytes.len() > MAX_FILE_BYTES {
+    let text = library_text(numbered, shows)?;
+    if text.len() > MAX_FILE_BYTES {
         return Err(format!(
             "Shows and snapshots together are too large to keep, the limit is {} MB",
             MAX_FILE_BYTES >> 20
@@ -1824,6 +2041,16 @@ pub fn prepare_file(
             data_dir.display()
         ));
     }
+    write_beside(data_dir, LIBRARY_FILE_NAME, text.as_bytes(), temp_id)
+}
+
+/// Write a synced file that can take the place of `name`.
+fn write_beside(
+    data_dir: &Path,
+    name: &str,
+    bytes: &[u8],
+    temp_id: u64,
+) -> Result<PreparedFile, String> {
     let mut temp_path: Option<PathBuf> = None;
     for attempt in 0..8u64 {
         let candidate = data_dir.join(format!(
@@ -1854,7 +2081,7 @@ pub fn prepare_file(
     if let Err(e) = (|| -> std::io::Result<()> {
         use std::io::Write as _;
         let mut f = std::fs::OpenOptions::new().write(true).open(&temp)?;
-        f.write_all(&bytes)?;
+        f.write_all(bytes)?;
         f.flush()?;
         f.sync_all()?;
         Ok(())
@@ -1867,7 +2094,7 @@ pub fn prepare_file(
     }
     Ok(PreparedFile {
         temp: Some(temp),
-        target: data_dir.join(LIBRARY_FILE_NAME),
+        target: data_dir.join(name),
     })
 }
 

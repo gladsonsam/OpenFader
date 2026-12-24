@@ -315,7 +315,10 @@ impl Hidden {
                 *error = None;
             }
             // Its status says that something is wrong; the text can name a scene.
-            Event::LocalLibraryStatus { error, .. } => *error = None,
+            Event::LocalLibraryStatus { error, notice, .. } => {
+                *error = None;
+                *notice = None;
+            }
             Event::Recalled {
                 overrode_locks,
                 skipped,

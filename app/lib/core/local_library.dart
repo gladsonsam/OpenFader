@@ -20,6 +20,9 @@ class LocalLibraryStatus {
   final LocalLibraryHealth status;
   final int revision;
   final String? error;
+
+  /// What became of a damaged file at the last start.
+  final String? notice;
   final int? bytes;
   final bool moveNamed;
   final bool deleteEmptyShow;
@@ -34,7 +37,7 @@ class LocalLibraryStatus {
   /// Whether the prepared shows can be read out and put back.
   final bool prepared;
   const LocalLibraryStatus._(this.mode, this.status, this.revision, this.error,
-      this.bytes, this.moveNamed, this.deleteEmptyShow, this.guardedRecall,
+      this.notice, this.bytes, this.moveNamed, this.deleteEmptyShow, this.guardedRecall,
       this.document, this.protect, this.prepared);
 
   static LocalLibraryStatus? fromJson(Map<String, dynamic> frame) {
@@ -50,6 +53,7 @@ class LocalLibraryStatus {
         status == null ||
         !_unsigned(frame['revision']) ||
         !_optionalString(frame['error']) ||
+        !_optionalString(frame['notice']) ||
         (frame['bytes'] != null && !_unsigned(frame['bytes'])) ||
         (mode == LocalLibraryMode.memory && frame['bytes'] != null)) {
       return null;
@@ -59,6 +63,7 @@ class LocalLibraryStatus {
         status,
         frame['revision'] as int,
         frame['error'] as String?,
+        frame['notice'] as String?,
         frame['bytes'] as int?,
         frame['move_named'] == true,
         frame['delete_empty_show'] == true,
@@ -75,6 +80,7 @@ class LocalLibraryStatus {
       other.status == status &&
       other.revision == revision &&
       other.error == error &&
+      other.notice == notice &&
       other.bytes == bytes &&
       other.moveNamed == moveNamed &&
       other.deleteEmptyShow == deleteEmptyShow &&
@@ -84,7 +90,7 @@ class LocalLibraryStatus {
       other.prepared == prepared;
   @override
   int get hashCode =>
-      Object.hash(mode, status, revision, error, bytes, moveNamed,
+      Object.hash(mode, status, revision, error, notice, bytes, moveNamed,
           deleteEmptyShow, guardedRecall, document, protect, prepared);
 }
 

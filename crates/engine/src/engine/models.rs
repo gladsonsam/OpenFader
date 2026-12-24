@@ -2,15 +2,65 @@
 
 use super::*;
 
+/// A scene of the library. Copies share it, and so they share its text in the
+/// file. Whoever changes a copy gets a scene of their own without a text.
+#[derive(Clone, Debug)]
+pub struct KeptScene {
+    scene: Arc<StoredScene>,
+    text: Arc<std::sync::OnceLock<String>>,
+}
+
+impl KeptScene {
+    /// Its text in the file, from `make` where there is none yet.
+    pub(crate) fn text_or(
+        &self,
+        make: impl FnOnce(&StoredScene) -> Result<String, String>,
+    ) -> Result<&str, String> {
+        if let Some(text) = self.text.get() {
+            return Ok(text);
+        }
+        let text = make(&self.scene)?;
+        Ok(self.text.get_or_init(|| text))
+    }
+
+    pub fn to_scene(&self) -> StoredScene {
+        StoredScene::clone(&self.scene)
+    }
+}
+
+impl From<StoredScene> for KeptScene {
+    fn from(scene: StoredScene) -> Self {
+        Self {
+            scene: Arc::new(scene),
+            text: Arc::default(),
+        }
+    }
+}
+
+impl std::ops::Deref for KeptScene {
+    type Target = StoredScene;
+    fn deref(&self) -> &StoredScene {
+        &self.scene
+    }
+}
+
+impl std::ops::DerefMut for KeptScene {
+    fn deref_mut(&mut self) -> &mut StoredScene {
+        self.text = Arc::default();
+        Arc::make_mut(&mut self.scene)
+    }
+}
+
 /// Named scene with an optional full typed snapshot.
 #[derive(Clone, Debug)]
 pub struct StoredNamedScene {
-    legacy: openfader_core::show::Scene,
-    full: Option<StoredScene>,
+    legacy: Arc<openfader_core::show::Scene>,
+    full: Option<KeptScene>,
 }
 
 impl StoredNamedScene {
-    pub fn from_full(mut snapshot: StoredScene) -> Self {
+    pub fn from_full(snapshot: impl Into<KeptScene>) -> Self {
+        let mut snapshot = snapshot.into();
         // Identity is internal only; named scenes never occupy a numbered slot.
         snapshot.number = 1;
         let legacy = openfader_core::show::Scene {
@@ -46,23 +96,29 @@ impl StoredNamedScene {
             notes: Default::default(),
         };
         Self {
-            legacy,
+            legacy: Arc::new(legacy),
             full: Some(snapshot),
         }
     }
     pub fn full(&self) -> Option<&StoredScene> {
+        self.full.as_deref()
+    }
+    pub(crate) fn kept(&self) -> Option<&KeptScene> {
         self.full.as_ref()
     }
     pub fn into_legacy(self) -> anyhow::Result<openfader_core::show::Scene> {
         if self.full.is_some() {
             anyhow::bail!("full named scene requires full-state recall");
         }
-        Ok(self.legacy)
+        Ok(Arc::unwrap_or_clone(self.legacy))
     }
 }
 impl From<openfader_core::show::Scene> for StoredNamedScene {
     fn from(legacy: openfader_core::show::Scene) -> Self {
-        Self { legacy, full: None }
+        Self {
+            legacy: Arc::new(legacy),
+            full: None,
+        }
     }
 }
 impl std::ops::Deref for StoredNamedScene {

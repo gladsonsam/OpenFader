@@ -90,11 +90,11 @@ use library_status::*;
 use mailbox::{rt_slot_key, ClientEntry, RtSlot, RtSlots};
 pub use mailbox::{ClientHandle, ClientMailbox};
 pub use models::{
-    check_filename, now_unix, param_scope_group, validate_scene_n, EngineConfig, LinkState,
-    OfflineState, RecallScope, StoredAutomix, StoredFx, StoredFxInsert, StoredLinkSettings,
-    StoredMonitor, StoredMonitorValue, StoredMuteGroupMembership, StoredMuteGroups,
-    StoredNamedScene, StoredOutputEq, StoredOutputEqTarget, StoredOutputTaps, StoredRoute,
-    StoredRta, StoredScene, StoredShow, StoredStrip, DESK_SAMPLE_RATE, FILE_MAX_BYTES,
+    check_filename, now_unix, param_scope_group, validate_scene_n, EngineConfig, KeptScene,
+    LinkState, OfflineState, RecallScope, StoredAutomix, StoredFx, StoredFxInsert,
+    StoredLinkSettings, StoredMonitor, StoredMonitorValue, StoredMuteGroupMembership,
+    StoredMuteGroups, StoredNamedScene, StoredOutputEq, StoredOutputEqTarget, StoredOutputTaps,
+    StoredRoute, StoredRta, StoredScene, StoredShow, StoredStrip, DESK_SAMPLE_RATE, FILE_MAX_BYTES,
     FX_POLL_EVERY, GR_CHANNELS, LINK_INTERVAL, LOCK_TTL, PARAM_POLL_INTERVAL, POLL_TIMEOUT_STRIKES,
     SCENE_MAX, SCENE_MIN, SILENT_AFTER, SPECTRUM_CHANNELS,
 };
@@ -286,7 +286,7 @@ pub struct Engine {
     /// the durable kernel (`crate::local_library`): strict whole-document
     /// v2 load, serialized atomic commits. The current slot stays
     /// session-only (loading never recalls audio).
-    scenes_lib: RwLock<HashMap<u16, StoredScene>>,
+    scenes_lib: RwLock<HashMap<u16, KeptScene>>,
     scenes_current: RwLock<Option<u16>>,
     /// Serializes ALL numbered/named library mutations (one engine-owned
     /// async lock; never a `std` lock across `.await`).
@@ -315,6 +315,8 @@ pub struct Engine {
     /// Durability health of the local library (ready/error/uncertain +
     /// mode + latch message + owned file bytes).
     lib_health: RwLock<LibraryHealth>,
+    /// What became of a damaged library at this start, until the first save.
+    lib_notice: std::sync::Mutex<Option<String>>,
     /// Monotonic library revision (bumped on every committed/uncertain
     /// replace; `expected_revision` rejects stale dialogs).
     lib_revision: AtomicU64,
@@ -490,14 +492,15 @@ impl Engine {
         let data_dir = config.data_dir.clone();
         let address_dir = data_dir.clone().filter(|_| config.keep_addresses);
         // Strict whole-document load of the combined v2 library (numbered +
-        // named). Failures latch a visible error, empty the in-memory
-        // libraries, keep the source file untouched, and block overwriting
-        // writes until reset or restart. `None` stays valid in-memory.
-        let lib_seen = local_library::file_stamp(data_dir.as_deref());
+        // named). A damaged file is set aside with a notice. Other failures
+        // latch a visible error and block overwriting writes until reset or
+        // restart. `None` stays valid in-memory.
         let loaded = local_library::load_library(data_dir.as_deref());
         let scenes_lib = loaded.numbered;
         let shows_lib = loaded.shows;
         let lib_health = loaded.health;
+        let lib_seen = loaded.seen;
+        let lib_notice = loaded.notice;
         // Remembered desk addresses survive a restart (scan re-verify +
         // directed unicast sweep need them; broadcast never crosses
         // subnets). In-memory only when no data dir is configured.
@@ -603,6 +606,7 @@ impl Engine {
             native_requests: std::sync::Mutex::new(Default::default()),
             console_requests: std::sync::Mutex::new(Default::default()),
             lib_health: RwLock::new(lib_health),
+            lib_notice: std::sync::Mutex::new(lib_notice),
             lib_revision: AtomicU64::new(0),
             lib_temp: AtomicU64::new(0),
             lib_seen: std::sync::Mutex::new(lib_seen),

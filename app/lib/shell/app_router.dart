@@ -210,6 +210,29 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   Object? _fxReadoutSession;
   Object? _channelFocusTarget;
 
+  String? _toldLibraryNotice;
+
+  /// Says once what became of a damaged file with shows, to those who may
+  /// change them.
+  void _tellLibraryNotice() {
+    final engine = widget.store.engine;
+    final notice = engine.localLibrary?.notice;
+    if (notice == null ||
+        notice == _toldLibraryNotice ||
+        engine.clientPolicy?.waiting == true ||
+        engine.clientPolicy?.allowsSharedChanges == false) {
+      return;
+    }
+    _toldLibraryNotice = notice;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      showConsoleNotice(
+        context,
+        ConsoleNotice(notice, icon: Icons.bookmarks_outlined, problem: true),
+      );
+    });
+  }
+
   void _syncChannelFocus() {
     final store = widget.store;
     final target = (
@@ -433,6 +456,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     // Not before the mixer, which already speaks while it is made.
     _syncChannelFocus();
     widget.store.addListener(_syncChannelFocus);
+    widget.store.addListener(_tellLibraryNotice);
+    _tellLibraryNotice();
     _conn.addListener(_followView);
     _conn.loadProgress.addListener(_updateViewNote);
     _views.absentKeys = _absentKeys;
@@ -1813,6 +1838,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _shellLoop?.cancel();
     PrefsService.instance.removeListener(_onPrefs);
     widget.store.removeListener(_syncChannelFocus);
+    widget.store.removeListener(_tellLibraryNotice);
     _sharedSelection.dispose();
     _conn.removeListener(_followView);
     _conn.loadProgress.removeListener(_updateViewNote);

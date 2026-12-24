@@ -2,6 +2,7 @@
 //! deletes the show or starts over. One that cannot be used is kept under
 //! another name.
 use super::*;
+use crate::local_library::set_aside;
 use anyhow::{ensure, Context};
 use std::io::{ErrorKind, Read, Write};
 use std::path::Path;
@@ -39,32 +40,6 @@ fn read_work(file: &Path) -> anyhow::Result<Found> {
         Ok(work) => Found::Work(Box::new(work)),
         Err(_) => Found::Odd("damaged"),
     })
-}
-
-/// Give a file a name that no other one has.
-fn set_aside(file: &Path, word: &str) -> anyhow::Result<String> {
-    let stem = file.file_stem().and_then(|name| name.to_str());
-    let stem = stem.context("The show has no file name")?;
-    for number in 1..1000 {
-        let name = format!("{stem}.{word}-{number}.json");
-        let target = file.with_file_name(&name);
-        // Claims the name, so that an older one is never replaced.
-        let claimed = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&target);
-        match claimed {
-            Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
-            claimed => drop(claimed?),
-        }
-        if let Err(error) = std::fs::rename(file, &target) {
-            // Only the empty file that was made just now.
-            let _ = std::fs::remove_file(&target);
-            return Err(error.into());
-        }
-        return Ok(name);
-    }
-    anyhow::bail!("There are too many damaged files of this show")
 }
 
 fn write_work(file: &Path, raw: &[u8]) -> anyhow::Result<()> {
