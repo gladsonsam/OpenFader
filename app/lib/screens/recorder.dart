@@ -2377,8 +2377,12 @@ class _RecorderPageState extends State<RecorderPage> {
             dropouts > 0)
           const PopupMenuDivider(),
         _menuItem('fit', 'Show whole take', icon: Icons.fit_screen_outlined),
-        if (recording)
-          _menuItem('follow', 'Follow recording', icon: Icons.keyboard_tab),
+        if (recording || prepared)
+          _menuItem(
+            'follow',
+            recording ? 'Follow recording' : 'Follow playback',
+            icon: Icons.keyboard_tab,
+          ),
         _menuItem(
           'waveforms',
           _enlargeWaveforms ? 'Normal waveforms' : 'Enlarge quiet waveforms',

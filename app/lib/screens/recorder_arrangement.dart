@@ -62,7 +62,13 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
   double? _zoomFrames;
   bool _trackpadNavigation = false;
   Offset _trackpadFocus = Offset.zero;
-  bool _followRecording = true;
+
+  /// Whether the view goes along with what plays or records.
+  bool _follow = true;
+
+  /// Where that is, as a share of the timeline, while it moves.
+  double? _head;
+  Object? _transport;
 
   /// The part being marked, as shares of the timeline. Only the lines of the
   /// timeline are painted again while it is dragged.
@@ -212,6 +218,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     setState(() {
       _seekTo = to;
       _seekTake = widget.store.state['selected_take_id'];
+      _follow = true;
     });
     if (_horizontal.hasClients) {
       final x = to / frames * _view * _zoom;
@@ -283,7 +290,11 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
   bool _touchNavigation = false;
   double _pinchSpan = 1;
   double _pinchZoom = 1;
-  double _pinchAnchor = 0;
+
+  /// Where two fingers started, and what is held there: none while the view
+  /// follows, which holds the position instead.
+  double _pinchX = 0;
+  double? _pinchAnchor;
 
   double get _view => _horizontal.position.viewportDimension;
   double get _offset => _nextOffset ?? _horizontal.offset;
@@ -326,15 +337,48 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     }
   }
 
-  /// Two fingers at [x] in the view. What is under them stays there.
-  void _startNavigation(double x) {
-    _pinchZoom = _zoom;
-    _pinchAnchor = (_offset + x) / (_view * _zoom);
+  /// The user looks at another place.
+  void _free() {
+    if (!_follow || !_horizontal.hasClients || _view * (_zoom - 1) < 1) return;
+    setState(() => _follow = false);
   }
 
-  void _navigate(double scale, double x) {
+  /// Follows from the start of each playback and recording on.
+  void _onTransport() {
+    final now = widget.store.state['transport'];
+    if (now == _transport) return;
+    _transport = now;
+    if (!_follow && (now == 'playing' || now == 'recording')) {
+      setState(() => _follow = true);
+    }
+  }
+
+  void _startNavigation(double x) {
+    _pinchZoom = _zoom;
+    _pinchX = x;
+    _pinchAnchor = _follow && _head != null
+        ? null
+        : (_offset + x) / (_view * _zoom);
+  }
+
+  /// Two fingers that started at [_pinchX] are at [x] now.
+  void _navigate(double scale, double x, {bool sideways = true}) {
+    if (sideways &&
+        _pinchAnchor == null &&
+        (x - _pinchX).abs() > kPanSlop &&
+        (scale - 1).abs() < .1) {
+      _free();
+    }
+    if (_follow && _head != null) {
+      _setZoom(_pinchZoom * scale);
+      return;
+    }
+    if (_pinchAnchor == null) {
+      _pinchZoom = _zoom / scale;
+      _pinchAnchor = (_offset + x) / (_view * _zoom);
+    }
     final zoom = (_pinchZoom * scale).clamp(1.0, _maxZoom);
-    _place(zoom, _pinchAnchor * _view * zoom - x);
+    _place(zoom, _pinchAnchor! * _view * zoom - x);
   }
 
   void _startPinch() {
@@ -344,7 +388,6 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     _startNavigation((points[0].dx + points[1].dx) / 2);
     setState(() {
       _touchNavigation = true;
-      _followRecording = false;
       _marking.value = null;
     });
   }
@@ -383,7 +426,9 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     _horizontal.addListener(_onScroll);
     widget.store
       ..addListener(_sendMix)
-      ..addListener(_sendSeek);
+      ..addListener(_sendSeek)
+      ..addListener(_onTransport);
+    _transport = widget.store.state['transport'];
   }
 
   @override
@@ -392,18 +437,22 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     if (!identical(oldWidget.store, widget.store)) {
       oldWidget.store
         ..removeListener(_sendMix)
-        ..removeListener(_sendSeek);
+        ..removeListener(_sendSeek)
+        ..removeListener(_onTransport);
       widget.store
         ..addListener(_sendMix)
-        ..addListener(_sendSeek);
+        ..addListener(_sendSeek)
+        ..addListener(_onTransport);
+      _transport = widget.store.state['transport'];
       _seekTo = null;
       _mixTaps.clear();
     }
     if (oldWidget.fitRequest != widget.fitRequest) {
-      _setZoom(1);
+      _zoom = 1;
+      _nextOffset = 0;
     }
     if (oldWidget.followRequest != widget.followRequest) {
-      _followRecording = true;
+      _follow = true;
     }
     if (oldWidget.loopStartFrame != widget.loopStartFrame ||
         oldWidget.loopEndFrame != widget.loopEndFrame ||
@@ -419,7 +468,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
       _desiredKey = null;
       _seekTo = null;
       _marking.value = null;
-      _followRecording = true;
+      _follow = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         if (_vertical.hasClients) _vertical.jumpTo(0);
@@ -438,13 +487,19 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     if (mounted) setState(() {});
   }
 
-  /// Keeps what is at [focusX] in the view, or in the middle of it.
+  /// Keeps what is at [focusX] in the view, or in the middle of it. A position
+  /// that the view follows stays where it is instead.
   void _setZoom(double value, {double? focusX}) {
     final next = value.clamp(1.0, _maxZoom);
     if (next == _zoom || !_horizontal.hasClients) return;
-    final focus = focusX ?? _view / 2;
-    _followRecording = false;
-    _place(next, (_offset + focus) * next / _zoom - focus);
+    var focus = focusX ?? _view / 2;
+    var at = (_offset + focus) / _zoom;
+    if (_head case final head? when _follow) {
+      at = head * _view;
+      final x = at * _zoom - _offset;
+      focus = x >= 0 && x <= _view ? x : _view / 2;
+    }
+    _place(next, at * next - focus);
   }
 
   /// Hears the wheel over [child]. Only [overTimes] a zoom keeps the time under
@@ -481,15 +536,21 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
       );
       return;
     }
+    if (event is! PointerScrollEvent) return;
+    final sideways =
+        keys.isShiftPressed || scroll.dx.abs() > math.max(2, scroll.dy.abs());
     // Without this a browser moves a trackpad along one axis at a time.
     final both = event.kind == PointerDeviceKind.trackpad;
-    if (event is! PointerScrollEvent || !both && !keys.isShiftPressed) {
-      if (_followRecording) setState(() => _followRecording = false);
+    if (!both && !keys.isShiftPressed) {
+      if (sideways) _free();
       return;
     }
     GestureBinding.instance.pointerSignalResolver.register(event, (_) {
-      setState(() => _followRecording = false);
-      _scrollBy(_horizontal, both ? scroll.dx : delta);
+      if (sideways) _free();
+      // A swipe up or down is never quite straight.
+      if (!_follow || _head == null) {
+        _scrollBy(_horizontal, both ? scroll.dx : delta);
+      }
       if (both) _scrollBy(_vertical, scroll.dy);
     });
   }
@@ -505,23 +566,25 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     if (!_horizontal.hasClients) return;
     _trackpadFocus = event.localPosition;
     _startNavigation(_trackpadFocus.dx);
-    setState(() {
-      _trackpadNavigation = true;
-      _followRecording = false;
-    });
+    setState(() => _trackpadNavigation = true);
   }
 
   void _trackpadUpdate(PointerPanZoomUpdateEvent event) {
     if (!_trackpadNavigation || !_horizontal.hasClients) return;
     _scrollBy(_vertical, -event.panDelta.dy);
-    _navigate(event.scale, _trackpadFocus.dx + event.pan.dx);
+    _navigate(
+      event.scale,
+      _trackpadFocus.dx + event.pan.dx,
+      sideways: event.pan.dx.abs() > event.pan.dy.abs(),
+    );
   }
 
   @override
   void dispose() {
     widget.store
       ..removeListener(_sendMix)
-      ..removeListener(_sendSeek);
+      ..removeListener(_sendSeek)
+      ..removeListener(_onTransport);
     _mixShown.dispose();
     _marking.dispose();
     _horizontal.dispose();
@@ -830,6 +893,9 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
             as num?;
     final current = (active ? (_seekTo ?? position?.toDouble() ?? 0) : 0.0)
         .clamp(0.0, frames);
+    _head = recording || prepared && s['transport'] == 'playing'
+        ? current / frames
+        : null;
     final enabled = widget.store.connected && !widget.store.pending;
     final canSeek = enabled && prepared && caps['seek'] == true;
     final canLoop = widget.onLoopSelection != null;
@@ -937,22 +1003,33 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                           math.max(rate / 4, frames / width).round(),
                         ),
                       );
-                      if (recording && _followRecording) {
-                        WidgetsBinding.instance.addPostFrameCallback((_) {
-                          if (!mounted ||
-                              !_horizontal.hasClients ||
-                              !_followRecording) {
-                            return;
-                          }
-                          final target =
-                              (current / frames * width - viewport * .8).clamp(
+                      if (_head case final head?
+                          when _follow && _marking.value == null) {
+                        final x = head * width;
+                        // Recording moves the view all the time, playback only
+                        // when the position leaves it.
+                        final target = recording
+                            ? x - viewport * .8
+                            : x < scrollOffset || x > scrollOffset + viewport
+                            ? x - viewport * .1
+                            : scrollOffset;
+                        final to = target.clamp(0.0, width - viewport);
+                        if ((scrollOffset - to).abs() > .5) {
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            if (!mounted ||
+                                !_follow ||
+                                !_horizontal.hasClients ||
+                                _nextOffset != null) {
+                              return;
+                            }
+                            _horizontal.jumpTo(
+                              to.clamp(
                                 0.0,
                                 _horizontal.position.maxScrollExtent,
-                              );
-                          if ((_horizontal.offset - target).abs() > .5) {
-                            _horizontal.jumpTo(target);
-                          }
-                        });
+                              ),
+                            );
+                          });
+                        }
                       }
                       final muted = _canMix ? _mixed(false) : const <int>{};
                       final solo = _canMix ? _mixed(true) : const <int>{};
@@ -1013,11 +1090,8 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                                 Expanded(
                                   child: NotificationListener<ScrollStartNotification>(
                                     onNotification: (notification) {
-                                      if (notification.dragDetails != null &&
-                                          _followRecording) {
-                                        setState(
-                                          () => _followRecording = false,
-                                        );
+                                      if (notification.dragDetails != null) {
+                                        _free();
                                       }
                                       return false;
                                     },
@@ -1351,14 +1425,8 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                       final offset = _horizontal.hasClients
                           ? _horizontal.offset
                           : 0.0;
-                      void free() {
-                        if (_followRecording) {
-                          setState(() => _followRecording = false);
-                        }
-                      }
-
                       void move(double x, double overviewWidth) {
-                        free();
+                        _free();
                         if (_horizontal.hasClients) {
                           _horizontal.jumpTo(
                             (x / math.max(1, overviewWidth) * total - view / 2)
@@ -1403,7 +1471,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                             text: (from, to) =>
                                 '${_clock(from * frames / rate)} to '
                                 '${_clock(to * frames / rate)}',
-                            onMove: free,
+                            onMove: _free,
                             child: GestureDetector(
                               behavior: HitTestBehavior.opaque,
                               onTapDown: (d) => move(
