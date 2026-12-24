@@ -55,6 +55,7 @@ async fn main() -> anyhow::Result<()> {
     let mut opts = ServeOptions {
         hydrate_on_connect: desktop_host,
         preset: desktop_host.then(|| "demo".to_owned()),
+        end_on_signal: true,
         ..ServeOptions::default()
     };
     // `--flag value` and `--flag=value` spell the same option.

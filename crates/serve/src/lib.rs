@@ -119,6 +119,9 @@ pub struct ServeOptions {
     pub data_dir: Option<PathBuf>,
     /// Also keep the addresses of found mixers in `data_dir`.
     pub keep_addresses: bool,
+    /// End in order when the system asks the program to stop. For a program
+    /// of its own: it takes over the signals of the whole process.
+    pub end_on_signal: bool,
 }
 
 impl Default for ServeOptions {
@@ -138,6 +141,7 @@ impl Default for ServeOptions {
             poll_inflight: None,
             data_dir: None,
             keep_addresses: true,
+            end_on_signal: false,
         }
     }
 }
@@ -1938,6 +1942,19 @@ pub async fn run_with_full(
                 automation
                     .as_ref()
                     .and_then(automation::Automation::annotation_service),
+            )
+        })
+        .transpose()?;
+    #[cfg(unix)]
+    let _stop_signal = opts
+        .end_on_signal
+        .then(|| {
+            session_shutdown::StopSignal::start(
+                recorder.clone(),
+                automation
+                    .as_ref()
+                    .and_then(automation::Automation::annotation_service),
+                shutdown.clone(),
             )
         })
         .transpose()?;
