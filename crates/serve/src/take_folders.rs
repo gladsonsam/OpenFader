@@ -432,7 +432,7 @@ fn shown((id, manifest): (String, openfader_audio::TakeManifest)) -> Value {
 /// Whether the system says that `folder` is on another computer. Such a folder
 /// can stop answering in the middle of a recording. It is not asked itself.
 #[cfg(target_os = "linux")]
-fn on_network(folder: &Path) -> bool {
+pub(crate) fn on_network(folder: &Path) -> bool {
     let Ok(mounts) = std::fs::read_to_string("/proc/self/mountinfo") else {
         return false;
     };
@@ -468,7 +468,7 @@ fn on_network(folder: &Path) -> bool {
     )
 }
 #[cfg(target_os = "macos")]
-fn on_network(folder: &Path) -> bool {
+pub(crate) fn on_network(folder: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt;
     let Ok(path) = std::ffi::CString::new(folder.as_os_str().as_bytes()) else {
         return false;
@@ -483,7 +483,7 @@ fn on_network(folder: &Path) -> bool {
     info.f_flags & (libc::MNT_LOCAL as u32) == 0
 }
 #[cfg(windows)]
-fn on_network(folder: &Path) -> bool {
+pub(crate) fn on_network(folder: &Path) -> bool {
     use std::path::{Component, Prefix};
     let Some(Component::Prefix(prefix)) = folder.components().next() else {
         return false;
@@ -502,7 +502,7 @@ fn on_network(folder: &Path) -> bool {
     }
 }
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-fn on_network(_: &Path) -> bool {
+pub(crate) fn on_network(_: &Path) -> bool {
     false
 }
 

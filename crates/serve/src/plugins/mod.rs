@@ -6,8 +6,8 @@ mod rack;
 mod store;
 
 use crate::{
-    error_reply, part_reply, recorder::Recorder, recorder_authorized, sees_part, AppState,
-    AxumState,
+    disk_look, error_reply, part_reply, recorder::Recorder, recorder_authorized, sees_part,
+    AppState, AxumState,
 };
 use axum::{
     http::{HeaderMap, StatusCode},
@@ -23,7 +23,7 @@ use process::{Host, Said};
 use rack::{Rack, Slot, StateId, Turn, MOST_CHANNELS};
 use serde_json::{json, Value};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering::Relaxed},
@@ -43,6 +43,8 @@ const LIVE: (u32, u32) = (48_000, 256);
 const COMES_BACK: (usize, Duration) = (3, Duration::from_secs(60));
 
 const TICK: Duration = Duration::from_millis(50);
+/// With nothing loaded there is nothing to look after.
+const IDLE: Duration = Duration::from_secs(60);
 /// Settings are saved when nothing was moved for the first time, and while
 /// something is moved all the time after the second.
 const SAVE_AFTER: (Duration, Duration) = (Duration::from_secs(3), Duration::from_secs(20));
@@ -56,12 +58,14 @@ const LET_GO: Duration = Duration::from_millis(500);
 const SAVE_LIMIT: Duration = Duration::from_secs(8);
 const ANSWER_LIMIT: Duration = Duration::from_secs(25);
 const PLAYBACK_LIMIT: Duration = Duration::from_secs(5);
+const DISK_LIMIT: Duration = Duration::from_secs(3);
 /// Together with the ends of the processes the whole time for a shutdown.
 const LAST_SAVE: Duration = Duration::from_millis(1500);
 const LAST_QUIT: Duration = Duration::from_millis(1000);
 
 const NO_ANSWER: &str = "The plugin does not answer.";
 const NOT_LOADED: &str = "This plugin is not loaded.";
+const NOT_EXPORTED: &str = "The take was not exported. Its plugins could not be saved with it.";
 const NOT_RESTORED: &str = "The settings of this plugin could not be loaded.";
 
 type Answer = oneshot::Sender<Value>;
@@ -72,7 +76,11 @@ enum Msg {
     /// A `scope` command; the answer comes when its chains are there.
     Prepare(Value, Answer),
     /// The take was deleted.
-    Forget(String, Answer),
+    Forget(String),
+    /// The take came with a rack.
+    Imported(String),
+    /// Folders of the user, checked.
+    Folders(Vec<PathBuf>, Answer),
     Stop(Option<Answer>),
     Host(u64, Said),
     Taken(Save, Result<Taken, String>),
@@ -81,6 +89,8 @@ enum Msg {
         total: usize,
     },
     Scanned(ScanCache),
+    /// These files of plugins in the rack are not there now.
+    Gone(HashSet<String>),
 }
 
 /// The way to the service. The last one to go ends it.
@@ -122,20 +132,36 @@ impl Plugins {
         tokio::time::timeout(limit, answered).await.ok()?.ok()
     }
 
+    /// What the service has to know about a take goes with the request to open
+    /// it: the disk of the take may not answer.
+    async fn describe(&self, mut command: Value) -> Result<Value, String> {
+        if command["action"] != "scope" {
+            return Ok(command);
+        }
+        command["recorded"] = Value::Null;
+        if let Scope::Take(id) = Scope::read(&command["scope"])? {
+            let root = self.0.root.clone();
+            let found = disk_look::aside(move || store::take(&root, &id));
+            let found = tokio::time::timeout(DISK_LIMIT, found).await;
+            let found = found.ok().and_then(Result::ok);
+            let recorded = found.unwrap_or_else(|| Err(store::NO_TAKE.into()))?;
+            command["recorded"] = json!(recorded);
+        }
+        Ok(command)
+    }
+
     /// Load the take's plugins before it is played. Whatever goes wrong here,
     /// playback goes on.
-    pub(crate) async fn prepare_take(&self, recorder: &Recorder, take: &str) {
-        let prepare = async {
-            // Else this playback will be refused; the live plugins have to stay.
-            let state = recorder.request(json!({"op":"state"})).await;
-            if state["transport"] != "recording" && state["inserts"]["running"] != true {
-                let scope = Scope::Take(take.to_owned()).json();
-                let command = json!({ "action": "scope", "scope": scope });
+    pub(crate) async fn load_take(&self, take: &str) {
+        let load = async {
+            let scope = Scope::Take(take.to_owned()).json();
+            let command = json!({ "action": "scope", "scope": scope });
+            if let Ok(command) = self.describe(command).await {
                 let msg = |answer| Msg::Prepare(command, answer);
                 self.ask(PLAYBACK_LIMIT, msg).await;
             }
         };
-        let _ = tokio::time::timeout(PLAYBACK_LIMIT, prepare).await;
+        let _ = tokio::time::timeout(PLAYBACK_LIMIT, load).await;
     }
 
     /// Load the live plugins, for the rate and block of the interface.
@@ -162,35 +188,55 @@ impl Plugins {
         let _ = tokio::time::timeout(PLAYBACK_LIMIT, prepare).await;
     }
 
-    pub(crate) async fn forget_take(&self, take: &str) {
-        let msg = |answer| Msg::Forget(take.to_owned(), answer);
-        self.ask(Duration::from_secs(2), msg).await;
+    /// The take was deleted.
+    pub(crate) fn forget_take(&self, take: &str) {
+        let _ = self.0.tx.send(Msg::Forget(take.to_owned()));
     }
 
-    /// The plugins of a take go into its exported folder, with the settings
-    /// they have now. Without them there is no export. `Some` is what went
-    /// wrong.
-    pub(crate) async fn export_take(&self, take: &str, transfer: &str) -> Option<String> {
-        let msg = |answer| Msg::Command(json!({ "action": "save" }), answer);
-        let saved = self.ask(ANSWER_LIMIT, msg).await.unwrap_or_default();
-        let unsaved = saved["ok"] != true && self.state()["available"] == true;
-        if !unsaved && self.files(store::pack, take, transfer).await {
-            return None;
+    // For the thread that copies a take.
+
+    /// Save the settings of a take's plugins. Returns the plugins that could
+    /// not be saved; for them the last saved settings count.
+    pub(crate) fn save_take(&self, take: &str) -> Result<Vec<String>, String> {
+        let command = json!({ "action": "save", "scope": Scope::Take(take.to_owned()).json() });
+        let (answer, mut answered) = oneshot::channel();
+        let until = Instant::now() + ANSWER_LIMIT;
+        let sent = self.0.tx.send(Msg::Command(command, answer)).is_ok();
+        let reply = loop {
+            match answered.try_recv() {
+                Ok(reply) => break reply,
+                Err(oneshot::error::TryRecvError::Empty) if sent && Instant::now() < until => {
+                    std::thread::sleep(TICK);
+                }
+                Err(_) => break Value::Null,
+            }
+        };
+        // Where no plugins run, all is in the files.
+        if reply["ok"] != true && look(&self.0.shown)["available"] == true {
+            return Err(NOT_EXPORTED.into());
         }
-        if store::valid_take(transfer) {
-            let folder = self.0.root.join("transfers").join(transfer);
-            let removed = tokio::task::spawn_blocking(move || std::fs::remove_dir_all(folder));
-            let _ = removed.await;
-        }
-        let error = "The take was not exported. Its plugins could not be saved with it.";
-        Some(error.into())
+        Ok(serde_json::from_value(reply["unsaved"].clone()).unwrap_or_default())
+    }
+
+    /// The plugins of a take go into its exported folder. Without them there
+    /// is no export.
+    pub(crate) fn pack(&self, take: &str, to: &Path) -> Result<(), String> {
+        store::pack(&self.0.root, take, to).map_err(|error| {
+            eprintln!("openfader-serve: {error}");
+            let _ = std::fs::remove_dir_all(to);
+            NOT_EXPORTED.into()
+        })
     }
 
     /// And back, into the rack of the imported take. The take stays without
     /// them too.
-    pub(crate) async fn import_take(&self, take: &str, transfer: &str) -> Option<String> {
-        let done = self.files(store::unpack, take, transfer).await;
-        (!done).then(|| "The take was imported without its plugins.".into())
+    pub(crate) fn unpack(&self, take: &str, from: &Path) -> Result<(), String> {
+        let unpacked = store::unpack(&self.0.root, take, from);
+        let _ = self.0.tx.send(Msg::Imported(take.to_owned()));
+        unpacked.map_err(|error| {
+            eprintln!("openfader-serve: {error}");
+            "The take was imported without its plugins.".into()
+        })
     }
 
     /// Say of each take in the recorder's list whether its sound is not all.
@@ -201,32 +247,14 @@ impl Plugins {
         let id = |take: &Value| take["id"].as_str().unwrap_or_default().to_owned();
         let ids: Vec<String> = takes.iter().map(id).collect();
         let root = self.0.root.clone();
-        let look = move || -> Vec<bool> {
-            let more = |id: &String| store::more_than_sound(&root, id);
-            ids.iter().map(more).collect()
-        };
-        let more = tokio::task::spawn_blocking(look).await.unwrap_or_default();
+        // Without an answer of the disk they are listed as sound only.
+        let look = disk_look::aside(move || store::more_than_sound(&root, &ids));
+        let more = tokio::time::timeout(DISK_LIMIT, look).await;
+        let more = more.ok().and_then(Result::ok).unwrap_or_default();
         for (take, more) in takes.iter_mut().zip(more) {
             let gain = take["manifest"]["audio_gain_db"].as_f64();
             take["more"] = json!(more || gain.is_some_and(|db| db != 0.0));
         }
-    }
-
-    async fn files(
-        &self,
-        work: fn(&Path, &str, &str) -> Result<(), String>,
-        take: &str,
-        transfer: &str,
-    ) -> bool {
-        let (root, take, transfer) = (self.0.root.clone(), take.to_owned(), transfer.to_owned());
-        let done = tokio::task::spawn_blocking(move || work(&root, &take, &transfer)).await;
-        let error = match done {
-            Ok(Ok(())) => return true,
-            Ok(Err(error)) => error,
-            Err(e) => e.to_string(),
-        };
-        eprintln!("openfader-serve: {error}");
-        false
     }
 
     /// Save everything and end the processes.
@@ -294,6 +322,38 @@ pub(crate) async fn command(
     let Some(plugins) = app.plugins.clone() else {
         return error_reply(StatusCode::SERVICE_UNAVAILABLE, "recorder unavailable");
     };
+    let refuse = |error: String| {
+        let reply = json!({ "ok": false, "error": error, "state": plugins.state() });
+        (StatusCode::OK, Json(reply))
+    };
+    if command["action"] == "set_folders" {
+        let root = plugins.0.root.clone();
+        let checked = disk_look::aside(move || store::check_folders(&root, &command["folders"]));
+        let folders = match tokio::time::timeout(DISK_LIMIT, checked).await {
+            Ok(Ok(Ok(folders))) => folders,
+            Ok(Ok(Err(error))) => return refuse(error),
+            _ => return refuse("This disk does not answer. Choose another folder.".into()),
+        };
+        let answer = plugins.ask(ANSWER_LIMIT, |answer| Msg::Folders(folders, answer));
+        return match answer.await {
+            Some(answer) => (StatusCode::OK, Json(answer)),
+            None => refuse("The plugins do not answer.".into()),
+        };
+    }
+    let mut command = match plugins.describe(command).await {
+        Ok(command) => command,
+        Err(error) => return refuse(error),
+    };
+    if command["action"] == "scope" {
+        // It would end the live inserts of a running show.
+        if let Some(recorder) = app.recorder.as_ref().filter(|_| command["scope"] != "live") {
+            let state = recorder.request(json!({"op":"state"})).await;
+            if state["inserts"]["running"] == true {
+                return refuse("Turn off the live inserts first.".into());
+            }
+        }
+        command["asked"] = json!(true);
+    }
     let answer = plugins.ask(ANSWER_LIMIT, |answer| Msg::Command(command, answer));
     let answer = answer.await.unwrap_or_else(
         || json!({ "ok": false, "error": "The plugins do not answer.", "state": plugins.state() }),
@@ -323,17 +383,16 @@ fn refuse(store: Option<&Store>, reason: &str, inbox: &mpsc::Receiver<Msg>, show
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = state.clone();
     for msg in inbox {
         match msg {
-            Msg::Command(_, answer) => {
+            Msg::Command(_, answer) | Msg::Folders(_, answer) => {
                 let _ = answer.send(json!({ "ok": false, "error": reason, "state": *state }));
             }
             Msg::Prepare(_, answer) => {
                 let _ = answer.send(Value::Null);
             }
-            Msg::Forget(take, answer) => {
+            Msg::Forget(take) => {
                 if let Some(store) = store.filter(|_| store::valid_take(&take)) {
                     let _ = store.delete_rack(&Scope::Take(take));
                 }
-                let _ = answer.send(Value::Null);
             }
             Msg::Stop(answer) => {
                 if let Some(answer) = answer {
@@ -513,6 +572,8 @@ struct Service {
     store: Store,
 
     scope: Scope,
+    /// Nothing is loaded before somebody opens a rack or plays something.
+    awake: bool,
     /// Rate and block, and the number of tracks when it is known.
     format: (u32, u32),
     tracks: Option<u16>,
@@ -520,6 +581,8 @@ struct Service {
     rack: Rack,
     /// Racks of other scopes, with their steps back.
     parked: HashMap<Scope, Rack>,
+    /// The channels with plugins in every saved rack, by its scope's name.
+    racked: BTreeMap<String, Vec<u16>>,
     presets: Vec<Preset>,
     write_at: Option<Instant>,
     problem: Option<String>,
@@ -528,6 +591,11 @@ struct Service {
     /// The first of each plugin in `cache`.
     plugins: HashMap<(Format, String), PluginInfo>,
     scan: Scan,
+    /// The folders have changed while it ran.
+    scan_again: bool,
+    /// Where to look for plugins: as usual, and what the user added.
+    usual_folders: Vec<PathBuf>,
+    own_folders: Vec<PathBuf>,
 
     hosts: HashMap<u64, Host<What>>,
     next_host: u64,
@@ -536,17 +604,20 @@ struct Service {
     leaving: Vec<Leaving>,
     slots: HashMap<String, Known>,
     missing: HashSet<String>,
-    /// When the files of the missing ones were last looked for, the period in
-    /// which a scan was started for them, and files that came back since.
+    /// Files that were not there at the last look, and whether one is under
+    /// way or due.
+    gone: HashSet<String>,
     looked: Instant,
-    scanned_for: Option<u64>,
-    tried: HashSet<String>,
+    looking: bool,
+    look_now: bool,
     /// Settings that are on their way, of any scope.
     saves: usize,
 
     linked: Vec<Linked>,
     links_scope: Scope,
     links_revision: u64,
+    /// The audio side has been given a list since the start.
+    links_written: bool,
 
     later: Vec<Later>,
     prepared: Vec<(Scope, Answer)>,
@@ -575,17 +646,22 @@ impl Service {
             shown,
             program,
             scope: Scope::Live,
+            awake: false,
             format: LIVE,
             tracks: None,
             period: 0,
             rack: Rack::default(),
             parked: HashMap::new(),
+            racked: store.racked(),
             presets: store.read_presets(),
             write_at: None,
             problem: None,
-            cache: store.read_scan(),
+            cache: ScanCache::default(),
             plugins: HashMap::new(),
             scan: Scan::default(),
+            scan_again: false,
+            usual_folders: scan::default_folders(),
+            own_folders: store.read_folders(),
             hosts: HashMap::new(),
             next_host: 0,
             next_number: 0,
@@ -593,30 +669,37 @@ impl Service {
             leaving: Vec::new(),
             slots: HashMap::new(),
             missing: HashSet::new(),
+            gone: HashSet::new(),
             looked: Instant::now(),
-            scanned_for: None,
-            tried: HashSet::new(),
+            looking: false,
+            look_now: false,
             saves: 0,
             linked: Vec::new(),
             links_scope: Scope::Live,
             // Grows over restarts too: the audio side must see a new list.
             links_revision: age.as_millis() as u64,
+            links_written: false,
             later: Vec::new(),
             prepared: Vec::new(),
             answers: Vec::new(),
             stopping: false,
             store,
         };
-        service.index();
+        service.take_catalogue(service.store.read_scan());
         service.rack = service.read_rack(&Scope::Live);
-        service.sync();
         service.publish();
         service
     }
 
     fn run(mut self, inbox: &mpsc::Receiver<Msg>) {
         loop {
-            let wait = if self.is_busy() { TICK } else { TICK * 20 };
+            let wait = if self.is_busy() {
+                TICK
+            } else if self.gone.is_empty() || !self.awake {
+                IDLE
+            } else {
+                LOOK_AGAIN
+            };
             let first = match inbox.recv_timeout(wait) {
                 Ok(msg) => Some(msg),
                 Err(mpsc::RecvTimeoutError::Timeout) => None,
@@ -642,11 +725,14 @@ impl Service {
             || !self.later.is_empty()
             || !self.prepared.is_empty()
             || self.write_at.is_some()
+            || self.awake && self.look_now && !self.looking
     }
 
     fn handle(&mut self, msg: Msg) {
         match msg {
-            Msg::Command(_, answer) | Msg::Prepare(_, answer) if self.stopping => {
+            Msg::Command(_, answer) | Msg::Prepare(_, answer) | Msg::Folders(_, answer)
+                if self.stopping =>
+            {
                 self.answer(answer, Err("OpenFader is closing.".into()));
             }
             Msg::Command(command, answer) => self.execute(command, false, answer),
@@ -657,9 +743,17 @@ impl Service {
                 }
                 Err(error) => self.answer(answer, Err(error)),
             },
-            Msg::Forget(take, answer) => {
-                self.forget(take);
-                self.answer(answer, Ok(json!({})));
+            Msg::Forget(take) => self.forget(take),
+            Msg::Imported(take) => {
+                if store::valid_take(&take) {
+                    let scope = Scope::Take(take);
+                    let channels = self.store.racked_in(&scope);
+                    self.note_racked(&scope, channels.unwrap_or_default());
+                }
+            }
+            Msg::Folders(folders, answer) => {
+                let result = self.set_folders(folders);
+                self.answer(answer, result.map(|()| json!({})));
             }
             Msg::Stop(answer) => {
                 if let Some(answer) = answer {
@@ -674,13 +768,24 @@ impl Service {
             Msg::Scanned(cache) => {
                 self.scan.running = false;
                 self.scan.done = self.scan.total;
-                self.cache = cache;
+                self.take_catalogue(cache);
                 if let Err(e) = self.store.write_scan(&self.cache) {
                     eprintln!("openfader-serve: the plugin list could not be saved: {e}");
                 }
-                self.index();
                 if !self.stopping {
+                    if std::mem::take(&mut self.scan_again) {
+                        self.start_scan(false);
+                    }
                     self.sync();
+                }
+            }
+            Msg::Gone(gone) => {
+                self.looking = false;
+                if gone != self.gone {
+                    self.gone = gone;
+                    if !self.stopping {
+                        self.sync();
+                    }
                 }
             }
         }
@@ -723,9 +828,9 @@ impl Service {
             }
         }
 
-        if !self.missing.is_empty() && now - self.looked > LOOK_AGAIN {
-            self.looked = now;
-            self.look_for_missing();
+        let again = !self.gone.is_empty() && now - self.looked > LOOK_AGAIN;
+        if self.awake && (self.look_now || again) && !self.looking {
+            self.look_for_files();
         }
 
         let due = |known: &Known| {
@@ -838,24 +943,48 @@ impl Service {
             let index = command[name].as_u64();
             index.map(|index| usize::try_from(index).unwrap_or(usize::MAX))
         };
-        match command["action"].as_str().unwrap_or_default() {
+        let action = command["action"].as_str().unwrap_or_default();
+        let reads = matches!(
+            action,
+            "scope" | "scan" | "save" | "catalog" | "presets" | "delete_preset"
+        );
+        if !reads && !self.awake {
+            self.awake = true;
+            self.sync();
+        }
+        match action {
             "scope" => return self.change_scope(command, saved),
             "scan" => {
                 self.start_scan(command["again"] == true);
                 return Ok(json!({}));
             }
             "save" => {
-                if !saved {
+                // Without a scope all that is loaded has to be saved.
+                let scope = match &command["scope"] {
+                    Value::Null => None,
+                    scope => Some(Scope::read(scope)?),
+                };
+                let here = scope.as_ref().is_none_or(|scope| *scope == self.scope);
+                if here && !saved {
                     let saving = self.flush(None, true);
                     if !saving.is_empty() {
                         return Err(Stop::Save(saving));
                     }
                 }
                 self.write_racks();
-                if self.unsaved() || self.slots.values().any(Known::unsaved) {
+                let slots = self.slots.iter().filter(|_| here);
+                let slots = slots.filter(|(_, known)| known.unsaved() || known.saving > 0);
+                let names = slots.filter_map(|(id, _)| Some(&self.rack.slot(id)?.1.plugin.name));
+                let names: BTreeSet<&String> = names.collect();
+                let written = match &scope {
+                    None => names.is_empty() && !self.unsaved(),
+                    Some(_) if here => !self.rack.unsaved,
+                    Some(scope) => self.parked.get(scope).is_none_or(|rack| !rack.unsaved),
+                };
+                if !written {
                     return Err("The settings of a plugin could not be saved.".into());
                 }
-                return Ok(json!({}));
+                return Ok(json!({ "unsaved": names }));
             }
             "catalog" => {
                 let mut plugins: Vec<_> = self.plugins.values().filter(|p| p.effect).collect();
@@ -931,7 +1060,18 @@ impl Service {
                 return Ok(json!({}));
             }
             "copy_from" => return self.copy_from(command),
-            action @ ("undo" | "redo") => {
+            "copy_chain" => {
+                let id = text("chain")?;
+                let list = command["channels"].as_array();
+                let list = list.ok_or("The request needs \"channels\".")?;
+                let channels = list.iter().map(|channel| self.channel_at(channel, 0));
+                let channels = channels.collect::<Result<Vec<u16>, String>>()?;
+                let chain = self.rack.chains.iter().find(|chain| chain.id == id);
+                let slots = chain.map(|chain| ids(&chain.slots)).unwrap_or_default();
+                self.save_first(&slots, saved)?;
+                self.rack.copy_chain(id, &channels)?;
+            }
+            "undo" | "redo" => {
                 // What was removed a moment ago comes back as it was.
                 let saving = self.slots.iter().filter(|(_, known)| known.saving > 0);
                 let saving: Vec<String> = saving.map(|(id, _)| id.clone()).collect();
@@ -956,8 +1096,12 @@ impl Service {
 
     /// The channel in a request, or one after it.
     fn channel(&self, command: &Value, after: u16) -> Result<u16, String> {
+        self.channel_at(&command["channel"], after)
+    }
+
+    fn channel_at(&self, channel: &Value, after: u16) -> Result<u16, String> {
         let limit = self.tracks.unwrap_or(MOST_CHANNELS).min(MOST_CHANNELS);
-        let channel = command["channel"].as_u64();
+        let channel = channel.as_u64();
         let channel = channel.and_then(|channel| channel.checked_add(u64::from(after)));
         let channel = channel.filter(|channel| *channel < u64::from(limit));
         let channel = channel.and_then(|channel| u16::try_from(channel).ok());
@@ -1250,8 +1394,9 @@ impl Service {
             }
         };
         let (format, tracks) = match &scope {
-            Scope::Take(id) => {
-                let (rate, tracks) = self.store.take(id)?;
+            Scope::Take(_) => {
+                let recorded = serde_json::from_value(command["recorded"].clone());
+                let (rate, tracks): (u32, u16) = recorded.map_err(|_| store::NO_TAKE)?;
                 ((rate, TAKE_BLOCK), Some(tracks))
             }
             Scope::Live => {
@@ -1275,7 +1420,12 @@ impl Service {
             self.open(scope);
         }
         (self.format, self.tracks) = (format, tracks);
+        let opened = !std::mem::replace(&mut self.awake, true) || self.scope != Scope::Live;
         self.sync();
+        // Only a person who opens a rack wants to wait for a scan.
+        if opened && command["asked"] == true && self.has_unknown() {
+            self.start_scan(false);
+        }
         Ok(json!({}))
     }
 
@@ -1323,9 +1473,10 @@ impl Service {
         if self.scope == scope {
             self.open(Scope::Live);
             (self.format, self.tracks) = (LIVE, None);
-            self.sync();
+            self.awake = false;
         }
         self.parked.remove(&scope);
+        self.note_racked(&scope, Vec::new());
         if let Err(e) = self.store.delete_rack(&scope) {
             eprintln!("openfader-serve: the plugins of a deleted take remain: {e}");
         }
@@ -1333,24 +1484,39 @@ impl Service {
 
     // Files
 
+    fn note_racked(&mut self, scope: &Scope, channels: Vec<u16>) {
+        if channels.is_empty() {
+            self.racked.remove(scope.name());
+        } else {
+            self.racked.insert(scope.name().to_owned(), channels);
+        }
+    }
+
     fn unsaved(&self) -> bool {
         self.rack.unsaved || self.parked.values().any(|rack| rack.unsaved)
     }
 
     fn write_racks(&mut self) {
         self.write_at = None;
+        let mut written = Vec::new();
         let racks = self.parked.iter_mut();
         for (scope, rack) in racks.chain([(&self.scope, &mut self.rack)]) {
             if !rack.unsaved || rack.locked.is_some() {
                 continue;
             }
             match self.store.write_rack(scope, rack) {
-                Ok(()) => rack.unsaved = false,
+                Ok(()) => {
+                    rack.unsaved = false;
+                    written.push((scope.clone(), rack.filled()));
+                }
                 Err(e) => {
                     self.problem = Some(format!("The plugins could not be saved: {e}"));
                     self.write_at = Some(Instant::now() + WRITE_AGAIN);
                 }
             }
+        }
+        for (scope, channels) in written {
+            self.note_racked(&scope, channels);
         }
         if self.write_at.is_none() {
             let racks = self.parked.values().chain([&self.rack]);
@@ -1374,10 +1540,16 @@ impl Service {
         if linked == self.linked && self.links_scope == self.scope {
             return true;
         }
+        if linked.is_empty() && !self.links_written {
+            // Without a list there are no plugins either.
+            self.links_scope = self.scope.clone();
+            return true;
+        }
         let revision = self.links_revision + 1;
         // What fails is tried again at the next look.
         let written = self.store.write_links(&self.scope, revision, &linked);
         if written.is_ok() {
+            self.links_written = true;
             self.links_revision = revision;
             self.links_scope = self.scope.clone();
             self.linked = linked;
@@ -1402,10 +1574,11 @@ impl Service {
             known = known.without_failures();
         }
         let (program, tx) = (self.program.clone(), self.tx.clone());
+        let folders = self.folders();
         std::thread::spawn(move || {
             let found = scan::scan_all(
                 &program,
-                &scan::default_folders(),
+                &folders,
                 &known,
                 |progress| {
                     let (done, total) = (progress.done, progress.total);
@@ -1417,7 +1590,33 @@ impl Service {
         });
     }
 
-    fn index(&mut self) {
+    fn folders(&self) -> Vec<PathBuf> {
+        let folders = self.usual_folders.iter().chain(&self.own_folders);
+        folders.cloned().collect()
+    }
+
+    /// Folders of the user instead of the ones from before.
+    fn set_folders(&mut self, folders: Vec<PathBuf>) -> Result<(), String> {
+        self.store.write_folders(&folders)?;
+        self.own_folders = folders;
+        let cache = std::mem::take(&mut self.cache);
+        self.take_catalogue(cache);
+        self.sync();
+        if self.scan.running {
+            self.scan.cancel.store(true, Relaxed);
+            self.scan_again = true;
+        } else {
+            self.start_scan(false);
+        }
+        Ok(())
+    }
+
+    /// Only files below the folders in use count.
+    fn take_catalogue(&mut self, mut cache: ScanCache) {
+        let folders = self.folders();
+        let below = |path: &String| folders.iter().any(|f| Path::new(path).starts_with(f));
+        cache.files.retain(|path, _| below(path));
+        self.cache = cache;
         self.plugins.clear();
         for info in self.cache.plugins() {
             let key = (info.plugin.format, info.plugin.id.clone());
@@ -1425,51 +1624,61 @@ impl Service {
         }
     }
 
-    /// The file a plugin is in now. Only files that a scan has seen are
-    /// loaded, whatever a rack says.
-    fn locate(&self, plugin: &PluginRef) -> Option<String> {
-        let there = |path: &String| Path::new(path).exists();
-        let old = match self.cache.files.get(&plugin.path) {
-            Some(entry) => match &entry.outcome {
+    /// The files a plugin may be in, the best first. Only files that a scan has
+    /// seen are loaded, whatever a rack says: a rack can come from elsewhere.
+    fn places(&self, plugin: &PluginRef) -> Vec<String> {
+        let old = self.cache.files.get(&plugin.path).filter(|entry| {
+            match &entry.outcome {
                 Outcome::Loaded { plugins } => {
                     plugins.iter().any(|info| same(&info.plugin, plugin))
                 }
                 // It may have been in a bad mood that day.
                 _ => true,
-            },
-            None => false,
-        };
-        if old && there(&plugin.path) {
-            return Some(plugin.path.clone());
-        }
-        let found = self.plugins.get(&(plugin.format, plugin.id.clone()))?;
-        Some(found.plugin.path.clone()).filter(there)
+            }
+        });
+        let old = old.map(|_| plugin.path.clone());
+        let found = self.plugins.get(&(plugin.format, plugin.id.clone()));
+        let found = found.map(|info| info.plugin.path.clone());
+        old.into_iter().chain(found).collect()
     }
 
-    fn look_for_missing(&mut self) {
+    fn locate(&self, plugin: &PluginRef) -> Option<String> {
+        let mut places = self.places(plugin).into_iter();
+        places.find(|path| !self.gone.contains(path))
+    }
+
+    /// Look on a thread of its own which files are gone. A disk may not answer.
+    fn look_for_files(&mut self) {
+        self.look_now = false;
+        self.looked = Instant::now();
         let slots = self.rack.chains.iter().flat_map(|chain| &chain.slots);
-        let missing = slots.filter(|slot| self.missing.contains(&slot.id));
-        let missing: Vec<PluginRef> = missing.map(|slot| slot.plugin.clone()).collect();
-        if missing.iter().any(|plugin| self.locate(plugin).is_some()) {
-            self.sync();
+        let mut paths: HashSet<String> = slots.flat_map(|slot| self.places(&slot.plugin)).collect();
+        if paths.is_empty() {
+            self.gone.clear();
             return;
         }
-        for plugin in missing {
-            if !Path::new(&plugin.path).exists() {
-                self.tried.remove(&plugin.path);
-            } else if !self.scan.running
-                && !self.cache.files.contains_key(&plugin.path)
-                && self.tried.insert(plugin.path)
-            {
-                self.start_scan(false);
-            }
-        }
+        self.looking = true;
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            paths.retain(|path| !Path::new(path).exists());
+            let _ = tx.send(Msg::Gone(paths));
+        });
+    }
+
+    /// Whether the rack has a plugin that no scan has found.
+    fn has_unknown(&self) -> bool {
+        let mut slots = self.rack.chains.iter().flat_map(|chain| &chain.slots);
+        slots.any(|slot| self.places(&slot.plugin).is_empty())
     }
 
     // Processes
 
     /// Bring the processes in line with the rack.
     fn sync(&mut self) {
+        if !self.awake {
+            return;
+        }
+        self.look_now = true;
         let mut missing = HashSet::new();
         let mut wanted = Vec::new();
         for chain in &self.rack.chains {
@@ -1494,11 +1703,6 @@ impl Service {
             }
         }
         self.missing = missing;
-        // Installed since the last scan, or a rack from another computer.
-        if !self.missing.is_empty() && self.scanned_for != Some(self.period) && !self.scan.running {
-            self.scanned_for = Some(self.period);
-            self.start_scan(false);
-        }
         let mut places = self
             .rack
             .chains
@@ -2098,7 +2302,8 @@ impl Service {
         };
         let (mut delay, mut load) = (0, 0.0);
         let mut chains = Vec::new();
-        for chain in &self.rack.chains {
+        let shown = self.rack.chains.iter().filter(|_| self.awake);
+        for chain in shown {
             let running = self.running.get(&chain.id);
             let state = match running {
                 _ if !chain.on => "off",
@@ -2148,13 +2353,26 @@ impl Service {
                 "slots": slots,
             }));
         }
+        let mut racked = self.racked.clone();
+        if self.rack.locked.is_none() {
+            racked.remove(self.scope.name());
+            let filled = Some(self.rack.filled()).filter(|filled| !filled.is_empty());
+            racked.extend(filled.map(|filled| (self.scope.name().to_owned(), filled)));
+        }
+        let folder =
+            |own: bool| move |path: &PathBuf| json!({ "path": path.to_string_lossy(), "own": own });
+        let folders = self.usual_folders.iter().map(folder(false));
+        let folders = folders.chain(self.own_folders.iter().map(folder(true)));
         let processors = std::thread::available_parallelism().map_or(1, |n| n.get());
         json!({
             "available": true,
             "reason": null,
             "problem": self.problem,
             "revision": 0,
-            "scope": self.scope.json(),
+            // Null until somebody opens one.
+            "scope": self.awake.then(|| self.scope.json()),
+            "racks": racked,
+            "folders": folders.collect::<Vec<Value>>(),
             "scan": {
                 "running": self.scan.running,
                 "done": self.scan.done,

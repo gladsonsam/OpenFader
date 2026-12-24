@@ -761,7 +761,15 @@ impl BarePlayback {
             let ready = Arc::new(AtomicBool::new(false));
             let links = dir.parent().map(|root| root.join(PLUGIN_LINKS));
             let place = (dir, links);
-            playback_worker_inner(producer, place, manifest, (at, looping), stop, ready, control)
+            playback_worker_inner(
+                producer,
+                place,
+                manifest,
+                (at, looping),
+                stop,
+                ready,
+                control,
+            )
         });
         Ok(Self {
             consumer,

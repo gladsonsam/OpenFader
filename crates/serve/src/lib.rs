@@ -1051,23 +1051,6 @@ async fn recorder_request(
             Some("start_recording" | "stop" | "stop_recording")
         );
     let command = &request["command"];
-    let take = command["args"]["take_id"].as_str().map(str::to_owned);
-    let plugins = app.plugins.as_ref().zip(take);
-    let plugins = plugins.filter(|_| request["op"] == "command");
-    let action = command["action"].as_str().unwrap_or_default().to_owned();
-    // Only the native format has more than the sound.
-    let transfer = command["args"]["transfer_name"].as_str();
-    let transfer = transfer.filter(|_| command["args"]["format"] == "native");
-    let transfer = transfer.map(str::to_owned);
-    if let (
-        Some((plugins, take)),
-        Some("enter_soundcheck" | "enter_manual_soundcheck" | "listen_take"),
-    ) = (&plugins, command["action"].as_str())
-    {
-        if let Some(recorder) = &app.recorder {
-            plugins.prepare_take(recorder, take).await;
-        }
-    }
     let arms = request["op"] == "command" && command["action"] == "arm_insert";
     let live = app.plugins.clone().zip(app.recorder.clone());
     let live = live.filter(|_| arms);
@@ -1091,23 +1074,6 @@ async fn recorder_request(
             tokio::time::sleep(std::time::Duration::from_millis(300)).await;
             plugins.prepare_live(&recorder).await;
         });
-    }
-    if value["ok"] == true {
-        if let Some((plugins, take)) = plugins {
-            let failed = match (transfer.as_deref(), &*action) {
-                (_, "delete_take") => {
-                    plugins.forget_take(&take).await;
-                    None
-                }
-                (Some(name), "export_take") => plugins.export_take(&take, name).await,
-                (Some(name), "import_take") => plugins.import_take(&take, name).await,
-                _ => None,
-            };
-            if let Some(error) = failed {
-                value["ok"] = serde_json::json!(false);
-                value["error"] = serde_json::json!(error);
-            }
-        }
     }
     if let Some(service) = &markers {
         if is_state && value.is_object() {
@@ -2121,15 +2087,10 @@ pub async fn run_with_full(
     } else {
         None
     };
-    let recorder = if recorder_token.is_some() {
-        recorder::data_dir().map(|root| recorder::Recorder::start(root, engine.clone()))
-    } else {
-        None
-    };
-    let plugins = recorder
-        .as_ref()
-        .and_then(|_| recorder::data_dir())
-        .map(plugins::Plugins::start);
+    let data = recorder_token.as_ref().and_then(|_| recorder::data_dir());
+    let plugins = data.clone().map(plugins::Plugins::start);
+    let recorder =
+        data.map(|root| recorder::Recorder::start(root, engine.clone(), plugins.clone()));
     let desktop_instance = std::env::var("OPENFADER_DESKTOP_INSTANCE")
         .ok()
         .map(Arc::new);
@@ -2693,7 +2654,11 @@ mod remote_router_tests {
         });
         let app = AppState {
             sim_only: true,
-            recorder: Some(recorder::Recorder::start(root.clone(), engine.clone())),
+            recorder: Some(recorder::Recorder::start(
+                root.clone(),
+                engine.clone(),
+                None,
+            )),
             plugins: None,
             automation: None,
             engine,

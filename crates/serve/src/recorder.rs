@@ -1,6 +1,7 @@
 //! Serialized desktop audio worker. The service and streams remain on its thread.
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 use crate::disk_look::{self, DiskLook, DiskWatch};
+use crate::plugins::Plugins;
 use crate::remote_access::RecorderPermit;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 use crate::take_folders::TakeFolders;
@@ -217,19 +218,24 @@ impl Recorder {
         });
         Self { tx }
     }
-    pub fn start(root: PathBuf, engine: std::sync::Arc<openfader_engine::Engine>) -> Self {
+    pub(crate) fn start(
+        root: PathBuf,
+        engine: std::sync::Arc<openfader_engine::Engine>,
+        plugins: Option<Plugins>,
+    ) -> Self {
         let config = crate::coordinator_backend::BackendConfig::new(
             root.join("routing-journal.json"),
             root.clone(),
         );
         let backend = crate::coordinator_backend::CoordinatorBackend::new(engine.clone(), config);
-        Self::start_with_backend(root, engine, Some(Box::new(backend)))
+        Self::start_with_backend(root, engine, Some(Box::new(backend)), plugins)
     }
     /// Inject a backend for the serialized recorder worker.
-    pub fn start_with_backend(
+    pub(crate) fn start_with_backend(
         root: PathBuf,
         engine: std::sync::Arc<openfader_engine::Engine>,
         backend: Option<Box<dyn soundcheck_backend::SoundcheckBackend>>,
+        plugins: Option<Plugins>,
     ) -> Self {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Message>();
         let worker_tx = tx.downgrade();
@@ -238,7 +244,7 @@ impl Recorder {
                 .enable_all()
                 .build()
                 .unwrap()
-                .block_on(worker(root, rx, engine, backend, worker_tx));
+                .block_on(worker(root, rx, engine, backend, worker_tx, plugins));
         });
         Self { tx }
     }
@@ -361,6 +367,11 @@ fn needs_disk(action: &str) -> bool {
 /// recovered when it is given up.
 fn leaves_routing(action: &Value) -> bool {
     action == "prepare_soundcheck" || action == "listen_take"
+}
+async fn until_cancelled(cancellation: &soundcheck_backend::CancellationHandle) {
+    while !cancellation.cancellation_requested() {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }
 async fn release_monitor_for_playback(c: crate::capture_client::CaptureClient) -> MonitorHandoff {
     let result: Result<Value, String> = async {
@@ -815,18 +826,21 @@ struct Transfer {
     cmd: Value,
     owner: Option<RecorderPermit>,
     replies: Vec<oneshot::Sender<Value>>,
-    task: tokio::task::JoinHandle<Result<(), String>>,
+    task: tokio::task::JoinHandle<Transferred>,
     progress: std::sync::Arc<openfader_audio::transfer::Progress>,
 }
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 impl Transfer {
-    fn answer(self, ended: Result<Result<(), String>, tokio::task::JoinError>) -> (String, Answer) {
-        let error = match ended {
-            Ok(Ok(())) => None,
-            Ok(Err(e)) => Some(e),
-            Err(e) => Some(e.to_string()),
+    fn answer(self, ended: Result<Transferred, tokio::task::JoinError>) -> (String, Answer) {
+        let (note, error) = match ended {
+            Ok(Ok(note)) => (note, None),
+            Ok(Err(e)) => (None, Some(e)),
+            Err(e) => (None, Some(e.to_string())),
         };
-        let response = json!({"ok":error.is_none(),"request_id":self.id,"error":error});
+        let mut response = json!({"ok":error.is_none(),"request_id":self.id,"error":error});
+        if let Some(note) = note {
+            response["note"] = json!(note);
+        }
         for reply in self.replies {
             let _ = reply.send(response.clone());
         }
@@ -844,13 +858,18 @@ impl Transfer {
     }
 }
 
+/// The end of a transfer, with what the user has to know when it went well.
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+type Transferred = Result<Option<String>, String>;
+
 /// What a transfer command does, checked but not started.
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 fn take_transfer(
     folders: &TakeFolders,
+    plugins: Option<&Plugins>,
     action: &str,
     args: &Value,
-) -> Result<impl FnOnce() -> Result<(), String> + Send + 'static, String> {
+) -> Result<impl FnOnce() -> Transferred + Send + 'static, String> {
     use openfader_audio::transfer;
     let safe = |s: &str| {
         let device = s.split('.').next().unwrap_or("").to_ascii_uppercase();
@@ -880,6 +899,10 @@ fn take_transfer(
         return Err("valid take_id, transfer_name and format required".into());
     }
     let new = action == "import_take";
+    // Only the native format has more than the sound.
+    let plugins = plugins
+        .filter(|_| format == "native")
+        .map(|plugins| (plugins.clone(), take.to_owned()));
     if let Some(problem) = folders.problem().filter(|_| new) {
         return Err(problem.into());
     }
@@ -963,7 +986,24 @@ fn take_transfer(
         ),
         _ => return Err("unsupported take transfer format".into()),
     };
-    Ok(move || run(&from, &to).map(|_| ()).map_err(|e| e.to_string()))
+    Ok(move || {
+        let run = || run(&from, &to).map_err(|e| e.to_string());
+        let Some((plugins, id)) = plugins else {
+            return run().map(|_| None);
+        };
+        if new {
+            run()?;
+            return plugins.unpack(&id, &from).map(|()| None);
+        }
+        // First: it may fail, and the copy can take an hour.
+        let unsaved = plugins.save_take(&id)?;
+        run()?;
+        plugins.pack(&id, &to)?;
+        let names = unsaved.join(", ");
+        Ok((!names.is_empty()).then(|| {
+            format!("Exported with older plugin settings. These could not be saved now: {names}.")
+        }))
+    })
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
@@ -973,6 +1013,7 @@ async fn worker(
     engine: std::sync::Arc<openfader_engine::Engine>,
     backend: Option<Box<dyn soundcheck_backend::SoundcheckBackend>>,
     tx: tokio::sync::mpsc::WeakUnboundedSender<Message>,
+    plugins: Option<Plugins>,
 ) {
     // Can be tens of gigabytes, so the recorder does not wait for it.
     let folders = TakeFolders::begin(&root).0;
@@ -1019,7 +1060,7 @@ async fn worker(
             }
         }
     });
-    worker_with_config(root, rx, None, Some(engine), backend, Some(tx)).await;
+    worker_with_config(root, rx, None, Some(engine), backend, Some(tx), plugins).await;
 }
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 async fn worker_with_config(
@@ -1031,6 +1072,7 @@ async fn worker_with_config(
     // A weak sender lets the unattended monitor scheduler enqueue ordinary
     // worker requests without keeping the actor alive after Recorder is dropped.
     tx: Option<tokio::sync::mpsc::WeakUnboundedSender<Message>>,
+    plugins: Option<Plugins>,
 ) {
     let mut soundcheck = crate::soundcheck::Soundcheck::new(
         crate::routing_transaction::RoutingTransaction::new(root.join("routing-journal.json")),
@@ -3002,7 +3044,10 @@ async fn worker_with_config(
                                                     crate::capture_client::CaptureClient::prepare(
                                                         path,
                                                         device,
-                                                        (root.clone(), folders.current().to_owned()),
+                                                        (
+                                                            root.clone(),
+                                                            folders.current().to_owned(),
+                                                        ),
                                                         generation,
                                                         Instant::now() + Duration::from_secs(30),
                                                     );
@@ -3606,11 +3651,21 @@ async fn worker_with_config(
                                 } else if let Some(args) = args.as_object_mut() {
                                     args.remove("audible");
                                 }
+                                let take = args["take_id"].as_str().map(str::to_owned);
+                                let loads = plugins.clone().zip(take).filter(|_| playback_entry);
                                 let task = tokio::spawn(async move {
                                     let handoff = match monitor {
                                         Some(c) => Some(release_monitor_for_playback(c).await),
                                         None => None,
                                     };
+                                    let free = handoff.as_ref().is_none_or(|h| h.error.is_none());
+                                    if let Some((plugins, take)) = loads.filter(|_| free) {
+                                        // Stop does not wait for a plugin.
+                                        tokio::select! {
+                                            () = plugins.load_take(&take) => {}
+                                            () = until_cancelled(&cancellation) => {}
+                                        }
+                                    }
                                     let mut started = false;
                                     let result = if let Some(error) =
                                         handoff.as_ref().and_then(|h| h.error.clone())
@@ -4284,7 +4339,7 @@ async fn worker_with_config(
                                     Err("stop transport before transferring takes".to_string())
                                 }
                                 "import_take" | "export_take" => {
-                                    match take_transfer(&folders, action, args) {
+                                    match take_transfer(&folders, plugins.as_ref(), action, args) {
                                         Err(e) => Err(e),
                                         Ok(run) => {
                                             let progress = std::sync::Arc::<
@@ -4404,6 +4459,9 @@ async fn worker_with_config(
                             if result.is_ok() && action == "delete_take" {
                                 if let Some(id) = args["take_id"].as_str() {
                                     track_mix.remove(id);
+                                    if let Some(plugins) = &plugins {
+                                        plugins.forget_take(id);
+                                    }
                                 }
                             }
                             let response = match result {
@@ -4531,6 +4589,7 @@ mod tests {
             None,
             backend,
             Some(tx.downgrade()),
+            None,
         ));
         (Recorder { tx }, root)
     }
@@ -4606,6 +4665,7 @@ done"#,
             None,
             None,
             Some(tx.downgrade()),
+            None,
         ));
         let recorder = Recorder { tx };
         let shutdown = std::sync::Arc::new(tokio::sync::Notify::new());
@@ -4859,6 +4919,7 @@ done"#,
             None,
             None,
             Some(tx.downgrade()),
+            None,
         ));
         let recorder = Recorder { tx };
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -5691,7 +5752,8 @@ done"#,
             transport: "stopped".into(),
         };
         let engine = openfader_engine::Engine::new(openfader_engine::EngineConfig::default());
-        let recorder = Recorder::start_with_backend(root.clone(), engine, Some(Box::new(backend)));
+        let recorder =
+            Recorder::start_with_backend(root.clone(), engine, Some(Box::new(backend)), None);
         for (id, action, args) in [
             ("1", "enter_soundcheck", json!({"take_id":"take"})),
             ("2", "pause", json!({})),
@@ -5752,6 +5814,7 @@ done"#,
             None,
             None,
             Some(tx.downgrade()),
+            None,
         ));
         let recorder = Recorder { tx };
         let cmd =
