@@ -28,7 +28,7 @@ Otherwise you do it by hand in the window **Through the mixer**. This works with
 
 OpenFader saves your live input patching, switches the inputs to the playback channels and starts the take. Your faders, mutes and processing work as normal.
 
-To finish, tap **Return to live**. On a phone on its side this is the lit **Soundcheck** key. OpenFader puts your input patching back. Your mix changes stay.
+To finish, tap **Return to live**. OpenFader puts your input patching back. Your mix changes stay.
 
 **Stop** only stops playback. The mixer stays on the playback channels until you return to live.
 

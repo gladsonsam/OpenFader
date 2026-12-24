@@ -2547,17 +2547,16 @@ class _RecorderPageState extends State<RecorderPage> {
         builder: (anchor) => RecorderKey(
           label: listening
               ? 'Close'
-              : low
-              ? 'Soundcheck'
               : soundcheck
               ? 'Return to live'
+              : low
+              ? 'Soundcheck'
               : 'Start',
           semanticLabel: listening
               ? 'Close playback'
               : soundcheck
               ? 'Return to live inputs'
               : 'Start soundcheck',
-          selected: low && !listening ? soundcheck : null,
           width: low ? null : _soundcheckKeyWidth,
           onPressed: soundcheck
               ? (enabled && !manualRestore ? _returnLive : null)
@@ -2579,7 +2578,9 @@ class _RecorderPageState extends State<RecorderPage> {
             RecorderKey(
               label: 'Mixer',
               icon: tight && !wordless ? null : Icons.home_outlined,
-              iconOnly: wordless,
+              // On its side a small phone needs the room for the other words.
+              iconOnly:
+                  wordless || low && size.width < AppDesign.phoneBreakpoint,
               onPressed: widget.onMixer,
             ),
             modeKey(
@@ -2632,7 +2633,14 @@ class _RecorderPageState extends State<RecorderPage> {
                       ),
               ),
             if (low) ...[
-              if (playbackView && offersSoundcheck) soundcheckKey,
+              if (playbackView && offersSoundcheck)
+                // Large text gets smaller here rather than wider than the row.
+                ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    maxWidth: AppDesign.touchTarget * 3.5,
+                  ),
+                  child: soundcheckKey,
+                ),
               ...RecorderInterface.keys(
                 chosen: device != null,
                 onDevice: openDevice,
