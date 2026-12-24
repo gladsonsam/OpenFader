@@ -7,7 +7,10 @@ use super::{
 use std::{
     ptr::null_mut,
     sync::{
-        atomic::{AtomicU32, Ordering::Relaxed},
+        atomic::{
+            AtomicU32, AtomicU64,
+            Ordering::{Acquire, Relaxed},
+        },
         Arc, Mutex, PoisonError,
     },
 };
@@ -18,8 +21,26 @@ pub struct Line {
     pub lease: Lease,
     /// Values that did not fit the ring since the main thread looked.
     pub lost: AtomicU32,
+    /// How many values were taken out of the ring to the processor, and up to
+    /// which one they are older than the settings loaded since.
+    pub taken: AtomicU64,
+    pub outdated: AtomicU64,
     /// The processor puts its end of the ring back here when it goes.
     pub left: Mutex<Option<rtrb::Consumer<(u32, f64)>>>,
+}
+
+impl Line {
+    /// The next value of the ring that still counts.
+    pub fn next(&self, ring: &mut rtrb::Consumer<(u32, f64)>) -> Option<(u32, f64)> {
+        loop {
+            let value = ring.pop().ok()?;
+            let number = self.taken.load(Relaxed);
+            self.taken.store(number + 1, Relaxed);
+            if number >= self.outdated.load(Acquire) {
+                return Some(value);
+            }
+        }
+    }
 }
 
 pub struct Vst3Processor {
@@ -123,7 +144,7 @@ impl Processor for Vst3Processor {
         self.changes_in.clear();
         self.changes_out.clear();
         if let Some(ring) = &mut self.from_main {
-            while let Ok((id, value)) = ring.pop() {
+            while let Some((id, value)) = self.line.next(ring) {
                 self.changes_in.add(id, 0, value);
             }
         }
