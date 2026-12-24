@@ -435,7 +435,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _conn.loadProgress.addListener(_updateViewNote);
     _views.absentKeys = _absentKeys;
     BrowserPlace.instance?.onAsked = (place) {
-      if (mounted && !_showStart && !_choosingRole) _openPlace(place);
+      if (mounted && !_showStart && !_choosingRole) _openTyped(place);
     };
     _restartLoop();
     _tick();
@@ -876,6 +876,17 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     }
     _go(tab);
     return true;
+  }
+
+  /// Opens the address that was typed. What lies over the open page belongs to
+  /// that page and goes first, unless it must be answered.
+  void _openTyped(String place) {
+    final own = ModalRoute.of(context);
+    Navigator.of(context).popUntil(
+      (route) =>
+          route == own || route.popDisposition == RoutePopDisposition.doNotPop,
+    );
+    if (own?.isCurrent != false) _openPlace(place);
   }
 
   bool _goToStrip(String key) {
