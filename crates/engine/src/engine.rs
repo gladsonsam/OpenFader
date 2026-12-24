@@ -71,6 +71,8 @@ mod recheck;
 mod routing;
 mod saved_mixers;
 mod scene_link_settings;
+mod scene_loads;
+pub use scene_loads::SceneLoad;
 mod scene_output_eq;
 mod scene_recall;
 pub mod selector_session;
@@ -202,6 +204,7 @@ pub struct Engine {
     /// switch.
     param_cache: RwLock<HashMap<u16, HashMap<String, Value>>>,
     routing_dirty: AtomicBool,
+    scene_loads: scene_loads::SceneLoads,
     /// (`driver`, `param`) pairs dropped from the poll set after an
     /// unsupported/unknown/timeout read, reported in `caps.unsupported`.
     param_dropped: RwLock<HashSet<(String, String)>>,
@@ -547,6 +550,7 @@ impl Engine {
             confirmed_session: AtomicU64::new(0),
             shows: RwLock::new(shows_lib),
             param_cache: RwLock::new(HashMap::new()),
+            scene_loads: Default::default(),
             routing_dirty: AtomicBool::new(false),
             param_dropped: RwLock::new(HashSet::new()),
             poll_cursor: AtomicU64::new(0),

@@ -20,6 +20,7 @@ struct Glided {
     fade_ms: u64,
     revision: u64,
     done: Recalled,
+    started: openfader_core::snapshot_history::ObservedAt,
 }
 
 impl Engine {
@@ -225,6 +226,7 @@ impl Engine {
             fade_ms,
             revision,
             done,
+            started,
         } = job;
         let access = SceneRecallAccess {
             writer: &writer,
@@ -263,6 +265,7 @@ impl Engine {
                 done.missed.extend(missed);
                 done.unchecked |= unchecked;
                 engine.touch_holder_locks(&writer);
+                engine.scene_loaded(&req.scene.name, started);
                 (LocalRecallStatus::Success, None)
             }
             Err(error) => {
@@ -305,6 +308,7 @@ impl Engine {
         };
         let mut revision = self.lib_revision.load(Ordering::Acquire);
         let mut glide = None;
+        let mut started = scene_loads::now();
         let result: Result<Recalled> = async {
             self.policy_of(writer).allow_recall()?;
             let fade_ms = req.fade_ms.unwrap_or(DEFAULT_FADE_MS);
@@ -335,6 +339,7 @@ impl Engine {
                     .map_err(|error| self.plain_refusal(&access, error))?,
                 None => Protected::default(),
             };
+            started = scene_loads::now();
             let applied: Result<Recalled> = async {
                 let mut done = self
                     .recall_transaction(&scene, fade_ms, &protected, &access, out, Some(&progress))
@@ -409,13 +414,17 @@ impl Engine {
                     policy_revision,
                     revision,
                     done,
+                    started,
                 }));
                 return None;
             }
             (result, _) => result,
         };
         let result = match result {
-            Ok(done) => (LocalRecallStatus::Success, done, None),
+            Ok(done) => {
+                self.scene_loaded(&req.scene.name, started);
+                (LocalRecallStatus::Success, done, None)
+            }
             Err(error) => {
                 let status = if progress.dispatch.load(Ordering::Acquire) {
                     LocalRecallStatus::Partial

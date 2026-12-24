@@ -35,7 +35,7 @@ pub mod mixer_check;
 pub mod protocol;
 
 pub use drivers::SoundcheckProfile;
-pub use engine::{ClientHandle, ClientMailbox, Engine, EngineConfig, RecallScope};
+pub use engine::{ClientHandle, ClientMailbox, Engine, EngineConfig, RecallScope, SceneLoad};
 pub use local_library::LibraryStatusView;
 pub use protocol::{parse_cmd, Cmd, Event, LibraryAction, SharedEvent};
 

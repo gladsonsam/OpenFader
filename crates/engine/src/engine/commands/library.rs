@@ -134,11 +134,13 @@ impl Engine {
                 self.check_scene_recall(&access)?;
                 let stored = self.named_recall_scene(&show, &name)?;
                 let protected = self.protected_by_show(&show, &access.driver).await?;
+                let started = scene_loads::now();
                 let result = self
                     .recall_protected(&stored, fade_ms, &protected, &access, out)
                     .await;
                 self.check_scene_recall(&access)?;
                 let done = result?;
+                self.scene_loaded(&stored.name, started);
                 self.note_writer_activity(writer);
                 self.push_state_with_by(writer, out).await;
                 Ok(recalled_message(done))
@@ -181,11 +183,13 @@ impl Engine {
                         .cloned()
                         .ok_or_else(|| anyhow::anyhow!("unknown scene {n:03}"))?
                 };
+                let started = scene_loads::now();
                 let result = self
                     .recall_authorized(&scene, fade_ms, scope.as_ref(), &access, out)
                     .await;
                 self.check_scene_recall(&access)?;
                 let done = result?;
+                self.scene_loaded(&scene.name, started);
                 self.note_writer_activity(writer);
                 *self.scenes_current.write().unwrap() = Some(n);
                 self.push_state_with_by(writer, out).await;
