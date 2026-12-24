@@ -9,6 +9,7 @@ import '../core/plugin_access.dart';
 import '../mixer/components/stop_inserts.dart';
 import '../ui/console.dart' show showConsoleFeedback;
 import 'recorder_store.dart';
+import 'stop_over_dialogs.dart' show StopKeyPlace;
 
 /// The key that stops live inserts on a device without plugin screens. All it
 /// knows is what the recorder state says about them, which older hosts leave
@@ -88,11 +89,13 @@ class RemoteInsertStop implements InsertStop {
   }
 
   @override
-  Widget stopKey() => ValueListenableBuilder(
-    valueListenable: _count,
-    builder: (context, count, _) => StopInsertsKey(
-      text: liveInsertsOn(count),
-      onPressed: () => unawaited(stop(context)),
+  Widget stopKey() => StopKeyPlace(
+    child: ValueListenableBuilder(
+      valueListenable: _count,
+      builder: (context, count, _) => StopInsertsKey(
+        text: liveInsertsOn(count),
+        onPressed: () => unawaited(stop(context)),
+      ),
     ),
   );
   @override

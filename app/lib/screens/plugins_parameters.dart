@@ -323,6 +323,25 @@ class _ParameterControl extends StatelessWidget {
           onChanged: (on) => params.move(param, on ? 1 : 0, done: true),
         );
       }
+      if (param.choices.isNotEmpty) {
+        return Row(
+          spacing: AppDesign.spaceSm,
+          children: [
+            Expanded(child: ConsoleRowName(param.name)),
+            Expanded(
+              child: ConsoleSelect<int>(
+                label: param.name,
+                expand: true,
+                maxWidth: double.infinity,
+                value: param.stepOf(value),
+                options: param.choices.indexed.toList(),
+                onChanged: (step) =>
+                    params.move(param, step / param.steps, done: true),
+              ),
+            ),
+          ],
+        );
+      }
       return ConsoleSlider(
         headed: true,
         label: param.name,

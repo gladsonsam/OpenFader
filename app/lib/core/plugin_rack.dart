@@ -475,6 +475,10 @@ class PluginParam {
 
   /// Steps between 0 and 1. 0 is continuous, 1 is a switch.
   final int steps;
+
+  /// The text of each step, from 0 to 1. Empty where the host does not tell
+  /// them or there are too many to choose from.
+  final List<String> choices;
   final bool readOnly;
   final ValueNotifier<double> value;
 
@@ -486,6 +490,7 @@ class PluginParam {
     required this.group,
     required this.initial,
     required this.steps,
+    this.choices = const [],
     required this.readOnly,
     required double value,
     required String text,
@@ -497,19 +502,34 @@ class PluginParam {
     // Newer hosts may name the ones that a plugin keeps to itself.
     if (id is! int || id < 0 || value['hidden'] == true) return null;
     final name = _text(value['name']);
+    final steps = _count(value['steps']);
     return PluginParam(
       id: id,
       name: name.isEmpty ? 'Parameter $id' : name,
       group: _text(value['group']),
       initial: _share(value['default']),
-      steps: _count(value['steps']),
+      steps: steps,
+      choices: _choices(value['choices'], steps),
       readOnly: value['read_only'] == true,
       value: _share(value['value']),
       text: _text(value['text']),
     );
   }
 
+  static const _mostSteps = 24;
+
+  /// All of them or none: a list with gaps could set something else.
+  static List<String> _choices(Object? value, int steps) {
+    if (steps < 2 || steps > _mostSteps) return const [];
+    if (value is! List || value.length != steps + 1) return const [];
+    final names = [for (final name in value) _text(name)];
+    return names.contains('') ? const [] : names;
+  }
+
   bool get isSwitch => steps == 1;
+
+  /// The place of [value] in [choices].
+  int stepOf(double value) => (snap(value) * steps).round();
 
   /// The nearest value it can have.
   double snap(double value) {
@@ -523,5 +543,6 @@ class PluginParam {
       other.group == group &&
       other.initial == initial &&
       other.steps == steps &&
+      listEquals(other.choices, choices) &&
       other.readOnly == readOnly;
 }

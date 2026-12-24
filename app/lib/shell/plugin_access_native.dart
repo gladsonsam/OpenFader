@@ -14,6 +14,7 @@ import '../screens/plugins_parts.dart' show changePlugins;
 import '../screens/recorder.dart'
     show RecorderStore, recorderChannelCount, recorderChannelNames;
 import 'plugin_store.dart';
+import 'stop_over_dialogs.dart' show StopKeyPlace;
 
 /// The compiler knows the answer for the system it builds for, so phone and
 /// tablet builds drop the branch below and all that only it uses.
@@ -76,9 +77,10 @@ class _Plugins implements PluginAccess {
   Future<bool> stop(BuildContext context) =>
       changePlugins(context, _store.inserts.allOff);
   @override
-  Widget stopKey() => LiveInsertKey(inserts: _store.inserts);
+  Widget stopKey() =>
+      StopKeyPlace(child: LiveInsertKey(inserts: _store.inserts));
   @override
-  Widget stopBar() => LiveInsertBar(inserts: _store.inserts);
+  Widget stopBar() => LiveInsertBar(inserts: _store.inserts, action: stopKey());
 
   @override
   int? trackOf(Map recorder, List<Map> takes, int strip) {
