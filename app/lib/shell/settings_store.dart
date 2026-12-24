@@ -258,10 +258,7 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
   LocalMixStore get mixes => _mixes;
 
   @override
-  Future<int> appStorageBytes() async =>
-      await _mixes.storageBytes() +
-      await app.processorPresetStorageBytes() +
-      await app.localLibraryStorageBytes();
+  Future<int> cacheBytes() => _mixes.cacheBytes();
 
   @override
   Future<String?> importMix() async {
@@ -278,8 +275,10 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
 
   @override
   Future<void> deleteMix(LocalMix mix) async {
+    // While it is still there, so that the backup has it.
+    await _snapshotBackup(
+        'Nothing was deleted: the automatic backup could not be saved.');
     await _mixes.deleteMix(mix);
-    await _snapshotBackup();
     notifyListeners();
   }
 
@@ -315,11 +314,12 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
   }
 
   @override
-  Future<void> exportBackup() async {
-    final file = await _alone(() async {
+  Future<List<String>> exportBackup() async {
+    final (file, left) = await _alone(() async {
       final parts = backupParts;
-      return BackupFile(
-        mixes: await _mixes.backupMixes(),
+      final (:mixes, :damaged) = await _mixes.backupMixes();
+      final file = BackupFile(
+        mixes: mixes,
         library: parts.contains(BackupPart.shows)
             ? await app.readLocalLibrary()
             : null,
@@ -331,8 +331,17 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
             : const [],
         presets: await app.readPresets(),
       );
+      return (
+        file,
+        [
+          for (final part in BackupPart.values)
+            if (!parts.contains(part)) part.label.toLowerCase(),
+          for (final name in damaged) 'the damaged $name',
+        ],
+      );
     });
     await file.save();
+    return left;
   }
 
   @override
@@ -386,14 +395,15 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
     }
   }
 
-  Future<void> _snapshotBackup() async {
+  Future<void> _snapshotBackup([
+    String otherwise =
+        'The mix was saved, but the automatic backup was not.',
+  ]) async {
     if (!prefs.autoBackup) return;
     try {
       await _mixes.snapshotBackup();
-      await prefs.setBackupCreatedAt(DateTime.now().toIso8601String());
     } catch (error) {
-      throw StateError(
-          "The mix change was saved, but its automatic backup was not saved.");
+      throw StateError('$otherwise ${plainError(error)}');
     }
   }
 
@@ -436,6 +446,7 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
       await app.forgetSavedMixers();
       await app.clearProcessorPresets();
       await app.clearMonitorPresets();
+      await app.clearMixDraft();
       await _mixes.deleteAll();
       await _mixes.clearCache();
       await _recents.clear();

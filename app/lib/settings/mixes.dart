@@ -5,12 +5,14 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../core/file_dialog.dart';
+import '../core/whole_file.dart';
 import 'beside.dart';
 
 /// Dismissing the platform share sheet is not a successful export.
@@ -66,6 +68,11 @@ class LocalMixStore extends ChangeNotifier {
     final clean =
         name.trim().replaceAll(RegExp(r'[^A-Za-z0-9 _-]+'), '').trim();
     if (clean.isEmpty) return 'mix';
+    // Windows keeps these names for devices.
+    if (RegExp(r'^(con|prn|aux|nul|com\d|lpt\d)$', caseSensitive: false)
+        .hasMatch(clean)) {
+      return '$clean mix';
+    }
     return clean.length > 80 ? clean.substring(0, 80) : clean;
   }
 
@@ -118,10 +125,14 @@ class LocalMixStore extends ChangeNotifier {
         type: FileType.custom, allowedExtensions: ['json']));
     final file = picked.firstOrNull;
     if (file == null) return 'cancelled';
-    final bytes = await file.readAsBytes();
-    if (bytes.lengthInBytes > 5 * 1024 * 1024) {
-      return 'File is larger than 5 MB.';
+    final buffer = BytesBuilder(copy: false);
+    await for (final chunk in file.readAsByteStream()) {
+      if (buffer.length + chunk.length > 5 * 1024 * 1024) {
+        return 'File is larger than 5 MB.';
+      }
+      buffer.add(chunk);
     }
+    final bytes = buffer.takeBytes();
     dynamic decoded;
     try {
       decoded = jsonDecode(utf8.decode(bytes));
@@ -143,12 +154,7 @@ class LocalMixStore extends ChangeNotifier {
       n++;
       target = File('${dir.path}/$name $n.json');
     }
-    try {
-      await target.writeAsString(jsonEncode(stamped));
-    } catch (_) {
-      if (await target.exists()) await target.delete();
-      rethrow;
-    }
+    await writeWhole(target, utf8.encode(jsonEncode(stamped)));
     await refresh();
     return null;
   }
@@ -198,38 +204,38 @@ class LocalMixStore extends ChangeNotifier {
     await refresh();
   }
 
-  Future<Map<String, dynamic>> _backupPayload() async {
+  /// The mixes as a backup holds them, and the files that cannot be read.
+  /// Those stay where they are, and must not stop a backup of the others.
+  Future<({List<Map<String, dynamic>> mixes, List<String> damaged})>
+      backupMixes() async {
     final dir = await _dir();
     final mixes = <Map<String, dynamic>>[];
+    final damaged = <String>[];
     await for (final e in dir.list()) {
       if (e is! File || !e.path.endsWith('.json')) continue;
-      final decoded = jsonDecode(await e.readAsString());
-      final check = validateMix(decoded);
-      if (check.mix == null) {
-        throw FormatException(
-            'Cannot back up ${e.uri.pathSegments.last}: ${check.error}');
+      Map<String, dynamic>? mix;
+      try {
+        mix = validateMix(jsonDecode(utf8.decode(await e.readAsBytes()))).mix;
+      } on FormatException {
+        // It is damaged.
       }
-      mixes.add(check.mix!);
-      if (mixes.length > 500) {
-        throw const FormatException('A backup can contain at most 500 mixes.');
-      }
+      mix == null ? damaged.add(e.uri.pathSegments.last) : mixes.add(mix);
     }
-    return {
-      'format': 'open-fader-backup',
-      'version': 1,
-      'createdAt': DateTime.now().toIso8601String(),
-      'mixes': mixes,
-    };
+    return (mixes: mixes, damaged: damaged);
   }
 
   Future<void> snapshotBackup() async {
     final file = await _backupFile();
-    await file.writeAsString(jsonEncode(await _backupPayload()));
+    await writeWhole(
+      file,
+      utf8.encode(jsonEncode({
+        'format': 'open-fader-backup',
+        'version': 1,
+        'createdAt': DateTime.now().toIso8601String(),
+        'mixes': (await backupMixes()).mixes,
+      })),
+    );
   }
-
-  /// The mixes as a backup holds them.
-  Future<List<Map<String, dynamic>>> backupMixes() async =>
-      (await _backupPayload())['mixes'] as List<Map<String, dynamic>>;
 
   /// Adds mixes of a backup beside the present ones. One that is here already
   /// is left out.
@@ -240,7 +246,7 @@ class LocalMixStore extends ChangeNotifier {
           'createdAt': null,
         });
     String nameOf(Map<String, dynamic> mix) => '${mix['name']}'.trim();
-    final own = await backupMixes();
+    final own = (await backupMixes()).mixes;
     final dir = await _dir();
     for (final mix in added) {
       if (own.any((other) =>
@@ -261,33 +267,38 @@ class LocalMixStore extends ChangeNotifier {
       for (var n = 2; await target.exists(); n++) {
         target = File('${dir.path}/$name $n.json');
       }
-      await target.writeAsString(jsonEncode(next));
+      await writeWhole(target, utf8.encode(jsonEncode(next)));
       own.add(next);
     }
     await refresh();
   }
 
-  /// Bytes used by mixes plus backup, counted from real files.
-  Future<int> storageBytes() async {
+  /// On a computer all programs share the folder for temporary files, so it is
+  /// never emptied there.
+  bool get hasCache => !kIsWeb && (Platform.isAndroid || Platform.isIOS);
+
+  /// The size of the files that [clearCache] removes.
+  Future<int> cacheBytes() async {
+    if (!hasCache) return 0;
     var total = 0;
-    final dir = await _dir();
-    await for (final e in dir.list()) {
-      if (e is File) total += await e.length();
+    final folder = await getTemporaryDirectory();
+    await for (final entry in folder.list(recursive: true)) {
+      if (entry is File) total += await entry.length();
     }
-    final backup = await _backupFile();
-    if (await backup.exists()) total += await backup.length();
     return total;
   }
 
-  /// Clears temporary and cache files only; mixes, recents, and prefs stay.
-  Future<int> clearCache() async {
-    _requireLocalFiles();
-    var removed = 0;
-    final tmp = await getTemporaryDirectory();
-    await for (final entry in tmp.list()) {
-      await entry.delete(recursive: true);
-      removed++;
+  /// Clears temporary files of this app only. Mixes, recents and preferences
+  /// stay.
+  Future<void> clearCache() async {
+    if (!hasCache) return;
+    final folder = await getTemporaryDirectory();
+    await for (final entry in folder.list()) {
+      try {
+        await entry.delete(recursive: true);
+      } on FileSystemException catch (error) {
+        debugPrint('A temporary file is in use: $error');
+      }
     }
-    return removed;
   }
 }

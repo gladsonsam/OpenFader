@@ -127,16 +127,6 @@ mixin _AppStoreLibrary on _AppStoreContext {
     unawaited(queryLocalLibrary().then((_) {}, onError: (Object _) {}));
   }
 
-  Future<int> localLibraryStorageBytes() async {
-    final status = await queryLocalLibrary();
-    if (status.mode == LocalLibraryMode.memory) return 0;
-    final bytes = status.bytes;
-    if (bytes == null) {
-      throw StateError('Local library storage size is unavailable.');
-    }
-    return bytes;
-  }
-
   void _interruptLibrary(_LibraryRequest request, String message) {
     if (!request.done.isCompleted) {
       request.done.complete(LocalLibraryCompletion.interrupted(message));

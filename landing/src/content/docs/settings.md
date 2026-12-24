@@ -73,7 +73,7 @@ Things to know:
 
 **App data** has what frees space or starts again:
 
-- **Clear cache** removes temporary files.
+- **Clear cache**, on a phone or tablet, removes temporary files.
 - **Forget saved mixers** removes saved mixer names and addresses.
 - **Reset preferences** puts display, meter and connection settings back to their defaults. Pages and layouts stay.
 - **Delete layouts** removes every page, setup and saved layout for every mixer. **Go back to previous layout** in **Mixer page** takes it back.

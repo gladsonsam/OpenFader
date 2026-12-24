@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import '../core/support_folder.dart';
+import '../core/whole_file.dart';
 
 abstract final class LastViews {
   /// Older mixers make room for new ones.
@@ -37,10 +38,7 @@ abstract final class LastViews {
     if (view.length > _maxBytes) return;
     final file = await _file(addr);
     await file.parent.create(recursive: true);
-    // A half written view must never replace a whole one.
-    final part = File('${file.path}.part');
-    await part.writeAsString(view, flush: true);
-    await part.rename(file.path);
+    await writeWhole(file, utf8.encode(view));
     final all = [
       await for (final entry in file.parent.list())
         if (entry is File && entry.path.endsWith('.jsonl'))

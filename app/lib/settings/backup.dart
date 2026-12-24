@@ -230,11 +230,15 @@ class BackupFile {
 
   /// Throws [MixExportCancelled] when the person closed the dialog.
   Future<void> save() {
+    final bytes = encode();
+    if (bytes.length > maxBytes) {
+      throw StateError('This backup is too large. Export some mixes alone.');
+    }
     final now = DateTime.now().toIso8601String().substring(0, 10);
     return LocalMixStore.exportFile(
       'Save backup',
       'OpenFader backup $now.json',
-      encode(),
+      bytes,
     );
   }
 

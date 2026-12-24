@@ -14,7 +14,6 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/plain_error.dart';
 import '../core/prepared_show.dart';

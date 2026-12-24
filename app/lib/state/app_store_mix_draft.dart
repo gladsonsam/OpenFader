@@ -128,6 +128,18 @@ mixin _AppStoreMixDrafts
     );
   }
 
+  /// For a reset of the app.
+  Future<void> clearMixDraft() async {
+    _releaseDraftReview();
+    _draftBinding = null;
+    _document = null;
+    _saveRevision++;
+    _draftSaving = false;
+    await _draftStorage?.clear();
+    _draftStorageError = null;
+    _showDraft();
+  }
+
   bool _canRebase(_DraftOwner? owner, MixDraft? draft) {
     final grid = _draftGrid;
     return _draftStorage != null &&

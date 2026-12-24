@@ -43,6 +43,16 @@ final class MixDraftStorage {
     return draft;
   });
 
+  /// Only a reset of the app removes one that cannot be read.
+  Future<void> clear() {
+    _revision++;
+    return _ordered((prefs) async {
+      await prefs.remove(_key);
+      _previous = null;
+      _ready = true;
+    });
+  }
+
   Future<void> save(MixDraft? draft) {
     final revision = ++_revision;
     return _ordered((prefs) async {
