@@ -90,9 +90,9 @@ class _MoreLine extends StatelessWidget {
           SizedBox.square(
             dimension: AppDesign.iconSize,
             child: OverflowBox(
-              maxWidth: AppDesign.space2xl,
-              maxHeight: AppDesign.space2xl,
-              child: picture,
+              maxWidth: AppDesign.spaceXl,
+              maxHeight: AppDesign.spaceXl,
+              child: FittedBox(child: picture),
             ),
           )
         else

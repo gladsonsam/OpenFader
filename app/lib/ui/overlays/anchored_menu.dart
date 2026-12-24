@@ -36,6 +36,10 @@ Future<T?> showAnchoredMenu<T>(
     popUpAnimationStyle: AnimationStyle.noAnimation,
     context: anchor,
     color: ConsolePalette.of(anchor).panel,
+    shape: RoundedRectangleBorder(
+      borderRadius: AppDesign.radius,
+      side: BorderSide(color: ConsolePalette.of(anchor).line),
+    ),
     constraints: beside
         ? AppDesign.menuConstraints.copyWith(maxHeight: room)
         : AppDesign.menuConstraints,
