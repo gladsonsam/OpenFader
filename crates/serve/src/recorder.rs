@@ -1859,12 +1859,14 @@ async fn worker_with_config(
                             &mut monitor_outputs_error,
                         );
                         // Before the first answer that tells of the end.
-                        keep_ended_take(
-                            s,
-                            capture_status.as_ref().filter(|_| client.is_some()),
-                            &mut recording_take,
-                            &mut capture_error,
-                        );
+                        if !disk_silent {
+                            keep_ended_take(
+                                s,
+                                capture_status.as_ref().filter(|_| client.is_some()),
+                                &mut recording_take,
+                                &mut capture_error,
+                            );
+                        }
                         let mut v = capture_status.clone().unwrap_or_else(|| {
                             serde_json::to_value(s.status()).unwrap_or_else(|_| json!({}))
                         });
