@@ -988,12 +988,17 @@ class MixerController extends ChangeNotifier {
   (MixerChannel?, String?) buttonStrip(String key, {bool send = false}) {
     if (!send && key == store.masterProcessingTarget) return (master, null);
     final strip = store.engine.strips.where((s) => s.key == key).firstOrNull;
-    if (strip == null) return (null, 'Not on this mixer');
-    if (!store.accessTargetAllowed(key)) return (null, 'Limited for you');
-    if (!store.engine.hasConnector(strip.ch)) return (null, noInputReason);
+    // The main mix has no strip on some mixers.
     final main = store.busRows
         .where((row) => row.id == key && row.role == MixerBusRole.main)
         .firstOrNull;
+    if (strip == null) {
+      return !send && main != null && store.accessTargetAllowed(key)
+          ? (null, 'Choose ${main.name} first')
+          : (null, 'Not on this mixer');
+    }
+    if (!store.accessTargetAllowed(key)) return (null, 'Limited for you');
+    if (!store.engine.hasConnector(strip.ch)) return (null, noInputReason);
     if (!send && main != null) return (null, 'Choose ${main.name} first');
     return (_channel(strip), null);
   }
@@ -1302,7 +1307,7 @@ class MixerController extends ChangeNotifier {
       'fxret' => 'FX $index',
       'fxsnd' => 'FX $index',
       'bus' => 'BUS $index',
-      'dca' => 'DCA $index',
+      'dca' => '${prefix.isEmpty ? 'DCA' : prefix} $index',
       _ when single => label,
       _ when range != null => '${label.substring(0, range.start)} $index',
       _ => '${prefix.isEmpty ? label : prefix} $index',

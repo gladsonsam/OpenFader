@@ -469,7 +469,7 @@ mixin _AppStorePrepared on _AppStoreContext {
     'gate_on' => 'Gate',
     'comp_on' => 'Compressor',
     'automix' => 'Automix',
-    'dca_groups' => 'DCA groups',
+    'dca_groups' => '${_dcaWord ?? 'DCA'} groups',
     'mute_groups' => 'Mute groups',
     'monitor' => 'Monitor',
     'routing' => 'Routing',

@@ -31,16 +31,18 @@ extension LayoutPlaces on MixerController {
     final mainKey = main ?? 'main';
     parts.putIfAbsent(mainKey, () => LayoutPart('main', 'main', 1, ''));
 
+    final sends = store.stripSends;
+    final numbered = {for (final send in sends) send.key: send.short};
     void mix(String key, String name) {
       // Most mixes are a strip as well.
       final parted = key.split('/');
       parts.putIfAbsent(
         key,
         () => LayoutPart(
-          parted.first,
+          parted.first == 'fx' ? 'fxsnd' : parted.first,
           parted.first,
           int.tryParse(parted.last) ?? 1,
-          name,
+          name == numbered[key] ? '' : name,
         ),
       );
       titles.putIfAbsent(key, () => name);
@@ -52,9 +54,8 @@ extension LayoutPlaces on MixerController {
       mixes[key] = row.id;
       mix(key, row.name);
     }
-    final sends = store.stripSends;
     for (final send in sends) {
-      mix(send.key, send.name == send.short ? '' : send.name);
+      mix(send.key, send.name);
     }
 
     var effects = false;
