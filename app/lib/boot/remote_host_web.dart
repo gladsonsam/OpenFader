@@ -148,6 +148,11 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
     if (expectedClient != null && response.statusCode == 403) {
       throw StateError('This device may not do that.');
     }
+    // A sign-in is refused like this only for the name in the address bar.
+    if (path == '/web/connect' && response.statusCode == 403) {
+      throw StateError('Open this page with the IP address of that computer, '
+          'or set a password there.');
+    }
     if (response.statusCode == 401 || response.statusCode == 403) {
       throw StateError('Wrong password, or access is turned off on that computer.');
     }
