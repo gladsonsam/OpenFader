@@ -59,7 +59,9 @@ class EndedInsertsKey extends StatelessWidget {
   Widget build(BuildContext context) => ConsoleKey(
     label: 'Insert ended',
     semanticLabel: 'A live insert ended. Show why',
-    icon: MediaQuery.sizeOf(context).width >= AppDesign.compactToolbarBreakpoint
+    // With an icon it has no room beside the time on a small tablet.
+    icon:
+        MediaQuery.sizeOf(context).width >= AppDesign.settingsSidebarBreakpoint
         ? Icons.warning_amber_outlined
         : null,
     outlined: true,

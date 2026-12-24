@@ -335,18 +335,24 @@ class RecorderHeader extends StatelessWidget {
             homeStays: true,
             readout: MediaQuery.withClampedTextScaling(
               maxScaleFactor: _largestText,
-              child: Row(
-                children: [
-                  SizedBox(
-                    width: time,
-                    child: Align(alignment: Alignment.centerLeft, child: clock),
-                  ),
-                  Expanded(child: title),
-                  if (device case final device?) ...[
-                    const SizedBox(width: AppDesign.spaceSm),
-                    device,
+              child: LayoutBuilder(
+                builder: (context, box) => Row(
+                  children: [
+                    SizedBox(
+                      // Many keys and large text can leave less.
+                      width: math.min(time, box.maxWidth),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: clock,
+                      ),
+                    ),
+                    Expanded(child: title),
+                    if (device case final device?) ...[
+                      const SizedBox(width: AppDesign.spaceSm),
+                      device,
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
             actions: keys,

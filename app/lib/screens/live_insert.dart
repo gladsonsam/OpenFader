@@ -496,7 +496,10 @@ int _count(LiveInserts inserts) =>
 /// The same as [LiveInsertKey] over a page without room for it.
 class LiveInsertBar extends StatelessWidget {
   final LiveInserts inserts;
-  const LiveInsertBar({super.key, required this.inserts});
+
+  /// The [LiveInsertKey].
+  final Widget action;
+  const LiveInsertBar({super.key, required this.inserts, required this.action});
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -505,7 +508,7 @@ class LiveInsertBar extends StatelessWidget {
       text: inserts.active
           ? liveInsertsOn(_count(inserts))
           : 'A live insert ended',
-      action: LiveInsertKey(inserts: inserts),
+      action: action,
     ),
   );
 }
