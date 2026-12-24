@@ -1,5 +1,6 @@
 // Monitor, talkback, oscillator and USB player, as far as the mixer has them.
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -53,6 +54,20 @@ class _MonitorPageState extends State<MonitorPage> {
     super.dispose();
   }
 
+  Widget _scrolled(BuildContext context, List<Widget> parts) =>
+      ConsoleMoreBelow(
+        surface: ConsolePalette.of(context).page,
+        child: SingleChildScrollView(
+          primary: false,
+          padding: const EdgeInsets.symmetric(vertical: AppDesign.spaceMd),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: AppDesign.spaceMd,
+            children: parts,
+          ),
+        ),
+      );
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: widget.store,
@@ -62,25 +77,30 @@ class _MonitorPageState extends State<MonitorPage> {
       final latch = talkback.any((part) => part.latch);
       // What all talkbacks share comes first.
       final shared = talkback.where((part) => part.enable == null).toList();
+      final talks = [
+        for (final part in talkback)
+          if (store.talk(part) case final talk?) (part, talk),
+      ];
+      final talkSettings = [
+        if (latch || shared.isNotEmpty)
+          _Part(
+            store: store,
+            part: shared.firstOrNull,
+            title: shared.firstOrNull?.name ?? 'Talkback',
+            mode: latch,
+          ),
+        for (final part in shared.skip(1))
+          _Part(store: store, part: part, title: part.name),
+        for (final (part, _) in talks)
+          if (part.controls.length > 1)
+            _Part(store: store, part: part, title: part.name, talkback: true),
+      ];
       final groups = [
         [
           for (final part in store.monitor)
             _Part(store: store, part: part, title: part.name),
         ],
-        [
-          if (latch || shared.isNotEmpty)
-            _Part(
-              store: store,
-              part: shared.firstOrNull,
-              title: shared.firstOrNull?.name ?? 'Talkback',
-              mode: latch,
-            ),
-          for (final part in shared.skip(1))
-            _Part(store: store, part: part, title: part.name),
-          for (final part in talkback)
-            if (part.enable != null)
-              _Part(store: store, part: part, title: part.name),
-        ],
+        talkSettings,
         [
           for (final part in store.oscillator)
             _Part(store: store, part: part, title: part.name, oscillator: true),
@@ -90,7 +110,7 @@ class _MonitorPageState extends State<MonitorPage> {
             _Part(store: store, part: part, title: part.name),
         ],
       ].where((group) => group.isNotEmpty).toList();
-      if (groups.isEmpty) {
+      if (groups.isEmpty && talks.isEmpty) {
         return const ConsoleStatus(
           label: 'No monitor on this mixer',
           icon: Icons.headphones,
@@ -113,23 +133,35 @@ class _MonitorPageState extends State<MonitorPage> {
                       for (final more in groups.skip(room)) ...more,
                   ],
             ];
-            return SingleChildScrollView(
-              padding: const EdgeInsets.all(AppDesign.spaceMd),
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxWidth: columns.length * _columnWidth,
+            if (columns.isEmpty) columns.add(const []);
+            // Under the settings of the talkback, or the last column.
+            final talkColumn = math.min(
+              math.max(0, groups.indexWhere((g) => identical(g, talkSettings))),
+              columns.length - 1,
+            );
+            return Center(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth:
+                      columns.length * _columnWidth + 2 * AppDesign.spaceMd,
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppDesign.spaceMd,
                   ),
                   child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     spacing: AppDesign.spaceMd,
                     children: [
-                      for (final column in columns)
+                      for (final (index, column) in columns.indexed)
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
-                            spacing: AppDesign.spaceMd,
-                            children: column,
+                            children: [
+                              Expanded(child: _scrolled(context, column)),
+                              if (index == talkColumn && talks.isNotEmpty)
+                                _TalkKeys(store: store, parts: talks),
+                            ],
                           ),
                         ),
                     ],
@@ -153,16 +185,19 @@ class _Part extends StatelessWidget {
   /// With the choice of how the talk keys work.
   final bool mode;
   final bool oscillator;
+
+  /// Has a talk key under the page.
+  final bool talkback;
   const _Part({
     required this.store,
     required this.part,
     required this.title,
     this.mode = false,
     this.oscillator = false,
+    this.talkback = false,
   });
 
   static const _mostKeys = 4;
-  static const _talkHeight = 72.0;
 
   /// Without the name of the part, which stands over it.
   String _label(DestinationControlVm control) {
@@ -178,14 +213,12 @@ class _Part extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final part = this.part;
-    // An oscillator that can be turned on has a switch.
-    final talk = part == null || oscillator ? null : store.talk(part);
     final controls = part?.controls ?? const <DestinationControlVm>[];
     final destinations = [...?part?.destinations];
     final rest = [
       for (final control in controls)
         if (!destinations.contains(control) &&
-            (talk == null || control.id != 'enable'))
+            (!talkback || control.id != 'enable'))
           control,
     ];
     // The switch of the whole part stands beside its name.
@@ -220,7 +253,6 @@ class _Part extends StatelessWidget {
                   : null,
             ),
       children: [
-        if (part != null && talk != null) _talk(context, part, talk),
         if (mode) _mode(),
         if (level != null) _setting(context, level),
         if (transport != null) _transport(context, transport),
@@ -259,16 +291,6 @@ class _Part extends StatelessWidget {
   String _reason(DestinationControlVm control) =>
       store.value(control) == null ? 'Not read yet.' : 'Not available now.';
 
-  Widget _talk(BuildContext context, MonitorPart part, Talkback talk) =>
-      _TalkKey(
-        talkback: talk,
-        mode: part.latch
-            ? store.talkbackMode
-            : TalkbackModePreference.momentary,
-        name: title,
-        height: _talkHeight,
-      );
-
   Widget _mode() => ConsoleChoicesRow<TalkbackModePreference>(
     label: 'Talk key',
     options: const [
@@ -289,9 +311,7 @@ class _Part extends StatelessWidget {
     fill: true,
     leastWidth: AppDesign.touchTarget * (small ? 1.5 : 2),
     most: small ? 6 : _mostKeys,
-    children: [
-      for (final control in controls) _switchKey(context, control),
-    ],
+    children: [for (final control in controls) _switchKey(context, control)],
   );
 
   Widget _switchKey(BuildContext context, DestinationControlVm control) {
@@ -435,17 +455,43 @@ class _Part extends StatelessWidget {
   }
 }
 
-/// The talk key over the whole width. A keyboard can hold it as well.
+/// The talk keys at the bottom of the page, where a thumb finds them.
+class _TalkKeys extends StatelessWidget {
+  final MonitorStore store;
+  final List<(MonitorPart, Talkback)> parts;
+  const _TalkKeys({required this.store, required this.parts});
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: AppDesign.spaceMd),
+    child: ConsoleKeys(
+      fill: true,
+      columns: math.min(2, parts.length),
+      children: [
+        for (final (part, talk) in parts)
+          _TalkKey(
+            key: ValueKey((part.enable!.target, part.enable!.surface)),
+            talkback: talk,
+            mode: part.latch
+                ? store.talkbackMode
+                : TalkbackModePreference.momentary,
+            name: part.name,
+          ),
+      ],
+    ),
+  );
+}
+
+/// One talk key. A keyboard can hold it as well.
 class _TalkKey extends StatefulWidget {
   final Talkback talkback;
   final TalkbackModePreference mode;
   final String name;
-  final double height;
   const _TalkKey({
+    super.key,
     required this.talkback,
     required this.mode,
     required this.name,
-    required this.height,
   });
 
   @override
@@ -509,17 +555,49 @@ class _TalkKeyState extends State<_TalkKey> {
               builder: (context, on) {
                 final gesture = widget.talkback.gesture;
                 final usable = on || gesture.canPress || gesture.held;
+                final act = on
+                    ? 'Talking'
+                    : switch (widget.mode) {
+                        TalkbackModePreference.momentary => 'Hold to talk',
+                        TalkbackModePreference.latch => 'Tap to talk',
+                        TalkbackModePreference.auto => 'Tap or hold to talk',
+                      };
+                Widget line(String text, double size, FontWeight weight) =>
+                    ConsoleFitText(
+                      [text],
+                      leastSize: AppDesign.microText,
+                      style: AppDesign.text(
+                        size: size,
+                        weight: weight,
+                        height: AppDesign.lineHeight,
+                      ),
+                    );
                 return ConsoleKey(
-                  height: widget.height,
+                  height: AppDesign.touchTarget + AppDesign.spaceLg,
                   expand: true,
-                  icon: on ? Icons.mic : Icons.mic_none,
-                  label: on
-                      ? 'Talking'
-                      : switch (widget.mode) {
-                          TalkbackModePreference.momentary => 'Hold to talk',
-                          TalkbackModePreference.latch => 'Tap to talk',
-                          TalkbackModePreference.auto => 'Tap or hold to talk',
-                        },
+                  label: act,
+                  glyph: Row(
+                    spacing: AppDesign.spaceSm,
+                    children: [
+                      Icon(
+                        on ? Icons.mic : Icons.mic_none,
+                        size: AppDesign.iconSize,
+                      ),
+                      Expanded(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            line(
+                              widget.name,
+                              AppDesign.minorText,
+                              FontWeight.w500,
+                            ),
+                            line(act, AppDesign.controlLabel, FontWeight.w600),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
                   on: on,
                   tone: ConsoleKeyTone.accent,
                   onPressed: usable || gesture.busy ? () {} : null,
