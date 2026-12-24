@@ -9,12 +9,12 @@ A page of your own holds only what you need. Put strips, faders, meters, EQ grap
 
 ## Build a page
 
-1. Tap **Tools**, **Edit mixer**, then **Pages**. The page button in the top bar works too.
+1. Tap **Tools**, **Edit mixer**, then **Pages**. The page button in the top bar works too; there **New page** is under **More**.
 2. Tap **New page**, then **Your own**.
 3. Tap a channel to add it, or drag it to its place. Tap it again to take it off.
 4. Tap **Done** to keep the page. **Cancel** leaves everything as it was.
 
-For something other than strips, choose **Fader**, **Meter**, **EQ**, **Group** or **Button** under **What to add**.
+For something other than strips, choose **Fader**, **Meter**, **EQ**, **Group** or **Button** under **What to add**. While you edit your own page, the second tab is **Add** and holds this list.
 
 To start with the strips that are on the screen, tap **New page** in **Pages**, then **From this page**.
 
@@ -45,7 +45,7 @@ One page can look different on each kind of screen: **Tablet and computer**, **P
 
 ### Manage pages
 
-In **Pages** you can rename the open page, give it a color, hide it, copy it or delete it. Drag the pages to change their order.
+In **Pages** you can rename the open page, give it a color or hide it. **More** under **Open page** has **Copy page** and **Delete page**. Drag the pages to change their order.
 
 A page belongs to the mixer you built it on. To use it on others, tap **More**, then **Show on every mixer**. A change you make on another mixer stays with that mixer, and **Pages** then shows **Differs per mixer**. Tap it and pick a mixer to use its version here again.
 
@@ -55,12 +55,12 @@ To open a page, tap the page button in the top bar.
 
 A button does one thing or several at once, for example mute the whole band.
 
-1. In **Edit mixer**, open **Buttons**.
+1. In **Edit mixer**, tap **More**, then **Buttons**.
 2. Tap **Add to this page**, **Add to the sidebar** or **Add to a strip**.
 3. Tap what the button should do, such as a **Mute** key on a strip. The list key in the top bar has the rest: mute groups, pages, mixes, effects, scenes and **Undo**.
 4. Tap more to add steps, or tap one again to take it off. Then tap **OK**.
 
-To change a button, hold it on the mixer, or tap it in **Buttons**. **Steps** and **Name** are there for a button with several steps. **Only while held** makes it work while you hold it. To change such a button, tap it in **Buttons**, or click it with the right mouse button. **Remove** takes it away.
+To change a button, hold it on the mixer, or tap it in **Buttons**, under **More** in **Edit mixer**. **Steps** and **Name** are there for a button with several steps. **Only while held** makes it work while you hold it. To change such a button, tap it in **Buttons**, or click it with the right mouse button. **Remove** takes it away.
 
 Tap a fader to add its level as it is now, for example for speech. While the faders show a mix, it is the send to that mix. The button sets that level again, or with **Only while held** goes back to the level before when you let go, unless somebody moved the fader meanwhile. If the connection is lost while you hold a button, OpenFader tells you to check the level, mute or solo once the mixer is back, if it is still as you held it.
 
