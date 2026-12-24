@@ -115,6 +115,10 @@ class GroupFader {
     var at = initial;
     return (travel, {nudge}) {
       at = faderFromDrag(at, travel, 1, true);
+      // One small step from silence is still silence on this scale.
+      if (nudge == true && !posToDb(at).isFinite) {
+        at = faderFromDrag(at, travel, 1, true);
+      }
       if (!move(posToDb(at))) return null;
       if (nudge != null) _save();
       return _level.value;

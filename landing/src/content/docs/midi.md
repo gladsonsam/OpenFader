@@ -33,4 +33,6 @@ To take a control away, tap its name, then tap **Clear**.
 
 If a fader on the device is not where the level is, moving it does nothing at first. This keeps the level from jumping. The top bar shows which way to move. When the fader reaches the level, it takes over.
 
+While the faders on the screen set the [gain](/docs/mixing#gain-on-the-faders), controls that follow the screen do not move levels.
+
 To stop using the device for now, turn off **MIDI** at the top. Your controls are kept.

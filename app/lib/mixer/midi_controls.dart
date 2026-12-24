@@ -115,10 +115,12 @@ class MidiTarget {
         place,
       ),
       {'strip': final String strip} => MidiTarget.strip(part, strip),
-      {'group': final List<Object?> group} => MidiTarget.group(
-        part,
-        List.unmodifiable(group.whereType<String>()),
-      ),
+      {'group': final List<Object?> group}
+          when group.isNotEmpty && group.every((key) => key is String) =>
+        MidiTarget.group(part, List.unmodifiable(group.cast<String>())),
+      // Only one that names nothing is the main strip. A damaged one would
+      // otherwise move or mute it.
+      _ when const ['place', 'strip', 'group'].any(data.containsKey) => null,
       _ => MidiTarget.main(part),
     };
   }
@@ -341,13 +343,14 @@ class MidiControls extends ChangeNotifier {
     _declined = input == null;
     _on = input != null;
     if (!_on) stopLearning();
-    // Most devices have an output with the same name for their lights.
-    final same = _outputs.where(
-      (port) => input?.id != null && port.name == input!.name,
-    );
+    // Most devices have an output with the same name for their lights. With
+    // two of the same device, the name does not tell which one it is.
+    final same = _outputs
+        .where((port) => input?.id != null && port.name == input!.name)
+        .toList();
     _output =
         same.where((port) => port.id == input!.id).firstOrNull ??
-        same.firstOrNull;
+        (same.length == 1 ? same.single : null);
     _reopen();
   }
 
@@ -572,6 +575,9 @@ class MidiControls extends ChangeNotifier {
     }
     final strip = _stripOf(target);
     if (strip == null ||
+        // The strips in view show gain now, so a control that follows them
+        // must not move a level that nobody sees.
+        _mixer.gainOnFaders && target.place != null && !strip.master ||
         _mixer.faderScope(strip) == null ||
         !_isRead(strip, 'fader')) {
       return null;
