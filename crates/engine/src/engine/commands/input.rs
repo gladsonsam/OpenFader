@@ -248,7 +248,7 @@ impl Engine {
         (policy, policy_revision): (&Policy, u64),
     ) -> anyhow::Result<Option<Event>> {
         let (field, level, written) = match value {
-            ParamValue::Float(v) => ("fader", v, json!(v)),
+            ParamValue::Float(v) => ("fader", openfader_core::validate_fader(v)?, json!(v)),
             ParamValue::Bool(muted) => ("mute", if muted { 1.0 } else { 0.0 }, json!(muted)),
             _ => anyhow::bail!("unsupported strip master control"),
         };
