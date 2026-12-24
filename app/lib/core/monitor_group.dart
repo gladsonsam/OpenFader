@@ -135,6 +135,9 @@ typedef MonitorGroupMember = ({
   String key,
   String name,
   bool muted,
+
+  /// The send has a switch of its own, and it is off.
+  bool off,
   double? db,
 });
 
@@ -240,6 +243,7 @@ class MonitorGroupCapture {
         key: group.strips[i],
         name: row['name'] as String,
         muted: row['muted'] as bool,
+        off: before['on'] == false,
         db: db,
       ));
     }

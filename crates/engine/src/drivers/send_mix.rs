@@ -13,6 +13,9 @@ use openfader_core::{
 };
 use std::time::Instant;
 
+mod groups;
+pub(super) use groups::{group_capabilities, group_capture, group_move};
+
 /// Channels that are read at the same time.
 const AT_ONCE: usize = 4;
 /// How often a setting is sent before the mixer counts as not taking it.
@@ -24,6 +27,8 @@ pub(super) struct Sends {
     pub parts: Vec<SendParts>,
     /// In dB. The lowest one is off.
     pub level: [f32; 2],
+    /// Every level above off, from the lowest up. Empty where any level goes.
+    pub steps: Vec<f32>,
     pub pan: [f32; 2],
     /// A native tap that follows a group instead of the fader.
     pub group_tap: u16,

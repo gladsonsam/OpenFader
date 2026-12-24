@@ -691,6 +691,14 @@ class _GroupsState extends State<_Groups> {
                     semanticLabel: 'Muted',
                   ),
                 ),
+              if (members.any((m) => m.off))
+                Padding(
+                  padding: const EdgeInsets.only(right: AppDesign.spaceSm),
+                  child: Text(
+                    'Send off',
+                    style: mixerType(context, 12, color: colors.mutedText),
+                  ),
+                ),
               Text(
                 '${_db(db)} dB',
                 style: mixerType(

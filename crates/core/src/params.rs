@@ -79,6 +79,15 @@ pub struct ParamTextRules {
     pub allow_edge_whitespace: bool,
 }
 
+/// Equal increments between two values, while a condition holds.
+#[derive(Clone, Copy, Debug)]
+pub struct ParamSteps {
+    pub when: ParamCondition,
+    pub min: f32,
+    pub max: f32,
+    pub step: f32,
+}
+
 /// Provider-owned conditions over parameters on the current strip.
 /// Compound conditions keep routing-dependent controls independent of driver names.
 #[derive(Clone, Copy, Debug)]

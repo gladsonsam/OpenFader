@@ -155,6 +155,16 @@ impl Engine {
                         frame.presentations.insert(0, json!({ "step": step }));
                     }
                 }
+                for row in self.drv(&driver).param_steps_while(def.id) {
+                    let inside = def.min <= row.min && row.min < row.max && row.max <= def.max;
+                    if inside && row.step > 0.0 && row.step <= row.max - row.min {
+                        frame.presentations.push(json!({
+                            "when": presentation_condition_frame(row.when),
+                            "range": { "min": row.min, "max": row.max },
+                            "step": row.step,
+                        }));
+                    }
+                }
                 if let Some((min, max, unit)) = self.drv(&driver).param_numeric_display(def.id) {
                     if min.is_finite() && max.is_finite() && min < max {
                         frame.presentations.insert(0, json!({ "numeric_display": {

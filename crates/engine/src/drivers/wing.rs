@@ -6,6 +6,7 @@ fn mix_sends() -> send_mix::Sends {
     send_mix::Sends {
         parts: sends::mix_parts(),
         level: sends::LEVEL_DB,
+        steps: Vec::new(),
         pan: sends::PAN,
         group_tap: sends::GROUP_TAP,
     }
@@ -98,6 +99,9 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
     }
     fn param_numeric_default(&self, param: &str) -> Option<f32> { (param == "automix_weight").then_some(0.) }
     fn param_step(&self, param: &str) -> Option<f32> { (param == "automix_weight").then_some(openfader_proto_wing::AUTOMIX_WEIGHT_STEP) }
+    fn param_steps_while(&self, param: &str) -> Vec<openfader_core::params::ParamSteps> {
+        if param == "gain" { self.gain_steps() } else { Vec::new() }
+    }
     fn extra_param_strips(&self, id: &str) -> Vec<StripId> { Self::extra_param_strips(self, id) }
     fn scope_restrictions(&self) -> Vec<(&'static str, &'static [StripKind])> { Self::param_scopes() }
 
@@ -169,6 +173,15 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
     }
     async fn send_tap_batch_apply(&self, selection: &openfader_core::send_tap_batch::Selection, review: &openfader_core::send_tap_batch::Review, _mute_destination: bool, check: openfader_core::mix_copy::Check<'_>, progress: &mut openfader_core::mix_copy::CopyProgress) -> anyhow::Result<()> {
         send_mix::tap_apply(self, &mix_sends(), selection, &review.plan, check, progress).await
+    }
+    fn monitor_group_capabilities(&self) -> Option<openfader_core::monitor_group::Capabilities> {
+        Some(send_mix::group_capabilities(self, mix_sends()))
+    }
+    async fn monitor_group_capture(&self, selection: &openfader_core::monitor_group::Selection, check: openfader_core::mix_copy::Check<'_>) -> anyhow::Result<openfader_core::monitor_group::Capture> {
+        send_mix::group_capture(self, &mix_sends(), selection, check).await
+    }
+    async fn monitor_group_move(&self, selection: &openfader_core::monitor_group::Selection, capture: &openfader_core::monitor_group::Capture, step: &openfader_core::monitor_group::Step, check: openfader_core::mix_copy::Check<'_>, progress: &mut openfader_core::mix_copy::Progress) -> anyhow::Result<()> {
+        send_mix::group_move(self, &mix_sends(), selection, capture, step, check, progress).await
     }
 
     // ---- Channel processing ----

@@ -396,6 +396,11 @@ pub trait DynDriver: Send + Sync {
     fn param_step(&self, _param: &str) -> Option<f32> {
         None
     }
+    /// Increments and ranges that only hold while a condition does, such as
+    /// those of one kind of source. Nothing where they are not known.
+    fn param_steps_while(&self, _param: &str) -> Vec<openfader_core::params::ParamSteps> {
+        Vec::new()
+    }
     /// Number of native intervals and whether spacing is logarithmic.
     /// Grid positions are ordered by increasing engineering value.
     fn param_grid(&self, _param: &str) -> Option<(u16, bool)> {

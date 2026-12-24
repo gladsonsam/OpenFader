@@ -405,6 +405,10 @@ Map<String, dynamic>? parameterPresentation(
     if (row.containsKey('destination')) {
       result['destination'] = row['destination'];
     }
+    if (row['range'] case {'min': final num min, 'max': final num max}) {
+      result['min'] = min;
+      result['max'] = max;
+    }
     if (row.containsKey('step')) result['step'] = row['step'];
     if (row.containsKey('group_step')) result['group_step'] = row['group_step'];
     if (row.containsKey('grid')) result['grid'] = row['grid'];

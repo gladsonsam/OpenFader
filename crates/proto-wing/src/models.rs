@@ -13,6 +13,9 @@ pub struct ModelFacts {
     pub aux_inputs: u8,
     /// Line outputs in the `AUX` output group.
     pub aux_outputs: u8,
+    /// Lowest and highest gain of the local preamps and their step, in dB, where
+    /// a console of this model told them.
+    pub local_gain: Option<[f32; 3]>,
 }
 
 static WING: ModelFacts = ModelFacts {
@@ -20,24 +23,28 @@ static WING: ModelFacts = ModelFacts {
     local_inputs: 8,
     aux_inputs: 8,
     aux_outputs: 8,
+    local_gain: None,
 };
 static WING_BK: ModelFacts = ModelFacts {
     name: "WING Black",
     local_inputs: 8,
     aux_inputs: 8,
     aux_outputs: 8,
+    local_gain: None,
 };
 static COMPACT: ModelFacts = ModelFacts {
     name: "WING Compact",
     local_inputs: 24,
     aux_inputs: 0,
     aux_outputs: 0,
+    local_gain: Some([-2.5, 45., 2.5]),
 };
 static RACK: ModelFacts = ModelFacts {
     name: "WING Rack",
     local_inputs: 24,
     aux_inputs: 0,
     aux_outputs: 0,
+    local_gain: None,
 };
 
 /// Every model with the name it reports, in the order people choose from.

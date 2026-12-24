@@ -642,6 +642,7 @@ impl_dyn_driver!(OfflineDesk {
     fn swatch_inverted(&self, param: &str, value: f32) -> bool { self.plan.swatch_inverted(param, value) }
     fn param_numeric_default(&self, param: &str) -> Option<f32> { self.plan.param_numeric_default(param) }
     fn param_step(&self, param: &str) -> Option<f32> { self.plan.param_step(param) }
+    fn param_steps_while(&self, param: &str) -> Vec<openfader_core::params::ParamSteps> { self.plan.param_steps_while(param) }
     fn param_grid(&self, param: &str) -> Option<(u16, bool)> { self.plan.param_grid(param) }
     fn fader_grid(&self) -> Option<openfader_core::FaderGrid> { self.plan.fader_grid() }
     fn param_detents(&self, param: &str) -> Vec<(f32, u16)> { self.plan.param_detents(param) }

@@ -5,7 +5,10 @@ use crate::{
     WingDriver,
 };
 use anyhow::{ensure, Context};
-use openfader_core::{ParamValue, StripId};
+use openfader_core::{
+    params::{ParamCondition, ParamSteps},
+    ParamValue, StripId,
+};
 use rosc::OscType;
 pub const ROUTING_GROUPS: &[(&str, &str, u8)] = &[
     ("OFF", "Off", 0),
@@ -51,6 +54,37 @@ fn source_number(label: &str) -> anyhow::Result<f32> {
     Ok((group * 1000 + index.parse::<usize>()?) as f32)
 }
 
+/// While a strip plays one of these numeric sources.
+macro_rules! playing {
+    ($min:expr, $max:expr) => {
+        ParamCondition::Any {
+            any: &[
+                playing!("source_a", 0., $min, $max),
+                playing!("source_b", 1., $min, $max),
+            ],
+        }
+    };
+    ($source:expr, $selected:expr, $min:expr, $max:expr) => {
+        ParamCondition::All {
+            all: &[
+                ParamCondition::Equals {
+                    id: "source_select",
+                    value: $selected,
+                },
+                ParamCondition::Range {
+                    id: $source,
+                    min: $min,
+                    max: $max,
+                },
+            ],
+        }
+    };
+}
+const LOCAL: ParamCondition = playing!(1001., 1024.);
+const STAGEBOXES: ParamCondition = playing!(3001., 5048.);
+/// Lowest and highest gain of a stagebox preamp and its step, in dB.
+const STAGEBOX_GAIN: [f32; 3] = [-3., 45.5, 0.5];
+
 fn route_prefix(strip: StripId, target: &str) -> anyhow::Result<String> {
     ensure!(
         strip.0 < 48,
@@ -68,6 +102,19 @@ fn route_prefix(strip: StripId, target: &str) -> anyhow::Result<String> {
 }
 
 impl WingDriver {
+    /// The gain steps of each kind of preamp, where they are known.
+    pub fn gain_steps(&self) -> Vec<ParamSteps> {
+        let local = self.model_facts().ok().and_then(|facts| facts.local_gain);
+        let steps = |when, [min, max, step]: [f32; 3]| ParamSteps {
+            when,
+            min,
+            max,
+            step,
+        };
+        let mut found = vec![steps(STAGEBOXES, STAGEBOX_GAIN)];
+        found.extend(local.map(|gain| steps(LOCAL, gain)));
+        found
+    }
     pub(crate) fn model_facts(&self) -> anyhow::Result<&'static ModelFacts> {
         let link = self.link.read().unwrap();
         link.as_ref()

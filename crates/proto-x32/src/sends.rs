@@ -18,6 +18,17 @@ pub fn send_destination(slot: u16) -> Option<(String, String)> {
 /// Send level of an input in dB. The lowest one is off.
 pub const LEVEL_DB: [f32; 2] = [-90., 10.];
 pub const PAN: [f32; 2] = [-100., 100.];
+
+/// Every send level above off, from the lowest up. The steps are whole
+/// quarters of a dB.
+pub fn level_steps() -> Vec<f32> {
+    let last = crate::codec::LEVEL_WIRE_STEPS - 1;
+    let level = |step: u32| crate::codec::fader_db(step as f32 / last as f32).ok();
+    (1..=last)
+        .filter_map(level)
+        .map(|db| (db * 4.).round() / 4.)
+        .collect()
+}
 /// The tap that takes the signal from a group, see [`crate::addrs::SEND_TYPES`].
 pub const GROUP_TAP: u16 = 5;
 

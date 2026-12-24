@@ -7,6 +7,7 @@ fn mix_sends() -> send_mix::Sends {
     send_mix::Sends {
         parts: sends::mix_parts(),
         level: sends::LEVEL_DB,
+        steps: sends::level_steps(),
         pan: sends::PAN,
         group_tap: sends::GROUP_TAP,
     }
@@ -233,6 +234,15 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
     }
     async fn send_tap_batch_apply(&self, selection: &openfader_core::send_tap_batch::Selection, review: &openfader_core::send_tap_batch::Review, _mute_destination: bool, check: openfader_core::mix_copy::Check<'_>, progress: &mut openfader_core::mix_copy::CopyProgress) -> anyhow::Result<()> {
         send_mix::tap_apply(self, &mix_sends(), selection, &review.plan, check, progress).await
+    }
+    fn monitor_group_capabilities(&self) -> Option<openfader_core::monitor_group::Capabilities> {
+        Some(send_mix::group_capabilities(self, mix_sends()))
+    }
+    async fn monitor_group_capture(&self, selection: &openfader_core::monitor_group::Selection, check: openfader_core::mix_copy::Check<'_>) -> anyhow::Result<openfader_core::monitor_group::Capture> {
+        send_mix::group_capture(self, &mix_sends(), selection, check).await
+    }
+    async fn monitor_group_move(&self, selection: &openfader_core::monitor_group::Selection, capture: &openfader_core::monitor_group::Capture, step: &openfader_core::monitor_group::Step, check: openfader_core::mix_copy::Check<'_>, progress: &mut openfader_core::mix_copy::Progress) -> anyhow::Result<()> {
+        send_mix::group_move(self, &mix_sends(), selection, capture, step, check, progress).await
     }
 
     // ---- Groups ----
