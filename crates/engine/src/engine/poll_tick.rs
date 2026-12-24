@@ -64,6 +64,7 @@ impl Engine {
                 None => break,
             }
         }
+        batch.extend(self.take_opened(&driver));
         // Everything that was not asked for is read again elsewhere.
         let rechecked = self.drv(&driver).reports_can_get_lost();
         if batch.len() < n && !rechecked {
