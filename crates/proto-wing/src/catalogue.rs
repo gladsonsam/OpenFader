@@ -194,7 +194,7 @@ pub(crate) const RANGES: &[(&str, f32, f32)] = &[
     ("gain", -3., 45.5),
     ("gate_range", 3.0, 60.0),
     ("gate_att", 0.0, 120.0),
-    ("gate_hold", 0.0, 1000.0),
+    ("gate_hold", 1.0, 1000.0),
     ("gate_rel", 4.0, 4000.0),
     ("comp_att", 0.0, 120.0),
     ("comp_hold", 1.0, 200.0),

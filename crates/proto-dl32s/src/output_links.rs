@@ -231,7 +231,7 @@ impl OutputLinks {
                 target: pair.members[0].clone(), target_label: pair.label.clone(), target_name: None, send_slot: None,
                 surface: "output_link".into(), id: "stereo_link".into(), label: "Stereo link".into(),
                 gesture: None, tap_tempo: false, switch: None,
-                description: relationship.unavailable_reason.unwrap_or_else(|| "Choose which output supplies the linked settings. Unlink before changing the source.".into()),
+                description: relationship.unavailable_reason.unwrap_or_else(|| "Choose which output supplies the linked settings. Unlink before changing the source. Testing needed on this mixer.".into()),
                 choices, range: None, current: current.map(|value| DestinationValue { value, verified: true }),
             }
         }).collect()

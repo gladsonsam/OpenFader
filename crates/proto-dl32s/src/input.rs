@@ -391,9 +391,8 @@ impl Dl32sDriver {
                 self.set_field(strip, "pan", ParamValue::Float(v / 100.0))
                     .await
             }
-            // Binary-confirmed modes (live survey 2026-10-20 saw only 0/1
-            // across 32 channels): modern=0/vintage=1 per Mackie convention
-            // (polarity assumed — the desk accepts both, labels may swap).
+            // Modern is 0 and Vintage is 1 for the gate and the compressor,
+            // read back on the mixer. For the EQ the names are not checked yet.
             // Anything else is rejected before it reaches the wire.
             (key @ ("comp_mode" | "gate_mode" | "eq_mode"), ParamValue::Float(v)) => {
                 if v != 0.0 && v != 1.0 {

@@ -230,7 +230,7 @@ impl MixerDriver for WingDriver {
         const SHORT_HOLD: &[ParamKindRange] = &[ParamKindRange {
             id: "gate_hold",
             kind: StripKind::In,
-            min: 0.,
+            min: 1.,
             max: 200.,
         }];
         // Later firmware holds the gate longer.
