@@ -648,6 +648,7 @@ impl Instance for Vst3Instance {
                     steps: info.stepCount.max(0) as u32,
                     text: self.text(info.id, value, &wide(&info.units)),
                     read_only: read_only(info),
+                    choices: Vec::new(),
                 }
             })
             .collect()

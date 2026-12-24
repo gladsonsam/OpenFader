@@ -14,6 +14,8 @@ use crate::{
 };
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::{
+    collections::HashMap,
+    ops::RangeInclusive,
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -30,6 +32,11 @@ const MAX_PORT: usize = 32;
 const MAX_CHANGES: usize = 256;
 /// A plugin that refuses this many blocks in a row is turned off.
 const REFUSALS: u32 = 8;
+/// A parameter with this many steps may be shown as a list.
+const LIST_STEPS: RangeInclusive<u32> = 2..=24;
+/// Most texts of such lists for one plugin, and the longest time to ask for them.
+const MAX_CHOICES: usize = 2048;
+const CHOICES_TIME: Duration = Duration::from_millis(100);
 const COMMANDS: usize = 1024;
 /// Places kept free for commands that are not parameter values.
 const RESERVED: usize = 64;
@@ -618,6 +625,36 @@ fn flush_denormals() {
     }
 }
 
+/// The texts of every parameter that is a choice between names. Parameters
+/// beyond the limits have none.
+fn choices(instance: &dyn Instance, params: &[ParamInfo]) -> HashMap<u32, Vec<String>> {
+    let start = Instant::now();
+    let mut found = HashMap::new();
+    let mut asked = 0;
+    for param in params.iter().filter(|p| LIST_STEPS.contains(&p.steps)) {
+        asked += param.steps as usize + 1;
+        if asked > MAX_CHOICES {
+            break;
+        }
+        let mut texts = Vec::new();
+        for step in 0..=param.steps {
+            if start.elapsed() > CHOICES_TIME {
+                return found;
+            }
+            let text = instance.param_text(param.id, f64::from(step) / f64::from(param.steps));
+            if text.trim().is_empty() {
+                break;
+            }
+            texts.push(text);
+        }
+        let complete = texts.len() == param.steps as usize + 1;
+        if complete && texts.iter().any(|t| t.trim().parse::<f64>().is_err()) {
+            found.insert(param.id, texts);
+        }
+    }
+    found
+}
+
 /// Makes the instance for a plugin.
 pub type Loader = Rc<dyn Fn(&PluginRef) -> Result<Box<dyn Instance>>>;
 
@@ -637,6 +674,8 @@ struct Slot {
     window_gone: bool,
     /// Asked once: some plugins take long to answer.
     has_window: bool,
+    /// Asked for with the first parameters, until the plugin changes them.
+    choices: Option<HashMap<u32, Vec<String>>>,
     latency: u32,
     load: f32,
     dirty: bool,
@@ -942,6 +981,7 @@ impl Chain {
             error: None,
             window_gone: false,
             has_window: false,
+            choices: None,
             latency: 0,
             load: 0.0,
             dirty: false,
@@ -1167,7 +1207,20 @@ impl Chain {
     }
 
     pub fn params(&mut self, slot: &str) -> Result<Vec<ParamInfo>> {
-        Ok(self.instance(slot)?.params())
+        let mut params = self.instance(slot)?.params();
+        let index = self.find(slot)?;
+        let slot = &mut self.slots[index];
+        if let Some(instance) = &slot.instance {
+            let known = slot
+                .choices
+                .get_or_insert_with(|| choices(&**instance, &params));
+            for param in &mut params {
+                if let Some(texts) = known.get(&param.id) {
+                    param.choices.clone_from(texts);
+                }
+            }
+        }
+        Ok(params)
     }
 
     pub fn set_param(&mut self, slot: &str, id: u32, value: f64) -> Result<()> {
@@ -1260,6 +1313,7 @@ impl Chain {
         restore(self.instance(slot)?, path)?;
         let index = self.find(slot)?;
         self.slots[index].dirty = false;
+        self.slots[index].choices = None;
         self.events.push(Event::ParamsChanged { slot: slot.into() });
         Ok(())
     }
@@ -1335,6 +1389,7 @@ impl Chain {
                         });
                     }
                     InstanceEvent::ParamsChanged => {
+                        slot.choices = None;
                         self.events.push(Event::ParamsChanged { slot: name() });
                     }
                     InstanceEvent::Dirty => slot.dirty = true,
