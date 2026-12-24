@@ -664,12 +664,22 @@ impl WingDriver {
         let defs = Self::known_defs(defs, &base, version, fam, b.domain, &b.model)?;
         // Validate every leaf against the selected model's live DD before
         // sending any of this block's parameter writes.
+        let block = domain_name(b.domain);
+        self.scene_writes.model(session, id, block, &b.model);
         let mut open = Vec::new();
         for leaf in &b.leaves {
             let def = native::child(&defs, &leaf.id).context("missing live processor leaf")?;
             let wanted = scalar(&leaf.value);
             let arg = encode(def, &wanted)?;
-            open.push((format!("{base}/{}", def.address_name()?), def, arg, wanted, None));
+            let path = format!("{base}/{}", def.address_name()?);
+            self.scene_writes.leaf(
+                session,
+                id,
+                (block, b.model.as_str()),
+                &path,
+                (def, &arg, &wanted),
+            );
+            open.push((path, def, arg, wanted, None));
         }
         for round in 0..=ROUNDS {
             let paths: Vec<_> = open.iter().map(|(path, ..)| path.as_str()).collect();

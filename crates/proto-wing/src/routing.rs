@@ -333,6 +333,8 @@ impl WingDriver {
             actual == expected,
             "WING: routing readback did not match requested source at {}/in/conn ({target:?}): expected {expected:?}, got {actual:?}", root(strip)?.0
         );
+        self.scene_writes
+            .source(&session, strip, target == "alt", &actual);
         Ok(actual)
     }
 }
