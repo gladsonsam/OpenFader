@@ -257,7 +257,7 @@ class MixerNameplate extends StatelessWidget {
                     box.maxWidth >= AppDesign.touchTarget * 1.5
                 ? box.maxWidth / 3
                 : 0.0;
-            final artworkSize = math.min((compact ? 64 : 86) * sx, math.min(
+            final artworkSize = math.min((compact ? 64 : 112) * sx, math.min(
                 paired ? middle : double.infinity,
                 math.max(0.0, identityHeight - AppDesign.spaceXs * 2)));
             final nameStyle = mixerType(context, fontSize,

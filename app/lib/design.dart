@@ -129,6 +129,9 @@ abstract final class AppDesign {
   /// From here a strip has room for a larger icon and name.
   static const tallHeight = 1000.0;
 
+  /// From here all strips of most mixers fit with some width to spare.
+  static const largeWindowWidth = 2000.0;
+
   /// A phone on its side: short, but wide enough for the sidebar.
   static bool landscapePhone(Size size) =>
       size.height < shortHeight && size.width >= narrowBreakpoint;

@@ -1138,6 +1138,10 @@ class _MixerPageState extends State<MixerPage> {
                 mobile,
                 density,
                 railWidth,
+                constraints.maxWidth >= AppDesign.largeWindowWidth &&
+                        constraints.maxHeight >= AppDesign.tallHeight
+                    ? MixerGeometry.largeStripWidth
+                    : MixerGeometry.maxStripWidth,
               );
               final usable = constraints.maxWidth - railWidth;
               // Fit whole strips beside the fixed master on phones. Preserve

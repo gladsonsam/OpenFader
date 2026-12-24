@@ -9,13 +9,14 @@ class MixerGeometry {
   const MixerGeometry({required this.phone, required this.height});
   double get rackH => height / (phone ? 882 : 1259) * (phone ? 62 : 188);
   static const double maxStripWidth = 96;
+  static const double largeStripWidth = 112;
   static double stripWidth(double availableWidth, bool phone,
-          [int count = 8, double? rail]) =>
+          [int count = 8, double? rail, double most = maxStripWidth]) =>
       phone
           ? math.min(maxStripWidth,
               availableWidth * 104.2 / 466 * 8 / count.clamp(4, 12))
           : math.min(
-              maxStripWidth,
+              most,
               (availableWidth - (rail ?? railWidth(availableWidth))) /
                   (count.clamp(4, 12) + 1));
   /// The mixer's own rail carries Mute groups, Layers and Outputs keys, so it
