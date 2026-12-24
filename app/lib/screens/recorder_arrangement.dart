@@ -844,12 +844,10 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                             textAlign: TextAlign.center,
                             role: ConsoleTextRole.sectionTitle,
                           ),
-                          if (!short) ...[
+                          if (!short && take != null) ...[
                             const SizedBox(height: 8),
                             Text(
-                              take == null
-                                  ? 'Tracks will appear when recording starts.'
-                                  : 'The tracks of this take could not be read.',
+                              'The tracks of this take could not be read.',
                               textAlign: TextAlign.center,
                               style: TextStyle(color: p.mutedText),
                             ),
