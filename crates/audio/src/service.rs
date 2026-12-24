@@ -237,10 +237,13 @@ struct Recording {
 }
 impl Recording {
     fn dropouts(&self) -> u64 {
-        let (stream, before) = &self.stream_xruns;
-        self.xruns.load(Ordering::Relaxed)
-            + stream.load(Ordering::Relaxed).saturating_sub(*before)
+        dropouts(&self.xruns, &self.stream_xruns)
     }
+}
+/// The dropouts of one recording: its own, and those of the stream since it
+/// began.
+fn dropouts(own: &AtomicU64, (stream, before): &(Arc<AtomicU64>, u64)) -> u64 {
+    own.load(Ordering::Relaxed) + stream.load(Ordering::Relaxed).saturating_sub(*before)
 }
 struct CaptureWriter {
     /// Held until the last file is closed.
@@ -1718,7 +1721,7 @@ impl RecorderService {
             }
         };
         self.last_frames = c.frames.load(Ordering::Relaxed);
-        self.last_xruns = c.dropouts();
+        self.last_xruns = dropouts(&c.xruns, &c.stream_xruns);
         if let Err(e) = result {
             // The disk can turn out to be full at the very end.
             if c.reason.load(Ordering::Acquire) == 7 {

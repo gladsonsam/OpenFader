@@ -1179,8 +1179,7 @@ class _RecorderPageState extends State<RecorderPage> {
         : (const <int>[], null);
     final marked = exportsPart ? store.ranges[takeId] : null;
     // The recorder reads them itself. This only tells whether there are any.
-    final canSplit =
-        exportsPart && caps is Map && caps['export_split'] == true;
+    final canSplit = exportsPart && caps['export_split'] == true;
     if (canSplit) {
       if (_openingExport) return;
       _openingExport = true;
