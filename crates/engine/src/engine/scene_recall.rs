@@ -52,6 +52,8 @@ pub(super) struct Recalled {
     pub(super) missed: Vec<u16>,
     /// The mixer did not answer when it was asked for them.
     pub(super) unchecked: bool,
+    /// Other settings that the mixer has at another value.
+    pub(super) wrong: Vec<crate::protocol::SettingLeft>,
 }
 
 /// Checked by the same guard that protects each stage of the scene plan,
@@ -1833,7 +1835,7 @@ impl Engine {
             .await?;
         self.verify_scene_link_settings(link_settings.as_ref(), &driver, &check)
             .await?;
-        drv.confirm_scene_writes(&check).await?;
+        let wrong = drv.confirm_scene_writes(&check).await?;
         // The main fader can have crossed a hand as well.
         fade.leave_to_hands().await.map_err(surface::incomplete)?;
         fade.finish().await.map_err(surface::incomplete)?;
@@ -1905,6 +1907,13 @@ impl Engine {
             skipped,
             glides,
             levels,
+            wrong: wrong
+                .into_iter()
+                .map(|(strip, field)| crate::protocol::SettingLeft {
+                    ch: strip.map(|strip| strip.0),
+                    field,
+                })
+                .collect(),
             ..Default::default()
         })
     }

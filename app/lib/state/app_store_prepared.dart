@@ -458,6 +458,25 @@ mixin _AppStorePrepared on _AppStoreContext {
         : label.replaceRange(0, 1, label[0].toUpperCase());
   }
 
+  /// A setting that a recall names, in plain words.
+  String settingName(String field) => switch (field) {
+    'pan' => 'Pan',
+    'lr_assign' => 'Main assign',
+    'polarity' => 'Polarity',
+    'source' => 'Source',
+    'eq_on' => 'EQ',
+    'hpf_on' => 'High pass',
+    'gate_on' => 'Gate',
+    'comp_on' => 'Compressor',
+    'automix' => 'Automix',
+    'dca_groups' => 'DCA groups',
+    'mute_groups' => 'Mute groups',
+    'monitor' => 'Monitor',
+    'routing' => 'Routing',
+    'mixer' => 'Mixer settings',
+    _ => _preparedSetting(field),
+  };
+
   String _preparedValue(Map<String, Object> values, String param) {
     final value = values[param];
     if (value is String) return value.isEmpty ? 'No name' : '“$value”';

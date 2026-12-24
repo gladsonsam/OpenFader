@@ -218,6 +218,7 @@ impl Engine {
             kept_levels: kept,
             missed: done.missed,
             unchecked: done.unchecked,
+            wrong: done.wrong,
             message,
         }
     }

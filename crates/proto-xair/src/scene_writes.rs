@@ -8,6 +8,10 @@ const READ: std::time::Duration = std::time::Duration::from_millis(350);
 /// missing after all of them about once in 100 000.
 const ROUNDS: usize = 5;
 
+/// A setting that is not as saved, by strip and parameter id. One without a
+/// strip belongs to the whole mixer.
+pub type SettingLeft = (Option<StripId>, String);
+
 type Check<'a> = dyn Fn() -> anyhow::Result<()> + Send + Sync + 'a;
 
 fn same(read: &OscMessage, written: &[OscType]) -> bool {
@@ -49,6 +53,89 @@ fn confirmable(address: &str) -> bool {
         ]
         .iter()
         .any(|own| address.starts_with(own))
+}
+
+fn setting_address(strip: StripId, root: &str, param: &str) -> Option<String> {
+    Some(match param {
+        "name" => strip_config_name(root),
+        "color" => look::strip_color(root),
+        "icon" => look::strip_icon(root),
+        "pan" => format!("{root}/mix/pan"),
+        "lr_assign" => mix::mix_lr(root),
+        _ => return input_processors::address(strip, root, param).ok(),
+    })
+}
+
+fn setting_at(address: &str) -> SettingLeft {
+    for strip in (0..XAIR_STRIPS as u16).map(StripId) {
+        let Ok((_, root)) = strip_root(strip.0) else {
+            continue;
+        };
+        let Some(leaf) = address
+            .strip_prefix(root.as_str())
+            .and_then(|rest| rest.strip_prefix('/'))
+        else {
+            continue;
+        };
+        let id = match leaf {
+            "config/icon" => "icon",
+            "config/insrc" => "source",
+            "automix/group" => "automix_group",
+            "grp/dca" => "dca_groups",
+            "grp/mute" => "mute_groups",
+            _ => XAIR_CAPABILITIES
+                .iter()
+                .copied()
+                .find(|id| setting_address(strip, &root, id).as_deref() == Some(address))
+                .unwrap_or(leaf),
+        };
+        return (Some(strip), id.replace('/', "_"));
+    }
+    let id = if address.starts_with("/config/amix") {
+        "automix"
+    } else if address.starts_with("/config/solo") {
+        "monitor"
+    } else if address.starts_with("/routing/") {
+        "routing"
+    } else {
+        "mixer"
+    };
+    (None, id.to_owned())
+}
+
+/// The distance between two positions of this setting on the wire, where the
+/// mixer's steps are known.
+fn wire_step(id: &str) -> Option<f32> {
+    let intervals = match id {
+        "pan" => mix::PAN_INTERVALS,
+        "comp_knee" => 5,
+        "automix_weight" => return Some(automix::AUTOMIX_WEIGHT_STEP),
+        "trim" | input::RETURN_TRIM_ID => 144,
+        _ => match generic_send(id) {
+            Ok((_, "level")) => 160,
+            Ok((_, "pan")) => mix::PAN_INTERVALS,
+            _ => processor_steps::scale(id)?.intervals,
+        },
+    };
+    Some(1. / f32::from(intervals))
+}
+
+/// Whether the mixer can have made this of the written value itself: the next
+/// step below or above, or a shortened name. Also true where nobody can tell.
+fn may_be_rounded(id: &str, read: &[OscType], written: &[OscType], steps_known: bool) -> bool {
+    if read.len() != written.len() {
+        return true;
+    }
+    read.iter().zip(written).all(|pair| match pair {
+        (OscType::Int(a), OscType::Int(b)) => a == b,
+        (OscType::Float(a), OscType::Float(b)) => wire_step(id)
+            .filter(|_| steps_known)
+            .is_none_or(|step| (a - b).abs() <= step + 0.0001),
+        (OscType::String(a), OscType::String(b)) => {
+            !b.is_ascii() || a == b || (!a.is_empty() && b.starts_with(a.as_str()))
+        }
+        _ => true,
+    })
 }
 
 impl XAirDriver {
@@ -129,16 +216,8 @@ impl XAirDriver {
         let Ok((_, root)) = strip_root(strip.0) else {
             return false;
         };
-        let address = match param {
-            "name" => strip_config_name(&root),
-            "color" => look::strip_color(&root),
-            "icon" => look::strip_icon(&root),
-            "pan" => format!("{root}/mix/pan"),
-            "lr_assign" => mix::mix_lr(&root),
-            _ => match input_processors::address(strip, &root, param) {
-                Ok(address) => address,
-                Err(_) => return false,
-            },
+        let Some(address) = setting_address(strip, &root, param) else {
+            return false;
         };
         if !confirmable(&address) {
             return false;
@@ -159,11 +238,20 @@ impl XAirDriver {
     /// name it shortens. A setting that another client changed after our
     /// write stays as they left it. If the network also lost the mixer's
     /// report of that change, it looks like a lost write and the scene's
-    /// value goes out once more.
-    pub async fn confirm_scene_writes(&self, check: &Check<'_>) -> anyhow::Result<()> {
+    /// value goes out once more. Returns the settings that are still not as
+    /// written, without those that the mixer may only have rounded.
+    pub async fn confirm_scene_writes(
+        &self,
+        check: &Check<'_>,
+    ) -> anyhow::Result<Vec<SettingLeft>> {
         let session = self.session().await?.as_ref().unwrap().clone();
-        let mut open = session.logged_writes();
-        open.retain(|(address, _)| confirmable(address));
+        // Address, what was written and what the mixer has.
+        let mut open: Vec<(String, Vec<OscType>, Vec<OscType>)> = session
+            .logged_writes()
+            .into_iter()
+            .filter(|(address, _)| confirmable(address))
+            .map(|(address, args)| (address, args, Vec::new()))
+            .collect();
         let theirs = |address: &str, args: &[OscType]| {
             session
                 .reported_since_write(address)
@@ -172,17 +260,22 @@ impl XAirDriver {
         let mut left = 0;
         for round in 0..=ROUNDS {
             check()?;
-            let addresses: Vec<_> = open.iter().map(|(address, _)| address).collect();
+            let addresses: Vec<_> = open.iter().map(|(address, ..)| address).collect();
             let replies = session.query_all(&addresses, READ).await?;
-            let mut replies = replies.iter();
-            open.retain(|(_, args)| replies.next().is_some_and(|(_, read)| !same(read, args)));
+            let mut replies = replies.into_iter();
+            open.retain_mut(|(_, args, read)| {
+                replies.next().is_some_and(|(_, reply)| {
+                    *read = reply.args;
+                    !same_args(read, args)
+                })
+            });
             let lost = open.len();
-            open.retain(|(address, args)| !theirs(address, args));
+            open.retain(|(address, args, _)| !theirs(address, args));
             left += lost - open.len();
             if open.is_empty() || round == ROUNDS {
                 break;
             }
-            for (address, args) in &open {
+            for (address, args, _) in &open {
                 check()?;
                 if !theirs(address, args) {
                     session.send(address, args.clone()).await?;
@@ -194,12 +287,21 @@ impl XAirDriver {
                 "scene recall: left {left} setting(s) that another client changed meanwhile"
             );
         }
-        if let Some((address, _)) = open.first() {
+        if let Some((address, ..)) = open.first() {
             openfader_core::diagnostic!(
                 "scene recall: the mixer kept its own value for {} setting(s), first {address}",
                 open.len()
             );
         }
-        Ok(())
+        let steps_known = self.known_model();
+        let mut wrong = Vec::new();
+        for (address, args, read) in &open {
+            let setting = setting_at(address);
+            if !may_be_rounded(&setting.1, read, args, steps_known) && !wrong.contains(&setting) {
+                wrong.push(setting);
+            }
+        }
+        wrong.sort_by_key(|(strip, _)| strip.map_or(u16::MAX, |strip| strip.0));
+        Ok(wrong)
     }
 }

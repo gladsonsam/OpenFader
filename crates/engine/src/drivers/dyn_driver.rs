@@ -1758,12 +1758,14 @@ pub trait DynDriver: Send + Sync {
     async fn scene_setting_taken(&self, _strip: StripId, _param: &str) -> bool {
         false
     }
-    /// Read the remembered writes back and send lost ones again.
+    /// Read the remembered writes back and send lost ones again. Returns the
+    /// settings (parameter ids) that are still not as written. One that the
+    /// mixer only rounded, or may have, is not among them.
     async fn confirm_scene_writes(
         &self,
         _check: &(dyn Fn() -> anyhow::Result<()> + Send + Sync),
-    ) -> anyhow::Result<()> {
-        Ok(())
+    ) -> anyhow::Result<Vec<(Option<StripId>, String)>> {
+        Ok(Vec::new())
     }
     async fn apply_reviewed_scene_fx(
         &self,
