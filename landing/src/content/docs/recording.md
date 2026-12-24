@@ -37,6 +37,8 @@ The recorder shows how much recording time is left on the disk. It stops by itse
 
 If the interface is unplugged, the recording ends and the take is saved up to that moment. Plug it in again and tap **Record** for a new take.
 
+A short dropout does not end the recording. **Dropouts** counts them. If OpenFader or the computer is shut down while it records, the next start saves the take up to the last saved point and says so.
+
 To choose a name before you record, choose **New take** in the menu with the three dots. To change it later, tap **Playback**, then the name of the take. In **Takes**, tap the take and tap **Rename**.
 
 ### Track names
@@ -160,7 +162,7 @@ To let someone join by scanning a code, see [Joining with a code](/docs/joining)
 
 ## Limits
 
-- A take marked **Recovery needed** was interrupted, for example because the computer lost power. **Recover** in **Takes** keeps the audio up to the last saved point.
+- A take marked **Recovery needed** was interrupted and could not be saved by itself. **Recover** in **Takes** keeps the audio up to the last saved point.
 - Recording and playback have not been tested with every interface and mixer.
 
 ## Messages you might see
