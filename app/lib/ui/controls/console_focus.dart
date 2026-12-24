@@ -272,15 +272,17 @@ class _ConsoleFocusRingState extends State<ConsoleFocusRing> {
       }
       return KeyEventResult.ignored;
     }
-    if (event is! KeyRepeatEvent ||
-        ConsoleFocus.typing ||
-        key == LogicalKeyboardKey.tab) {
+    if (event is! KeyRepeatEvent) return KeyEventResult.ignored;
+    // One press closes one thing, also when a text field gets the keyboard
+    // back while the key is still held.
+    if (key == LogicalKeyboardKey.escape) return KeyEventResult.handled;
+    if (ConsoleFocus.typing || key == LogicalKeyboardKey.tab) {
       return KeyEventResult.ignored;
     }
     // A held key presses once. Only the arrows go on, and not faster than a
     // mixer can follow.
     if (!_moves.contains(key)) {
-      return ConsoleFocus.taps(event) || key == LogicalKeyboardKey.escape
+      return ConsoleFocus.taps(event)
           ? KeyEventResult.handled
           : KeyEventResult.ignored;
     }

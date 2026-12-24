@@ -381,51 +381,41 @@ class _ChannelRow extends StatelessWidget {
         selected: selected,
         onTap: onTap,
         menu: menu,
-        child: LayoutBuilder(
-          builder: (context, box) => Row(
-            spacing: AppDesign.spaceSm,
-            children: [
-              SizedBox(
-                // Room for a pair such as 31+32.
-                width: MediaQuery.textScalerOf(context)
-                    .scale(AppDesign.touchTarget),
-                child: ConsoleText(
-                  number,
-                  tone: ConsoleTextTone.subtle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
+        child: Row(
+          spacing: AppDesign.spaceSm,
+          children: [
+            SizedBox(
+              // Room for a pair such as 31+32.
+              width: MediaQuery.textScalerOf(context)
+                  .scale(AppDesign.touchTarget),
+              child: ConsoleText(
+                number,
+                tone: ConsoleTextTone.subtle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                shrinks: false,
               ),
-              Expanded(
-                child: ConsoleText(
-                  name,
-                  weight: FontWeight.w600,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
+            ),
+            Expanded(
+              child: PluginNameLine(
+                name: name,
+                weight: FontWeight.w600,
+                value: value,
+                valueTone: mark != null
+                    ? ConsoleTextTone.warning
+                    : outputs.isNotEmpty
+                    ? ConsoleTextTone.normal
+                    : ConsoleTextTone.muted,
+                mark: icon == null
+                    ? null
+                    : Icon(
+                        icon,
+                        size: AppDesign.removeIconSize,
+                        color: mark != null ? p.amber : p.accent,
+                      ),
               ),
-              if (icon != null)
-                Icon(
-                  icon,
-                  size: AppDesign.removeIconSize,
-                  color: mark != null ? p.amber : p.accent,
-                ),
-              if (value.isNotEmpty)
-                ConstrainedBox(
-                  constraints: BoxConstraints(maxWidth: box.maxWidth * .45),
-                  child: ConsoleText(
-                    value,
-                    tone: mark != null
-                        ? ConsoleTextTone.warning
-                        : outputs.isNotEmpty
-                        ? ConsoleTextTone.normal
-                        : ConsoleTextTone.muted,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );

@@ -348,29 +348,10 @@ class _PluginCatalogState extends State<_PluginCatalog> {
     final row = PluginRow(
       selected: adding,
       onTap: adds ? () => _add(plugin) : null,
-      child: LayoutBuilder(
-        builder: (context, box) => Row(
-          spacing: AppDesign.spaceSm,
-          children: [
-            Expanded(
-              child: ConsoleText(
-                plugin.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-            ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: box.maxWidth * .45),
-              child: ConsoleText(
-                adding ? 'Adding…' : plugin.detail,
-                role: ConsoleTextRole.smallLabel,
-                tone: ConsoleTextTone.muted,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-          ],
-        ),
+      child: PluginNameLine(
+        name: plugin.name,
+        value: adding ? 'Adding…' : plugin.detail,
+        valueRole: ConsoleTextRole.smallLabel,
       ),
     );
     return !adds
