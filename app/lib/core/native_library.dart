@@ -13,14 +13,21 @@ class NativeBankAction {
   final String? confirmTitle;
   final String? confirmMessage;
   final String? numberArg;
+
+  /// The argument for the strip or slot of the bank that this applies to.
+  final String? targetArg;
   const NativeBankAction({
     required this.op,
     this.promptTitle,
     this.confirmTitle,
     this.confirmMessage,
     this.numberArg,
+    this.targetArg,
   });
 }
+
+/// What an entry of a bank can be made from or put on.
+typedef NativeBankTarget = ({int value, String label});
 
 class NativeBankDescriptor {
   final String id;
@@ -30,6 +37,7 @@ class NativeBankDescriptor {
   final int slotMax;
   final String? bank;
   final List<Map<String, dynamic>> rows;
+  final List<NativeBankTarget> targets;
   final NativeBankAction? save;
   final NativeBankAction? recall;
   final NativeBankAction? rename;
@@ -43,6 +51,7 @@ class NativeBankDescriptor {
     required this.slotMax,
     this.bank,
     required this.rows,
+    this.targets = const [],
     this.save,
     this.recall,
     this.rename,
@@ -385,6 +394,15 @@ class NativeLibraryVm {
         }
         parsedRows.add(row);
       }
+      final rawTargets = entry['targets'] ?? const [];
+      if (rawTargets is! List || rawTargets.length > 256) return null;
+      final targets = <NativeBankTarget>[];
+      for (final target in rawTargets) {
+        if (target is! Map<String, dynamic>) return null;
+        final value = target['value'], label = target['label'];
+        if (value is! int || label is! String || label.isEmpty) return null;
+        targets.add((value: value, label: label));
+      }
       NativeBankAction? action(String key) {
         final spec = entry[key];
         if (spec == null) return null;
@@ -407,12 +425,19 @@ class NativeLibraryVm {
         if (numberArg != null && (numberArg is! String || numberArg.isEmpty)) {
           return null;
         }
+        final targetArg = spec['target_arg'];
+        // Without a choice it would reach a strip that nobody named.
+        if (targetArg != null &&
+            (targetArg is! String || targetArg.isEmpty || targets.isEmpty)) {
+          return null;
+        }
         return NativeBankAction(
           op: op,
           promptTitle: spec['prompt_title'] as String?,
           confirmTitle: spec['confirm_title'] as String?,
           confirmMessage: spec['confirm_message'] as String?,
           numberArg: numberArg as String?,
+          targetArg: targetArg as String?,
         );
       }
 
@@ -436,6 +461,7 @@ class NativeLibraryVm {
         slotMax: slotMax,
         bank: bank as String?,
         rows: parsedRows,
+        targets: targets,
         save: save,
         recall: recall,
         rename: rename,
