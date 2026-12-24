@@ -390,7 +390,8 @@ impl Engine {
                 self.mixer_answers(REVIVE_ASK_NOW),
                 tokio::time::sleep(LINK_CHECK_PAUSE)
             );
-            if answers && self.connection_lifecycle.idle() {
+            // One lost packet is no dead session.
+            if strikes > 1 && answers && self.connection_lifecycle.idle() {
                 openfader_core::diagnostic!("engine: only the session is dead; connecting again");
                 self.redial(epoch).await;
                 break;
