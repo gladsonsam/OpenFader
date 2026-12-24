@@ -26,6 +26,7 @@ mod automation;
 mod awake;
 pub mod capture_client;
 pub mod coordinator_backend;
+mod disk_look;
 pub mod engine_adapter;
 mod monitor_interrupt;
 pub mod playback_client;

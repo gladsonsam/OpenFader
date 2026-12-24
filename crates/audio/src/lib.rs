@@ -95,6 +95,42 @@ pub fn folder_of<'a>(folders: &'a [std::path::PathBuf], id: &str) -> &'a Path {
         .map_or(Path::new(""), |folder| folder.as_path())
 }
 
+/// The takes in all `folders` that can be looked into.
+pub fn takes_in(folders: &[std::path::PathBuf]) -> io::Result<Vec<(String, TakeManifest)>> {
+    let mut out: Vec<(String, TakeManifest)> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let (mut read, mut failed) = (false, None);
+    for folder in folders {
+        // A folder on a disk that is not connected does not hide the others.
+        let entries = match fs::read_dir(folder) {
+            Ok(entries) => entries,
+            Err(e) => {
+                failed = Some(e);
+                continue;
+            }
+        };
+        read = true;
+        for e in entries {
+            // One that is just being removed does not hide the others.
+            let Ok(e) = e else { continue };
+            if e.file_type().is_ok_and(|kind| kind.is_dir()) {
+                let id = e.file_name().to_string_lossy().into_owned();
+                // Of two with one name, the one in the first folder is used.
+                if !seen.insert(id.clone()) {
+                    continue;
+                }
+                if let Ok(m) = read_manifest(e.path()) {
+                    out.push((id, m));
+                }
+            }
+        }
+    }
+    match failed {
+        Some(e) if !read => Err(e),
+        _ => Ok(out),
+    }
+}
+
 /// Normalize an optional output mask against the selected device layout.
 pub fn playback_output_mask(mask: Option<Vec<bool>>, channels: u16) -> std::io::Result<Vec<bool>> {
     ChannelLayout::new(channels)?;

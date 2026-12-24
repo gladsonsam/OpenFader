@@ -34,6 +34,15 @@ desktop administrator and a stopped recorder. The variable
 `OPENFADER_RECORDINGS_DIR` or `openfader-serve --recordings DIR` names the
 folder instead; the command is refused then.
 
+A folder that the system reports as a network share cannot be chosen, because
+it can stop answering during a recording. The variable is not checked.
+
+`/takes` also returns `away`: the takes that were last seen in a folder that is
+not there now, with the part of the manifest that a list needs. They cannot be
+used. The host keeps them in `recordings-seen.json`. A disk that does not answer
+within a few seconds shows as `problem`, and commands that need it are refused
+until it answers; Stop is not.
+
 Settings, locks and journals stay in the data folder. The folders that were
 used are kept in `recordings-folder.json`, and takes are looked for in all of
 them. Nothing is moved. A chosen folder holds the file `.openfader-recordings`.

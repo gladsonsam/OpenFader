@@ -1,4 +1,6 @@
 //! Serialized desktop audio worker. The service and streams remain on its thread.
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+use crate::disk_look::{self, DiskLook, DiskWatch};
 use crate::remote_access::RecorderPermit;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 use crate::take_folders::TakeFolders;
@@ -195,95 +197,11 @@ impl RequestCache {
     }
 }
 
-/// Changes when a take is added, changed or removed, so that the list of takes
-/// is asked for only then. `growing` is the one being recorded: its manifest is
-/// written every few seconds.
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-fn takes_revision(folders: &TakeFolders, growing: Option<&str>) -> Option<String> {
-    use std::hash::{DefaultHasher, Hash, Hasher};
-    let there: Vec<_> = folders
-        .all()
-        .iter()
-        .filter_map(|folder| std::fs::read_dir(folder).ok())
-        .collect();
-    if there.is_empty() {
-        return None;
-    }
-    let mut takes: Vec<_> = there
-        .into_iter()
-        .flatten()
-        .filter_map(|entry| {
-            let entry = entry.ok()?;
-            let manifest = std::fs::metadata(entry.path().join("manifest.json")).ok()?;
-            let name = entry.file_name();
-            let settled = growing.is_none_or(|take| name != take);
-            let state = settled.then(|| (manifest.modified().ok(), manifest.len()));
-            Some((name, state))
-        })
-        .collect();
-    takes.sort();
-    let mut hash = DefaultHasher::new();
-    takes.hash(&mut hash);
-    Some(format!("{:016x}", hash.finish()))
-}
-
 #[derive(Clone)]
 pub struct Recorder {
     tx: tokio::sync::mpsc::UnboundedSender<Message>,
 }
 
-/// A symlink, or on Windows any reparse point.
-fn is_linked(meta: &std::fs::Metadata) -> bool {
-    #[cfg(windows)]
-    let linked = {
-        use std::os::windows::fs::MetadataExt;
-        meta.file_attributes() & 0x400 != 0
-    };
-    #[cfg(not(windows))]
-    let linked = meta.file_type().is_symlink();
-    linked
-}
-
-fn take_storage_bytes(root: &Path, id: &str) -> std::io::Result<u64> {
-    let mut components = Path::new(id).components();
-    if !matches!(components.next(), Some(std::path::Component::Normal(_)))
-        || components.next().is_some()
-    {
-        return Err(std::io::Error::other("Invalid take identity"));
-    }
-    if is_linked(&std::fs::symlink_metadata(root.join(id))?) {
-        return Err(std::io::Error::other("Take storage must not be linked"));
-    }
-    let base = root.canonicalize()?;
-    let take = root.join(id).canonicalize()?;
-    if take == base || !take.starts_with(&base) {
-        return Err(std::io::Error::other("Take is outside recorder storage"));
-    }
-    let mut pending = vec![take];
-    let (mut size, mut entries) = (0u64, 0usize);
-    while let Some(path) = pending.pop() {
-        entries += 1;
-        if entries > 100_000 {
-            return Err(std::io::Error::other("Take metadata scan limit reached"));
-        }
-        let meta = std::fs::symlink_metadata(&path)?;
-        if is_linked(&meta) {
-            return Err(std::io::Error::other(
-                "Take metadata contains a linked path",
-            ));
-        }
-        if meta.is_dir() {
-            for entry in std::fs::read_dir(path)? {
-                pending.push(entry?.path());
-            }
-        } else if meta.is_file() {
-            size = size
-                .checked_add(meta.len())
-                .ok_or_else(|| std::io::Error::other("Take size overflow"))?;
-        }
-    }
-    Ok(size)
-}
 impl Recorder {
     #[cfg(test)]
     pub(crate) fn with_test_mailbox(
@@ -409,6 +327,22 @@ fn enters_playback(action: &str) -> bool {
         action,
         "enter_soundcheck" | "enter_manual_soundcheck" | "listen_take"
     )
+}
+/// Whether an operation works on the files of a take, and waits for their disk.
+fn needs_disk(action: &str) -> bool {
+    enters_playback(action)
+        || matches!(
+            action,
+            "start_recording"
+                | "prepare_soundcheck"
+                | "import_take"
+                | "export_take"
+                | "delete_take"
+                | "rename_take"
+                | "recover_take"
+                | "set_take_gain"
+                | "set_track_mix"
+        )
 }
 /// Whether an operation leaves the mixer as it is, so that nothing has to be
 /// recovered when it is given up.
@@ -1067,13 +1001,14 @@ async fn worker_with_config(
     let mut descriptor_retry_at = Instant::now();
     let mut active_capture_names: Vec<String> = Vec::new();
     let mut soundcheck_mapping = Value::Null;
-    let mut disk_checked = Instant::now() - Duration::from_secs(3);
-    let mut disk_free_bytes = None;
-    let mut disk_space_error = None;
+    let mut disk = DiskWatch::default();
+    let mut disk_free_bytes: Option<u64> = None;
+    let mut disk_space_error: Option<String> = None;
     let mut measured_take: Option<String> = None;
     let mut measured_bytes: Option<u64> = None;
     let mut measured_error: Option<String> = None;
     let mut takes_known: Option<String> = None;
+    let mut takes_noted: Option<String> = None;
     let mut generation = 0u64;
     type Pending = (
         String,
@@ -1227,7 +1162,7 @@ async fn worker_with_config(
         } else {
             awake = None;
         }
-        if let Ok(service) = &mut service {
+        if let (Ok(service), false) = (&mut service, disk.silent()) {
             keep_ended_take(
                 service,
                 capture_status.as_ref().filter(|_| client.is_some()),
@@ -1546,70 +1481,58 @@ async fn worker_with_config(
             },
             request = rx.recv(), if rx_open => match request { Some(v) => v, None => { rx_open = false; continue; } },
         };
-        let disk_due = disk_checked.elapsed() >= Duration::from_secs(2);
-        if disk_due {
-            disk_checked = Instant::now();
-            if folders.is_fixed() && folder_state["problem"].is_string() {
-                let error;
-                (folders, error) = TakeFolders::begin(&root);
-                if let Some(e) = error.as_ref().filter(|_| error != folder_error) {
-                    eprintln!("the recordings folder is not used: {e}");
-                }
-                folder_error = error;
-            }
-            folder_state = folders.to_json(folder_error.as_deref());
-            transfer_directory = folders.transfers();
-            // Where its disk is away, another one can be at the same path.
-            let free = match folder_state["problem"].as_str() {
-                Some(problem) => Err(std::io::Error::other(problem)),
-                None => openfader_audio::available_storage_bytes(folders.current()),
-            };
-            match free {
-                Ok(bytes) => {
-                    disk_free_bytes = Some(bytes);
-                    disk_space_error = None;
-                }
-                Err(e) => {
-                    disk_free_bytes = None;
-                    disk_space_error = Some(e.to_string());
-                }
-            }
-            measured_take = capture_status
-                .as_ref()
-                .and_then(|s| s["selected_take_id"].as_str())
-                .map(str::to_owned)
-                .or_else(|| {
-                    service
-                        .as_ref()
-                        .ok()
-                        .and_then(|s| s.status().selected_take_id)
-                });
-            match measured_take
-                .as_deref()
-                .map(|id| take_storage_bytes(folders.of(id), id))
-            {
-                Some(Ok(bytes)) => {
-                    measured_bytes = Some(bytes);
-                    measured_error = None;
-                }
-                Some(Err(error)) => {
-                    measured_bytes = None;
-                    measured_error = Some(error.to_string());
-                }
-                None => {
-                    measured_bytes = None;
-                    measured_error = None;
-                }
-            }
+        // The take in use, and whether it is being written.
+        let used_take = capture_status
+            .as_ref()
+            .and_then(|s| s["selected_take_id"].as_str())
+            .map(str::to_owned)
+            .or_else(|| {
+                service
+                    .as_ref()
+                    .ok()
+                    .and_then(|s| s.status().selected_take_id)
+            });
+        let growing = capture_status
+            .as_ref()
+            .is_some_and(|status| status["transport"] == "recording");
+        let mut looked = disk.fetch();
+        if disk.due() {
+            let (root, folders, error) = (root.clone(), folders.clone(), folder_error.clone());
+            let retry = folders.is_fixed() && folder_state["problem"].is_string();
+            let (take, noted) = (used_take.clone(), takes_noted.clone());
+            looked = disk
+                .start(move || DiskLook::at(&root, folders, error, retry, take, growing, noted))
+                .await
+                .or(looked);
         }
-        // The take that the recorder is writing now.
-        let growing = measured_take.as_deref().filter(|_| {
-            capture_status
+        if let Some(look) = looked {
+            if let Some(e) = look
+                .folder_error
                 .as_ref()
-                .is_some_and(|status| status["transport"] == "recording")
-        });
-        if disk_due || request["op"] == "takes" {
-            takes_known = takes_revision(&folders, growing);
+                .filter(|_| look.folder_error != folder_error)
+            {
+                eprintln!("the recordings folder is not used: {e}");
+            }
+            folders = look.folders;
+            folder_error = look.folder_error;
+            folder_state = look.recordings;
+            transfer_directory = look.transfers;
+            (disk_free_bytes, disk_space_error) = match look.free {
+                Ok(bytes) => (Some(bytes), None),
+                Err(e) => (None, Some(e)),
+            };
+            (measured_take, measured_bytes, measured_error) = match look.take {
+                Some((id, Ok(bytes))) => (Some(id), Some(bytes), None),
+                Some((id, Err(e))) => (Some(id), None, Some(e)),
+                None => (None, None, None),
+            };
+            takes_known = look.revision;
+            takes_noted = look.noted;
+        }
+        let disk_silent = disk.silent();
+        if disk_silent {
+            // The next look that ends says more.
+            folder_state["problem"] = json!(disk_look::SILENT);
         }
         let current_generation = engine.as_ref().map(|e| e.connection_generation());
         // A monitor-only helper owns the audio stream without owning a take.
@@ -2335,12 +2258,16 @@ async fn worker_with_config(
                         }
                         json!({"devices":devices, "scan_pending":scan.is_some(), "scan_error":scan_error})
                     }
-                    "takes" => match s.takes() {
-                        Ok(v) => {
-                            json!({"takes":v.into_iter().map(|(id,manifest)| json!({"id":id,"manifest":manifest})).collect::<Vec<_>>(),"revision":takes_known})
+                    "takes" if disk_silent => json!({"error":disk_look::SILENT}),
+                    "takes" => {
+                        let growing = used_take.filter(|_| growing);
+                        if let Some(revision) =
+                            disk_look::answer_takes(folders.clone(), growing, reply).await
+                        {
+                            takes_known = Some(revision);
                         }
-                        Err(e) => json!({"takes":[],"error":e.to_string()}),
-                    },
+                        continue;
+                    }
                     "command" => {
                         let cmd = &request["command"];
                         let id = cmd["request_id"].as_str().unwrap_or("");
@@ -2411,6 +2338,15 @@ async fn worker_with_config(
                                     transfer.progress.stop();
                                 }
                                 let _ = reply.send(json!({"ok":true,"request_id":id,"error":null}));
+                                continue;
+                            }
+                            if disk_silent && needs_disk(action) {
+                                let response = json!({"ok":false,"request_id":id,"error":disk_look::SILENT});
+                                requests.insert(
+                                    id.to_owned(),
+                                    (cmd.clone(), response.clone(), permit.clone()),
+                                );
+                                let _ = reply.send(response);
                                 continue;
                             }
                             if backend_task.is_some() {
@@ -3699,20 +3635,22 @@ async fn worker_with_config(
                                             Value::String(folder) => Ok(Some(folder.into())),
                                             _ => Err("folder must be a path".to_string()),
                                         };
-                                        folder
-                                            .and_then(|folder| TakeFolders::choose(&root, folder))
-                                            .and_then(|chosen| {
-                                                s.set_take_folders(chosen.all().to_vec())
-                                                    .map_err(|e| e.to_string())?;
-                                                folders = chosen;
-                                                folder_state = folders.to_json(None);
-                                                transfer_directory = folders.transfers();
-                                                // Look at the new disk at once.
-                                                disk_checked = Instant::now()
-                                                    .checked_sub(Duration::from_secs(3))
-                                                    .unwrap_or(disk_checked);
-                                                Ok(())
-                                            })
+                                        let chosen = match folder {
+                                            Ok(folder) => {
+                                                disk_look::choose_folder(&root, folder).await
+                                            }
+                                            Err(e) => Err(e),
+                                        };
+                                        chosen.and_then(|chosen| {
+                                            s.set_take_folders(chosen.all().to_vec())
+                                                .map_err(|e| e.to_string())?;
+                                            folders = chosen;
+                                            folder_state = folders.to_json(None);
+                                            transfer_directory = folders.transfers();
+                                            // Look at the new disk at once.
+                                            disk = DiskWatch::default();
+                                            Ok(())
+                                        })
                                     }
                                 }
                                 "rename_take" => {
