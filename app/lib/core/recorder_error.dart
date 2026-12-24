@@ -79,6 +79,7 @@ String _failed(String action) => switch (action) {
   'import_take' => 'The take was not imported.',
   'export_take' => 'The take was not exported.',
   'delete_take' => 'The take was not deleted.',
+  'rename_take' => 'The take was not renamed.',
   'recover_take' => 'The take was not recovered.',
   'select_device' => 'That interface was not selected.',
   'set_capture_channel_names' => 'The names were not saved.',

@@ -982,6 +982,22 @@ class _RecorderPageState extends State<RecorderPage> {
     }
   }
 
+  /// When the take was recorded and its name, as a file name on any system.
+  String _exportStem(String id) {
+    final take = store.takes.where((take) => take['id'] == id).firstOrNull;
+    final name = String.fromCharCodes(
+      (take == null ? id : _takeName(take))
+          .replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1f\x7f]'), '-')
+          .trim()
+          .runes
+          .take(50),
+    ).replaceAll(RegExp(r'[. ]+$'), '');
+    return [
+      _takeDay(id).replaceAll(':', '-'),
+      name,
+    ].where((part) => part.isNotEmpty).join(' ');
+  }
+
   Future<void> _transferTake({required bool importing, String? takeId}) async {
     if (_transferBusy || store.pending) return;
     if (store.state['input_mode'] != 'live' ||
@@ -1071,11 +1087,12 @@ class _RecorderPageState extends State<RecorderPage> {
         );
       }
       if (!importing) {
+        final stem = _exportStem(takeId!);
         final filename = switch (format) {
-          'wav' => '$takeId.wav',
-          'mix' => '$takeId-mix.wav',
-          'tracks' => '$takeId-tracks',
-          _ => '$takeId-native',
+          'wav' => '$stem.wav',
+          'mix' => '$stem mix.wav',
+          'tracks' => '$stem tracks',
+          _ => '$stem take',
         };
         exportDestination = await _freeName(
           await _withoutLinks(selected),
@@ -1551,7 +1568,15 @@ class _RecorderPageState extends State<RecorderPage> {
   static int? _takeMicros(dynamic id) =>
       int.tryParse(RegExp(r'^take-(\d+)').firstMatch('$id')?.group(1) ?? '');
 
+  /// The day of the week too: a service is found by it.
   static String _takeDate(dynamic id) {
+    final day = _takeDay(id);
+    if (day.isEmpty) return '';
+    const names = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    return '${names[DateTime.parse(day).weekday - 1]} $day';
+  }
+
+  static String _takeDay(dynamic id) {
     final micros = _takeMicros(id);
     if (micros == null) return '';
     try {
@@ -1883,6 +1908,11 @@ class _RecorderPageState extends State<RecorderPage> {
             ? 'Return to live inputs to link a snapshot.'
             : null,
         recover: _canPrepare ? null : 'Return to live inputs to recover.',
+        rename: _transferBusy
+            ? 'Wait for the transfer to finish.'
+            : _canPrepare
+            ? null
+            : 'Return to live inputs and stop first.',
       ),
     );
     if (!mounted || choice == null) return;
@@ -1911,6 +1941,8 @@ class _RecorderPageState extends State<RecorderPage> {
         if (id != null) await _editSnapshot(id);
       case RecorderTakeAction.recover:
         if (id != null) await _recoverTake(id);
+      case RecorderTakeAction.rename:
+        if (id != null) await _renameTake(id);
     }
   }
 
@@ -2968,6 +3000,23 @@ class _RecorderPageState extends State<RecorderPage> {
     if (confirmed) {
       await store.command('recover_take', {'take_id': id, 'confirm': true});
     }
+  }
+
+  Future<void> _renameTake(String id) async {
+    final take = store.takes.where((take) => take['id'] == id).firstOrNull;
+    if (take == null) return;
+    final old = _takeName(take);
+    final entered = await showConsoleNameDialog(
+      context,
+      title: 'Rename take',
+      confirmLabel: 'Rename',
+      initialValue: old,
+      maxLength: 120,
+      typeOver: true,
+    );
+    final name = entered?.trim() ?? '';
+    if (name.isEmpty || name == old || !mounted) return;
+    await store.command('rename_take', {'take_id': id, 'name': name});
   }
 
   Future<void> _deleteTake(RecorderStore store, String id, String name) async {

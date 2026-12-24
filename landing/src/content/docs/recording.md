@@ -33,9 +33,11 @@ The recorder uses the interface's current sample rate. Set the rate, buffer size
 2. Tap the red **Record** key. OpenFader names the take and records every input of the interface.
 3. Tap **Stop**. The take stays open.
 
-The recorder shows how much recording time is left on the disk. It stops by itself before the disk is full.
+The recorder shows how much recording time is left on the disk. It stops by itself before the disk is full. The computer does not go to sleep by itself while it records. Closing the lid of a laptop can still end a recording.
 
-To choose a name before you record, tap **More**, then **New take**.
+If the interface is unplugged, the recording ends and the take is saved up to that moment. Plug it in again and tap **Record** for a new take.
+
+To choose a name before you record, tap **More**, then **New take**. To change it later, open **Takes**, tap the take and tap **Rename**.
 
 ### Track names
 
@@ -71,6 +73,8 @@ On mixers with snapshots, **More** also has **Link mixer snapshot**. The snapsho
 2. Open **Takes**, tap the take and tap **Export**.
 3. Choose **Separate tracks** for one WAV file per channel, or **Stereo mix** for one stereo WAV file.
 4. Pick a folder and wait for the message that the take is exported. Long takes can take several minutes. **Cancel** beside the progress ends the export and removes what was written.
+
+The file or folder is named after the day, the time and the take, for example **2026-12-20 10-02 Take 1 mix.wav**.
 
 Stereo mix combines every recorded track at equal level, centered. If the combined signal would clip, OpenFader reduces the level of the entire mix to prevent clipping. It does not include the mixer's live fader settings, EQ, dynamics or effects. It does not assume any recorded channel is a master output.
 

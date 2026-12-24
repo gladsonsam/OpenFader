@@ -2243,6 +2243,7 @@ async fn worker_with_config(
                                 "set_capture_channel_names"
                                     | "configure_monitor"
                                     | "set_take_gain"
+                                    | "rename_take"
                                     | "set_track_mix"
                                     | "annotate"
                                     | "list_annotations"
@@ -3331,7 +3332,7 @@ async fn worker_with_config(
                                         }
                                     }
                                 }
-                                "delete_take" | "set_take_gain" | "recover_take"
+                                "delete_take" | "set_take_gain" | "rename_take" | "recover_take"
                                     if transfer.as_ref().is_some_and(|t| {
                                         t.cmd["args"]["take_id"] == args["take_id"]
                                     }) =>
@@ -3362,6 +3363,18 @@ async fn worker_with_config(
                                     }
                                 }
                                 "set_track_mix" => Ok(()),
+                                "rename_take" => {
+                                    if capture_active || s.status().transport != "stopped" {
+                                        Err("stop recording, playback and monitoring before renaming a take".into())
+                                    } else {
+                                        match (args["take_id"].as_str(), args["name"].as_str()) {
+                                            (Some(id), Some(name)) => {
+                                                s.rename_take(id, name).map_err(|e| e.to_string())
+                                            }
+                                            _ => Err("take_id and name required".into()),
+                                        }
+                                    }
+                                }
                                 "set_take_gain" => {
                                     if capture_active || s.status().transport != "stopped" {
                                         Err("stop recording, playback and monitoring before changing audio gain".into())

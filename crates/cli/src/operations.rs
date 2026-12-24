@@ -16,6 +16,7 @@ pub const RECORDER_ACTIONS: &[&str] = &[
     "stop",
     "delete_take",
     "set_take_gain",
+    "rename_take",
     "recover_take",
     "import_take",
     "export_take",
