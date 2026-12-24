@@ -151,6 +151,11 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
         send_mix::tap_apply(self, &mix_sends(), selection, &review.plan, check, progress).await
     }
 
+    // ---- Channel processing ----
+    fn guarded_processor_targets(&self) -> Option<Vec<openfader_core::input_processors::GuardedProcessorTargets>> {
+        Some(guarded_processors(self, |strip, processor| self.guarded_processor_applicable(strip, processor)))
+    }
+
     // ---- Groups ----
     fn group_assign_caps(&self) -> (bool, bool) { (true, false) }
 

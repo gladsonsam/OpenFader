@@ -161,15 +161,21 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
     /// 1..8; honestly unavailable until the /meters/16 stream lands).
     fn automix_gain_param(&self) -> Option<&'static str> { Some("x32:automix_gain") }
     fn guarded_processor_targets(&self) -> Option<Vec<openfader_core::input_processors::GuardedProcessorTargets>> {
-        Some(["eq", "gate", "compressor", "channel_processing"].into_iter().map(|processor| {
-            let topology = MixerDriver::topology(self);
-            let strip_keys = (0..MixerDriver::strip_count(self)).filter_map(|index| {
-                let strip = StripId(index as u16);
-                self.guarded_processor_applicable(strip, processor)
-                    .then(|| openfader_core::strip_key_for_index(&topology, index)).flatten()
-            }).collect();
-            openfader_core::input_processors::GuardedProcessorTargets { processor: processor.into(), strip_keys }
-        }).collect())
+        Some(guarded_processors(self, |strip, processor| self.guarded_processor_applicable(strip, processor)))
+    }
+    fn paired_preset_field(&self, field: &str) -> bool {
+        openfader_proto_x32::X32Driver::paired_preset_field(self, field)
+    }
+    fn paired_channel_guard(&self) -> bool { true }
+    async fn paired_input_processor(
+        &self,
+        members: [StripId; 2],
+        processor: &str,
+        write: Option<(&str, ParamValue)>,
+        expected: Option<&serde_json::Value>,
+        check: openfader_core::input_processors::RecallCheck<'_>,
+    ) -> anyhow::Result<(serde_json::Value, Vec<openfader_core::ParamUpdate>)> {
+        openfader_proto_x32::X32Driver::paired_input_processor(self, members, processor, write, expected, check).await
     }
 
     // ---- Sends and mixes ----

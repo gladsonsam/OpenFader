@@ -501,7 +501,7 @@ impl WingDriver {
 }
 
 /// Whether two values can be the same step of the mixer's own scale.
-fn same_step(now: &ParamValue, wanted: &ParamValue) -> bool {
+pub(crate) fn same_step(now: &ParamValue, wanted: &ParamValue) -> bool {
     match (now, wanted) {
         (ParamValue::Float(now), ParamValue::Float(wanted)) => {
             (now - wanted).abs() <= (wanted.abs() * 0.004).max(0.01)

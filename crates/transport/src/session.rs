@@ -1088,6 +1088,18 @@ impl OscSession {
             .map(|(_, message)| message)
     }
 
+    /// A plain read that accepts only one shape of reply, with the time at
+    /// which that reply came in.
+    pub async fn query_received_shape(
+        &self,
+        addr: &str,
+        timeout: Duration,
+        accepts: fn(&OscMessage) -> bool,
+    ) -> anyhow::Result<(std::time::Instant, OscMessage)> {
+        self.query_received_filtered_timeout(addr, vec![], timeout, ReplyPredicate::Shape(accepts))
+            .await
+    }
+
     /// A read whose request carries arguments. It may repeat like any other
     /// read, so the operation must not change anything in the mixer.
     pub async fn read_with_args_timeout(

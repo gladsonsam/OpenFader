@@ -140,6 +140,22 @@ impl XAirDriver {
         Ok(ActiveSource { mode, index })
     }
 
+    /// Whether the channel still listens to this source. The bank and its
+    /// selector are read together, as it is known what they have to be.
+    async fn source_is(&self, strip: StripId, source: &ActiveSource) -> anyhow::Result<bool> {
+        let ch = self.check_channel(strip.0)?;
+        let session = self.session().await?.as_ref().unwrap().clone();
+        let (addr, last) = if source.mode == 0 {
+            (format!("/ch/{ch:02}/config/insrc"), 18)
+        } else {
+            (input::config_rtnsrc(ch), 17)
+        };
+        let mode_addr = format!("/ch/{ch:02}/preamp/rtnsw");
+        let (mode, index) = tokio::try_join!(session.query(&mode_addr), session.query(&addr))?;
+        Ok(input::source_selector(&mode, 1)? == source.mode
+            && input::source_selector(&index, last)? == source.index)
+    }
+
     pub(super) async fn active_source_label(&self, strip: StripId) -> anyhow::Result<String> {
         Ok(self.active_source(strip).await?.label(self.model_facts()))
     }
@@ -650,7 +666,21 @@ impl XAirDriver {
         };
         let session = self.session().await?.as_ref().unwrap().clone();
         let read = || scope.values(&session, param, None);
-        let before = read().await?;
+        // The last look, right before the send and at the end: source, value
+        // and stored selectors in one round trip.
+        let look = || async {
+            let configs = async {
+                if expected.contains_key("xair:preamp_state") {
+                    scope.confirm_configs(&session, param).await?;
+                }
+                Ok::<_, anyhow::Error>(())
+            };
+            tokio::try_join!(read(), self.source_is(strip, &scope.source), configs)
+                .map(|(values, same_source, ())| (values, same_source))
+        };
+        let (before, now) = tokio::join!(read(), self.fresh_preamp_scope(strip));
+        anyhow::ensure!(now? == scope, ScopeMoved);
+        let before = before?;
         let index = scope
             .heads
             .iter()
@@ -688,13 +718,10 @@ impl XAirDriver {
         let receipt = |started, observed: &[ParamValue]| {
             direct_receipt.then(|| (started, observed[index].clone()))
         };
-        anyhow::ensure!(self.fresh_preamp_scope(strip).await? == scope, ScopeMoved);
-        if expected.contains_key("xair:preamp_state") {
-            scope.confirm_configs(&session, param).await?;
-        }
         let started = Instant::now();
+        let (last, same_source) = look().await?;
         anyhow::ensure!(
-            self.active_source(strip).await? == scope.source && read().await? == before,
+            same_source && last == before,
             "xair: preamp scope or value changed; reopen the control"
         );
         authorize()?;
@@ -733,35 +760,35 @@ impl XAirDriver {
             // observations, so their physical changes must still invalidate.
             let publishing = direct_receipt.then_some(&desired[index]);
             let settle = || scope.values(&session, param, publishing);
-            // Allow one late pre-image. A different edit is never overwritten.
-            let first = settle().await?;
-            if first != desired {
-                anyhow::ensure!(
-                    first
-                        .iter()
-                        .zip(&before)
-                        .zip(&desired)
-                        .all(|((actual, old), new)| actual == new || actual == old),
-                    "unexpected physical preamp change"
-                );
-                tokio::time::sleep(std::time::Duration::from_millis(35)).await;
-                let second = settle().await?;
-                if second == before {
-                    return Err(WriteLost.into());
+            let settled = async {
+                // Allow one late pre-image. A different edit is never overwritten.
+                let first = settle().await?;
+                if first != desired {
+                    anyhow::ensure!(
+                        first
+                            .iter()
+                            .zip(&before)
+                            .zip(&desired)
+                            .all(|((actual, old), new)| actual == new || actual == old),
+                        "unexpected physical preamp change"
+                    );
+                    tokio::time::sleep(std::time::Duration::from_millis(35)).await;
+                    let second = settle().await?;
+                    if second == before {
+                        return Err(WriteLost.into());
+                    }
+                    anyhow::ensure!(second == desired, "gain or phantom did not settle");
                 }
-                anyhow::ensure!(second == desired, "gain or phantom did not settle");
-            }
-            anyhow::ensure!(
-                self.fresh_preamp_scope(strip).await? == scope,
-                "preamp route changed"
-            );
-            if expected.contains_key("xair:preamp_state") {
-                scope.confirm_configs(&session, param).await?;
-            }
+                Ok::<_, anyhow::Error>(())
+            };
+            // Both leave after the write.
+            let (settled, now) = tokio::join!(settled, self.fresh_preamp_scope(strip));
+            settled?;
+            anyhow::ensure!(now? == scope, "preamp route changed");
             let started = Instant::now();
-            let observed = read().await?;
+            let (observed, same_source) = look().await?;
             anyhow::ensure!(
-                observed == desired && self.active_source(strip).await? == scope.source,
+                observed == desired && same_source,
                 "preamp route or value changed"
             );
             authorize()?;

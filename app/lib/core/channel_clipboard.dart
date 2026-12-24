@@ -48,9 +48,15 @@ class ChannelProcessingPaste {
   final String source, destination;
   final List<ProcessingChanges> groups;
   final bool inactive;
+
+  /// Processors with another model, whose settings are not known.
+  final List<String> leftOut;
   ChannelProcessingPaste(this.source, this.destination,
-      {required List<ProcessingChanges> groups, required this.inactive})
-      : groups = List.unmodifiable(groups);
+      {required List<ProcessingChanges> groups,
+      required this.inactive,
+      List<String> leftOut = const []})
+      : groups = List.unmodifiable(groups),
+        leftOut = List.unmodifiable(leftOut);
 
   int get settings => groups.fold(0, (sum, group) => sum + group.rows.length);
 
@@ -60,7 +66,11 @@ class ChannelProcessingPaste {
       1 => '1 change verified',
       _ => '$settings changes verified',
     };
-    return inactive ? '$text · Inactive settings unchanged' : text;
+    return [
+      text,
+      if (inactive) 'Inactive settings unchanged',
+      if (leftOut.isNotEmpty) '${leftOut.join(', ')} left out',
+    ].join(' · ');
   }
 }
 

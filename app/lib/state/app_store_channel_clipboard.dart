@@ -30,17 +30,43 @@ class _ChannelProcessingPlan {
 /// Composes the existing strict provider lane into one complete DSP block.
 /// Named subsets and the live clipboard use the same review and write path.
 extension _ChannelClipboard on _AppStorePresets {
-  List<String> _channelProcessingFields(ProcessorPresetTarget target) => [
-        for (final field in engine.supportedParams)
-          if (channelProcessingField(field) &&
-              _presetFieldApplies(target, field))
-            field,
+  List<String> _channelProcessingFields(ProcessorPresetTarget target) {
+    final out = _leftOutProcessors(target);
+    return [
+      for (final field in engine.supportedParams)
+        if (channelProcessingField(field) &&
+            _presetFieldApplies(target, field) &&
+            !out.any((kind) => _processorHas(kind, field)))
+          field,
+    ];
+  }
+
+  bool _processorHas(ProcessorPresetKind kind, String field) =>
+      field.startsWith(switch (kind) {
+        ProcessorPresetKind.gate => 'gate_',
+        ProcessorPresetKind.compressor => 'comp_',
+        _ => 'eq',
+      });
+
+  /// Processors of this strip that have another model than the known one.
+  List<ProcessorPresetKind> _leftOutProcessors(ProcessorPresetTarget target) =>
+      [
+        for (final kind in const [
+          ProcessorPresetKind.eq,
+          ProcessorPresetKind.gate,
+          ProcessorPresetKind.compressor,
+        ])
+          if (_presetModelLoaded(target, kind) == false &&
+              engine.supportedParams.any((field) =>
+                  _processorHas(kind, field) &&
+                  _presetFieldApplies(target, field)))
+            kind,
       ];
 
   String _channelProcessingDomain(ChannelProcessingTarget target) =>
       jsonEncode({
         for (final f in (_channelProcessingFields(target.blocks.first)..sort()))
-          f: _presetPresentation(target.blocks.first, f),
+          f: _presetPresentation(target.blocks.first, f, domain: true),
       });
 
   ChannelProcessingTarget? _captureChannelProcessingTarget(
@@ -102,7 +128,7 @@ extension _ChannelClipboard on _AppStorePresets {
       return 'Channel processing support or access changed. Reopen the popup.';
     }
     for (final block in target.blocks) {
-      final error = presetTargetError(block);
+      final error = _presetTargetProblem(block, channel: true);
       if (error != null) return error;
     }
     final anchor = target.blocks.first;
@@ -145,6 +171,12 @@ extension _ChannelClipboard on _AppStorePresets {
     if (paste) {
       final copy = _channelClipboard;
       if (copy == null) return 'Copy channel processing first.';
+      if (copy.driver == anchor.driver &&
+          copy.family == anchor.family &&
+          !setEquals(copy.values.keys.toSet(), fields.toSet())) {
+        return 'The two channels have different processor models. '
+            'Copy EQ, gate or compressor alone.';
+      }
       if (copy.driver != anchor.driver ||
           copy.family != anchor.family ||
           copy.domain != _channelProcessingDomain(target)) {
@@ -289,7 +321,12 @@ extension _ChannelClipboard on _AppStorePresets {
         final rows = [
           for (final field in changes)
             if ((pair?.shared.contains(field) ?? false) == shared)
-              _describeChange(field, current, copy.values),
+              _describeChange(
+                recall.target.channel,
+                field,
+                current,
+                copy.values,
+              ),
         ];
         if (rows.isEmpty) continue;
         groups.add((
@@ -307,6 +344,9 @@ extension _ChannelClipboard on _AppStorePresets {
         channel(recall.target.name, recall.target.key),
         groups: groups,
         inactive: inactive,
+        leftOut: [
+          for (final kind in _leftOutProcessors(recall.target)) kind.label,
+        ],
       );
       if (changes.isNotEmpty) {
         _channelPlans[proposal] = _ChannelProcessingPlan(

@@ -91,9 +91,14 @@ impl Engine {
                         frame.presentations.insert(0, json!({ "destination": destination }));
                     }
                 }
-                if let Some(control) = self.drv(&driver).linked_control(def.id) {
-                    let mut row = json!({ "linked_control": control });
-                    if self.drv(&driver).paired_preset_field(def.id) {
+                let linked_control = self.drv(&driver).linked_control(def.id);
+                let paired_preset = self.drv(&driver).paired_preset_field(def.id);
+                if linked_control.is_some() || paired_preset {
+                    let mut row = json!({});
+                    if let Some(control) = linked_control {
+                        row["linked_control"] = json!(control);
+                    }
+                    if paired_preset {
                         row["paired_preset"] = json!(true);
                         if self.drv(&driver).paired_channel_guard() {
                             row["paired_channel"] = json!(true);

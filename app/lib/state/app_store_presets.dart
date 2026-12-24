@@ -180,13 +180,27 @@ mixin _AppStorePresets on _AppStoreContext {
     return const {'in', 'ret', 'fxret', 'return'}.contains(_presetFamily(channel)?['kind']);
   }
 
-  bool _presetFieldApplies(ProcessorPresetTarget target, String field) {
-    if (!_stripParamApplies(target.channel, field)) return false;
-    final scopes = engine.parameterMetadata[field]?['scopes'];
-    final family = _presetFamily(target.channel);
-    final familyScopes = family?['params_scope'];
-    final kinds = familyScopes is List ? familyScopes : [family?['kind']];
-    return scopes is List && scopes.any(kinds.contains);
+  bool _presetFieldApplies(ProcessorPresetTarget target, String field) =>
+      _stripParamApplies(target.channel, field) &&
+      !mixerProviderPolicy(target.driver).presetFieldFixed(
+          field, _presetFamily(target.channel)?['kind'] as String?);
+
+  /// Whether the processor has the model that presets are for. Null until the
+  /// mixer has told. A strip that cannot tell has another, fixed one.
+  bool? _presetModelLoaded(
+      ProcessorPresetTarget target, ProcessorPresetKind kind) {
+    final fields = mixerProviderPolicy(target.driver).presetModelFields(kind);
+    if (fields.isEmpty) return true;
+    final field =
+        fields.where((f) => _presetFieldApplies(target, f)).firstOrNull;
+    if (field == null) return false;
+    final value = _maps.confirmed[target.channel]?[field];
+    if (value is! num ||
+        !engine.valueKnown(target.channel, field) ||
+        _presetVerifiedFields[target.channel]?.contains(field) != true) {
+      return null;
+    }
+    return value == 0;
   }
 
   String? _presetCatalogueError(ProcessorPresetTarget target) {
@@ -290,7 +304,12 @@ mixin _AppStorePresets on _AppStoreContext {
   }
 
   @override
-  String? presetTargetError(ProcessorPresetTarget target) {
+  String? presetTargetError(ProcessorPresetTarget target) =>
+      _presetTargetProblem(target);
+
+  /// A copy of the whole channel leaves out a processor with another model.
+  String? _presetTargetProblem(ProcessorPresetTarget target,
+      {bool channel = false}) {
     if (_presetFields(target)
         .any((field) => !_accessParamAllowed(target.channel, field))) {
       return 'This processor is limited on this device.';
@@ -326,6 +345,16 @@ mixin _AppStorePresets on _AppStoreContext {
     }
     final protection = _inputPresetProtection(target);
     if (protection != null) return protection;
+    final loaded = _presetModelLoaded(target, target.kind);
+    if (loaded == null) {
+      return 'Waiting for the ${target.kind.label} model of this channel.';
+    }
+    if (!loaded) {
+      return channel
+          ? null
+          : 'Only the standard ${target.kind.label} model has presets. '
+              'This channel has another one.';
+    }
     for (final field in _presetFields(target)) {
       if (!engine.valueKnown(target.channel, field) ||
           !ps.confirmedKnown(_maps, target.channel, field) ||
@@ -380,8 +409,17 @@ mixin _AppStorePresets on _AppStoreContext {
             (field == 'link' || recall.contains(field)),
       );
 
-  Map<String, dynamic>? _presetPresentation(ProcessorPresetTarget target, String field) =>
+  /// What the mixer offers for [field] on this strip. A choice can depend on
+  /// the setting itself, so a value of [saved] counts as the one in use. A
+  /// [domain] is compared between channels and leaves the value in use out.
+  Map<String, dynamic>? _presetPresentation(
+          ProcessorPresetTarget target, String field,
+          {Map<String, Object>? saved, bool domain = false}) =>
       parameterPresentation(engine.parameterMetadata[field], (id) {
+        if (id == field && domain) return null;
+        if (id == field && saved?[id] is num) {
+          return (saved![id] as num).toDouble();
+        }
         final value = _maps.confirmed[target.channel]?[id];
         if (!engine.valueKnown(target.channel, id) ||
             _presetVerifiedFields[target.channel]?.contains(id) != true) {
@@ -405,7 +443,7 @@ mixin _AppStorePresets on _AppStoreContext {
                 false))) {
       return 'Waiting for the mixer to provide ${_presetSettingLabel(field)}. Try again when it is ready.';
     }
-    final metadata = _presetPresentation(target, field);
+    final metadata = _presetPresentation(target, field, saved: saved);
     if (metadata?['available'] == false || metadata?['hidden'] == true) {
       return 'Waiting for the mixer’s supported ${_presetSettingLabel(field)} options.';
     }
@@ -699,7 +737,7 @@ mixin _AppStorePresets on _AppStoreContext {
       recall.error ??
       (recall.generation != _presetGeneration
           ? 'The preset operation was cancelled.'
-          : presetTargetError(recall.target));
+          : _presetTargetProblem(recall.target, channel: recall.processing));
 
   @override
   void _pollPresetRecalls(double now) {

@@ -431,6 +431,29 @@ impl X32Driver {
             _ => false,
         };
         let agrees = |reply: &rosc::OscMessage| m.decode(reply).is_ok_and(|read| ok(&read));
+        if param == "gain" && !session.logging_writes() {
+            session.send(&m.path, vec![arg]).await?;
+            // The route is read again with the value. If the input still has
+            // this preamp, nobody has to ask for its gain once more.
+            let asked = Instant::now();
+            let (actual, route) = tokio::join!(
+                session.query_timeout(&m.path, crate::QUERY_TIMEOUT),
+                self.preamp_route(strip)
+            );
+            self.ensure_current(&session)?;
+            let read = m.decode(&actual?)?;
+            ensure!(
+                ok(&read),
+                "x32: headamp readback did not match the requested write"
+            );
+            let same = route.is_ok_and(|(source, index)| {
+                index == captured_headamp && source == *captured_source
+            });
+            if let (true, ParamValue::Float(level)) = (same, read) {
+                edit::shown(asked, level);
+            }
+            return Ok(());
+        }
         // Fresh independent readback of the same physical leaf.
         let Some(actual) = self.send_and_read(&session, &m.path, arg, &agrees).await? else {
             return Ok(());

@@ -555,8 +555,16 @@ class ChannelPasteReview extends StatelessWidget {
             ),
             child: changes(group),
           ),
-        if (proposal.inactive || proposal.settings > 1) ...[
+        if (proposal.inactive ||
+            proposal.leftOut.isNotEmpty ||
+            proposal.settings > 1) ...[
           const SizedBox(height: AppDesign.spaceMd),
+          if (proposal.leftOut.isNotEmpty)
+            Text(
+              '${proposal.leftOut.join(', ')} left out. '
+              'Only standard models can be copied.',
+              style: hint,
+            ),
           if (proposal.inactive)
             Text('Inactive settings unchanged', style: hint),
           if (proposal.settings > 1)

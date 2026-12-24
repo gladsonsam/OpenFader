@@ -80,7 +80,7 @@ extension _InputPresetGuards on _AppStorePresets {
 
   String _inputFieldDomain(ProcessorPresetTarget target) => jsonEncode({
         for (final f in (_presetFields(target)..sort()))
-          f: _presetPresentation(target, f),
+          f: _presetPresentation(target, f, domain: true),
       });
 
   String? _inputClipboardReadyError(ProcessorPresetTarget target) {
