@@ -9,6 +9,7 @@ import 'core/client_policy.dart';
 import 'core/master_updates.dart';
 import 'core/mixer_check.dart';
 import 'core/monitor_page.dart';
+import 'core/plain_error.dart';
 import 'core/plain_key.dart';
 import 'core/provider_diagnostics.dart';
 
@@ -812,6 +813,9 @@ class EngineState {
 
   /// Nothing that is changed goes to a mixer.
   bool get noMixer => driver == 'sim' || prepared;
+
+  /// [model] for a person. Working offline there is none.
+  String get shownModel => driver == 'sim' ? 'Offline' : model;
   List<Strip> _strips = [];
 
   /// Without those the host does not show to this device.
@@ -2386,7 +2390,10 @@ class EngineState {
           }
         }
         servers = found.values.toList();
-        serverDiscoveryError = e['error'] as String?;
+        serverDiscoveryError = switch (e['error']) {
+          final String error => plainError(error),
+          _ => null,
+        };
         return true;
       case 'devices':
         final raw = (e['list'] as List?) ?? const [];
