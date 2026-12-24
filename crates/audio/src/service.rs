@@ -129,8 +129,12 @@ fn best_config(
 }
 
 fn capture_segment_frames(rate: u32, layout: ChannelLayout) -> u64 {
-    // Ten minutes where possible, always below the RIFF/WAV 32-bit size limit.
-    (u64::from(rate) * 600).min(layout.max_segment_frames())
+    // Ten minutes where possible, always below the RIFF/WAV 32-bit size limit
+    // and below the largest file of a FAT32 disk, which is a few bytes less.
+    let largest = (u64::from(u32::MAX) - crate::HEADER_BYTES) / layout.frame_bytes();
+    (u64::from(rate) * 600)
+        .min(layout.max_segment_frames())
+        .min(largest)
 }
 
 #[path = "capture_session.rs"]
