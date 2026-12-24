@@ -1002,90 +1002,81 @@ class _NativeFxDetail extends StatelessWidget {
     String name(DestinationControlVm control) =>
         '${control.label}'
         '${control.authority == 'accepted' ? ' (unconfirmed)' : ''}';
-    return _FxGroups(
-      children: [
-        if (chooses ||
-            presets ||
-            tapControls.isNotEmpty ||
-            switches.isNotEmpty)
-          ConsoleGroup(
-            title: controls.first.targetLabel,
-            children: [
-              _FxRows(children: [
-                if (chooses)
-                  Builder(
-                    builder: (anchor) => ConsoleChoiceRow(
-                      label: 'Effect',
-                      semanticLabel: 'Effect type',
-                      value: selector.valueLabel ?? 'Choose effect',
-                      onTap: store.destinationControlIsCurrent(selector)
-                          ? () => _choose(anchor, selector)
-                          : null,
-                    ),
-                  ),
-                for (final control in switches)
-                  Tooltip(
-                    message: control.description,
-                    child: control.isOffOn
-                        ? ConsoleSwitchRow(
-                            label: name(control),
-                            value: control.value == control.choices.last.value,
-                            onChanged: store.destinationControlIsCurrent(control)
-                                ? (on) => _report(
-                                    context,
-                                    store.setDestinationControl(
-                                      control,
-                                      on
-                                          ? control.choices.last.value
-                                          : control.choices.first.value,
-                                    ),
-                                  )
-                                : null,
-                          )
-                        : ConsoleChoicesRow<double>(
-                            label: name(control),
-                            options: [
-                              for (final choice in control.choices)
-                                (choice.value, choice.label),
-                            ],
-                            selected: control.value,
-                            onSelected: store.destinationControlIsCurrent(control)
-                                ? (value) => _report(
-                                    context,
-                                    store.setDestinationControl(control, value),
-                                  )
-                                : null,
-                          ),
-                  ),
-                if (presets || tapControls.isNotEmpty)
-                  ConsoleKeys(
-                    fill: true,
-                    children: [
-                      if (presets)
-                        FxPresetActions(store: store, target: selector.target),
-                      for (final control in tapControls)
-                        Tooltip(
-                          message: 'Tap tempo for ${control.destinationName}',
-                          child: ConsoleKey(
-                            expand: true,
-                            label: tapControls.length == 1
-                                ? 'Tap tempo'
-                                : 'Tap ${control.label}',
-                            onPressed: store.destinationControlIsCurrent(control)
-                                ? () => _report(
-                                    context,
-                                    store.tapDestinationControl(control),
-                                  )
-                                : null,
-                          ),
-                        ),
-                    ],
-                  ),
-              ]),
-            ],
+    final low = _low(context);
+    final preset = [
+      if (presets) FxPresetActions(store: store, target: selector.target),
+    ];
+    final taps = [
+      for (final control in tapControls)
+        Tooltip(
+          message: 'Tap tempo for ${control.destinationName}',
+          child: ConsoleKey(
+            expand: true,
+            label: tapControls.length == 1
+                ? 'Tap tempo'
+                : 'Tap ${control.label}',
+            onPressed: store.destinationControlIsCurrent(control)
+                ? () => _report(
+                    context,
+                    store.tapDestinationControl(control),
+                  )
+                : null,
           ),
-        if (values.isNotEmpty)
-          ConsoleGroup(
+        ),
+    ];
+    final choice = [
+      if (chooses)
+        Builder(
+          builder: (anchor) => ConsoleChoiceRow(
+            label: 'Effect',
+            semanticLabel: 'Effect type',
+            value: selector.valueLabel ?? 'Choose effect',
+            onTap: store.destinationControlIsCurrent(selector)
+                ? () => _choose(anchor, selector)
+                : null,
+          ),
+        ),
+    ];
+    final state = [
+      for (final control in switches)
+        Tooltip(
+          message: control.description,
+          child: control.isOffOn
+              ? ConsoleSwitchRow(
+                  label: name(control),
+                  value: control.value == control.choices.last.value,
+                  onChanged: store.destinationControlIsCurrent(control)
+                      ? (on) => _report(
+                          context,
+                          store.setDestinationControl(
+                            control,
+                            on
+                                ? control.choices.last.value
+                                : control.choices.first.value,
+                          ),
+                        )
+                      : null,
+                )
+              : ConsoleChoicesRow<double>(
+                  label: name(control),
+                  options: [
+                    for (final choice in control.choices)
+                      (choice.value, choice.label),
+                  ],
+                  selected: control.value,
+                  onSelected: store.destinationControlIsCurrent(control)
+                      ? (value) => _report(
+                          context,
+                          store.setDestinationControl(control, value),
+                        )
+                      : null,
+                ),
+        ),
+    ];
+    final title = controls.first.targetLabel;
+    final setting = values.isEmpty
+        ? null
+        : ConsoleGroup(
             title: 'Settings',
             children: [
               _FxValues(
@@ -1114,8 +1105,22 @@ class _NativeFxDetail extends StatelessWidget {
                 ],
               ),
             ],
-          ),
-      ],
+          );
+    return _FxGroups(
+      children: low
+          ? [
+              _FxHead(title: title, rows: state, keys: taps),
+              ?setting,
+              _FxHead(title: 'Setup', rows: choice, keys: preset),
+            ]
+          : [
+              _FxHead(
+                title: title,
+                rows: [...choice, ...state],
+                keys: [...preset, ...taps],
+              ),
+              ?setting,
+            ],
     );
   }
 
@@ -1270,9 +1275,11 @@ class _LegacyFxDetail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final knobs = store.knobs;
-    final keys = [
+    final presets = [
       if (slot.presetTarget case final target?)
         FxPresetActions(store: store, target: target),
+    ];
+    final taps = [
       if (store.tapVisible)
         ConsoleKey(
           expand: true,
@@ -1289,74 +1296,63 @@ class _LegacyFxDetail extends StatelessWidget {
     ];
     final mode = slot.mode;
     final owners = mode?.description ?? slot.effect?.inserts ?? '';
-    return _FxGroups(
-      children: [
-        if (store.typeShown ||
-            keys.isNotEmpty ||
-            mode != null ||
-            slot.effect != null ||
-            store.stateControlsSupported ||
-            slot.processorMeters.isNotEmpty)
-          ConsoleGroup(
-            title: slot.name,
-            note: owners.isEmpty ? null : owners,
-            children: [
-              if (slot.processorMeters.isNotEmpty) _FxSignalPath(slot),
-              _FxRows(children: [
-                if (store.typeShown)
-                  Builder(
-                    builder: (anchor) => ConsoleChoiceRow(
-                      label: 'Effect',
-                      semanticLabel: 'Effect type',
-                      value: store.typeLabel(slot.type),
-                      onTap: store.typeOptions.isEmpty
-                          ? null
-                          : () => _chooseType(anchor),
-                    ),
-                  ),
-                if (mode != null && !mode.readOnly && mode.choices.length == 2)
-                  ConsoleChoicesRow<double>(
-                    label: mode.label,
-                    options: [
-                      for (final choice in mode.choices)
-                        (choice.value, choice.label),
-                    ],
-                    selected: mode.value,
-                    onSelected: store.destinationControlIsCurrent(mode)
-                        ? (_) => _changeMode(context, mode)
-                        : null,
-                  ),
-                if (slot.effect case final effect?)
-                  ConsoleChoicesRow<bool>(
-                    label: 'State',
-                    semanticLabel: '${slot.name} state',
-                    options: const [(true, 'On'), (false, 'Bypassed')],
-                    selected: effect.on,
-                    unavailableReason: effect.reason,
-                    onSelected: effect.reason == null && effect.on != null
-                        ? (on) => _reportFxEdit(context, () => effect.set(on))
-                        : null,
-                  ),
-                if (store.stateControlsSupported) ...[
-                  ConsoleSwitchRow(
-                    label: 'On',
-                    semanticLabel: '${slot.name} on',
-                    value: slot.on,
-                    onChanged: store.setOn,
-                  ),
-                  ConsoleSwitchRow(
-                    label: 'Bypass',
-                    semanticLabel: 'Bypass ${slot.name}',
-                    value: slot.bypass,
-                    onChanged: store.setBypass,
-                  ),
-                ],
-                if (keys.isNotEmpty) ConsoleKeys(fill: true, children: keys),
-              ]),
-            ],
+    final choice = [
+      if (store.typeShown)
+        Builder(
+          builder: (anchor) => ConsoleChoiceRow(
+            label: 'Effect',
+            semanticLabel: 'Effect type',
+            value: store.typeLabel(slot.type),
+            onTap: store.typeOptions.isEmpty
+                ? null
+                : () => _chooseType(anchor),
           ),
-        if (knobs.isNotEmpty || store.banks.isNotEmpty)
-          ConsoleGroup(
+        ),
+      if (mode != null && !mode.readOnly && mode.choices.length == 2)
+        ConsoleChoicesRow<double>(
+          label: mode.label,
+          options: [
+            for (final choice in mode.choices)
+              (choice.value, choice.label),
+          ],
+          selected: mode.value,
+          onSelected: store.destinationControlIsCurrent(mode)
+              ? (_) => _changeMode(context, mode)
+              : null,
+        ),
+    ];
+    final state = [
+      if (slot.effect case final effect?)
+        ConsoleChoicesRow<bool>(
+          label: 'State',
+          semanticLabel: '${slot.name} state',
+          options: const [(true, 'On'), (false, 'Bypassed')],
+          selected: effect.on,
+          unavailableReason: effect.reason,
+          onSelected: effect.reason == null && effect.on != null
+              ? (on) => _reportFxEdit(context, () => effect.set(on))
+              : null,
+        ),
+      if (store.stateControlsSupported) ...[
+        ConsoleSwitchRow(
+          label: 'On',
+          semanticLabel: '${slot.name} on',
+          value: slot.on,
+          onChanged: store.setOn,
+        ),
+        ConsoleSwitchRow(
+          label: 'Bypass',
+          semanticLabel: 'Bypass ${slot.name}',
+          value: slot.bypass,
+          onChanged: store.setBypass,
+        ),
+      ],
+    ];
+    final path = slot.processorMeters.isEmpty ? null : _FxSignalPath(slot);
+    final note = owners.isEmpty ? null : owners;
+    final setting = knobs.isEmpty && store.banks.isEmpty
+        ? null
+        : ConsoleGroup(
             title: 'Settings',
             children: [
               if (store.banks.isNotEmpty)
@@ -1400,8 +1396,30 @@ class _LegacyFxDetail extends StatelessWidget {
                   ],
                 ),
             ],
-          ),
-      ],
+          );
+    return _FxGroups(
+      children: _low(context)
+          ? [
+              _FxHead(
+                title: slot.name,
+                note: note,
+                path: path,
+                rows: state,
+                keys: taps,
+              ),
+              ?setting,
+              _FxHead(title: 'Setup', rows: choice, keys: presets),
+            ]
+          : [
+              _FxHead(
+                title: slot.name,
+                note: note,
+                path: path,
+                rows: [...choice, ...state],
+                keys: [...presets, ...taps],
+              ),
+              ?setting,
+            ],
     );
   }
 
@@ -1437,6 +1455,45 @@ class _LegacyFxDetail extends StatelessWidget {
   );
 }
 
+/// Whether a phone lies on its side. What is set during a show then comes
+/// first, and what is chosen before it comes last.
+bool _low(BuildContext context) =>
+    AppDesign.landscapePhone(MediaQuery.sizeOf(context));
+
+/// What an effect has beside its values. Nothing without any of it.
+class _FxHead extends StatelessWidget {
+  final String title;
+  final String? note;
+  final Widget? path;
+  final List<Widget> rows, keys;
+  const _FxHead({
+    required this.title,
+    required this.rows,
+    required this.keys,
+    this.note,
+    this.path,
+  });
+
+  bool get isEmpty =>
+      note == null && path == null && rows.isEmpty && keys.isEmpty;
+
+  @override
+  Widget build(BuildContext context) => ConsoleGroup(
+    title: title,
+    note: note,
+    children: [
+      ?path,
+      if (rows.isNotEmpty || keys.isNotEmpty)
+        _FxRows(
+          children: [
+            ...rows,
+            if (keys.isNotEmpty) ConsoleKeys(fill: true, children: keys),
+          ],
+        ),
+    ],
+  );
+}
+
 /// The surfaces of the selected effect.
 class _FxGroups extends StatelessWidget {
   final List<Widget> children;
@@ -1447,7 +1504,10 @@ class _FxGroups extends StatelessWidget {
     mainAxisSize: MainAxisSize.min,
     crossAxisAlignment: CrossAxisAlignment.stretch,
     spacing: AppDesign.spaceMd,
-    children: children,
+    children: [
+      for (final child in children)
+        if (child is! _FxHead || !child.isEmpty) child,
+    ],
   );
 }
 

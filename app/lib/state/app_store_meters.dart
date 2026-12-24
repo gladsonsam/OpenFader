@@ -291,9 +291,11 @@ mixin _AppStoreMeters on _AppStoreContext {
     return built;
   }
 
-  /// A bank for each kind of strip, in the order of the mixer.
+  /// A bank for each kind of strip: the main output, then the others in the
+  /// order of the mixer.
   List<BridgeGroup> _bridgeGroups(BridgeLadder Function(Strip) ladder) {
-    final banks = <String, List<BridgeLadder>>{};
+    const main = 'Main';
+    final banks = <String, List<BridgeLadder>>{main: []};
     for (final strip in engine.strips) {
       if (!engine.hasConnector(strip.ch) || !engine.hasMeter(strip.ch)) {
         continue;
@@ -307,7 +309,7 @@ mixin _AppStoreMeters on _AppStoreContext {
         'in' || null => 'Channels',
         'bus' => 'Buses',
         'mtx' => 'Matrices',
-        'main' => 'Main',
+        'main' => main,
         // Without its numbers, which stand under the meters.
         _ => '${family?['label'] ?? 'Channels'}'
             .replaceFirst(RegExp(r'\s+\d+\s*-\s*\d+$'), ''),
@@ -316,7 +318,8 @@ mixin _AppStoreMeters on _AppStoreContext {
     }
     return List.unmodifiable([
       for (final MapEntry(key: title, value: ladders) in banks.entries)
-        BridgeGroup(key: title, title: title, ladders: ladders),
+        if (ladders.isNotEmpty)
+          BridgeGroup(key: title, title: title, ladders: ladders),
     ]);
   }
 

@@ -755,12 +755,16 @@ class ShellRecorderStore extends RecorderStore {
   /// that this app gives.
   Future<void> _clearLeftovers(String place) async {
     final ours = RegExp(r'^transfer-[0-9a-f]{32}$');
+    RandomAccessFile? alone;
     try {
       final folder = Directory(place);
       if (await FileSystemEntity.type(place, followLinks: false) !=
           FileSystemEntityType.directory) {
         return;
       }
+      alone = await holdTransfers(
+          await folder.resolveSymbolicLinks(), alone: true);
+      if (alone == null) return;
       await for (final left in folder.list(followLinks: false)) {
         if (left is Link ||
             !ours.hasMatch(left.uri.pathSegments.lastWhere(
@@ -772,6 +776,8 @@ class ShellRecorderStore extends RecorderStore {
       }
     } on FileSystemException catch (e) {
       debugPrint('Transfer files remain in $place: $e');
+    } finally {
+      await alone?.close();
     }
   }
 

@@ -1053,13 +1053,21 @@ impl RecorderService {
         Ok(out)
     }
     pub fn set_take_gain(&mut self, id: &str, db: f64) -> io::Result<()> {
+        let db = crate::take_gain::validate_db(db)?;
+        self.note_in_take(id, "audio_gain_db", serde_json::json!(db))
+    }
+    pub fn rename_take(&mut self, id: &str, name: &str) -> io::Result<()> {
+        let name = crate::validate_take_name(name)?;
+        self.note_in_take(id, "name", serde_json::json!(name))
+    }
+    /// Writes one value about a finished take. The audio stays as it is.
+    fn note_in_take(&mut self, id: &str, key: &str, value: serde_json::Value) -> io::Result<()> {
         if self.transport_busy() {
             return Err(error(
-                "stop recording, playback and monitoring before changing audio gain",
+                "stop recording, playback and monitoring before changing a take",
             ));
         }
         valid_id(id)?;
-        let db = crate::take_gain::validate_db(db)?;
         let _guard = crate::playback_guard(&self.root)?;
         let dir = self.root.join(id);
         crate::transfer::reject_link(&dir)?;
@@ -1067,11 +1075,9 @@ impl RecorderService {
         crate::transfer::reject_existing_link(&dir.join("manifest.tmp"))?;
         let mut manifest = read_manifest(&dir)?;
         if !manifest.complete {
-            return Err(error("recover the take before changing audio gain"));
+            return Err(error("recover the take before changing it"));
         }
-        manifest
-            .metadata
-            .insert("audio_gain_db".into(), serde_json::json!(db));
+        manifest.metadata.insert(key.into(), value);
         crate::publish(&dir, &manifest)
     }
     pub fn delete_take(&mut self, id: &str) -> io::Result<()> {
