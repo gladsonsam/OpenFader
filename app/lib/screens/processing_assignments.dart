@@ -119,16 +119,17 @@ class _InputGroups extends StatelessWidget {
       bool? Function(int) value,
     ) {
       final buttons = <Widget>[];
-      var numbered = true;
+      // The same word before each number says no more than the title.
+      final word = label(0).replaceFirst(RegExp(r'1$'), '');
+      final numbers = !word.contains(RegExp(r'\d')) &&
+          [for (var g = 0; g < count; g++) g]
+              .every((g) => label(g) == '$word${g + 1}');
       var linked = false;
       for (var g = 0; g < count; g++) {
         final name = label(g);
         final number = '${g + 1}';
-        final plain = name == number || const ['', ' ', ' group '].any((between) =>
-            name.toLowerCase() == '$title$between$number'.toLowerCase());
-        final short = plain ? number : name;
+        final short = numbers ? number : name;
         final observed = value(g);
-        numbered &= plain;
         final picker = id(g);
         final scope = store.linkedEditContext(picker);
         linked |= scope?.paired == true;
@@ -136,7 +137,7 @@ class _InputGroups extends StatelessWidget {
       }
       if (buttons.isEmpty) return;
       rows.add(_AssignmentRow(
-          title: title, linked: linked, numbered: numbered,
+          title: title, linked: linked, numbered: numbers,
           nameWidth: nameWidth, buttons: buttons));
     }
 
