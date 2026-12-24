@@ -229,7 +229,7 @@ class _SnapshotStepsState extends State<_SnapshotSteps>
     final message = switch (reply?.result) {
       null => 'Read again',
       NativeActionResult.rejected => 'Recall refused',
-      NativeActionResult.confirmed => 'Recall sent',
+      NativeActionResult.confirmed => 'Recalled',
       _ => 'Recall unconfirmed',
     };
     _finish(message, reply == null ? null : store.nativeStatus);
