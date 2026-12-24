@@ -16,8 +16,9 @@ use std::{collections::BTreeSet, time::Instant};
 
 pub(super) mod steps;
 
-/// Inputs that are read at the same time.
-const AT_ONCE: usize = 4;
+/// Inputs that are read at the same time. The session limits how many of their
+/// reads are under way, by what the network and the mixer carry.
+const AT_ONCE: usize = 16;
 /// How often a setting is sent before the mixer counts as not taking it.
 const TRIES: usize = 3;
 /// No group goes lower than this, so that no input falls silent on the way.

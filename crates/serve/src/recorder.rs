@@ -805,15 +805,58 @@ fn take_transfer(
     transfer::reject_link(&transfers).map_err(|e| e.to_string())?;
     let file = transfers.join(name);
     let take = root.join(take);
-    type CopyTake = fn(&Path, &Path) -> std::io::Result<openfader_audio::TakeManifest>;
+    let range = match (&args["start_frame"], &args["end_frame"]) {
+        (Value::Null, Value::Null) => None,
+        (start, end) => Some(
+            start
+                .as_u64()
+                .zip(end.as_u64())
+                .ok_or("start_frame and end_frame go together")?,
+        ),
+    };
+    let tracks = match &args["tracks"] {
+        Value::Null => None,
+        value => Some(
+            value
+                .as_array()
+                .and_then(|tracks| {
+                    tracks
+                        .iter()
+                        .map(|track| track.as_u64().and_then(|t| usize::try_from(t).ok()))
+                        .collect::<Option<Vec<usize>>>()
+                })
+                .ok_or("tracks must be a list of numbers")?,
+        ),
+    };
+    // Nobody shall take a whole copy for the part that was asked for.
+    if range.is_some() && !matches!((action, format), ("export_take", "tracks" | "mix"))
+        || tracks.is_some() && (action, format) != ("export_take", "mix")
+    {
+        return Err("this format always holds the whole take".into());
+    }
+    type CopyTake = Box<
+        dyn FnOnce(&Path, &Path) -> std::io::Result<openfader_audio::TakeManifest> + Send + 'static,
+    >;
     let (run, from, to): (CopyTake, PathBuf, PathBuf) = match (action, format) {
-        ("import_take", "wav") => (transfer::import_wav, file, take),
-        ("import_take", "native") => (transfer::copy_take, file, take),
-        ("import_take", "tracks") => (transfer::import_tracks, file, take),
-        ("export_take", "wav") => (transfer::export_wav, take, file),
-        ("export_take", "native") => (transfer::copy_take, take, file),
-        ("export_take", "tracks") => (transfer::export_tracks, take, file),
-        ("export_take", "mix") => (transfer::export_mix, take, file),
+        ("import_take", "wav") => (Box::new(transfer::import_wav), file, take),
+        ("import_take", "native") => (Box::new(transfer::copy_take), file, take),
+        ("import_take", "tracks") => (Box::new(transfer::import_tracks), file, take),
+        ("export_take", "wav") => (Box::new(transfer::export_wav), take, file),
+        ("export_take", "native") => (Box::new(transfer::copy_take), take, file),
+        ("export_take", "tracks") => (
+            Box::new(move |from: &Path, to: &Path| {
+                transfer::export_tracks_between(from, to, range)
+            }),
+            take,
+            file,
+        ),
+        ("export_take", "mix") => (
+            Box::new(move |from: &Path, to: &Path| {
+                transfer::export_mix_of(from, to, range, tracks.as_deref())
+            }),
+            take,
+            file,
+        ),
         _ => return Err("unsupported take transfer format".into()),
     };
     Ok(move || run(&from, &to).map(|_| ()).map_err(|e| e.to_string()))
@@ -1979,7 +2022,7 @@ async fn worker_with_config(
                             o.insert("recording_reason".into(), json!(recording_reason));
                             o.insert(
                                 "capabilities".into(),
-                                json!({"recording":recording_reason.is_none(),"soundcheck":cached_backend.as_ref().is_some_and(|(_, available)| *available), "prepare_playback":backend.is_some() || backend_task.is_some(), "listen":backend.is_some() || backend_task.is_some(), "play": backend.is_some(), "pause": backend.is_some(), "seek": backend.is_some(), "loop": backend.is_some(), "track_mix": backend.is_some() || backend_task.is_some(), "monitor": cfg!(windows)}),
+                                json!({"recording":recording_reason.is_none(),"soundcheck":cached_backend.as_ref().is_some_and(|(_, available)| *available), "prepare_playback":backend.is_some() || backend_task.is_some(), "listen":backend.is_some() || backend_task.is_some(), "play": backend.is_some(), "pause": backend.is_some(), "seek": backend.is_some(), "loop": backend.is_some(), "track_mix": backend.is_some() || backend_task.is_some(), "export_part": true, "monitor": cfg!(windows)}),
                             );
                         }
                         v

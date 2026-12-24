@@ -27,7 +27,9 @@ class RecorderArrangement extends StatefulWidget {
     this.loopStartFrame,
     this.loopEndFrame,
   });
-  final void Function(int start, int end, int total) onLoopSelection;
+
+  /// Null while no part of the take can be marked.
+  final void Function(int start, int end, int frames)? onLoopSelection;
   // Actual selected audio-interface layout before the first take exists.
   final int inputChannels;
   final Map<int, String> inputNames;
@@ -319,6 +321,17 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     });
   }
 
+  /// What was dragged over becomes the marked part. Less than a finger is
+  /// wide was no drag.
+  void _markRange(double width, double frames) {
+    final a = _loopStart, b = _loopEnd;
+    setState(() => _loopStart = _loopEnd = null);
+    if (a == null || b == null || (a - b).abs() * width < kTouchSlop) return;
+    final start = (math.min(a, b) * frames).round();
+    final end = (math.max(a, b) * frames).round();
+    if (start < end) widget.onLoopSelection?.call(start, end, frames.round());
+  }
+
   void _releaseTouch(int pointer) {
     _touches.remove(pointer);
     if (_touches.length == 2) _startPinch();
@@ -354,7 +367,8 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
       _followRecording = true;
     }
     if (oldWidget.loopStartFrame != widget.loopStartFrame ||
-        oldWidget.loopEndFrame != widget.loopEndFrame) {
+        oldWidget.loopEndFrame != widget.loopEndFrame ||
+        widget.onLoopSelection == null) {
       _loopStart = _loopEnd = null;
     }
     if (oldWidget.previewTakeId != widget.previewTakeId) {
@@ -776,7 +790,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
         .clamp(0.0, frames);
     final enabled = widget.store.connected && !widget.store.pending;
     final canSeek = enabled && prepared && caps['seek'] == true;
-    final canLoop = enabled && prepared && caps['loop'] == true;
+    final canLoop = widget.onLoopSelection != null;
     // Kept while the recorder is busy, or a key would lose its place.
     final keysSeek = prepared && caps['seek'] == true && !recording;
     void step(double seconds) =>
@@ -1045,24 +1059,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                                                     if (_touchNavigation) {
                                                       return;
                                                     }
-                                                    if (_loopStart != null &&
-                                                        _loopEnd != null) {
-                                                      widget.onLoopSelection(
-                                                        (math.min(
-                                                                  _loopStart!,
-                                                                  _loopEnd!,
-                                                                ) *
-                                                                frames)
-                                                            .round(),
-                                                        (math.max(
-                                                                  _loopStart!,
-                                                                  _loopEnd!,
-                                                                ) *
-                                                                frames)
-                                                            .round(),
-                                                        frames.round(),
-                                                      );
-                                                    }
+                                                    _markRange(width, frames);
                                                   }
                                                 : null,
                                             child: _wheelSurface(

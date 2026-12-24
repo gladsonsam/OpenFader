@@ -436,11 +436,13 @@ class ConsoleSelectionOption<T> {
 }
 
 /// Picks one of several options. Cancel returns null. [selected] shows a
-/// check mark but does not change what a tap returns.
+/// check mark but does not change what a tap returns. [header] stands above the
+/// options.
 Future<T?> showConsoleSelection<T>(
   BuildContext context, {
   required String title,
   String? message,
+  Widget? header,
   required List<ConsoleSelectionOption<T>> options,
   T? selected,
 }) => showConsoleDialog<T>(
@@ -461,6 +463,11 @@ Future<T?> showConsoleSelection<T>(
                 ConsoleTextRole.controlLabel,
               ).copyWith(height: 1.4),
             ),
+          ),
+        if (header != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: AppDesign.spaceSm),
+            child: header,
           ),
         for (final option in options)
           _SelectionRow<T>(
