@@ -57,6 +57,10 @@ class StripEditOverlay extends StatelessWidget {
   LayoutEdit get _edit => controller.edit;
   StripKind get _kind => controller.stripKind(channel);
 
+  /// Whether this strip has [row] to touch, not only a place for it.
+  bool _has(StripElement row) =>
+      controller.layoutOf(channel).shows(row) && _edit.hasRow(channel, row);
+
   /// Changes start from the strip that was touched. A choice for one type
   /// moves to the type of this strip.
   void _aim() {
@@ -168,7 +172,7 @@ class StripEditOverlay extends StatelessWidget {
           (context) => ListenableBuilder(
             listenable: controller,
             builder: (context, _) {
-              final rows = controller.stripLayout(_kind).visibleOrder;
+              final rows = controller.layoutOf(channel).visibleOrder;
               final index = rows.indexOf(row);
               final size = controller.stripLayout(_kind).adjustment(row);
               void resize(double by) {
@@ -198,9 +202,7 @@ class StripEditOverlay extends StatelessWidget {
                         Icons.visibility_off_outlined,
                         () {
                           _aim();
-                          _edit.strips(
-                            (layout) => layout.withVisibility(row, false),
-                          );
+                          _edit.hideRow(channel, row);
                           Navigator.pop(context);
                         },
                       ),
@@ -449,13 +451,13 @@ class StripEditOverlay extends StatelessWidget {
           if (rows[held.row]?.rect case final rect?)
             Positioned.fromRect(rect: rect, child: const EmptySlot()),
         for (final row in shown)
-          if (row != held?.row && _edit.hasRow(channel, row)) slot(row),
+          if (row != held?.row && _has(row)) slot(row),
         if (held == null)
           for (final (at, row) in shown.indexed)
             if (row == chosen &&
                 at != faderAt &&
                 rows[row]!.most > rows[row]!.least &&
-                _edit.hasRow(channel, row))
+                _has(row))
               _heightGrip(context, palette, shown, at, above: at < faderAt),
         if (held == null)
           Positioned(

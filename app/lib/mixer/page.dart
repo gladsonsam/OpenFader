@@ -1303,6 +1303,10 @@ class _MixerPageState extends State<MixerPage> {
                       builder: (context, ghost, strip) =>
                           ghost?.slot == slot ? const EmptySlot() : strip!,
                     );
+              final picking =
+                  editing &&
+                  controller.edit.picking &&
+                  controller.edit.tab == EditTab.strips;
               Widget newStrip(
                 MixerChannel ch, {
                 int? index,
@@ -1310,7 +1314,7 @@ class _MixerPageState extends State<MixerPage> {
               }) => ch.spacer
                   ? SpaceStrip(
                       key: ValueKey(ch.key),
-                      overlay: !editing || pointing
+                      overlay: !editing || pointing || picking
                           ? null
                           : StripEditOverlay(
                               controller: controller,
@@ -1358,6 +1362,11 @@ class _MixerPageState extends State<MixerPage> {
                                         ButtonKind.level:
                                             ?rows[StripElement.fader]?.rect,
                                       },
+                                    )
+                                  : picking
+                                  ? StripPickOverlay(
+                                      controller: controller,
+                                      channel: ch,
                                     )
                                   : StripEditOverlay(
                                       controller: controller,

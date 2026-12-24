@@ -59,40 +59,89 @@ class ChoiceOverlay extends StatelessWidget {
                 fit: StackFit.expand,
                 children: [
                   Opacity(opacity: on ? 1 : p.dimmed(.5), child: child),
-                  Container(
-                    margin: const EdgeInsets.only(right: 1),
-                    decoration: BoxDecoration(
-                      border: on ? Border.all(color: p.accent, width: 3) : null,
-                    ),
-                  ),
-                  // In the same place on every strip, over the fader.
-                  Center(
-                    child: Container(
-                      width: AppDesign.space2xl,
-                      height: AppDesign.space2xl,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: on ? p.accentFill : p.panel,
-                        border: Border.all(
-                          color: on ? p.accent : p.mutedText,
-                          width: 2,
-                        ),
-                      ),
-                      child: on
-                          ? Icon(
-                              Icons.check,
-                              size: AppDesign.iconSize,
-                              color: p.onAccent,
-                            )
-                          : null,
-                    ),
-                  ),
+                  ChoiceMark(on: on),
                 ],
               ),
             ),
           ),
         );
       },
+    );
+  }
+}
+
+/// Over a strip that can be chosen: whether it is.
+class ChoiceMark extends StatelessWidget {
+  final bool on;
+  const ChoiceMark({super.key, required this.on});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ConsolePalette.of(context);
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Container(
+          margin: const EdgeInsets.only(right: 1),
+          decoration: BoxDecoration(
+            border: on ? Border.all(color: p.accent, width: 3) : null,
+          ),
+        ),
+        // In the same place on every strip, over the fader.
+        Center(
+          child: Container(
+            width: AppDesign.space2xl,
+            height: AppDesign.space2xl,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: on ? p.accentFill : p.panel,
+              border: Border.all(color: on ? p.accent : p.mutedText, width: 2),
+            ),
+            child: on
+                ? Icon(Icons.check, size: AppDesign.iconSize, color: p.onAccent)
+                : null,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Over a strip in an edit whose parts can be changed alone. A tap anywhere
+/// chooses it.
+class StripPickOverlay extends StatelessWidget {
+  final MixerController controller;
+  final MixerChannel channel;
+  const StripPickOverlay({
+    super.key,
+    required this.controller,
+    required this.channel,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    // The main strip is a type of its own.
+    if (channel.master) return const SizedBox.expand();
+    final on = controller.edit.picked.contains(channel.key);
+    void tap() {
+      hapticTick();
+      controller.edit.togglePicked(channel.key);
+    }
+
+    return Semantics(
+      button: true,
+      selected: on,
+      excludeSemantics: true,
+      label: 'Choose ${channel.name}',
+      onTap: tap,
+      child: ConsoleFocus(
+        onTap: tap,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: tap,
+          child: ChoiceMark(on: on),
+        ),
+      ),
     );
   }
 }

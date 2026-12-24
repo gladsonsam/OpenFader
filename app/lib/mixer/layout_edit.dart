@@ -131,6 +131,7 @@ class LayoutEdit {
   /// Without a tab a narrow window starts with only the strips.
   void begin([EditTab? open]) {
     if (_active || _mixer._disposed) return;
+    _picked = null;
     _atPiece = null;
     _mixer.endSpill();
     _mixer.endGain();
@@ -250,7 +251,85 @@ class LayoutEdit {
   void target({bool? pageOnly, required StripKind? kind}) {
     this.pageOnly = pageOnly ?? this.pageOnly;
     this.kind = kind;
+    _picked = null;
     _mixer._editChanged();
+  }
+
+  ({String page, Set<String> keys})? _picked;
+
+  /// Whether strip changes go to single channels of the open page. A strip that
+  /// is a piece of its page has none.
+  bool get picking =>
+      _active &&
+      _picked?.page == _mixer.selectionKey &&
+      _mixer.pageLayout == null;
+
+  /// Those channels, by the key of their strip.
+  Set<String> get picked {
+    if (!picking) return const {};
+    final here = {...pageKeys, ..._mixer.surface.pins};
+    return {
+      for (final key in _picked!.keys)
+        if (here.contains(key)) key,
+    };
+  }
+
+  /// Change single channels, those of [keys] to begin with.
+  void pick([Set<String> keys = const {}]) {
+    _picked = (page: _mixer.selectionKey, keys: keys);
+    kind = null;
+    _mixer._editChanged();
+  }
+
+  void togglePicked(String key) {
+    if (!picking) return;
+    final keys = picked;
+    pick(keys.contains(key) ? ({...keys}..remove(key)) : {...keys, key});
+  }
+
+  /// Whether a chosen channel has parts of its own.
+  bool get pickedDiffer => picked.any(page.channelStrips.containsKey);
+
+  /// The chosen channels show what their page does again.
+  void sameAsPage() {
+    final keys = {for (final key in picked) ..._withPeer(key)};
+    _putPage(
+      page.copyWith(
+        channelStrips: {...page.channelStrips}
+          ..removeWhere((key, _) => keys.contains(key)),
+      ),
+    );
+  }
+
+  void _putChannelStrips(
+    Iterable<String> keys,
+    StripLayout Function(StripKind, StripLayout) change,
+  ) {
+    final strips = {...page.channelStrips};
+    for (final key in keys) {
+      final kind = _kindOfKey(key);
+      final all = _mixer.stripLayout(kind);
+      final next = all.withParts(change(kind, _mixer._layoutFor(key, kind)));
+      for (final member in _withPeer(key)) {
+        if (next == all) {
+          strips.remove(member);
+        } else {
+          strips[member] = next;
+        }
+      }
+    }
+    _putPage(page.copyWith(channelStrips: strips));
+  }
+
+  /// Take [row] off the strip that was touched, where that has its own parts,
+  /// or off the chosen strips.
+  void hideRow(MixerChannel channel, StripElement row) {
+    StripLayout hide(StripLayout layout) => layout.withVisibility(row, false);
+    if (_mixer._ownStrips.channels.containsKey(channel.key)) {
+      _putChannelStrips([channel.key], (_, layout) => hide(layout));
+    } else {
+      strips(hide);
+    }
   }
 
   Future<void> done() async {
@@ -291,6 +370,7 @@ class LayoutEdit {
   }
 
   void _clear() {
+    _picked = null;
     _spot = null;
     _atPiece = null;
     final held = _held;
@@ -422,19 +502,34 @@ class LayoutEdit {
   bool hasNoRoom(Object part) =>
       _kinds.any((kind) => _noRoom[kind]?.contains(part) == true);
 
-  Iterable<StripKind> get _kinds => kind == null ? StripKind.values : [kind!];
+  Iterable<StripKind> get _kinds {
+    final of = {for (final key in picked) _kindOfKey(key)};
+    if (of.isNotEmpty) return StripKind.values.where(of.contains);
+    return kind == null ? StripKind.values : [kind!];
+  }
 
   /// The layout shown in the panel for the chosen type of strip.
-  StripLayout get layout => _mixer.stripLayout(_kinds.first);
+  StripLayout get layout => _shownOf(_kinds.first);
+
+  /// That of the first chosen channel of [kind], or of the page.
+  StripLayout _shownOf(StripKind kind) {
+    for (final key in picked) {
+      if (_kindOfKey(key) == kind) return _mixer._layoutFor(key, kind);
+    }
+    return _mixer.stripLayout(kind);
+  }
 
   /// Whether the chosen types do not all look the same now.
-  bool get mixed => _kinds.any((kind) => _mixer.stripLayout(kind) != layout);
+  bool get mixed => _kinds.any((kind) => _shownOf(kind) != layout);
 
   void strips(StripLayout Function(StripLayout) change) =>
-      _stripsOf((kind) => change(_mixer.stripLayout(kind)));
+      _stripsOf((_, layout) => change(layout));
 
-  void _stripsOf(StripLayout Function(StripKind) change) {
-    final changed = {for (final kind in _kinds) kind: change(kind)};
+  void _stripsOf(StripLayout Function(StripKind, StripLayout) change) {
+    if (picking) return _putChannelStrips(picked, change);
+    final changed = {
+      for (final kind in _kinds) kind: change(kind, _mixer.stripLayout(kind)),
+    };
     final page = this.page;
     if (pageOnly) {
       _putPage(page.copyWith(strips: {...page.strips, ...changed}));
@@ -454,7 +549,7 @@ class LayoutEdit {
   /// Saves the rows of the chosen types, over [replaced] if there is one.
   void saveStrips(String name, {SavedStrips? replaced}) {
     final next = SavedStrips(name, {
-      for (final kind in _kinds) kind: _mixer.stripLayout(kind),
+      for (final kind in _kinds) kind: _shownOf(kind),
     });
     _apply(
       _setup.withLooks(_mixer.mixerScope, [
@@ -465,7 +560,7 @@ class LayoutEdit {
     );
   }
 
-  void useStrips(SavedStrips saved) => _stripsOf((kind) => saved.layout(kind));
+  void useStrips(SavedStrips saved) => _stripsOf((kind, _) => saved.layout(kind));
 
   void deleteStrips(SavedStrips saved) => _apply(
     _setup.withLooks(_mixer.mixerScope, [...savedStrips]..remove(saved)),
@@ -502,7 +597,9 @@ class LayoutEdit {
     );
   }
 
-  void clearPageStrips() => _putPage(page.copyWith(strips: const {}, width: 0));
+  void clearPageStrips() => _putPage(
+    page.copyWith(strips: const {}, channelStrips: const {}, width: 0),
+  );
 
   /// Width in points. 0 is automatic.
   void setWidth(int width) {
@@ -665,6 +762,7 @@ class LayoutEdit {
         next.followsBank &&
         next.width == 0 &&
         next.strips.isEmpty &&
+        next.channelStrips.isEmpty &&
         next.buttons.isEmpty &&
         !next.hidden &&
         next.color == null &&
@@ -877,6 +975,7 @@ class LayoutEdit {
       scope: _mixer.mixerScope,
       width: page.width,
       strips: page.strips,
+      channelStrips: page.channelStrips,
       buttons: page.buttons,
       arrangements: page.arrangements,
       color: page.color,
@@ -1367,6 +1466,7 @@ class LayoutEdit {
     final buttons = {...page.buttons, place.strip: next}
       ..removeWhere((_, buttons) => buttons.isEmpty);
     final strips = {...page.strips};
+    final channelStrips = {...page.channelStrips};
     if (place.strip != pageButtons) {
       // The row comes with the first button and goes with the last one.
       final kind = _kindOfKey(place.strip);
@@ -1380,8 +1480,20 @@ class LayoutEdit {
           );
       strips[kind] = layout;
       if (layout == _setup.strip(kind)) strips.remove(kind);
+      if (channelStrips[place.strip] case final own?) {
+        channelStrips[place.strip] = own.withVisibility(
+          StripElement.buttons,
+          next.isNotEmpty,
+        );
+      }
     }
-    _putPage(page.copyWith(buttons: buttons, strips: strips));
+    _putPage(
+      page.copyWith(
+        buttons: buttons,
+        strips: strips,
+        channelStrips: channelStrips,
+      ),
+    );
   }
 
   // --- this mixer -------------------------------------------------------------
@@ -1407,7 +1519,7 @@ class LayoutEdit {
 
   /// The open page gives up its own strips and width, so the layout shows.
   void useLayout(SavedSurface layout) => _putPage(
-    page.copyWith(strips: const {}, width: 0),
+    page.copyWith(strips: const {}, channelStrips: const {}, width: 0),
     from: _setup
         .withSurface(
           _mixer.mixerScope,
