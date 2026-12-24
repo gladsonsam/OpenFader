@@ -46,7 +46,9 @@ mixin HostMailbox implements SessionEngineApi {
   /// When the host was asked for a sign of life. Null once it has answered.
   Duration? _asked;
   Object? _failure;
-  Duration _nextTry = Duration.zero;
+  Duration _nextTry = Duration.zero, _pause = _firstPause;
+  static const _firstPause = Duration(milliseconds: 500);
+  static const _longPause = Duration(seconds: 2);
 
   /// A host says something at least every two seconds.
   static const _silent = Duration(seconds: 3);
@@ -95,10 +97,12 @@ mixin HostMailbox implements SessionEngineApi {
   /// the host is still there. [send] is null without a socket.
   void askHost(void Function(String json)? send) {
     _failure = null;
+    _pause = _firstPause;
     if (send != null) _ask(send);
   }
 
-  /// Opens a connection. After a failure it waits a moment before the next one.
+  /// Opens a connection. After a failure it waits a moment before the next one,
+  /// and a little longer when that fails too.
   Future<void> openPaced(Future<void> Function() open) async {
     if (_failure case final failure? when _clock.elapsed < _nextTry) {
       throw failure;
@@ -106,9 +110,12 @@ mixin HostMailbox implements SessionEngineApi {
     try {
       await open();
       _failure = null;
+      _pause = _firstPause;
     } catch (error) {
       _failure = error;
-      _nextTry = _clock.elapsed + const Duration(milliseconds: 500);
+      _nextTry = _clock.elapsed + _pause;
+      _pause *= 2;
+      if (_pause > _longPause) _pause = _longPause;
       rethrow;
     }
   }

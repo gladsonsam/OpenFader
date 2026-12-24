@@ -24,6 +24,10 @@ mixin _AppStorePoll on _AppStoreContext {
   /// Also for the moment before it, in which the open page is kept.
   bool get losingHost => _hostLost || _losingHost;
 
+  /// The kinds of failed polls that were told since the last good one. The next
+  /// poll fails the same way, and has nothing new to say.
+  final _toldFailures = <Type>{};
+
   @override
   Future<void> _loseHost() async {
     if (_hostLost ||
@@ -292,7 +296,10 @@ mixin _AppStorePoll on _AppStoreContext {
     }
     try {
       frames = await _drain();
+      _toldFailures.clear();
     } catch (e) {
+      final told = !_toldFailures.add(e.runtimeType);
+      // An edit that was made meanwhile still ends here.
       _interruptFxEdits();
       _stopPresetRecalls('Could not read mixer confirmations. ${plainError(e)}');
       _interruptAssignmentEdit(
@@ -300,7 +307,7 @@ mixin _AppStorePoll on _AppStoreContext {
       _failNameEdits(
           'Connection lost while waiting for the name confirmation. ${plainError(e)}');
       final lost = _loseHost();
-      _noteTransportError(e);
+      if (!told || _transportError.isEmpty) _noteTransportError(e);
       await lost;
       // Binary telemetry may already have arrived before the control drain
       // failed. Publish it once even on this early-return path.
