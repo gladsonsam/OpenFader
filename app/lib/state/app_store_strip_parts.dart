@@ -208,25 +208,88 @@ extension StripParts on AppStore {
   List<String>? controlGroupMembers(String key) {
     final master = engine.strips.where((s) => s.key == key).firstOrNull;
     if (master == null) return null;
-    var before = 0;
-    for (final family in engine.topology.where((f) => f['kind'] == 'dca')) {
-      final first = (family['first'] as num).toInt();
-      final count = (family['count'] as num).toInt();
-      if (master.ch >= first && master.ch < first + count) {
-        final field = 'dca${before + master.ch - first + 1}_assign';
-        return [
-          for (final strip in engine.strips)
-            if (strip.ch != master.ch &&
-                isMixerStripVisible(strip) &&
-                accessTargetAllowed(strip.key) &&
-                _stripParamApplies(strip.ch, field) &&
-                ps.optimisticValue(_maps, strip.ch, field) == true)
-              strip.key,
-        ];
-      }
-      before += count;
+    final field = _dcaField(engine, master.ch);
+    if (field == null) return null;
+    return [
+      for (final strip in engine.strips)
+        if (strip.ch != master.ch &&
+            isMixerStripVisible(strip) &&
+            accessTargetAllowed(strip.key) &&
+            _stripParamApplies(strip.ch, field) &&
+            ps.optimisticValue(_maps, strip.ch, field) == true)
+          strip.key,
+    ];
+  }
+
+  /// Whether the page of a channel has something for this strip, besides the
+  /// fader that stands beside it. Also true while that is not known yet.
+  bool stripOpens(int ch) {
+    if (!engine.capsReady) return true;
+    final patching = engine.clientPolicy?.allowsPatching != false;
+    bool has(String leaf) {
+      final field = _providerLeaf(engine, leaf);
+      return _stripParamApplies(ch, field) &&
+          (patching || !_choosesInput(field));
     }
-    return null;
+
+    return _channelPageLeaves.any(has) ||
+        mixerProviderPolicy(engine.driver).supportsDelayCodec &&
+            has('provider:delay_state') ||
+        stripHasGroups(ch) ||
+        [for (var g = 0; g < engine.subgroupCount; g++) g]
+            .any((g) => engine.subgroupAssign.containsKey('$ch:$g')) ||
+        stripSends.any((send) => stripHasSend(ch, send.key)) ||
+        patching && _inputDestinationsOf(ch).isNotEmpty ||
+        _stripInserts(ch) ||
+        _takesChannels(ch);
+  }
+
+  /// What the page of a channel shows of the strip itself. Its groups, sends
+  /// and patches are apart.
+  static const _channelPageLeaves = [
+    'eq_on',
+    'comp_on',
+    'gate_on',
+    'gain',
+    'trim',
+    'phantom',
+    'polarity',
+    'source',
+    'source_a',
+    'source_select',
+    'usbreturn',
+    'provider:source_auto',
+    'provider:source_link',
+    'provider:return_trim',
+    'provider:input_mode',
+    'provider:input_balance',
+    'provider:width',
+    'lr_assign',
+    'insert_on',
+    'insert_sel',
+    'provider:insert_position',
+    'provider:post_insert_on',
+    'delay_ms',
+    'automix_group',
+    'automix_weight',
+  ];
+
+  bool _stripInserts(int ch) {
+    final key = engine.strips.where((s) => s.ch == ch).firstOrNull?.key;
+    return engine.destinationControls.any(
+      (row) => row.surface == 'input_insert' && row.target == key,
+    );
+  }
+
+  /// Whether channels can be put in this strip, a DCA.
+  bool _takesChannels(int ch) {
+    final field = _dcaField(engine, ch);
+    return field != null &&
+        assignmentStrips.any((strip) {
+          if (!accessTargetAllowed(strip.key)) return false;
+          final target = captureNameTarget(strip.ch);
+          return target != null && _assignmentParamApplies(target, field);
+        });
   }
 
   /// The groups [ch] is in. Null until the mixer has reported them.

@@ -23,6 +23,21 @@ abstract interface class _AppStoreChannelContract {
   bool _pollValues(double now);
 }
 
+/// The assignment that puts a channel in the DCA [ch]. Null for a strip that is
+/// not a DCA.
+String? _dcaField(EngineState engine, int ch) {
+  var before = 0;
+  for (final family in engine.topology.where((f) => f['kind'] == 'dca')) {
+    final first = (family['first'] as num).toInt();
+    final count = (family['count'] as num).toInt();
+    if (ch >= first && ch < first + count) {
+      return 'dca${before + ch - first + 1}_assign';
+    }
+    before += count;
+  }
+  return null;
+}
+
 class _ValueNote extends ChangeNotifier {
   bool get heard => hasListeners;
   void moved() => notifyListeners();
@@ -758,6 +773,9 @@ mixin _AppStoreChannel on _AppStoreContext {
       supports('lr_assign') ? paramBool('lr_assign') : null;
   @override
   void setMainAssigned(bool on) => cmdParam('lr_assign', on);
+  @override
+  String? get groupAssignment => _dcaField(engine, _channel);
+
   @override
   int get dcaCount => _assignmentCount('dca');
 

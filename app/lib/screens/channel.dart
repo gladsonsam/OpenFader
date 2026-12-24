@@ -5,6 +5,7 @@
 import '../core/plain_error.dart';
 import '../core/channel_name.dart';
 import '../core/destination_controls.dart';
+import '../widgets/group_channels.dart';
 import '../widgets/key_listen.dart';
 import '../core/processor_presets.dart';
 import '../core/steps.dart';
@@ -199,6 +200,9 @@ abstract class ChannelStore extends ChangeNotifier
   ValueNotifier<double?> sendParamNote(int slot, String param);
   bool? get mainAssigned;
   void setMainAssigned(bool on);
+  /// The assignment that puts a channel in the open strip, where that is a
+  /// DCA.
+  String? get groupAssignment => null;
   int get dcaCount;
   bool? dcaAssigned(int group);
   String dcaGroupLabel(int group) => 'VCA ${group + 1}';
@@ -359,6 +363,9 @@ class ChannelPage extends StatefulWidget {
   /// Positive steps select the next channel in the shell's bank/layer order.
   final ValueChanged<int>? onChannelStep;
 
+  /// All strips by kind, in the order of the mixer.
+  final List<NamedStrips> Function()? strips;
+
   const ChannelPage({
     super.key,
     required this.stripKey,
@@ -367,6 +374,7 @@ class ChannelPage extends StatefulWidget {
     this.rail = true,
     this.controlFocus,
     this.onChannelStep,
+    this.strips,
   });
 
   @override
@@ -673,6 +681,7 @@ class _ChannelPageState extends State<ChannelPage> {
               child: StripProcessorPanel(
                 besideStrip: true,
                 store: store,
+                strips: widget.strips,
                 selectedTab: selectedTab,
                 scrollController: _contentScroll,
                 scrollPage: _swipedPages,
@@ -762,10 +771,14 @@ class StripProcessorPanel extends StatelessWidget {
   /// More for the menu of the equalizer.
   final List<ConsoleMoreAction> eqMore;
 
+  /// As in [ChannelPage].
+  final List<NamedStrips> Function()? strips;
+
   const StripProcessorPanel({
     super.key,
     this.eqMore = const [],
     this.besideStrip = false,
+    this.strips,
     required this.store,
     required this.selectedTab,
     required this.onFocus,
@@ -784,6 +797,7 @@ class StripProcessorPanel extends StatelessWidget {
       ChannelTab.input => _InputTab(
         store: store,
         onFocus: onFocus,
+        strips: strips,
         height: height - AppDesign.spaceMd * (besideStrip ? 2 : 1),
       ),
       ChannelTab.eq => _EqTab(store: store, onFocus: onFocus, more: eqMore),

@@ -12,11 +12,15 @@ class _InputTab extends StatelessWidget {
 
   /// The height of the page without scrolling.
   final double height;
+
+  /// As in [ChannelPage].
+  final List<NamedStrips> Function()? strips;
   const _InputTab({
     required this.store,
     required this.onFocus,
     this.part,
     this.height = 0,
+    this.strips,
   });
 
   void _open(BuildContext context, String title, _InputPart part) => _openPart(
@@ -1067,6 +1071,17 @@ class _InputTab extends StatelessWidget {
     );
 
     if (store.sends.isEmpty) {
+      // A DCA is there for its channels.
+      final group = store.groupAssignment;
+      final members = group == null
+          ? const <NamedStrip>[]
+          : GroupChannels.of(store, group, strips?.call() ?? const []);
+      if (members.isNotEmpty) {
+        return surfaces([
+          if (!empty) ConsoleSections(children: [?preamp, ?groups, ?setupRow]),
+          GroupChannels(store: store, id: group!, strips: members),
+        ]);
+      }
       return empty
           ? Padding(
               padding: const EdgeInsets.all(AppDesign.spaceLg),
