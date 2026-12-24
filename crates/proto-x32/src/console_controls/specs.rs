@@ -41,7 +41,7 @@ pub struct ConsoleControl {
 }
 
 const SOLO_MODE: &[&str] = &["PFL", "AFL"];
-const SOLO_SOURCE: &[&str] = &["OFF", "LR", "LR+C", "LRPFL", "LRAFL", "AUX56", "AUX78"];
+const SOLO_SOURCE: &[&str] = &["Off", "LR", "LR+C", "LR PFL", "LR AFL", "Aux 5/6", "Aux 7/8"];
 const MONO_MODE: &[&str] = &["LR+M", "LCR"];
 const TALK_SOURCE: &[&str] = &["INT", "EXT"];
 const OSC_FREQ: &[&str] = &["F1", "F2"];
