@@ -1069,6 +1069,13 @@ fn sees_part(app: &AppState, headers: &axum::http::HeaderMap) -> bool {
     app.remote_audience
         && remote_token(app, headers).is_some_and(|token| app.remote.access.sees_part(token))
 }
+/// Whether this one may operate the recorder. A device that may only look has
+/// workers of its own, so it cannot keep an operator waiting.
+fn operates(app: &AppState, headers: &axum::http::HeaderMap) -> bool {
+    !app.remote_audience
+        || remote_token(app, headers)
+            .is_some_and(|token| app.remote.access.recorder_permit(token).is_some())
+}
 fn part_reply() -> (StatusCode, Json<serde_json::Value>) {
     (
         StatusCode::FORBIDDEN,
@@ -1169,10 +1176,16 @@ async fn recorder_waveform(
         return error_reply(StatusCode::BAD_REQUEST, "invalid waveform resolution");
     };
     static LIMIT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    static LOOKING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    let limit = if operates(&app, &headers) {
+        &LIMIT
+    } else {
+        &LOOKING
+    };
     let id = id.to_owned();
     let worker_id = id.clone();
     let packed = request["packed"] == true;
-    match take_worker(&LIMIT, "waveform", move || {
+    match take_worker(limit, "waveform", move || {
         let folders = take_folders::TakeFolders::read(&root);
         let root = folders.of(&worker_id);
         let preview = openfader_audio::waveform_preview(root, &worker_id, start, end, buckets)?;
@@ -1256,8 +1269,14 @@ async fn recorder_inspect(
         return error_reply(StatusCode::BAD_REQUEST, "invalid inspection request");
     };
     static LIMIT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    static LOOKING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    let limit = if operates(&app, &headers) {
+        &LIMIT
+    } else {
+        &LOOKING
+    };
     let id = id.to_owned();
-    match take_worker(&LIMIT, "inspection", move || {
+    match take_worker(limit, "inspection", move || {
         let folders = take_folders::TakeFolders::read(&root);
         openfader_audio::inspect_take(folders.of(&id), &id)
     })
@@ -1800,7 +1819,9 @@ fn client_routes() -> Router<AppState> {
         )
         .route(
             "/api/recorder/v1/command",
-            axum::routing::post(recorder_command),
+            // Each is kept for some minutes with its answer.
+            axum::routing::post(recorder_command)
+                .layer(axum::extract::DefaultBodyLimit::max(256 * 1024)),
         )
 }
 fn remote_router(app: AppState) -> Router {
