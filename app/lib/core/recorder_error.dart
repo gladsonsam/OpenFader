@@ -157,7 +157,7 @@ const _setup = [
   ),
   (
     ['playback helper terminated', 'playback cancelled or terminated'],
-    'Playback ended by itself.',
+    'Playback ended by itself. Check the audio interface.',
   ),
   (['select an audio interface'], 'Choose an audio interface first.'),
   (['insufficient playback outputs'], 'The interface has too few outputs.'),
@@ -218,7 +218,8 @@ String recordingProblem(String error) {
 
 String _failed(String action) => switch (action) {
   'start_recording' => 'Recording did not start. Try again.',
-  'stop' || 'stop_recording' => 'The recorder did not confirm the stop.',
+  'stop' ||
+  'stop_recording' => 'The recorder did not confirm the stop. Tap Stop again.',
   'prepare_soundcheck' ||
   'enter_soundcheck' ||
   'enter_manual_soundcheck' ||
@@ -233,20 +234,20 @@ String _failed(String action) => switch (action) {
   'accept_current_routing' =>
     'The mixer inputs are not as before playback yet. Set them back, then '
         'try again.',
-  'import_take' => 'The take was not imported.',
-  'export_take' => 'The take was not exported.',
-  'delete_take' => 'The take was not deleted.',
-  'rename_take' => 'The take was not renamed.',
-  'annotate' => 'The marker was not added.',
-  'rename_marker' => 'The marker was not renamed.',
-  'move_marker' => 'The marker was not moved.',
-  'delete_marker' => 'The marker was not deleted.',
-  'restore_marker' => 'The marker did not come back.',
-  'recover_take' => 'The take was not recovered.',
-  'set_take_gain' => 'The gain was not changed.',
-  'select_device' => 'That interface was not selected.',
-  'set_capture_channel_names' => 'The names were not saved.',
-  _ => 'That did not work.',
+  'import_take' => 'The take was not imported. Try again.',
+  'export_take' => 'The take was not exported. Try again.',
+  'delete_take' => 'The take was not deleted. Try again.',
+  'rename_take' => 'The take was not renamed. Try again.',
+  'annotate' => 'The marker was not added. Try again.',
+  'rename_marker' => 'The marker was not renamed. Try again.',
+  'move_marker' => 'The marker was not moved. Try again.',
+  'delete_marker' => 'The marker was not deleted. Try again.',
+  'restore_marker' => 'The marker did not come back. Try again.',
+  'recover_take' => 'The take was not recovered. Try again.',
+  'set_take_gain' => 'The gain was not changed. Try again.',
+  'select_device' => 'That interface was not selected. Try again.',
+  'set_capture_channel_names' => 'The names were not saved. Try again.',
+  _ => 'That did not work. Try again.',
 };
 
 const _reasons = [
@@ -289,7 +290,7 @@ const _reasons = [
       'device unavailable',
       'device is no longer available',
     ],
-    'The audio interface is not connected.',
+    'The audio interface is not connected. Connect it or choose another.',
   ),
   (['ambiguous audio interface'], 'Two interfaces look the same. Unplug one.'),
   (
@@ -333,7 +334,7 @@ const _reasons = [
   (['cancelled'], 'Stopped before it started.'),
 ];
 
-const _full = 'The disk of the recorder computer is full.';
+const _full = 'The disk of the recorder computer is full. Make room on it.';
 
 /// When the app is newer than the recorder that it controls.
 const recorderOutdated =

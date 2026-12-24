@@ -123,7 +123,7 @@ mixin ShellNativeLibrary on ShellStoreAdapter {
         _nativeArchive ??= await NativeArchiveFiles.latest();
       } catch (error) {
         result['message'] =
-            '${result['message']} Preserved ZIP discovery failed. ${plainError(error)}';
+            '${result['message']} An earlier show file could not be read. ${plainError(error)}';
       }
       if (stale()) return _interrupted;
       final raw = result['file_bytes'] ??
@@ -137,7 +137,7 @@ mixin ShellNativeLibrary on ShellStoreAdapter {
               '${result['message']} Save file copy puts the show in a file.';
         } catch (error) {
           result['status'] = 'rejected';
-          result['message'] = 'Native file persistence unconfirmed. ${plainError(error)}';
+          result['message'] = 'The show file could not be saved on this device. ${plainError(error)}';
         }
       }
       final index = result['file_index'];
@@ -242,7 +242,7 @@ mixin ShellNativeLibrary on ShellStoreAdapter {
     for (final op in const ['inspect', 'refresh']) {
       if ((await _fileStep({'op': op})).outcome !=
           NativeActionResult.confirmed) {
-        throw StateError('The list could not be read from the mixer.');
+        throw StateError('The list could not be read from the mixer. Try again.');
       }
     }
     return offer() ??
@@ -277,7 +277,7 @@ mixin ShellNativeLibrary on ShellStoreAdapter {
       throw StateError(
         outcome == NativeActionResult.interrupted
             ? 'Stopped. Nothing was saved.'
-            : 'The mixer did not send all settings. Nothing was saved.',
+            : 'The mixer did not send all settings. Nothing was saved. Try again.',
       );
     });
     final now = DateTime.now().toString();
@@ -407,7 +407,9 @@ mixin ShellNativeLibrary on ShellStoreAdapter {
       // It was refused before the first write.
       await _forgetBackup(backup.id);
       await _fileListAgain();
-      throw StateError('The mixer did not take this file. Nothing was changed.');
+      throw StateError(
+        'The mixer did not take this file. Nothing was changed. Try again.',
+      );
     }
     // Read by the import itself, right before it wrote.
     final replaced = result['backup'];
