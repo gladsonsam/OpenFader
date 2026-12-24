@@ -581,7 +581,38 @@ fn track_sources(
     Ok(Some(sources))
 }
 
-/// Import an OpenFader numbered mono-track folder into a new take.
+/// The file of one exported track: its number, so that equal names stay apart
+/// and in order, and its name as far as every system can have it in a file.
+fn track_file(number: u16, name: Option<&str>) -> String {
+    let safe: String = name
+        .unwrap_or_default()
+        .trim()
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '-',
+            c if c.is_control() => '-',
+            c => c,
+        })
+        .take(50)
+        .collect();
+    let safe = safe.trim_end_matches(['.', ' ']);
+    if safe.is_empty() {
+        format!("track-{number:02}.wav")
+    } else {
+        format!("{number:02} {safe}.wav")
+    }
+}
+/// Whether a listing may name this file: one in the folder itself.
+fn listed_track_file(file: &str) -> bool {
+    file.ends_with(".wav")
+        && !file.starts_with('.')
+        && !file
+            .chars()
+            .any(|c| matches!(c, '/' | '\\' | ':') || c.is_control())
+}
+
+/// Import an OpenFader numbered mono-track folder into a new take. The listing
+/// names the file of each track.
 pub fn import_tracks(source: &Path, destination: &Path) -> io::Result<TakeManifest> {
     no_target(destination)?;
     reject_link(source)?;
@@ -610,11 +641,13 @@ pub fn import_tracks(source: &Path, destination: &Path) -> io::Result<TakeManife
     let mut inputs = Vec::new();
     let mut names = Vec::new();
     let mut has_names = false;
+    let mut files = std::collections::HashSet::new();
     for (index, entry) in entries.iter().enumerate() {
-        let filename = format!("track-{:02}.wav", index + 1);
-        if entry["channel"].as_u64() != Some(index as u64 + 1)
-            || entry["file"].as_str() != Some(&filename)
-        {
+        let filename = entry["file"]
+            .as_str()
+            .filter(|file| listed_track_file(file) && files.insert(file.to_lowercase()))
+            .ok_or_else(|| invalid("invalid track order or filename"))?;
+        if entry["channel"].as_u64() != Some(index as u64 + 1) {
             return Err(invalid("invalid track order or filename"));
         }
         let name = match &entry["name"] {
@@ -702,7 +735,8 @@ pub fn export_tracks(source: &Path, destination: &Path) -> io::Result<TakeManife
     let mut outputs = Vec::new();
     let mut entries = Vec::new();
     for index in 0..m.channels {
-        let filename = format!("track-{:02}.wav", index + 1);
+        let name = m.channel_names.get(usize::from(index));
+        let filename = track_file(index + 1, name.map(String::as_str));
         let mut file = BufWriter::with_capacity(
             256 * 1024,
             OpenOptions::new()
@@ -711,7 +745,7 @@ pub fn export_tracks(source: &Path, destination: &Path) -> io::Result<TakeManife
                 .open(staged.join(&filename))?,
         );
         export_header(&mut file, m.sample_rate, m.frames, mono, 0)?;
-        let mut entry = serde_json::json!({"channel":index + 1,"name":m.channel_names.get(index as usize),"file":filename});
+        let mut entry = serde_json::json!({"channel":index + 1,"name":name,"file":filename});
         if !capture_sources.is_empty() {
             entry["capture_source"] = serde_json::to_value(&capture_sources[index as usize])?;
         }
@@ -1094,9 +1128,9 @@ mod tests {
         let mut listing: serde_json::Value =
             serde_json::from_reader(File::open(&listing_path).unwrap()).unwrap();
         let original_entries = listing["tracks"].as_array().unwrap().clone();
-        for index in 0..3 {
+        for (index, name) in ["A", "B", "C"].into_iter().enumerate() {
             fs::rename(
-                tracks.join(format!("track-{:02}.wav", index + 1)),
+                tracks.join(format!("{:02} {name}.wav", index + 1)),
                 tracks.join(format!("original-{index}.wav")),
             )
             .unwrap();
@@ -1178,7 +1212,7 @@ mod tests {
             waveform_bytes(&tracks_import, &track_manifest),
             waveform_bytes(&source, &m)
         );
-        let mut mono = File::open(tracks.join("track-02.wav")).unwrap();
+        let mut mono = File::open(tracks.join("02 Vox.wav")).unwrap();
         let parsed = parse(&mut mono).unwrap();
         assert_eq!((parsed.channels, parsed.frames, parsed.rate), (1, 3, 44100));
         mono.seek(SeekFrom::Start(parsed.offset)).unwrap();

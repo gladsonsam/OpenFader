@@ -74,7 +74,7 @@ On mixers with snapshots, **More** also has **Link mixer snapshot**. The snapsho
 3. Choose **Separate tracks** for one WAV file per channel, or **Stereo mix** for one stereo WAV file.
 4. Pick a folder and wait for the message that the take is exported. Long takes can take several minutes. **Cancel** beside the progress ends the export and removes what was written.
 
-The file or folder is named after the day, the time and the take, for example **2026-12-20 10-02 Take 1 mix.wav**.
+The file or folder is named after the day, the time and the take, for example **2026-12-20 10-02 Take 1 mix.wav**. Separate tracks carry the number and name of the channel, for example **01 Kick.wav**. Keep these names if you want to import the folder again. Older versions of OpenFader cannot import it.
 
 Stereo mix combines every recorded track at equal level, centered. If the combined signal would clip, OpenFader reduces the level of the entire mix to prevent clipping. It does not include the mixer's live fader settings, EQ, dynamics or effects. It does not assume any recorded channel is a master output.
 
