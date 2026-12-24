@@ -930,7 +930,9 @@ async fn recorder_request(
     }
     // Whoever sees the recorder may see the markers of its takes.
     let looks = request["command"]["action"] == "list_markers";
-    let automatic_permit = if app.remote_audience && request["op"] == "command" && !looks {
+    // A scan opens the audio interfaces of the computer.
+    let acts = matches!(request["op"].as_str(), Some("command" | "refresh_devices")) && !looks;
+    let automatic_permit = if app.remote_audience && acts {
         let Some(permit) =
             remote_token(&app, &headers).and_then(|value| app.remote.access.recorder_permit(value))
         else {
