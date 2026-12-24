@@ -289,12 +289,19 @@ class RecorderHeader extends StatelessWidget {
     required this.onMixer,
     required this.clock,
     required this.title,
+    this.leastTitle = 0,
     this.device,
     required this.keys,
     this.under = const [],
   });
   final VoidCallback onMixer;
-  final Widget clock, title;
+  final Widget clock;
+
+  /// Beside the time. Without [words] there is no room for a few letters.
+  final Widget Function({required bool words}) title;
+
+  /// The room that [title] always gets. The time gets smaller for it.
+  final double leastTitle;
 
   /// At the end of the field.
   final Widget? device;
@@ -308,6 +315,8 @@ class RecorderHeader extends StatelessWidget {
 
   /// The field does not grow, so its two lines hardly do.
   static const _largestText = 1.15;
+
+  static const _leastWords = AppDesign.touchTarget * 2;
 
   @override
   Widget build(BuildContext context) {
@@ -336,23 +345,32 @@ class RecorderHeader extends StatelessWidget {
             readout: MediaQuery.withClampedTextScaling(
               maxScaleFactor: _largestText,
               child: LayoutBuilder(
-                builder: (context, box) => Row(
-                  children: [
-                    SizedBox(
-                      // Many keys and large text can leave less.
-                      width: math.min(time, box.maxWidth),
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: clock,
+                builder: (context, box) {
+                  final width = math.min(
+                    time,
+                    math.max(0.0, box.maxWidth - leastTitle),
+                  );
+                  return Row(
+                    children: [
+                      SizedBox(
+                        width: width,
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: clock,
+                        ),
                       ),
-                    ),
-                    Expanded(child: title),
-                    if (device case final device?) ...[
-                      const SizedBox(width: AppDesign.spaceSm),
-                      device,
+                      Expanded(
+                        child: title(
+                          words: box.maxWidth - width >= _leastWords,
+                        ),
+                      ),
+                      if (device case final device?) ...[
+                        const SizedBox(width: AppDesign.spaceSm),
+                        device,
+                      ],
                     ],
-                  ],
-                ),
+                  );
+                },
               ),
             ),
             actions: keys,
