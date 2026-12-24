@@ -16,6 +16,8 @@ typedef LayerChannelOption = ({
   String? unavailable,
 });
 
+final _wordEdge = RegExp(r'([a-z])([A-Z])');
+
 /// Keys of the empty places on a page, beside those of its channels.
 const _spacePrefix = 'space:';
 bool isSpace(String key) => key.startsWith(_spacePrefix);
@@ -48,7 +50,7 @@ LayerChannelOption layerChannel(EngineState engine, Strip strip) {
       label = title.trim();
     } else if (prefix is String && prefix.trim().isNotEmpty) {
       final words = prefix.trim().replaceAllMapped(
-        RegExp(r'([a-z])([A-Z])'),
+        _wordEdge,
         (m) => '${m[1]} ${m[2]}',
       );
       label = '${words.toUpperCase()} ${offset + 1}';
@@ -435,6 +437,7 @@ class MixerLayer {
 
   @override
   bool operator ==(Object other) =>
+      identical(this, other) ||
       other is MixerLayer &&
       id == other.id &&
       name == other.name &&

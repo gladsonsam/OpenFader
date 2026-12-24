@@ -28,6 +28,51 @@ import 'strip_parts.dart';
 import 'strip_plan.dart';
 import 'toggle.dart';
 
+typedef _PlanBox = (BoxConstraints box, bool compact, bool alone, bool editing);
+
+/// The plans that were worked out last. Strips of one type and size beside
+/// each other have the same ones.
+class _Plans {
+  (int, int)? content;
+  final kept =
+      <
+        ({
+          List<StripLayout> layouts,
+          _PlanBox box,
+          Set<StripElement> absent,
+          List<StripPlan> plans,
+        })
+      >[];
+}
+
+final _plans = Expando<_Plans>();
+
+List<StripPlan> _keptPlans(
+  MixerController controller,
+  List<StripLayout> layouts,
+  _PlanBox box,
+  Set<StripElement> absent,
+  List<StripPlan> Function() work,
+) {
+  final last = _plans[controller] ??= _Plans();
+  // The sends of the mixer are part of a plan.
+  final content = (controller.contentRevision, controller.store.contentRevision);
+  if (last.content != content || last.kept.length >= 32) {
+    last.content = content;
+    last.kept.clear();
+  }
+  for (final entry in last.kept) {
+    if (entry.box == box &&
+        setEquals(entry.absent, absent) &&
+        listEquals(entry.layouts, layouts)) {
+      return entry.plans;
+    }
+  }
+  final plans = work();
+  last.kept.add((layouts: layouts, box: box, absent: absent, plans: plans));
+  return plans;
+}
+
 /// The rows that no strip of the page has anything in now, as in a mix without
 /// pan. The part beside them takes their height, so the fader and Mute stay
 /// where they are. Rows in [absent] are nowhere on this mixer and left out.
@@ -262,7 +307,13 @@ class _MixerStripState extends State<MixerStrip> {
               for (final other in StripKind.values)
                 controller.stripRoom(other),
             }.toList();
-      final plans = StripPlan.all(layouts, plan: plan);
+      final plans = _keptPlans(
+        controller,
+        layouts,
+        (box, compact, widget.alone, widget.edit != null),
+        absent,
+        () => StripPlan.all(layouts, plan: plan),
+      );
       final own = plans.first;
       double most(double Function(StripPlan) of) =>
           plans.map(of).reduce(math.max);
