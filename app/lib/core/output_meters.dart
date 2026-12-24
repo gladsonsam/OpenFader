@@ -1,5 +1,12 @@
 import 'package:flutter/foundation.dart';
 
+/// A measured value that knows whether an open page draws it.
+class MeterNote<T> extends ValueNotifier<T> {
+  MeterNote(super.value);
+
+  bool get shown => hasListeners;
+}
+
 /// Positive reduction in dB. An absent sample is distinct from a live zero.
 typedef MeterReduction = ({double gate, double comp});
 

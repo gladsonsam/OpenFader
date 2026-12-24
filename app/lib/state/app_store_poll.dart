@@ -142,6 +142,70 @@ mixin _AppStorePoll on _AppStoreContext {
     );
   }
 
+  /// The host is told after this time without a level on the page, so that a
+  /// short look at another page changes nothing.
+  static const _metersLinger = 3000;
+
+  /// A page waits this long at most for its first levels.
+  static const _metersReturn = 1000;
+
+  /// The host was told that no levels are shown, on [_metersSource].
+  bool _metersOff = false;
+  Object? _metersSource;
+  double _metersShownAt = 0;
+
+  /// When the levels were asked for again. Null once they are here.
+  double? _metersAskedAt;
+  double _metersReadAt = double.negativeInfinity;
+
+  /// Levels are read without a listener. To be repeated while that goes on.
+  void readMeters() => _metersReadAt = _nowMs();
+
+  /// Levels come many times each second, and most pages show none. Whether
+  /// there are any to show now.
+  bool _tellMeters(double now) {
+    if (_metersSource != _behindSource) {
+      // A new connection starts with levels.
+      _metersSource = _behindSource;
+      _metersOff = false;
+      _metersAskedAt = null;
+      _metersShownAt = now;
+    }
+    if (!engine.connected || _api is LastKnownEngine) {
+      _metersShownAt = now;
+      return true;
+    }
+    if (_metersShown || (now - _metersReadAt).abs() < _metersReturn) {
+      _metersShownAt = now;
+      if (_metersOff) {
+        _metersAskedAt = now;
+        _sendMeters(true);
+      }
+    } else if (!_metersOff && (now - _metersShownAt).abs() > _metersLinger) {
+      _metersAskedAt = null;
+      _restMeters();
+      _sendMeters(false);
+    }
+    if (_metersOff) return false;
+    if (_metersAskedAt case final asked?
+        when engine.meters.isEmpty && (now - asked).abs() < _metersReturn) {
+      return false;
+    }
+    _metersAskedAt = null;
+    return true;
+  }
+
+  void _sendMeters(bool on) {
+    _metersOff = !on;
+    final source = _metersSource;
+    unawaited(
+      _command(_clientId, Cmds.meters(on)).then((_) {}, onError: (_) {
+        // The next poll says it again.
+        if (_metersSource == source) _metersOff = on;
+      }),
+    );
+  }
+
   /// The next frames, in order. A long queue is fetched whole, so values that
   /// a later connection in it replaces are left out before they cost any time.
   Future<List<Object>> _drain() async {
@@ -688,7 +752,12 @@ mixin _AppStorePoll on _AppStoreContext {
     if (_online && engine.strips.isNotEmpty) {
       _demo = engine.driver == 'sim';
     }
-    _syncMeters(now);
+    if (_tellMeters(now)) {
+      _syncMeters(now);
+    } else {
+      engine.expireMeterSamples();
+      _syncSpectrum();
+    }
     _tellSpectrum();
     // Push any control traffic (local optimistic writes already did; echoes
     // land here) into the stable per-strip notifiers. ValueNotifiers only
