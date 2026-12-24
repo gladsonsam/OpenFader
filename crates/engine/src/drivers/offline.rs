@@ -93,6 +93,19 @@ fn needs_mixer(drv: &dyn DynDriver, def: &ParamDef) -> bool {
         || (def.kind == ParamKind::Text && def.id != "name")
 }
 
+/// The same settings as one list that stays. Each model has one, however often
+/// a desk is made for it.
+fn shared_ids(ids: Vec<&'static str>) -> &'static [&'static str] {
+    static LISTS: Mutex<Vec<&'static [&'static str]>> = Mutex::new(Vec::new());
+    let mut lists = LISTS.lock().unwrap();
+    if let Some(list) = lists.iter().copied().find(|list| *list == ids.as_slice()) {
+        return list;
+    }
+    let list: &'static [&'static str] = Vec::leak(ids);
+    lists.push(list);
+    list
+}
+
 impl OfflineDesk {
     pub async fn new(
         model: OfflineModel,
@@ -134,8 +147,7 @@ impl OfflineDesk {
             model,
             registry,
             families,
-            // One list for each desk that is opened, and few are.
-            capabilities: Vec::leak(ids),
+            capabilities: shared_ids(ids),
             presentations: plan.param_presentations(),
             effects,
             plan,

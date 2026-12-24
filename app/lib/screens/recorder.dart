@@ -826,7 +826,15 @@ class _RecorderPageState extends State<RecorderPage> {
   String _transferText() {
     if (_transferStopped) return 'Cancelling…';
     final transfer = store.state['transfer'];
-    if (transfer is! Map) return _transferLabel ?? 'Transferring take…';
+    if (transfer is! Map) {
+      final label = _transferLabel ?? 'Transferring take…';
+      // [_copyTransfer] waits for this.
+      return store.state['transport'] == 'stopped'
+          ? label
+          : store.connected
+          ? '$label · Waits until the recorder stops'
+          : '$label · Waits for the recorder computer';
+    }
     final importing = transfer['action'] == 'import_take';
     final done = transfer['done_bytes'], total = transfer['total_bytes'];
     final share = done is num && total is num && total > 0
@@ -1128,8 +1136,11 @@ class _RecorderPageState extends State<RecorderPage> {
       if (problem != null) {
         failed = true;
         // Once the recorder is heard again and copies nothing, it is done with
-        // this file. What it was made from stays.
-        safeToClean = store.connected && store.state['transfer'] == null;
+        // this file. What it was made from stays. A copy of another take, which
+        // this one was refused for, does not use the file either.
+        final running = store.state['transfer'];
+        safeToClean =
+            store.connected && (running is! Map || running['take_id'] != id);
         problem == transferCancelled
             ? _snapshotMessage(cancelled)
             : _fail(problem);
