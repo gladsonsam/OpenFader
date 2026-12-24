@@ -82,6 +82,7 @@ String _failed(String action) => switch (action) {
   'prepare_soundcheck' ||
   'enter_soundcheck' ||
   'enter_manual_soundcheck' ||
+  'listen_take' ||
   'play' => 'Playback did not start. Try again.',
   'return_live' ||
   'return_manual_live' ||

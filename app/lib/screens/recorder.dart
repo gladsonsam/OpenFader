@@ -54,6 +54,9 @@ abstract class RecorderStore extends ChangeNotifier {
   bool get startIsSlow;
   String? get error;
   String? get recordingAccessHint => null;
+
+  /// The computer that records and plays, when it is not this one.
+  String? get recorderComputer => null;
   Map<String, dynamic> get state;
 
   /// Fires when only levels and positions in [state] moved. The store itself
@@ -1244,7 +1247,9 @@ class _RecorderPageState extends State<RecorderPage> {
     }
   }
 
-  Future<Map<String, dynamic>?> _soundcheckArguments(
+  /// The arguments, and how many tracks have no input to play through that
+  /// nobody left out on purpose.
+  Future<(Map<String, dynamic>, int)?> _soundcheckArguments(
     String takeId,
     Map<String, dynamic> take,
     String deviceId,
@@ -1298,19 +1303,38 @@ class _RecorderPageState extends State<RecorderPage> {
                   recorded.where((other) => other == source).length == 1,
             );
     if (coversInputs || coversSavedSubset) {
-      return {'take_id': takeId, 'expected_device_id': deviceId};
+      final silent = saved is List
+          ? 0
+          : recorded
+                .where(
+                  (source) =>
+                      source != '' &&
+                      !available.any((lane) => sources[lane] == source),
+                )
+                .length;
+      return ({'take_id': takeId, 'expected_device_id': deviceId}, silent);
     }
     final names = recorderChannelNames(take);
     final sourceNames = store.state['capture_source_names'];
-    final mapping = List<int?>.generate(channels, (track) {
-      if (hasMapping) {
-        final lane = available
-            .where((lane) => sources[lane] == recorded[track])
-            .firstOrNull;
-        if (lane != null) return lane;
+    final mapping = List<int?>.generate(
+      channels,
+      (track) => hasMapping
+          ? available
+                .where((lane) => sources[lane] == recorded[track])
+                .firstOrNull
+          : null,
+    );
+    // The rest by position, where that input is still free.
+    final taken = mapping.whereType<int>().toSet();
+    for (var track = 0; track < channels; track++) {
+      if (mapping[track] == null &&
+          // Left out on purpose the last time.
+          !(saved is List && hasMapping && recorded[track] == '') &&
+          track < available.length &&
+          taken.add(available[track])) {
+        mapping[track] = available[track];
       }
-      return track < available.length ? available[track] : null;
-    });
+    }
     if (!mounted) return null;
     final confirmed = await showConsoleDialog<List<int?>>(
       context,
@@ -1319,7 +1343,8 @@ class _RecorderPageState extends State<RecorderPage> {
         header: const [
           ConsoleText(
             'OpenFader switches these inputs for playback and restores them '
-            'when you return live. Unassigned tracks are silent.',
+            'when you return live. Tracks without an input and inputs without '
+            'a track are silent.',
             role: ConsoleTextRole.caption,
             tone: ConsoleTextTone.muted,
           ),
@@ -1349,13 +1374,16 @@ class _RecorderPageState extends State<RecorderPage> {
         !_takeAvailable(takeId)) {
       return null;
     }
-    return {
-      'take_id': takeId,
-      'expected_device_id': deviceId,
-      'mapping_confirmed': true,
-      'capture_mapping': confirmed,
-      'expected_capture_sources': sources,
-    };
+    return (
+      {
+        'take_id': takeId,
+        'expected_device_id': deviceId,
+        'mapping_confirmed': true,
+        'capture_mapping': confirmed,
+        'expected_capture_sources': sources,
+      },
+      0,
+    );
   }
 
   /// Whether takes can be tied to snapshots of the connected mixer from here.
@@ -1365,6 +1393,36 @@ class _RecorderPageState extends State<RecorderPage> {
     return store.canAdminRemote &&
         native.nativeWritable &&
         (view?.connected != true || view!.supports('recall'));
+  }
+
+  /// A take is heard on the outputs of the recorder computer and the mixer has
+  /// no part in it.
+  bool get _listening => store.state['listening'] == true;
+
+  /// What has to be done first: [live], or no more than to close a take that is
+  /// only listened to.
+  String _afterPlayback(String live) =>
+      _listening ? 'Close playback first.' : live;
+
+  void _refuseRate(List<Map<String, dynamic>> devices, Object? takeRate) =>
+      _fail(
+        devices.length == 1
+            ? 'The take is $takeRate Hz, ${devices.single['name']} runs at '
+                  '${devices.single['sample_rate']} Hz. Set the interface to '
+                  '$takeRate Hz, then press Play again.'
+            : 'No interface runs at $takeRate Hz, the rate of the take. Set '
+                  'one to it, then press Play again.',
+      );
+
+  Future<void> _listen(String takeId, String deviceId) async {
+    await store.command('listen_take', {
+      'take_id': takeId,
+      'expected_device_id': deviceId,
+    });
+    final computer = store.recorderComputer;
+    if (mounted && store.error == null && computer != null) {
+      _snapshotMessage('Playing on $computer.');
+    }
   }
 
   /// False once the recorder computer says that it cannot play takes.
@@ -1381,7 +1439,12 @@ class _RecorderPageState extends State<RecorderPage> {
         : 'Quit OpenFader on the recorder computer, then reopen the updated app to enable playback.';
   }
 
-  Future<void> _playSelected(String? takeId) async {
+  /// Plays the take, [throughMixer] if that was asked for.
+  Future<void> _playSelected(
+    String? takeId,
+    BuildContext anchor, {
+    bool throughMixer = false,
+  }) async {
     if (_startingPlay || store.pending) return;
     _problem.clear();
 
@@ -1408,6 +1471,9 @@ class _RecorderPageState extends State<RecorderPage> {
       _fail('This take has $takeChannels tracks. Playback supports 1 to 64.');
       return;
     }
+    final offered = store.state['capabilities'];
+    final listens =
+        !throughMixer && offered is Map && offered['listen'] == true;
     setState(() => _startingPlay = true);
     try {
       // The monitor owns the input stream. Use the host's current device list;
@@ -1426,39 +1492,46 @@ class _RecorderPageState extends State<RecorderPage> {
           .toList();
       if (devices.isEmpty) {
         _fail(
-          'No playback interface found. Connect one to the recorder computer, '
-          'then press Play again.',
+          store.state['needs_asio'] == true
+              ? 'No audio output with an ASIO driver found. Connect an '
+                    'interface that has one, then press Play again.'
+              : 'No playback interface found. Connect one to the recorder '
+                    'computer, then press Play again.',
         );
         return;
       }
       final takeRate = take?['sample_rate'];
       bool matchesRate(Map<String, dynamic> device) =>
           device['sample_rate'] == takeRate;
-      if (!devices.any(matchesRate)) {
-        _fail(
-          'No interface is set to $takeRate Hz, the take’s rate. Change the '
-          'interface rate in the system audio settings, then press Play again.',
-        );
+      // Listening converts the rate.
+      bool usable(Map<String, dynamic> device) =>
+          listens || matchesRate(device);
+      if (!devices.any(usable)) {
+        _refuseRate(devices, takeRate);
         return;
       }
       var deviceId = store.state['selected_device_id'] as String?;
-      if (!devices.any((d) => d['id'] == deviceId && matchesRate(d))) {
-        deviceId = await showConsoleSelection<String>(
-          context,
-          title: 'Choose playback interface',
-          message: 'The take is $takeRate Hz.',
-          options: [
-            for (final d in devices)
-              ConsoleSelectionOption(
-                label: '${d['name']}',
-                detail: matchesRate(d)
-                    ? '${d['output_channels']} outputs, ${d['sample_rate']} Hz'
-                    : '${d['sample_rate']} Hz, set it to $takeRate Hz to use it',
-                value: '${d['id']}',
-                enabled: matchesRate(d),
-              ),
-          ],
-        );
+      if (!devices.any((d) => d['id'] == deviceId && usable(d))) {
+        deviceId = listens && devices.length == 1
+            ? '${devices.single['id']}'
+            : await showConsoleSelection<String>(
+                context,
+                title: 'Choose playback interface',
+                message: 'The take is $takeRate Hz.',
+                options: [
+                  for (final d in devices)
+                    ConsoleSelectionOption(
+                      label: '${d['name']}',
+                      detail: usable(d)
+                          ? '${d['output_channels']} outputs, '
+                                '${d['sample_rate']} Hz'
+                          : '${d['sample_rate']} Hz, set it to $takeRate Hz to '
+                                'use it',
+                      value: '${d['id']}',
+                      enabled: usable(d),
+                    ),
+                ],
+              );
         if (deviceId == null ||
             !mounted ||
             !_canPrepare ||
@@ -1475,10 +1548,15 @@ class _RecorderPageState extends State<RecorderPage> {
       if (!mounted || store.error != null) return;
       final caps = store.state['capabilities'] as Map? ?? {};
       if (caps['soundcheck'] == true) {
+        if (!matchesRate(selected)) {
+          _refuseRate([selected], takeRate);
+          return;
+        }
         // The provider revalidates its routing profile and physical state on
         // every entry. Playback never recalls a mixer scene or processing.
-        final args = await _soundcheckArguments(takeId, take ?? {}, deviceId!);
-        if (args == null || !mounted) return;
+        final entry = await _soundcheckArguments(takeId, take ?? {}, deviceId!);
+        if (entry == null || !mounted) return;
+        final (args, silent) = entry;
         // Whoever has just mapped the tracks was told what happens.
         if (args['mapping_confirmed'] != true) {
           final confirmed = await showConsoleConfirmation(
@@ -1486,7 +1564,12 @@ class _RecorderPageState extends State<RecorderPage> {
             title: 'Replace the live inputs?',
             message:
                 'The mixer plays “${_takeName(take ?? {})}” instead of its '
-                'live inputs until you tap Return to live.',
+                'live inputs until you tap Return to live.'
+                '${silent == 0
+                    ? ''
+                    : silent == 1
+                    ? ' One track has no input here and stays silent.'
+                    : ' $silent tracks have no input here and stay silent.'}',
             confirmLabel: 'Play take',
             danger: true,
           );
@@ -1500,6 +1583,40 @@ class _RecorderPageState extends State<RecorderPage> {
         }
         await store.command('enter_soundcheck', args);
       } else {
+        if (listens) {
+          var listen = true;
+          // Each track through the mixer needs outputs enough and no conversion.
+          if (outputs > 2 && matchesRate(selected)) {
+            if (!anchor.mounted) return;
+            final computer = store.recorderComputer;
+            final choice = await showAnchoredMenu<bool>(anchor, [
+              _menuItem(
+                true,
+                computer == null ? 'Listen here' : 'Listen',
+                detail: computer == null
+                    ? '${selected['name']}'
+                    : '${selected['name']} on $computer',
+              ),
+              _menuItem(
+                false,
+                'Through the mixer',
+                detail: 'An output for each track',
+              ),
+            ]);
+            if (choice == null ||
+                !mounted ||
+                !_canPrepare ||
+                !_takeAvailable(takeId) ||
+                store.state['selected_device_id'] != deviceId) {
+              return;
+            }
+            listen = choice;
+          }
+          if (listen) {
+            await _listen(takeId, deviceId!);
+            return;
+          }
+        }
         var mapping = List<int?>.generate(
           takeChannels,
           (i) => i < outputs ? i : null,
@@ -1748,11 +1865,23 @@ class _RecorderPageState extends State<RecorderPage> {
       await _returnManualLive();
       return;
     }
+    final listened = _listening;
     await store.command('return_live');
-    if (mounted && store.error == null && store.state['input_mode'] == 'live') {
+    if (mounted &&
+        !listened &&
+        store.error == null &&
+        store.state['input_mode'] == 'live') {
       _snapshotMessage(
         'Live inputs restored. Your mixer adjustments are kept.',
       );
+    }
+  }
+
+  /// Whoever goes to Recording is done listening.
+  Future<void> _closeForRecording() async {
+    await _returnLive();
+    if (mounted && store.state['input_mode'] == 'live') {
+      setState(() => _playbackView = false);
     }
   }
 
@@ -1893,12 +2022,13 @@ class _RecorderPageState extends State<RecorderPage> {
         '${(seconds % 60).toString().padLeft(2, '0')}';
   }
 
-  PopupMenuItem<String> _menuItem(
-    String value,
+  PopupMenuItem<T> _menuItem<T>(
+    T value,
     String label, {
     bool enabled = true,
     String? reason,
-  }) => PopupMenuItem<String>(
+    String? detail,
+  }) => PopupMenuItem<T>(
     value: value,
     enabled: enabled,
     child: Column(
@@ -1906,9 +2036,9 @@ class _RecorderPageState extends State<RecorderPage> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(label),
-        if (!enabled && reason != null)
+        if ((enabled ? detail : reason) case final note?)
           ConsoleText(
-            reason,
+            note,
             role: ConsoleTextRole.caption,
             tone: ConsoleTextTone.muted,
           ),
@@ -1948,27 +2078,31 @@ class _RecorderPageState extends State<RecorderPage> {
             : s['transport'] == 'recording'
             ? 'Recording continues. Stop recording to open another take.'
             : !live
-            ? 'Return to live inputs and stop playback to open another take.'
+            ? _afterPlayback(
+                'Return to live inputs and stop playback to open another take.',
+              )
             : null,
         importTake: _transferBusy
             ? 'Wait for the transfer to finish.'
             : !live || store.pending
-            ? 'Return to live inputs to import.'
+            ? _afterPlayback('Return to live inputs to import.')
             : null,
         export: _transferBusy
             ? 'Wait for the transfer to finish.'
             : !live || store.pending
-            ? 'Return to live inputs to export.'
+            ? _afterPlayback('Return to live inputs to export.')
             : null,
         linkSnapshot: _editingLink || _startingPlay || store.pending || !live
-            ? 'Return to live inputs to link a snapshot.'
+            ? _afterPlayback('Return to live inputs to link a snapshot.')
             : null,
-        recover: _canPrepare ? null : 'Return to live inputs to recover.',
+        recover: _canPrepare
+            ? null
+            : _afterPlayback('Return to live inputs to recover.'),
         rename: _transferBusy
             ? 'Wait for the transfer to finish.'
             : _canPrepare
             ? null
-            : 'Return to live inputs and stop first.',
+            : _afterPlayback('Return to live inputs and stop first.'),
       ),
     );
     if (!mounted || choice == null) return;
@@ -1980,7 +2114,11 @@ class _RecorderPageState extends State<RecorderPage> {
         if (store.state['input_mode'] != 'live' ||
             store.state['transport'] != 'stopped' ||
             store.pending) {
-          _fail('Return to live inputs before opening another take.');
+          _fail(
+            _afterPlayback(
+              'Return to live inputs before opening another take.',
+            ),
+          );
           return;
         }
         setState(() {
@@ -2028,7 +2166,7 @@ class _RecorderPageState extends State<RecorderPage> {
         'new',
         'New take',
         enabled: _canPrepare,
-        reason: 'Return to live inputs and stop first.',
+        reason: _afterPlayback('Return to live inputs and stop first.'),
       ),
       if (store.canShareMixer) _menuItem('web_access', 'Web access'),
       if (recording || take != null || recorderChannelCount(s0) > 0) ...[
@@ -2061,21 +2199,21 @@ class _RecorderPageState extends State<RecorderPage> {
               enabled: canExport,
               reason: _transferBusy
                   ? 'Wait for the transfer to finish.'
-                  : 'Return to live inputs first.',
+                  : _afterPlayback('Return to live inputs first.'),
             ),
           if (_linksSnapshots)
             _menuItem(
               'snapshot',
               linked ? 'Change linked snapshot' : 'Link mixer snapshot',
               enabled: enabled && !editing && !soundcheck,
-              reason: 'Return to live inputs first.',
+              reason: _afterPlayback('Return to live inputs first.'),
             ),
           if (linked && _linksSnapshots)
             _menuItem(
               'recall',
               'Recall linked snapshot…',
               enabled: _safeToRecall && !editing,
-              reason: 'Return to live inputs first.',
+              reason: _afterPlayback('Return to live inputs first.'),
             ),
           if (linked && store.canAdminRemote)
             _menuItem('unlink', 'Remove snapshot link', enabled: !editing),
@@ -2086,7 +2224,7 @@ class _RecorderPageState extends State<RecorderPage> {
           enabled: _canPrepare && !_transferBusy,
           reason: _transferBusy
               ? 'Wait for the transfer to finish.'
-              : 'Return to live inputs and stop first.',
+              : _afterPlayback('Return to live inputs and stop first.'),
         ),
       ],
       // A soundcheck has its own key for this.
@@ -2207,7 +2345,7 @@ class _RecorderPageState extends State<RecorderPage> {
           : recovery
           ? 'Restore live routing before recording.'
           : soundcheck
-          ? 'Return to live inputs to record again.'
+          ? _afterPlayback('Return to live inputs to record again.')
           : _startingRecord
           ? 'Starting…'
           : store.pending
@@ -2364,25 +2502,32 @@ class _RecorderPageState extends State<RecorderPage> {
           ? ['Dropouts $dropouts', ?note].join('. ')
           : note;
 
-      final soundcheckKey = RecorderKey(
-        label: low
-            ? 'Soundcheck'
-            : soundcheck
-            ? 'Return to live'
-            : 'Start',
-        semanticLabel: soundcheck
-            ? 'Return to live inputs'
-            : 'Start soundcheck',
-        selected: low ? soundcheck : null,
-        width: low ? null : _soundcheckKeyWidth,
-        onPressed: soundcheck
-            ? (enabled && !manualRestore ? _returnLive : null)
-            : canPlay
-            ? () => _playSelected(previewId)
-            : null,
-        unavailableReason: soundcheck
-            ? 'Waiting for the recorder…'
-            : playReason,
+      final listening = soundcheck && _listening;
+      final soundcheckKey = Builder(
+        builder: (anchor) => RecorderKey(
+          label: listening
+              ? 'Close'
+              : low
+              ? 'Soundcheck'
+              : soundcheck
+              ? 'Return to live'
+              : 'Start',
+          semanticLabel: listening
+              ? 'Close playback'
+              : soundcheck
+              ? 'Return to live inputs'
+              : 'Start soundcheck',
+          selected: low && !listening ? soundcheck : null,
+          width: low ? null : _soundcheckKeyWidth,
+          onPressed: soundcheck
+              ? (enabled && !manualRestore ? _returnLive : null)
+              : canPlay
+              ? () => _playSelected(previewId, anchor, throughMixer: true)
+              : null,
+          unavailableReason: soundcheck
+              ? 'Waiting for the recorder…'
+              : playReason,
+        ),
       );
       final offersSoundcheck = soundcheck || _playbackOffered;
       Widget modeKey(Widget key) => tight
@@ -2406,10 +2551,14 @@ class _RecorderPageState extends State<RecorderPage> {
                 expand: true,
                 onPressed: !playbackView
                     ? () {}
+                    : listening
+                    ? (enabled ? _closeForRecording : null)
                     : soundcheck || recovery
                     ? null
                     : () => setState(() => _playbackView = false),
-                unavailableReason: 'Return to live inputs to record.',
+                unavailableReason: listening
+                    ? 'Waiting for the recorder…'
+                    : 'Return to live inputs to record.',
               ),
             ),
             if (playbackView || _playbackOffered)
@@ -2632,13 +2781,15 @@ class _RecorderPageState extends State<RecorderPage> {
         final duration = take == null
             ? null
             : _hms(take['duration_frames'], take['sample_rate']);
-        final play = RecorderKey(
-          label: playLabel,
-          icon: transport == 'playing' ? Icons.pause : Icons.play_arrow,
-          iconOnly: wordless,
-          width: wordless ? null : _transportKeyWidth,
-          onPressed: canPlay ? () => _playSelected(previewId) : null,
-          unavailableReason: playReason,
+        final play = Builder(
+          builder: (anchor) => RecorderKey(
+            label: playLabel,
+            icon: transport == 'playing' ? Icons.pause : Icons.play_arrow,
+            iconOnly: wordless,
+            width: wordless ? null : _transportKeyWidth,
+            onPressed: canPlay ? () => _playSelected(previewId, anchor) : null,
+            unavailableReason: playReason,
+          ),
         );
         final stop = RecorderKey(
           label: 'Stop',
@@ -2733,9 +2884,14 @@ class _RecorderPageState extends State<RecorderPage> {
             children: [
               Expanded(
                 child: RecorderTitle(
-                  title: 'Soundcheck',
+                  title: listening ? 'Listening' : 'Soundcheck',
                   detail: cramped && !recovery
                       ? null
+                      : listening
+                      ? [
+                          '${device?['name'] ?? 'Audio output'}',
+                          ?store.recorderComputer,
+                        ].join(', ')
                       : recovery
                       ? 'Routing needs recovery'
                       : soundcheck
@@ -3068,7 +3224,7 @@ class _RecorderPageState extends State<RecorderPage> {
                   : null,
               unavailableReason: _transferBusy
                   ? 'Wait for the transfer to finish.'
-                  : 'Return to live inputs to import.',
+                  : _afterPlayback('Return to live inputs to import.'),
             ),
         ],
       ),

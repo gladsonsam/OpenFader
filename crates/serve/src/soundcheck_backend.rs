@@ -58,6 +58,10 @@ pub struct SoundcheckState {
 /// Implementations must enforce the verified device/profile gate before entering.
 pub trait SoundcheckBackend: Send {
     fn state(&self) -> SoundcheckState;
+    /// Whether a take is played for listening only, which leaves the mixer alone.
+    fn listening(&self) -> bool {
+        false
+    }
     /// The live automatic playback handle, never a new reservation. Manual
     /// playback operates independently of the mixer's selector observations.
     fn active_playback_guard(&self) -> Option<CancellationHandle> {

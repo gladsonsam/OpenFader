@@ -94,6 +94,30 @@ impl PlaybackClient {
         output_mapping: Option<Vec<Option<usize>>>,
         manual_session: Option<String>,
     ) -> PlaybackPreparation {
+        let prepare = json!({"op":"prepare_playback", "device":device, "root":root, "take_id":take_id, "generation":generation, "output_mask":output_mask, "output_mapping":output_mapping, "manual_session":manual_session});
+        Self::spawn(helper, prepare, generation, deadline, cancellation)
+    }
+    /// All tracks as one sound on the first two outputs. The mixer has no part
+    /// in this, so there is no mapping and nothing to restore.
+    pub(crate) fn prepare_listen(
+        helper: PathBuf,
+        device: DeviceInfo,
+        root: PathBuf,
+        take_id: String,
+        generation: u64,
+        deadline: Instant,
+        cancellation: CancellationHandle,
+    ) -> PlaybackPreparation {
+        let prepare = json!({"op":"prepare_playback", "device":device, "root":root, "take_id":take_id, "generation":generation, "listen":true});
+        Self::spawn(helper, prepare, generation, deadline, cancellation)
+    }
+    fn spawn(
+        helper: PathBuf,
+        prepare: Value,
+        generation: u64,
+        deadline: Instant,
+        cancellation: CancellationHandle,
+    ) -> PlaybackPreparation {
         let (tx, rx) = mpsc::sync_channel::<Request>(1);
         let (ready_tx, ready) = oneshot::channel();
         let cancelled = cancellation.requested.clone();
@@ -110,7 +134,6 @@ impl PlaybackClient {
                     }
                 };
                 let execute = || -> Result<(), String> {
-                    let prepare = json!({"op":"prepare_playback", "device":device, "root":root, "take_id":take_id, "generation":generation, "output_mask":output_mask, "output_mapping":output_mapping, "manual_session":manual_session});
                     let result =
                         exchange(&mut child, &prepare, "READY", generation, deadline, &flag);
                     if result.is_err() && child.stop(Instant::now()).is_ok() {

@@ -1,7 +1,5 @@
 //! Host input monitoring. The recorder only performs a bounded queue push here.
 //! Mixing, asynchronous resampling and endpoint rendering never run on capture.
-#[cfg(not(any(windows, test)))]
-use rubato as _;
 use serde::{Deserialize, Serialize};
 use std::{
     io,

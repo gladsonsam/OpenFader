@@ -1,6 +1,8 @@
 mod capture_signal;
 pub use capture_signal::CaptureWarning;
 use capture_signal::{InputSignal, LevelHistory};
+mod mixdown;
+use mixdown::{Mixdown, Mixed};
 
 use crate::{
     monitor::{MonitorConfig, MonitorRuntime, MonitorStatus},
@@ -447,6 +449,121 @@ impl PlaybackOutput {
     fn is_audible(tracks: u64, track: usize) -> bool {
         (tracks >> track) & 1 == 1
     }
+    /// Takes the next packet that belongs to `epoch`, within `budget`.
+    fn fill_pending(&mut self, epoch: u64, budget: &mut usize) {
+        if self.pending.is_some() {
+            return;
+        }
+        while *budget > 0 {
+            match self.consumer.pop() {
+                Ok(packet) if packet.0 == epoch => {
+                    self.pending = Some(packet);
+                    break;
+                }
+                Ok(_) => *budget -= 1,
+                Err(_) => break,
+            }
+        }
+    }
+    /// Moves the level of a track one frame on.
+    fn follow(level: &mut f32, audible: bool) -> f32 {
+        *level = if audible {
+            (*level + 1.0 / 256.0).min(1.0)
+        } else {
+            (*level - 1.0 / 256.0).max(0.0)
+        };
+        *level
+    }
+    /// The sum of the tracks that are heard, one frame on.
+    fn mixed_frame(&mut self, epoch: u64, audible: u64, budget: &mut usize) -> Mixed {
+        self.fill_pending(epoch, budget);
+        match self.pending.take().map(|(_, frame)| frame) {
+            None => Mixed::Empty,
+            Some(None) => Mixed::End,
+            Some(Some((frame, samples))) => {
+                self.position.store(frame + 1, Ordering::Release);
+                let tracks = self.levels.iter_mut().zip(samples).take(self.take_channels);
+                Mixed::Frame(
+                    tracks
+                        .enumerate()
+                        .map(|(track, (level, sample))| {
+                            sample * Self::follow(level, Self::is_audible(audible, track))
+                        })
+                        .sum(),
+                )
+            }
+        }
+    }
+    /// All tracks at equal level on the first two outputs.
+    fn render_mix<T: cpal::SizedSample + cpal::FromSample<f32>>(
+        &mut self,
+        mix: &mut Mixdown,
+        output: &mut [T],
+    ) {
+        output.fill(T::EQUILIBRIUM);
+        let epoch = self.epoch.load(Ordering::Acquire);
+        if self.seen_epoch != epoch {
+            self.seen_epoch = epoch;
+            self.pending = None;
+            self.ramp = 0.0;
+            self.underrun = false;
+            mix.reset();
+        }
+        let audible = self.audible.load(Ordering::Acquire);
+        let mut budget = 2048;
+        for out in output.chunks_exact_mut(self.mask.len()) {
+            if self.done.load(Ordering::Acquire) {
+                self.faded.store(true, Ordering::Release);
+                continue;
+            }
+            // Packets of another place are taken out while it is silent, too.
+            self.fill_pending(epoch, &mut budget);
+            if self.ready_epoch.load(Ordering::Acquire) != epoch
+                || self.ended.load(Ordering::Acquire)
+                || self.faded.load(Ordering::Acquire)
+            {
+                continue;
+            }
+            if self.ramp == 0.0 {
+                for (track, level) in self.levels.iter_mut().enumerate() {
+                    *level = f32::from(u8::from(Self::is_audible(audible, track)));
+                }
+            }
+            match mix.next(|| self.mixed_frame(epoch, audible, &mut budget)) {
+                Mixed::Frame(sample) => {
+                    self.underrun = false;
+                    if self.fade.load(Ordering::Acquire) {
+                        self.ramp = (self.ramp - 1.0 / 256.0).max(0.0);
+                        if self.ramp == 0.0 {
+                            self.faded.store(true, Ordering::Release);
+                        }
+                    } else {
+                        self.ramp = (self.ramp + 1.0 / 256.0).min(1.0);
+                    }
+                    let value = (sample * self.ramp).clamp(-1.0, 1.0 - f32::EPSILON);
+                    for o in out.iter_mut().take(2) {
+                        *o = T::from_sample(value);
+                    }
+                }
+                Mixed::End => {
+                    self.ended.store(true, Ordering::Release);
+                    self.faded.store(true, Ordering::Release);
+                }
+                Mixed::Empty => self.starve(),
+            }
+        }
+    }
+    /// Nothing came in time.
+    fn starve(&mut self) {
+        self.ramp = 0.0;
+        if !self.underrun {
+            self.xruns.fetch_add(1, Ordering::Relaxed);
+            self.underrun = true;
+        }
+        if self.fade.load(Ordering::Acquire) {
+            self.faded.store(true, Ordering::Release);
+        }
+    }
     fn render<T: cpal::SizedSample + cpal::FromSample<f32>>(&mut self, output: &mut [T]) {
         // Clear any incomplete frame as well as every frame after EOF/failure.
         output.fill(T::EQUILIBRIUM);
@@ -466,18 +583,7 @@ impl PlaybackOutput {
                 self.faded.store(true, Ordering::Release);
                 continue;
             }
-            if self.pending.is_none() {
-                while discard_budget > 0 {
-                    match self.consumer.pop() {
-                        Ok(packet) if packet.0 == epoch => {
-                            self.pending = Some(packet);
-                            break;
-                        }
-                        Ok(_) => discard_budget -= 1,
-                        Err(_) => break,
-                    }
-                }
-            }
+            self.fill_pending(epoch, &mut discard_budget);
             if (discard_budget == 0 && self.pending.is_none())
                 || self.ready_epoch.load(Ordering::Acquire) != epoch
                 || self.ended.load(Ordering::Acquire)
@@ -514,13 +620,11 @@ impl PlaybackOutput {
                             }
                         });
                         if let Some(track) = track.filter(|_| self.mask[i]) {
-                            let level = &mut self.levels[track];
-                            *level = if Self::is_audible(audible, track) {
-                                (*level + 1.0 / 256.0).min(1.0)
-                            } else {
-                                (*level - 1.0 / 256.0).max(0.0)
-                            };
-                            let value = samples[track] * self.ramp * *level;
+                            let level = Self::follow(
+                                &mut self.levels[track],
+                                Self::is_audible(audible, track),
+                            );
+                            let value = samples[track] * self.ramp * level;
                             *o = T::from_sample(
                                 if matches!(
                                     T::FORMAT,
@@ -535,16 +639,7 @@ impl PlaybackOutput {
                     }
                     self.position.store(frame + 1, Ordering::Release);
                 }
-                None => {
-                    self.ramp = 0.0;
-                    if !self.underrun {
-                        self.xruns.fetch_add(1, Ordering::Relaxed);
-                        self.underrun = true;
-                    }
-                    if self.fade.load(Ordering::Acquire) {
-                        self.faded.store(true, Ordering::Release);
-                    }
-                }
+                None => self.starve(),
             }
         }
     }
@@ -695,6 +790,9 @@ pub struct RecorderService {
     paused: bool,
     playback_mask: Option<Vec<bool>>,
     playback_mapping: Option<Vec<Option<usize>>>,
+    /// All tracks are heard as one sound, at the rate of the interface.
+    listening: bool,
+    take_rate: Option<u32>,
     audible: Arc<AtomicU64>,
     selected_info: Option<DeviceInfo>,
     capture_sources: Vec<String>,
@@ -720,6 +818,8 @@ impl RecorderService {
             paused: false,
             playback_mask: None,
             playback_mapping: None,
+            listening: false,
+            take_rate: None,
             audible: Arc::new(AtomicU64::new(u64::MAX)),
             selected_info: None,
             capture_sources: Vec::new(),
@@ -822,6 +922,7 @@ impl RecorderService {
         self.capture_sources.clear();
         self.playback_mask = None;
         self.playback_mapping = None;
+        self.listening = false;
         Ok(())
     }
     pub fn status(&self) -> RecorderStatus {
@@ -866,7 +967,12 @@ impl RecorderService {
                 "stopped"
             }
             .into(),
-            sample_rate: self.rate,
+            // Positions count frames of the take.
+            sample_rate: if self.listening {
+                self.take_rate
+            } else {
+                self.rate
+            },
             recorded_frames: c.map_or(self.last_frames, |c| c.frames.load(Ordering::Relaxed)),
             position_frames: self
                 .playback
@@ -1622,6 +1728,15 @@ impl RecorderService {
         self.playback_mapping = Some(mapping);
         Ok(())
     }
+    /// Play all tracks as one sound on the first two outputs, whatever the rate
+    /// of the interface, instead of each track on an output of its own.
+    pub fn listen(&mut self) -> io::Result<()> {
+        if self.playback.is_some() {
+            return Err(error("transport active"));
+        }
+        self.listening = true;
+        Ok(())
+    }
     pub fn load_take(&mut self, id: &str) -> io::Result<TakeManifest> {
         valid_id(id)?;
         if self.transport_busy() {
@@ -1629,6 +1744,7 @@ impl RecorderService {
         }
         let m = crate::transfer::validate_recording(&self.root.join(id))?;
         self.take = Some(id.to_owned());
+        self.take_rate = Some(m.sample_rate);
         self.position = 0;
         self.loop_range = None;
         self.paused = false;
@@ -1729,6 +1845,7 @@ impl RecorderService {
         device_id: &str,
         sample_rate: u32,
         mut output: PlaybackOutput,
+        mut mix: Option<Mixdown>,
         done: Arc<AtomicBool>,
     ) -> io::Result<cpal::Stream> {
         let device = Self::host()?
@@ -1785,7 +1902,10 @@ impl RecorderService {
                 device
                     .build_output_stream(
                         config,
-                        move |data: &mut [$sample], _| output.render(data),
+                        move |data: &mut [$sample], _| match &mut mix {
+                            Some(mix) => output.render_mix(mix, data),
+                            None => output.render(data),
+                        },
                         move |_| {
                             done.store(true, Ordering::Release);
                         },
@@ -1830,7 +1950,7 @@ impl RecorderService {
             levels: [0.0; MAX_CHANNELS],
             underrun: false,
         };
-        let stream = Self::build_playback_stream(device_id, sample_rate, output, done)?;
+        let stream = Self::build_playback_stream(device_id, sample_rate, output, None, done)?;
         built();
         drop(stream);
         Ok(())
@@ -1878,12 +1998,20 @@ impl RecorderService {
             return Err(error("mapping must include every take track"));
         }
         if mask.len() != outputs
-            || (self.playback_mapping.is_none() && manifest.channels as usize > outputs)
+            || (self.playback_mapping.is_none()
+                && !self.listening
+                && manifest.channels as usize > outputs)
         {
             return Err(error(
                 "take channels exceed device outputs or mask length differs",
             ));
         }
+        let (rate, mix) = if self.listening {
+            let rate = self.selected_info()?.sample_rate;
+            (rate, Some(Mixdown::new(manifest.sample_rate, rate)?))
+        } else {
+            (manifest.sample_rate, None)
+        };
         let (producer, consumer) =
             rtrb::RingBuffer::<PlaybackPacket>::new((manifest.sample_rate as usize / 4).max(2048));
         let done = Arc::new(AtomicBool::new(false));
@@ -1923,8 +2051,7 @@ impl RecorderService {
             levels: [0.0; MAX_CHANNELS],
             underrun: false,
         };
-        let stream =
-            Self::build_playback_stream(selected, manifest.sample_rate, output, done.clone())?;
+        let stream = Self::build_playback_stream(selected, rate, output, mix, done.clone())?;
         let worker_done = done.clone();
         let ready = Arc::new(AtomicBool::new(false));
         let worker_ready = ready.clone();
