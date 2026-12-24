@@ -19,7 +19,7 @@ Up to 64 channels. Takes are saved as 24-bit WAV.
 ## Set up your audio interface
 
 1. Tap **Tools**, then **Recorder**.
-2. Tap **Audio interface** at the bottom. On a phone on its side it is in the menu with the three dots.
+2. Open the menu with the three dots and tap **Audio interface**. On an upright phone it is at the bottom.
 3. Pick your interface. If it is missing, tap **Refresh**.
 
 OpenFader remembers the interface on the recorder computer.
@@ -42,13 +42,13 @@ To choose a name before you record, choose **New take** in the menu with the thr
 
 ### Track names
 
-Tracks take their names from the mixer when OpenFader can read which channel feeds which USB input. To change a name, tap **Audio interface**, open **Inputs**, and tap or hold an input. Tap **Save name** to keep it. **Use mixer name** and **Use automatic names** go back to the names from the mixer. Names in existing recordings stay as they were.
+Tracks take their names from the mixer when OpenFader can read which channel feeds which USB input. To change a name, tap **Audio interface**, open **Inputs**, then hold or right-click an input. Tap **Save name** to keep it. **Use mixer name** and **Use automatic names** go back to the names from the mixer. Names in existing recordings stay as they were.
 
 Naming does not change the routing of the mixer.
 
 ### Listen to the inputs
 
-**Input monitor** plays the inputs you choose through an output of the recorder computer.
+**Input monitor** plays the inputs you choose through an output of the recorder computer. It is there only when that computer runs Windows.
 
 ## Play back and move around
 
@@ -56,7 +56,7 @@ Naming does not change the routing of the mixer.
 2. Tap the name of the take to open **Takes**, then tap **Open** beside one.
 3. Tap **Play**.
 
-If OpenFader can switch the inputs of your mixer, the take plays through the mixer. See [Virtual soundcheck](/docs/virtual-soundcheck). Otherwise you hear the take from the recorder computer. If its interface has more than two outputs, choose **Listen here** or **Through the mixer** first.
+If OpenFader can switch the inputs of your mixer, the take plays through the mixer. See [Virtual soundcheck](/docs/virtual-soundcheck). Otherwise you hear the take from the recorder computer. If its interface has more than two outputs, choose **Listen here** or **Through the mixer** first. On a phone or tablet the first one is **Listen**.
 
 **Listen here** needs no mixer. All tracks play at equal level, centered, on the first two outputs of the interface. If that is the interface of a mixer, they arrive on its first two USB inputs. The interface can have another sample rate than the take. Tap **Close** when you are done. On Windows the output needs an ASIO driver.
 
@@ -73,6 +73,8 @@ To hear only some tracks, use **M** (mute) and **S** (solo) beside the names. On
 **Mixer**, the house at the top left, takes you to the normal mixer, so you can work on EQ, dynamics and levels during playback. **Return to live** brings back the live inputs and keeps those changes.
 
 On mixers with snapshots, the menu also has **Link mixer snapshot**. The snapshot is only recalled when you choose **Recall linked snapshot…**.
+
+If the open take is too quiet or too loud, set its **Take gain** in **Audio interface**, **Interface**. It counts for playback and export.
 
 ### Markers
 

@@ -35,7 +35,7 @@ To finish, tap **Return to live**. OpenFader puts your input patching back. Your
 ## Run a manual soundcheck
 
 1. On the mixer, patch the channels you want to the playback channels of the interface, and turn output levels down to a safe level.
-2. In the recorder, open a take and tap **Start** beside **Soundcheck**. On a phone on its side the key is called **Soundcheck**.
+2. In the recorder, open a take and tap **Soundcheck** at the top. On an upright phone, tap **Start** beside **Soundcheck** at the bottom. If you see neither, **Start soundcheck** is in the menu with the three dots.
 3. In **Through the mixer**, choose an output for each track. Each output can only be used once.
 4. Tap **Play**.
 

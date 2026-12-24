@@ -150,10 +150,6 @@ Do not copy the private host token into Companion configuration or exports.
 The repository provides the module source and build. Verify deployment against
 the target installation before relying on automation.
 
-Before migration, verify snapshot slots, input/return keys and mute-group
-membership against the connected provider. Rehearse actions and feedback
-before replacing existing controls. Hardware acceptance requires device tests.
-
 ## MCP
 
 Run `openfader-cli --mcp` as a stdio MCP server. Example client configuration:
@@ -220,13 +216,7 @@ supports an explicitly selected private descriptor; do not publish its token.
 Windows resolves Local AppData through the current user's Known Folder API,
 including when Companion omits `LOCALAPPDATA` from its child-process environment.
 
-## Deployment acceptance
-
-Validate discovery, recalls, feedback, recording, recovery and exports on
-the target platform and physical device before replacing existing controls.
-Available commands and simulation do not establish hardware acceptance.
-
-Current feedback contracts:
+## Feedback
 
 | Information | Current source and limits |
 | --- | --- |
@@ -296,6 +286,7 @@ sample rate and returns sampled peaks and exact windows. Activity outside those
 windows is unknown. Analysis and section exports require stopped transport and
 a finalized take; neither deletes source recordings.
 
+The section export needs `ffmpeg` on `PATH` for the MP3 files.
 The recorder exports full-service and every marked section as MP3/WAV and
 tracks under a new transfers destination; Off/unnamed/repeated boundaries remain
 intact. Recorder validation owns all marker selection and file rules.
