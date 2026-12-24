@@ -1,10 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../core/live_inserts.dart';
 import '../core/plugin_access.dart';
 import '../core/plugin_rack.dart';
 import '../core/plugin_store.dart';
-import '../mixer/components/stop_inserts.dart';
 import '../ui/console.dart';
 
 /// Makes a change and says why when it was not made.
@@ -23,204 +21,100 @@ Future<bool> changePlugins(
   }
 }
 
-String pluginDelay(double ms) => ms < .05
-    ? 'No delay'
-    : '${ms < 10 ? ms.toStringAsFixed(1) : ms.round()} ms';
-
-String pluginLoad(double load) =>
-    load > 0 && load < .005 ? 'under 1% load' : '${(load * 100).round()}% load';
+String milliseconds(double ms) =>
+    '${ms < 10 ? ms.toStringAsFixed(1) : ms.round()} ms';
 
 /// What needs attention on a channel, in a word or two. Null when all is well.
 String? pluginMark(PluginChain chain) {
   final missing = chain.slots.where((slot) => slot.missing).length;
-  if (chain.state == PluginChainState.replaced) return 'Plugins stopped';
+  if (chain.state == PluginChainState.replaced) return 'Stopped';
   if (missing > 0) {
     return missing == 1 ? 'Not installed' : '$missing not installed';
   }
-  if (chain.error != null || chain.slots.any((slot) => slot.error != null)) {
-    return 'Has a problem';
+  if (chain.state == PluginChainState.starting && chain.error != null) {
+    return 'Waiting';
   }
-  return null;
+  return chain.troubled ? 'Has a problem' : null;
 }
 
-/// What is wrong with all plugins or live inserts, in one line. Null when all
-/// is well.
-String? pluginTrouble(PluginStore store) {
-  final ended = store.inserts.live.value ? null : store.inserts.state?.error;
-  if (ended != null) return 'Live inserts ended. $ended';
-  return store.problem ?? store.rack.problem;
-}
-
-/// A name with one line under it, and keys at the right. It has the same
-/// height with and without them, so nothing below it moves.
-class PluginHead extends StatelessWidget {
-  final String title;
+/// A line under a name for what is so now or what is wrong. Its place is
+/// always kept, so nothing below it moves.
+class PluginNote extends StatelessWidget {
   final String? detail;
 
   /// Takes the place of [detail]. A tap shows all of a long one.
   final String? warning;
-  final List<Widget> keys;
-  const PluginHead({
-    super.key,
-    required this.title,
-    this.detail,
-    this.warning,
-    this.keys = const [],
-  });
+  const PluginNote({super.key, this.detail, this.warning});
 
   @override
-  Widget build(BuildContext context) => ConstrainedBox(
-    constraints: const BoxConstraints(minHeight: AppDesign.touchTarget),
-    child: Row(
-      spacing: AppDesign.spaceSm,
-      children: [
-        Expanded(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              ConsoleText(
-                title,
-                role: ConsoleTextRole.sectionTitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              if (warning != null)
-                ConsoleStatusLine(warning, role: ConsoleTextRole.smallLabel)
-              else if (detail case final detail?)
-                SizedBox(
-                  height: ConsoleStatusLine.heightOf(
-                    context,
-                    ConsoleTextRole.smallLabel,
-                  ),
-                  child: ConsoleText(
-                    detail,
-                    role: ConsoleTextRole.smallLabel,
-                    tone: ConsoleTextTone.muted,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-            ],
-          ),
-        ),
-        ...keys,
-      ],
-    ),
+  Widget build(BuildContext context) => ConsoleStatusLine(
+    warning ?? detail,
+    role: ConsoleTextRole.smallLabel,
+    tone: warning == null ? ConsoleTextTone.muted : ConsoleTextTone.warning,
   );
 }
 
-/// The frame of every plugin window: a list that scrolls, between its title
-/// and its [actions]. Always of one size, so searching moves nothing.
+/// The frame of every plugin window: what is in it, and [keys] at its foot.
+/// Always of one size, so searching moves nothing.
 class PluginDialog extends StatelessWidget {
-  final PluginStore store;
   final String title;
-  final String? detail;
+
+  /// The line under [title]. Its place is kept when it is empty.
+  final Widget? note;
   final bool busy;
   final Widget child;
-  final List<Widget> actions;
+
+  /// Beside the title, before the one that closes the window.
+  final List<Widget> icons;
+  final List<Widget> keys;
   const PluginDialog({
     super.key,
-    required this.store,
     required this.title,
     required this.child,
-    this.detail,
+    this.note,
     this.busy = false,
-    this.actions = const [],
+    this.icons = const [],
+    this.keys = const [],
   });
 
-  static const _width = 760.0, _height = 680.0;
+  static const _width = 720.0, _height = 640.0;
 
   @override
   Widget build(BuildContext context) => ConsoleToolPanel(
     title: title,
-    header: PluginDialogHead(store: store, title: title, detail: detail),
+    header: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Semantics(
+          header: true,
+          child: ConsoleText(
+            title,
+            role: ConsoleTextRole.sectionTitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        ?note,
+      ],
+    ),
+    end: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ...icons,
+        ConsoleIconButton(
+          label: 'Close',
+          onPressed: () => Navigator.pop(context),
+          child: const Icon(Icons.close),
+        ),
+      ],
+    ),
     busy: busy,
     maxWidth: _width,
     height: _height,
-    leastHeight: AppDesign.touchTarget * 8,
-    keys: actions,
+    leastHeight: AppDesign.touchTarget * 7,
+    keys: keys,
     children: [Expanded(child: child)],
-  );
-}
-
-/// The title of a plugin window. While a live insert is on, the key to turn
-/// all off stands beside it.
-class PluginDialogHead extends StatelessWidget {
-  final PluginStore store;
-  final String title;
-  final String? detail;
-  const PluginDialogHead({
-    super.key,
-    required this.store,
-    required this.title,
-    this.detail,
-  });
-
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([store, store.inserts]),
-    builder: (context, _) => PluginHead(
-      title: title,
-      // Keeps the place of a warning.
-      detail: detail ?? '',
-      warning: pluginTrouble(store),
-      keys: [if (store.inserts.live.value) _AllOffKey(inserts: store.inserts)],
-    ),
-  );
-}
-
-class _AllOffKey extends StatelessWidget {
-  final LiveInserts inserts;
-  const _AllOffKey({required this.inserts});
-
-  @override
-  Widget build(BuildContext context) => ConsoleKey(
-    label: 'All off',
-    semanticLabel: '${_liveInserts(inserts)}. Turn all off',
-    tone: ConsoleKeyTone.danger,
-    on: true,
-    onPressed: () => changePlugins(context, inserts.allOff),
-  );
-}
-
-/// What is on, starting or was muted, in words.
-String _liveInserts(LiveInserts inserts) {
-  final known = inserts.state?.inserts ?? const <LiveInsert>[];
-  final on = known.where((insert) => insert.on).length;
-  if (on > 0 || inserts.active) return liveInsertsOn(on);
-  return known.length > 1
-      ? 'Live inserts were muted'
-      : 'A live insert was muted';
-}
-
-/// Turns every live insert off, for as long as one is on, starting or muted.
-class LiveInsertBar extends StatelessWidget {
-  final LiveInserts inserts;
-  const LiveInsertBar({super.key, required this.inserts});
-
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: inserts,
-    builder: (context, _) => StopInsertsBar(
-      text: _liveInserts(inserts),
-      onPressed: () => changePlugins(context, inserts.allOff),
-    ),
-  );
-}
-
-/// The same as [LiveInsertBar] as one key of the toolbar.
-class LiveInsertKey extends StatelessWidget {
-  final LiveInserts inserts;
-  const LiveInsertKey({super.key, required this.inserts});
-
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: inserts,
-    builder: (context, _) => StopInsertsKey(
-      text: _liveInserts(inserts),
-      onPressed: () => changePlugins(context, inserts.allOff),
-    ),
   );
 }
 
@@ -265,53 +159,8 @@ class PluginTitle extends StatelessWidget {
   }
 }
 
-/// One surface that fills its place: a name, a list or what stands for it,
-/// and the keys for it.
-class PluginSurface extends StatelessWidget {
-  /// The name of what is listed, as high as a key.
-  final Widget? top;
-
-  /// Between the name and the list, such as a search.
-  final Widget? head;
-  final Widget? foot;
-  final Widget child;
-  const PluginSurface({
-    super.key,
-    this.top,
-    this.head,
-    this.foot,
-    required this.child,
-  });
-
-  @override
-  Widget build(BuildContext context) => ConsoleSections(
-    children: [
-      if (top case final top?)
-        Padding(
-          padding: AppDesign.panelPadding.copyWith(
-            top: AppDesign.spaceXs,
-            bottom: AppDesign.spaceXs,
-          ),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: AppDesign.touchTarget),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              heightFactor: 1,
-              child: top,
-            ),
-          ),
-        ),
-      if (head case final head?)
-        Padding(padding: AppDesign.panelPadding, child: head),
-      Expanded(child: child),
-      if (foot case final foot?)
-        Padding(padding: AppDesign.panelPadding, child: foot),
-    ],
-  );
-}
-
-/// The rows of a [PluginSurface], with a hairline between them. Only those in
-/// sight are built.
+/// The rows of a list, with a hairline between them. Only those in sight are
+/// built.
 class PluginList extends StatelessWidget {
   final int count;
   final IndexedWidgetBuilder row;
@@ -331,7 +180,17 @@ class PluginList extends StatelessWidget {
 class PluginSearch extends StatefulWidget {
   final String label;
   final ValueChanged<String> onChanged;
-  const PluginSearch({super.key, required this.label, required this.onChanged});
+
+  /// Enter was pressed.
+  final VoidCallback? onSubmitted;
+  final bool autofocus;
+  const PluginSearch({
+    super.key,
+    required this.label,
+    required this.onChanged,
+    this.onSubmitted,
+    this.autofocus = false,
+  });
 
   @override
   State<PluginSearch> createState() => _PluginSearchState();
@@ -355,10 +214,13 @@ class _PluginSearchState extends State<PluginSearch> {
   Widget build(BuildContext context) => TextField(
     controller: _text,
     onChanged: (_) => _changed(),
+    autofocus: widget.autofocus,
+    // Goes on with the next search when nothing was chosen.
+    onEditingComplete: widget.onSubmitted ?? () {},
     textInputAction: TextInputAction.search,
     decoration: InputDecoration(
       isDense: true,
-      labelText: widget.label,
+      hintText: widget.label,
       prefixIcon: const Icon(Icons.search),
       suffixIcon: _text.text.isEmpty
           ? null
@@ -374,46 +236,58 @@ class _PluginSearchState extends State<PluginSearch> {
   );
 }
 
-/// One row of a plugin list.
+/// One row of a plugin list. Its choices open with a secondary click, or when
+/// it is held.
 class PluginRow extends StatelessWidget {
   final Widget child;
   final bool selected;
   final VoidCallback? onTap;
+
+  /// Read each time the menu opens.
+  final List<ConsoleMoreAction> Function()? menu;
+  final EdgeInsets padding;
   const PluginRow({
     super.key,
     required this.child,
     this.selected = false,
     this.onTap,
+    this.menu,
+    this.padding = const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
   });
+
+  static double heightOf(BuildContext context) =>
+      ConsoleSectionRow.heightOf(context);
+
+  void _open(BuildContext context, [Offset? at]) {
+    final actions = menu?.call() ?? const <ConsoleMoreAction>[];
+    if (actions.isNotEmpty) showConsoleMore(context, actions, at: at);
+  }
 
   @override
   Widget build(BuildContext context) {
-    final p = ConsolePalette.of(context);
-    return DecoratedBox(
-      position: DecorationPosition.foreground,
-      decoration: BoxDecoration(
-        border: selected
-            ? Border.all(color: p.selectedLine, width: p.selectedWidth)
-            : null,
-      ),
+    final body = Material(
+      color: selected
+          ? ConsolePalette.of(context).selected
+          : Colors.transparent,
       child: InkWell(
         onTap: onTap,
+        onLongPress: menu == null ? null : () => _open(context),
         child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: AppDesign.controlHeight),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppDesign.spaceMd,
-              vertical: AppDesign.spaceXs,
-            ),
-            child: child,
-          ),
+          constraints: BoxConstraints(minHeight: heightOf(context)),
+          child: Padding(padding: padding, child: child),
         ),
       ),
     );
+    return menu == null
+        ? body
+        : ConsoleMenuArea(
+            onMenu: (context, at, _) => _open(context, at),
+            child: body,
+          );
   }
 }
 
-/// One step back or forward, named by the host. Fills the width it is given.
+/// One step back or forward.
 class PluginHistoryKey extends StatelessWidget {
   final PluginStore store;
   final bool forward;
@@ -423,7 +297,6 @@ class PluginHistoryKey extends StatelessWidget {
     this.forward = false,
   });
 
-  /// Both, side by side in the row of a panel or a group.
   static List<Widget> both(PluginStore store) => [
     PluginHistoryKey(store: store),
     PluginHistoryKey(store: store, forward: true),
@@ -435,15 +308,13 @@ class PluginHistoryKey extends StatelessWidget {
     builder: (context, _) {
       final word = forward ? 'Redo' : 'Undo';
       final step = forward ? store.rack.redo : store.rack.undo;
-      return ConsoleKey(
-        expand: true,
+      return ConsoleIconButton(
+        // Named by the host.
         label: step == null ? word : '$word: $step',
-        icon: forward ? Icons.redo : Icons.undo,
-        horizontalPadding: AppDesign.spaceSm,
         onPressed: step == null
             ? null
             : () => changePlugins(context, forward ? store.redo : store.undo),
-        unavailableReason: 'Nothing to ${word.toLowerCase()}.',
+        child: Icon(forward ? Icons.redo : Icons.undo),
       );
     },
   );
@@ -470,7 +341,7 @@ class PluginScopeGate extends StatefulWidget {
 class _PluginScopeGateState extends State<PluginScopeGate> {
   /// The one that is being loaded.
   PluginScope? _loading;
-  String? _error;
+  PluginFailure? _error;
 
   @override
   void initState() {
@@ -503,26 +374,28 @@ class _PluginScopeGateState extends State<PluginScopeGate> {
 
   Future<void> _load() async {
     if (!mounted) return;
-    if (!widget.store.mayChange) {
-      setState(() => _loading = null);
-      return;
-    }
     final scope = widget.target.scope;
     setState(() {
       _loading = scope;
       _error = null;
     });
-    String? error;
+    PluginFailure? error;
     try {
       await widget.store.open(scope);
     } on PluginFailure catch (failure) {
-      error = failure.message;
+      error = failure;
     }
     if (!mounted || widget.target.scope != scope) return;
     setState(() {
       _loading = null;
       _error = error;
     });
+  }
+
+  Future<void> _stopInserts() async {
+    if (await changePlugins(context, widget.store.inserts.allOff)) {
+      await _load();
+    }
   }
 
   @override
@@ -548,21 +421,34 @@ class _PluginScopeGateState extends State<PluginScopeGate> {
         );
       }
       if (!there) {
+        final error = _error;
         return ConsoleStatus(
-          label: 'Plugins are not loaded',
-          detail: _error ?? 'The plugins of something else were loaded since.',
+          label: error is InsertsInTheWay
+              ? 'Live inserts are on'
+              : 'Plugins are not loaded',
+          detail: error?.message ?? 'Other plugins are loaded now.',
           icon: Icons.extension_outlined,
           framed: false,
-          action: !store.mayChange
-              ? null
+          action: error is InsertsInTheWay
+              ? ConsoleKey(
+                  label: 'Stop inserts',
+                  tone: ConsoleKeyTone.danger,
+                  on: true,
+                  onPressed: _stopInserts,
+                )
               : ConsoleKey(label: 'Load plugins', onPressed: _load),
         );
       }
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      return Stack(
+        fit: StackFit.expand,
         children: [
-          ConsoleBusyBar(busy: store.busy),
-          Expanded(child: Builder(builder: widget.builder)),
+          Builder(builder: widget.builder),
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: ConsoleBusyBar(busy: store.busy),
+          ),
         ],
       );
     },

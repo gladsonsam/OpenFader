@@ -22,9 +22,8 @@ class StopInsertsKey extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ConsoleKey(
     label: 'Stop inserts',
-    semanticLabel: '$text. Turn all off',
-    icon:
-        MediaQuery.sizeOf(context).width >= AppDesign.compactToolbarBreakpoint
+    semanticLabel: '$text. Stop inserts',
+    icon: MediaQuery.sizeOf(context).width >= AppDesign.compactToolbarBreakpoint
         ? Icons.volume_up_outlined
         : null,
     tone: ConsoleKeyTone.danger,
@@ -34,50 +33,47 @@ class StopInsertsKey extends StatelessWidget {
   );
 }
 
-/// The same over a page that has no toolbar with room for the key.
-class StopInsertsBar extends StatelessWidget {
-  final String text;
+/// In the same place when they stopped by themselves: nothing sounds any more,
+/// so it is a plain key that says why.
+class EndedInsertsKey extends StatelessWidget {
   final VoidCallback onPressed;
-  const StopInsertsBar({
-    super.key,
-    required this.text,
-    required this.onPressed,
-  });
+  const EndedInsertsKey({super.key, required this.onPressed});
+
+  @override
+  Widget build(BuildContext context) => ConsoleKey(
+    label: 'Insert ended',
+    semanticLabel: 'A live insert ended. Show why',
+    icon: MediaQuery.sizeOf(context).width >= AppDesign.compactToolbarBreakpoint
+        ? Icons.warning_amber_outlined
+        : null,
+    outlined: true,
+    horizontalPadding: AppDesign.spaceSm,
+    onPressed: onPressed,
+  );
+}
+
+/// The same over a page that has no toolbar with room for the key.
+class InsertsBar extends StatelessWidget {
+  final String text;
+  final Widget action;
+  const InsertsBar({super.key, required this.text, required this.action});
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: AppDesign.spaceMd),
-    child: ConsoleSections(
+    padding: const EdgeInsets.only(bottom: AppDesign.spaceSm),
+    child: Row(
+      spacing: AppDesign.spaceSm,
       children: [
-        Padding(
-          padding: AppDesign.controlPadding,
-          child: Row(
-            spacing: AppDesign.spaceSm,
-            children: [
-              Icon(
-                Icons.volume_up_outlined,
-                size: AppDesign.iconSize,
-                color: consoleTextColor(context, ConsoleTextTone.warning),
-              ),
-              Expanded(
-                child: ConsoleText(
-                  text,
-                  role: ConsoleTextRole.controlLabel,
-                  weight: FontWeight.w600,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              ConsoleKey(
-                label: 'Stop inserts',
-                semanticLabel: '$text. Turn all off',
-                tone: ConsoleKeyTone.danger,
-                on: true,
-                onPressed: onPressed,
-              ),
-            ],
+        Expanded(
+          child: ConsoleText(
+            text,
+            role: ConsoleTextRole.controlLabel,
+            weight: FontWeight.w600,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
           ),
         ),
+        action,
       ],
     ),
   );

@@ -998,6 +998,22 @@ class PrefsService extends ChangeNotifier {
     ]);
   }
 
+  static const _pluginsKey = 'openfader.recentPlugins';
+  static const _pluginsKept = 8;
+
+  /// The keys of the plugins added last, the newest first.
+  List<String> get recentPlugins =>
+      _prefs?.getStringList(_pluginsKey) ?? const [];
+
+  Future<void> usedPlugin(String key) async {
+    final prefs = await _store();
+    final saved = prefs.getStringList(_pluginsKey) ?? const [];
+    await prefs.setStringList(_pluginsKey, [
+      key,
+      ...saved.where((other) => other != key).take(_pluginsKept - 1),
+    ]);
+  }
+
   /// A mixer that was forgotten asks for the role again.
   Future<void> forgetLast(String addr) async {
     await setLastRole(addr, '');

@@ -926,7 +926,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           null => [_tab.name, store.stripKey, store.tab.name],
         },
         AppTab.settings => [_tab.name, _settingsPlace.section.name],
-        AppTab.recorder => [_tab.name, if (_recorderPlace.playback) 'playback'],
+        AppTab.recorder => [
+          _tab.name,
+          if (_recorderPlace.playback) 'playback',
+          if (_recorderPlace.pluginsShown) 'plugins',
+        ],
         AppTab.fx => [_tab.name, if (_fx.slot case final slot?) '$slot'],
         _ => [_tab.name],
       }.map(Uri.encodeComponent),
@@ -977,6 +981,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         if (section != null) _settingsPlace.open(section);
       case AppTab.recorder:
         _recorderPlace.playback = part == 'playback';
+        _recorderPlace.plugins =
+            _plugins != null && parts.skip(1).contains('plugins');
       case AppTab.fx:
         final slot = int.tryParse(part);
         if (slot != null) _fx.selectSlot(slot);
@@ -1965,6 +1971,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _plugins?.dispose();
     _remoteStop?.dispose();
     _pluginTrack.dispose();
+    _recorderPlace.dispose();
     _recorder.dispose();
     openedJoinLink.removeListener(_takeJoinLink);
     _joinHost?.dispose();
@@ -2871,6 +2878,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   void _systemBack() {
     // Settings takes its own steps through its pages.
     if (_tab == AppTab.settings) return;
+    if (_recorderOpen && _recorderPlace.back()) return;
     if (_showStart || _personalMix.active) {
       unawaited(AppWindow.toBackground());
     } else if (_choosingRole) {
@@ -2942,12 +2950,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       child: ListenableBuilder(
         // Every change of the personal mix comes with one of the connection or a
         // rebuild of the shell.
-        listenable: Listenable.merge([stop.live, _mixer, _conn]),
+        listenable: Listenable.merge([stop.changes, _mixer, _conn]),
         child: Expanded(child: screen),
         builder: (context, screen) => Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (stop.live.value &&
+            if (stop.shown &&
                 !_toolbarHasStop(context) &&
                 !(recorderHasKey && _recorderOpen))
               Material(
@@ -3599,7 +3607,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       _fxReadout,
       _channelFocus,
       _recorder,
-      _insertStop?.live,
+      _insertStop?.changes,
     ]),
     builder: (context, _) {
       final compact =
@@ -3675,7 +3683,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             if (_monitor.offered) OscillatorStopKey(_monitor, margin: margin),
           ],
         ),
-        alert: _toolbarHasStop(context) && _insertStop?.live.value == true
+        alert: _toolbarHasStop(context) && _insertStop?.shown == true
             ? _insertStop?.stopKey()
             : null,
         compact: compact,

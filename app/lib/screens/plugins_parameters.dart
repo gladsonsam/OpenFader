@@ -33,19 +33,23 @@ class PluginParameters extends StatefulWidget {
 }
 
 class _PluginParametersState extends State<PluginParameters> {
-  late final PluginParams _params = widget.store.params(widget.slot.id);
+  PluginStore get store => widget.store;
+  late final PluginParams _params = store.params(widget.slot.id);
   String _query = '';
+
+  /// Fewer than this are found by looking.
+  static const _few = 12;
 
   @override
   void initState() {
     super.initState();
-    widget.store.watch(this);
+    store.watch(this);
     _params.refused.addListener(_showRefused);
   }
 
   @override
   void dispose() {
-    widget.store.unwatch(this);
+    store.unwatch(this);
     _params.refused.removeListener(_showRefused);
     _params.dispose();
     super.dispose();
@@ -57,98 +61,89 @@ class _PluginParametersState extends State<PluginParameters> {
     showConsoleFeedback(context, message, problem: true);
   }
 
+  Future<void> _remove() async {
+    final done = await changePlugins(
+      context,
+      () => store.remove(widget.slot.id),
+    );
+    if (done && mounted) Navigator.pop(context);
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([widget.store, _params]),
+    listenable: Listenable.merge([store, _params]),
     builder: (context, _) {
       // It goes with an undo, or when something else is loaded.
-      final slot = widget.store.rack.slot(widget.slot.id);
+      final slot = store.rack.slot(widget.slot.id);
       return PluginDialog(
         title: widget.slot.plugin.name,
-        detail: '${widget.place}, ${widget.slot.plugin.detail}',
-        actions: PluginHistoryKey.both(widget.store),
-        store: widget.store,
+        note: PluginNote(warning: slot?.error, detail: widget.place),
+        icons: [
+          PluginHistoryKey(store: store),
+          if (slot != null) ...[
+            ConsoleSwitch(
+              label: 'Use ${slot.plugin.name}',
+              value: !slot.bypassed,
+              onChanged: (on) =>
+                  changePlugins(context, () => store.setBypass(slot.id, !on)),
+            ),
+            if (slot.hasWindow)
+              ConsoleIconButton(
+                label: slot.windowOpen
+                    ? 'Close the window of the plugin'
+                    : 'Open the window of the plugin',
+                selected: slot.windowOpen,
+                onPressed: () => changePlugins(
+                  context,
+                  () => store.setWindow(slot.id, !slot.windowOpen),
+                ),
+                child: const Icon(Icons.open_in_new),
+              ),
+            ConsoleMoreKey(
+              label: 'More for ${slot.plugin.name}',
+              actions: [
+                ConsoleMoreAction(
+                  'Presets',
+                  Icons.bookmark_border,
+                  (_) => showPluginPresets(context, store, slot),
+                ),
+                if (store.rack.redo != null)
+                  ConsoleMoreAction(
+                    'Redo',
+                    Icons.redo,
+                    (_) => changePlugins(context, store.redo),
+                  ),
+                ConsoleMoreAction(
+                  'Restart',
+                  Icons.refresh,
+                  (_) => changePlugins(context, () => store.restart(slot.id)),
+                ),
+                ConsoleMoreAction(
+                  'Remove',
+                  Icons.delete_outline,
+                  (_) => _remove(),
+                  apart: true,
+                ),
+              ],
+            ),
+          ],
+        ],
         child: slot == null
             ? const ConsoleStatus(
-                label: 'This plugin is no longer in the chain',
+                label: 'This plugin was removed',
                 icon: Icons.extension_off_outlined,
                 framed: false,
               )
-            : Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _head(context, slot),
-                  const SizedBox(height: AppDesign.spaceMd),
-                  Expanded(child: _body(slot)),
-                ],
-              ),
+            : _body(slot),
       );
     },
   );
-
-  Widget _head(BuildContext context, PluginSlot slot) {
-    final store = widget.store;
-    return ConsoleSections(
-      children: [
-        Padding(
-          padding: AppDesign.panelPadding,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: AppDesign.spaceSm,
-            children: [
-              ConsoleKeys(
-                children: [
-                  ConsoleSwitchRow(
-                    label: 'In use',
-                    semanticLabel: 'Use ${slot.plugin.name}',
-                    value: !slot.bypassed,
-                    onChanged: (on) => changePlugins(
-                      context,
-                      () => store.setBypass(slot.id, !on),
-                    ),
-                  ),
-                  if (!slot.missing)
-                    ConsoleKey(
-                      label: 'Presets',
-                      expand: true,
-                      onPressed: () => showPluginPresets(context, store, slot),
-                    ),
-                  if (slot.mayHaveWindow && store.local)
-                    ConsoleKey(
-                      label: 'Window',
-                      icon: Icons.open_in_new,
-                      expand: true,
-                      toggle: true,
-                      outlined: true,
-                      on: slot.windowOpen,
-                      onPressed: !slot.hasWindow
-                          ? null
-                          : () => changePlugins(
-                              context,
-                              () => store.setWindow(slot.id, !slot.windowOpen),
-                            ),
-                      unavailableReason: 'This plugin is not running yet.',
-                    ),
-                ],
-              ),
-              // Also over a short list: the length is not known at first.
-              if (!slot.missing)
-                PluginSearch(
-                  label: 'Search parameters',
-                  onChanged: (query) => setState(() => _query = query),
-                ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
 
   Widget _body(PluginSlot slot) {
     if (slot.missing) {
       return const ConsoleStatus(
         label: 'Not installed',
-        detail: 'Its settings are kept. It works again once it is installed.',
+        detail: 'Its settings are kept.',
         icon: Icons.extension_off_outlined,
         framed: false,
       );
@@ -165,68 +160,120 @@ class _PluginParametersState extends State<PluginParameters> {
           label: 'Try again',
           onPressed: slot.loaded
               ? _params.retry
-              : () =>
-                    changePlugins(context, () => widget.store.restart(slot.id)),
+              : () => changePlugins(context, () => store.restart(slot.id)),
         ),
       );
     }
     if (list == null || !slot.loaded) {
-      return const ConsoleStatus(
+      return ConsoleStatus(
         label: 'Loading parameters',
+        // What it waits for, such as an answer in its own window.
+        detail: store.rack.chains
+            .where((chain) => chain.slots.contains(slot))
+            .firstOrNull
+            ?.error,
         icon: Icons.extension_outlined,
         loading: true,
         framed: false,
       );
     }
-    final shown = [
-      for (final param in list)
-        if (_query.isEmpty ||
-            '${param.group} ${param.name}'.toLowerCase().contains(_query))
-          param,
-    ];
-    if (shown.isEmpty) {
-      return ConsoleStatus(
-        label: list.isEmpty
-            ? 'This plugin has no parameters'
-            : 'No parameter with this name',
+    if (list.isEmpty) {
+      return const ConsoleStatus(
+        label: 'This plugin has no parameters',
         icon: Icons.tune_rounded,
         framed: false,
       );
     }
-    return LayoutBuilder(
-      builder: (context, box) {
-        // Large text needs the whole width sooner.
-        final least = MediaQuery.textScalerOf(context)
-            .scale(AppDesign.narrowBreakpoint);
-        final lanes = box.maxWidth < least ? 1 : 2;
-        final groups = <String, List<PluginParam>>{};
-        for (final param in shown) {
-          (groups[param.group] ??= []).add(param);
-        }
-        // Only the rows in sight are built; there can be hundreds.
-        return ConsoleMoreBelow(
-          child: CustomScrollView(
-            slivers: [
-              for (final (index, MapEntry(key: group, value: params))
-                  in groups.entries.indexed) ...[
-                if (index > 0)
-                  const SliverToBoxAdapter(
-                    child: SizedBox(height: AppDesign.spaceMd),
-                  ),
-                ConsoleGroupSliver(
-                  title: group.isEmpty ? 'Parameters' : group,
-                  sliver: SliverList.builder(
-                    itemCount: (params.length / lanes).ceil(),
-                    itemBuilder: (context, row) => _row(params, row, lanes),
-                  ),
-                ),
-              ],
+    final searched = list.length > _few;
+    final words = searched ? _query.split(' ') : const <String>[];
+    final groups = <String, List<PluginParam>>{};
+    for (final param in list) {
+      final text = '${param.group} ${param.name}'.toLowerCase();
+      if (words.every(text.contains)) {
+        (groups[param.group] ??= []).add(param);
+      }
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: AppDesign.spaceMd,
+      children: [
+        if (searched)
+          PluginSearch(
+            label: 'Search',
+            onChanged: (query) => setState(() => _query = query),
+          ),
+        Expanded(
+          child: ConsoleSections(
+            children: [
+              Expanded(
+                child: groups.isEmpty
+                    ? const ConsoleStatus(
+                        label: 'Nothing found',
+                        icon: Icons.search,
+                        framed: false,
+                      )
+                    : _controls(groups),
+              ),
             ],
           ),
-        );
-      },
+        ),
+      ],
     );
   }
+
+  Widget _controls(Map<String, List<PluginParam>> groups) => LayoutBuilder(
+    builder: (context, box) {
+      // Large text needs the whole width sooner.
+      final least = MediaQuery.textScalerOf(context)
+          .scale(AppDesign.narrowBreakpoint);
+      final lanes = box.maxWidth < least ? 1 : 2;
+      // Only the rows in sight are built; there can be hundreds.
+      return ConsoleMoreBelow(
+        surface: ConsolePalette.of(context).well,
+        child: CustomScrollView(
+          slivers: [
+            const SliverToBoxAdapter(
+              child: SizedBox(height: AppDesign.spaceSm),
+            ),
+            for (final MapEntry(key: group, value: params)
+                in groups.entries) ...[
+              if (groups.length > 1)
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppDesign.spaceMd,
+                    AppDesign.spaceMd,
+                    AppDesign.spaceMd,
+                    0,
+                  ),
+                  sliver: SliverToBoxAdapter(
+                    child: Semantics(
+                      header: true,
+                      child: ConsoleText(
+                        group.isEmpty ? 'Other' : group,
+                        role: ConsoleTextRole.controlLabel,
+                        weight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ),
+              SliverPadding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppDesign.spaceMd,
+                ),
+                sliver: SliverList.builder(
+                  itemCount: (params.length / lanes).ceil(),
+                  itemBuilder: (context, row) => _row(params, row, lanes),
+                ),
+              ),
+            ],
+            const SliverToBoxAdapter(
+              child: SizedBox(height: AppDesign.spaceMd),
+            ),
+          ],
+        ),
+      );
+    },
+  );
 
   Widget _row(List<PluginParam> params, int row, int lanes) => Row(
     crossAxisAlignment: CrossAxisAlignment.start,

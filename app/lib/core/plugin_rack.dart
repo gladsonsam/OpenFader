@@ -83,6 +83,19 @@ class PluginRef {
 
   /// Who made it, and its format.
   String get detail => [if (vendor.isNotEmpty) vendor, formatLabel].join(', ');
+
+  /// The same plugin, whatever it is called now.
+  String get key => '$format $id';
+
+  @override
+  bool operator ==(Object other) =>
+      other is PluginRef &&
+      other.format == format &&
+      other.id == id &&
+      other.name == name &&
+      other.vendor == vendor;
+  @override
+  int get hashCode => Object.hash(format, id, name, vendor);
 }
 
 /// One plugin in a chain.
@@ -91,16 +104,13 @@ class PluginSlot {
   final String id;
   final PluginRef plugin;
   final bool bypassed, missing, loaded, hasWindow, windowOpen;
-
-  /// Whether to keep a place for the key of its window. Known only once it is
-  /// loaded.
-  bool get mayHaveWindow => hasWindow || !loaded && !missing;
   final String? error;
 
   /// In samples.
   final int delay;
 
-  /// Grows with every change that did not come from this app.
+  /// Grows with every change that did not come from this app. No part of what
+  /// a chain shows.
   final int edited;
   const PluginSlot({
     required this.id,
@@ -132,6 +142,31 @@ class PluginSlot {
       edited: _count(value['edited']),
     );
   }
+
+  @override
+  bool operator ==(Object other) =>
+      other is PluginSlot &&
+      other.id == id &&
+      other.plugin == plugin &&
+      other.bypassed == bypassed &&
+      other.missing == missing &&
+      other.loaded == loaded &&
+      other.hasWindow == hasWindow &&
+      other.windowOpen == windowOpen &&
+      other.error == error &&
+      other.delay == delay;
+  @override
+  int get hashCode => Object.hash(
+    id,
+    plugin,
+    bypassed,
+    missing,
+    loaded,
+    hasWindow,
+    windowOpen,
+    error,
+    delay,
+  );
 }
 
 enum PluginChainState { starting, ready, replaced, off, unknown }
@@ -147,7 +182,7 @@ class PluginChain {
   final PluginChainState state;
   final String? error;
   final int delay;
-  final double delayMs, load;
+  final double delayMs;
   final List<PluginSlot> slots;
   const PluginChain({
     required this.id,
@@ -157,7 +192,6 @@ class PluginChain {
     required this.error,
     required this.delay,
     required this.delayMs,
-    required this.load,
     required this.slots,
   });
 
@@ -179,16 +213,40 @@ class PluginChain {
       error: _trouble(value['error']),
       delay: _count(value['latency']),
       delayMs: _amount(value['latency_ms']),
-      load: _amount(value['load']),
       slots: readAll(value['slots'], PluginSlot.read),
     );
   }
 
   bool get paired => channels.length > 1;
 
-  /// The delay of one of its plugins in milliseconds.
-  double delayOf(PluginSlot slot) =>
-      delay == 0 ? 0 : delayMs * slot.delay / delay;
+  /// Something here needs attention.
+  bool get troubled =>
+      state == PluginChainState.replaced ||
+      error != null ||
+      slots.any((slot) => slot.missing || slot.error != null);
+
+  @override
+  bool operator ==(Object other) =>
+      other is PluginChain &&
+      other.id == id &&
+      other.on == on &&
+      other.state == state &&
+      other.error == error &&
+      other.delay == delay &&
+      other.delayMs == delayMs &&
+      listEquals(other.channels, channels) &&
+      listEquals(other.slots, slots);
+  @override
+  int get hashCode => Object.hash(
+    id,
+    on,
+    state,
+    error,
+    delay,
+    delayMs,
+    Object.hashAll(channels),
+    Object.hashAll(slots),
+  );
 }
 
 @immutable
@@ -203,9 +261,18 @@ class PluginScanFailure {
     return PluginScanFailure(
       name.isEmpty ? path : name,
       path,
-      reason.isEmpty ? 'Could not be loaded' : reason,
+      pluginError(reason, fallback: 'It could not be loaded.'),
     );
   }
+
+  @override
+  bool operator ==(Object other) =>
+      other is PluginScanFailure &&
+      other.name == name &&
+      other.path == path &&
+      other.reason == reason;
+  @override
+  int get hashCode => Object.hash(name, path, reason);
 }
 
 @immutable
@@ -230,6 +297,38 @@ class PluginScan {
           found: _count(value['found']),
           failed: readAll(value['failed'], PluginScanFailure.read),
         );
+
+  @override
+  bool operator ==(Object other) =>
+      other is PluginScan &&
+      other.running == running &&
+      other.done == done &&
+      other.total == total &&
+      other.found == found &&
+      listEquals(other.failed, failed);
+  @override
+  int get hashCode =>
+      Object.hash(running, done, total, found, Object.hashAll(failed));
+}
+
+/// A folder that is searched for plugins. The usual ones of the system are
+/// always there; [own] ones were added by hand.
+@immutable
+class PluginFolder {
+  final String path;
+  final bool own;
+  const PluginFolder(this.path, {required this.own});
+
+  static PluginFolder? read(Map value) {
+    final path = _text(value['path']);
+    return path.isEmpty ? null : PluginFolder(path, own: value['own'] == true);
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is PluginFolder && other.path == path && other.own == own;
+  @override
+  int get hashCode => Object.hash(path, own);
 }
 
 @immutable
@@ -242,6 +341,13 @@ class PluginRack {
   final PluginScan scan;
   final List<PluginChain> chains;
   final double delayMs, load;
+
+  /// Null for a host that does not tell them.
+  final List<PluginFolder>? folders;
+
+  /// The channels with plugins of every recording and of the inputs, also of
+  /// those that are not loaded. Null for a host that does not tell them.
+  final Map<PluginScope, Set<int>>? racks;
 
   /// Something is wrong with the saved plugins.
   final String? problem;
@@ -256,6 +362,8 @@ class PluginRack {
     this.chains = const [],
     this.delayMs = 0,
     this.load = 0,
+    this.folders,
+    this.racks,
     this.problem,
     this.undo,
     this.redo,
@@ -272,6 +380,22 @@ class PluginRack {
       chains: readAll(value['chains'], PluginChain.read),
       delayMs: _amount(total['latency_ms']),
       load: _amount(total['load']),
+      folders: value['folders'] is List
+          ? readAll(value['folders'], PluginFolder.read)
+          : null,
+      racks: switch (value['racks']) {
+        final Map racks => {
+          for (final MapEntry(key: scope, value: channels) in racks.entries)
+            if (scope is String && scope.isNotEmpty && channels is List)
+              scope == 'live'
+                  ? const PluginScope.inputs()
+                  : PluginScope.recording(scope): {
+                for (final channel in channels)
+                  if (channel is int && channel >= 0) channel,
+              },
+        },
+        _ => null,
+      },
       problem: _trouble(value['problem']),
       undo: _message(value['undo']),
       redo: _message(value['redo']),
@@ -285,7 +409,27 @@ class PluginRack {
       .expand((chain) => chain.slots)
       .where((slot) => slot.id == id)
       .firstOrNull;
+
+  /// Whether a screen shows the same for both. The load moves all the time and
+  /// has a listener of its own.
+  bool looksLike(PluginRack other) =>
+      other.available == available &&
+      other.scope == scope &&
+      other.scan == scan &&
+      other.delayMs == delayMs &&
+      other.problem == problem &&
+      other.undo == undo &&
+      other.redo == redo &&
+      listEquals(other.chains, chains) &&
+      listEquals(other.folders, folders) &&
+      sameRacks(other.racks, racks);
 }
+
+bool sameRacks(Map<PluginScope, Set<int>>? a, Map<PluginScope, Set<int>>? b) =>
+    a == null || b == null
+    ? a == b
+    : a.length == b.length &&
+          a.entries.every((rack) => setEquals(rack.value, b[rack.key]));
 
 enum PluginPresetKind { plugin, chain }
 

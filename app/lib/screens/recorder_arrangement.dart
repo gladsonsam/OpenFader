@@ -3,10 +3,11 @@ import 'dart:typed_data';
 import 'dart:ui' show PointMode;
 
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/foundation.dart' show listEquals, setEquals;
+import 'package:flutter/foundation.dart' show listEquals, mapEquals, setEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 
+import '../core/plugin_access.dart' show PluginMark;
 import '../ui/console.dart';
 import 'recorder.dart';
 import 'recorder_keys.dart';
@@ -40,7 +41,24 @@ class RecorderArrangement extends StatefulWidget {
     this.onMarkerRename,
     this.onMarkerMove,
     this.onUndo,
+    this.inUse = true,
+    this.plugins = const {},
+    this.onPlugins,
+    this.offersPlugins = false,
   });
+
+  /// False while another page lies over it, which then has the keys.
+  final bool inUse;
+
+  /// The tracks with plugins.
+  final Map<int, PluginMark> plugins;
+
+  /// Opens the plugins, of one track where one is given. Null where there are
+  /// none.
+  final void Function(int? track)? onPlugins;
+
+  /// There are plugins to put on a track.
+  final bool offersPlugins;
 
   /// Null while no part of the take can be marked.
   final void Function(int start, int end, int frames)? onLoopSelection;
@@ -320,8 +338,11 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
         _toMarker(next: false);
       case RecorderAction.nextMarker:
         _toMarker(next: true);
+      case RecorderAction.plugins:
+        widget.onPlugins?.call(_selectedLane);
       case RecorderAction.undo:
         widget.onUndo?.call();
+      case RecorderAction.redo:
     }
   }
 
@@ -778,7 +799,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     final recording = widget.store.state['transport'] == 'recording';
     final playing = widget.store.state['transport'] == 'playing';
     final frame = _snapped(at.dx);
-    final lane = _canMix ? _laneAt(at) : null;
+    final lane = _canMix || _offersPlugins ? _laneAt(at) : null;
     if (lane != null) setState(() => _selectedLane = lane);
     final marker = widget.onMarker;
     _openMenu([
@@ -819,7 +840,23 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     ], global);
   }
 
+  /// Before there is a plugin on this computer only the menu of the page tells
+  /// of them.
+  bool get _offersPlugins => widget.onPlugins != null && widget.offersPlugins;
+
   List<ConsoleMoreAction> _laneActions(int lane, {bool apart = false}) => [
+    if (_canMix) ..._mixActions(lane, apart: apart),
+    if (_offersPlugins)
+      ConsoleMoreAction(
+        'Plugins on track ${lane + 1}',
+        Icons.extension_outlined,
+        (_) => widget.onPlugins?.call(lane),
+        keys: 'P',
+        apart: apart && !_canMix,
+      ),
+  ];
+
+  List<ConsoleMoreAction> _mixActions(int lane, {required bool apart}) => [
     ConsoleMoreAction(
       'Mute track ${lane + 1}',
       Icons.volume_off_outlined,
@@ -884,17 +921,27 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     final mixed = _mixed(false).isNotEmpty || _mixed(true).isNotEmpty;
     setState(() => _selectedLane = lane);
     showConsoleMore(anchor, [
-      ..._laneActions(lane),
-      ConsoleMoreAction(
-        'Only this track',
-        Icons.filter_1,
-        (_) => _onlyTrack(lane),
-      ),
-      if (mixed)
+      if (_canMix) ...[
+        ..._mixActions(lane, apart: false),
         ConsoleMoreAction(
-          'Hear all tracks',
-          Icons.volume_up_outlined,
-          (_) => _hearAll(),
+          'Only this track',
+          Icons.filter_1,
+          (_) => _onlyTrack(lane),
+        ),
+        if (mixed)
+          ConsoleMoreAction(
+            'Hear all tracks',
+            Icons.volume_up_outlined,
+            (_) => _hearAll(),
+          ),
+      ],
+      if (_offersPlugins)
+        ConsoleMoreAction(
+          'Plugins',
+          Icons.extension_outlined,
+          (_) => widget.onPlugins?.call(lane),
+          keys: 'P',
+          apart: _canMix,
         ),
     ], at: at);
   }
@@ -1143,7 +1190,10 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     super.initState();
     _keys = RecorderKeys(
       // Not under a menu or a dialog.
-      allowed: () => mounted && ModalRoute.of(context)?.isCurrent != false,
+      allowed: () =>
+          mounted &&
+          widget.inUse &&
+          ModalRoute.of(context)?.isCurrent != false,
       onAction: _onKey,
     );
     _horizontal.addListener(_onScroll);
@@ -1533,7 +1583,8 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
   });
 
   Widget? _headers;
-  (ConsolePalette, double, int?, bool, bool)? _headersOf;
+  (ConsolePalette, double, int?, bool, bool, bool)? _headersOf;
+  Map<int, PluginMark> _headerPlugins = const {};
   List<String?> _headerNames = const [];
   Set<int> _headerMuted = const {}, _headerSolo = const {};
 
@@ -1548,12 +1599,14 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     required bool keys,
   }) {
     final canMix = _canMix;
-    final of = (p, height, _selectedLane, canMix, keys);
+    final canMenu = canMix || _offersPlugins;
+    final of = (p, height, _selectedLane, canMix, canMenu, keys);
     final known = _headers;
     if (known != null &&
         _headersOf == of &&
         listEquals(_headerNames, names) &&
         setEquals(_headerMuted, muted) &&
+        mapEquals(_headerPlugins, widget.plugins) &&
         setEquals(_headerSolo, solo)) {
       return known;
     }
@@ -1561,6 +1614,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     _headerNames = names;
     _headerMuted = muted;
     _headerSolo = solo;
+    _headerPlugins = widget.plugins;
     return _headers = RepaintBoundary(
       child: Column(
         children: [
@@ -1585,7 +1639,8 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                           ? _onlyTrack(i)
                           : _mixTrack(i, solo: true);
                     },
-              onMenu: canMix ? (lane, at) => _laneMenu(lane, i, at) : null,
+              plugins: widget.plugins[i] ?? PluginMark.none,
+              onMenu: canMenu ? (lane, at) => _laneMenu(lane, i, at) : null,
               onSelect: canMix && !keys
                   ? (lane, title) => _openMix(lane, i, title)
                   : (_, _) => setState(
@@ -2941,7 +2996,9 @@ class _LaneHeader extends StatelessWidget {
     required this.onSolo,
     required this.onSelect,
     required this.onMenu,
+    required this.plugins,
   });
+  final PluginMark plugins;
 
   /// Not heard, by its own mute or by the solo of another track.
   final bool muted, solo, silent;
@@ -3007,6 +3064,8 @@ class _LaneHeader extends StatelessWidget {
         if (muted) 'muted',
         if (solo) 'solo',
         if (silent && !muted) 'not heard',
+        if (plugins == PluginMark.plugins) 'with plugins',
+        if (plugins == PluginMark.trouble) 'plugins have a problem',
       ].join(', '),
       excludeSemantics: true,
       onTap: select,
@@ -3062,6 +3121,14 @@ class _LaneHeader extends StatelessWidget {
                       weight: FontWeight.w600,
                       maxLines: 1,
                     ),
+                  ),
+                if (plugins != PluginMark.none)
+                  Icon(
+                    Icons.extension_outlined,
+                    size: AppDesign.removeIconSize,
+                    color: plugins == PluginMark.trouble
+                        ? p.amber
+                        : p.mutedText,
                   ),
                 if (onMute != null)
                   const SizedBox(

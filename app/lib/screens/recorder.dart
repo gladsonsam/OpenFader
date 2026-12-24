@@ -28,6 +28,7 @@ import '../ui/console.dart';
 import '../widgets/remote_client_access.dart';
 import 'recorder_arrangement.dart';
 import 'recorder_header.dart';
+import 'recorder_keys.dart';
 import 'recorder_monitor.dart';
 import 'recorder_setup.dart';
 import 'recorder_takes.dart';
@@ -901,8 +902,34 @@ class _TransferStopped implements Exception {
 }
 
 /// What the recorder showed last. It stays while other pages are open.
-class RecorderPlace {
+class RecorderPlace extends ChangeNotifier {
   bool playback = false;
+
+  /// Shows the plugins of the take, or of the inputs, in place of the tracks.
+  bool get plugins => _plugins;
+  bool _plugins = false;
+  set plugins(bool on) {
+    if (on == _plugins) return;
+    _plugins = on;
+    notifyListeners();
+  }
+
+  /// They really are on screen, not only asked for.
+  bool pluginsShown = false;
+  final pluginPlace = PluginPlace();
+
+  /// One step back inside the recorder. False where only leaving it is left.
+  bool back() {
+    if (!pluginsShown) return false;
+    if (!pluginPlace.back()) plugins = false;
+    return true;
+  }
+
+  @override
+  void dispose() {
+    pluginPlace.dispose();
+    super.dispose();
+  }
 }
 
 class RecorderPage extends StatefulWidget {
@@ -1001,8 +1028,32 @@ class _RecorderPageState extends State<RecorderPage> {
   bool get _playbackView => widget.place.playback;
   set _playbackView(bool on) => widget.place.playback = on;
 
-  /// Shows the plugins of the take, or of the inputs, in place of the tracks.
-  bool _pluginsView = false;
+  /// The keys while the plugins are shown.
+  late final RecorderKeys _pluginKeys;
+
+  void _openPlugins([int? track]) {
+    final place = widget.place.pluginPlace;
+    track == null ? place.opened.value = false : place.open(track);
+    widget.place.plugins = true;
+  }
+
+  void _onPluginKey(RecorderAction action, {required bool fine}) {
+    switch (action) {
+      case RecorderAction.playPause:
+        _pauseOrResume();
+      case RecorderAction.trackUp:
+        widget.place.pluginPlace.step?.call(-1);
+      case RecorderAction.trackDown:
+        widget.place.pluginPlace.step?.call(1);
+      case RecorderAction.plugins:
+        widget.place.plugins = false;
+      case RecorderAction.undo:
+        unawaited(widget.plugins?.undo(context));
+      case RecorderAction.redo:
+        unawaited(widget.plugins?.redo(context));
+      default:
+    }
+  }
 
   Map<String, dynamic> _snapshotLinks = {};
   late final Future<bool> _linksLoaded, _namesLoaded;
@@ -1020,6 +1071,13 @@ class _RecorderPageState extends State<RecorderPage> {
     _linksLoaded = _loadSnapshotLinks();
     _namesLoaded = _loadImportNames();
     _showCopyResult();
+    _pluginKeys = RecorderKeys(
+      allowed: () =>
+          mounted &&
+          widget.place.pluginsShown &&
+          ModalRoute.of(context)?.isCurrent != false,
+      onAction: _onPluginKey,
+    );
   }
 
   void _copyMoved() {
@@ -1066,6 +1124,8 @@ class _RecorderPageState extends State<RecorderPage> {
   void dispose() {
     store.removeListener(_observeCapture);
     store.copy.removeListener(_copyMoved);
+    _pluginKeys.dispose();
+    widget.place.pluginsShown = false;
     _feedback.dispose();
     _problem.dispose();
     super.dispose();
@@ -1502,6 +1562,15 @@ class _RecorderPageState extends State<RecorderPage> {
     final more =
         !importing &&
         store.takes.any((t) => t['id'] == takeId && t['more'] == true);
+    // What was heard with plugins is saved as it was recorded.
+    final dry =
+        takeId != null &&
+            widget.plugins?.overview.value
+                    .marksOf(PluginScope.recording(takeId))
+                    .isNotEmpty ==
+                true
+        ? ', without plugins'
+        : '';
     final format = await showConsoleSelection<String>(
       context,
       title: importing ? 'Import take' : 'Export take',
@@ -1540,7 +1609,7 @@ class _RecorderPageState extends State<RecorderPage> {
                 label: 'Separate tracks',
                 // Mute and solo are for the mix.
                 detail: unheard == null
-                    ? 'One WAV file per track.'
+                    ? 'One WAV file per track$dry.'
                     : 'All tracks, one WAV file each.',
                 value: 'tracks',
               ),
@@ -1548,7 +1617,9 @@ class _RecorderPageState extends State<RecorderPage> {
                 label: 'Stereo mix',
                 detail:
                     unheard ??
-                    'All tracks at equal level, without mixer processing.',
+                    (dry.isEmpty
+                        ? 'All tracks at equal level, without mixer processing.'
+                        : 'All tracks at equal level$dry.'),
                 value: 'mix',
                 enabled: unheard == null || heard.isNotEmpty,
               ),
@@ -3009,10 +3080,8 @@ class _RecorderPageState extends State<RecorderPage> {
               if (onPlugins != null)
                 _menuItem(
                   'plugins',
-                  _pluginsView ? 'Show tracks' : 'Plugins',
-                  icon: _pluginsView
-                      ? Icons.view_stream_outlined
-                      : Icons.extension_outlined,
+                  'Plugins',
+                  icon: Icons.extension_outlined,
                 ),
               if (onDevice != null)
                 _menuItem(
@@ -3127,8 +3196,9 @@ class _RecorderPageState extends State<RecorderPage> {
   Widget _workspace(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([
       store,
-      widget.plugins,
-      widget.insertStop?.live,
+      widget.place,
+      widget.plugins?.overview,
+      widget.insertStop?.changes,
     ]),
     builder: (context, _) {
       final p = ConsolePalette.of(context);
@@ -3369,11 +3439,13 @@ class _RecorderPageState extends State<RecorderPage> {
       final offersSoundcheck = soundcheck || _playbackOffered;
       // Inputs while recording is set up, a saved take in playback.
       final hasPlugins =
-          widget.plugins?.available == true &&
+          widget.plugins?.overview.value.available == true &&
           store.connected &&
           s['available'] == true &&
           !recovery &&
           (playbackView ? (take?['complete'] == true) : channels > 0);
+      final pluginsShown = hasPlugins && widget.place.plugins;
+      widget.place.pluginsShown = pluginsShown;
       final modes = !playbackView && !_playbackOffered
           ? null
           : RecorderModes(
@@ -3437,10 +3509,20 @@ class _RecorderPageState extends State<RecorderPage> {
         onDevice: roomy ? openDevice : null,
         onMonitor: roomy && monitorState != null ? openMonitor : null,
         onMarker: barMarker ? null : addMarker,
-        onPlugins: hasPlugins
-            ? () => setState(() => _pluginsView = !_pluginsView)
-            : null,
+        onPlugins: hasPlugins && !pluginsShown ? _openPlugins : null,
       );
+      // For who has some. On a small tablet the keys that sound go first.
+      final barPlugins =
+          hasPlugins &&
+          widget.plugins!.overview.value.found &&
+          !wordless &&
+          size.width >= AppDesign.narrowBreakpoint &&
+          (!oneBar ||
+              !barSoundcheck ||
+              size.width >=
+                  (widget.insertStop?.shown == true
+                      ? _deviceBreakpoint
+                      : AppDesign.settingsSidebarBreakpoint));
       final more = Builder(
         builder: (anchor) => ConsoleIconButton(
           label: 'More recorder actions',
@@ -3456,10 +3538,22 @@ class _RecorderPageState extends State<RecorderPage> {
       // recording to playback.
       Widget desk(Widget title, Widget clock, Widget transport) {
         final keys = [
-          if (widget.insertStop?.live.value == true &&
+          if (widget.insertStop?.shown == true &&
               RecorderPage.hasStopKey(context))
             widget.insertStop!.stopKey(),
           if (barSoundcheck) soundcheckKey,
+          if (barPlugins)
+            SizedBox(
+              width: AppDesign.touchTarget,
+              child: RecorderKey(
+                label: 'Plugins',
+                icon: Icons.extension_outlined,
+                iconOnly: true,
+                expand: true,
+                selected: pluginsShown,
+                onPressed: () => widget.place.plugins = !pluginsShown,
+              ),
+            ),
           if (store.hasMarkers && barMarker)
             SizedBox(
               width: AppDesign.touchTarget,
@@ -3705,6 +3799,11 @@ class _RecorderPageState extends State<RecorderPage> {
         );
       }
 
+      final pluginScope = !hasPlugins
+          ? null
+          : playbackView
+          ? PluginScope.recording(take!['id'] as String)
+          : const PluginScope.inputs();
       final tracks = ConsoleSections(
         children: [
           Expanded(
@@ -3782,6 +3881,13 @@ class _RecorderPageState extends State<RecorderPage> {
                           })
                         : null,
                     onUndo: previewId == null ? null : () => _undo(previewId),
+                    inUse: !pluginsShown,
+                    plugins: pluginScope == null
+                        ? const {}
+                        : widget.plugins!.overview.value.marksOf(pluginScope),
+                    offersPlugins:
+                        hasPlugins && widget.plugins!.overview.value.found,
+                    onPlugins: hasPlugins ? _openPlugins : null,
                     onPlayPause: _pauseOrResume,
                     // Also while the recorder is busy: a drag can follow a click.
                     onLoopSelection:
@@ -3852,12 +3958,13 @@ class _RecorderPageState extends State<RecorderPage> {
           if (!roomy) interface,
         ],
       );
-      final body = hasPlugins && _pluginsView
-          ? widget.plugins!.view(
+      final plugins = !pluginsShown
+          ? null
+          : widget.plugins!.view(
+              place: widget.place.pluginPlace,
+              onClose: () => widget.place.plugins = false,
               PluginTarget(
-                scope: playbackView
-                    ? PluginScope.recording(take!['id'] as String)
-                    : const PluginScope.inputs(),
+                scope: pluginScope!,
                 title: playbackView ? _takeName(take!) : 'Inputs',
                 channels: playbackView ? recorderChannelCount(take) : channels,
                 names: playbackView ? recorderChannelNames(take!) : names,
@@ -3871,19 +3978,33 @@ class _RecorderPageState extends State<RecorderPage> {
                       ),
                 ],
               ),
-            )
-          : Padding(
-            padding: const EdgeInsets.all(AppDesign.spaceMd),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              spacing: AppDesign.spaceMd,
-              children: [
-                Expanded(child: tracks),
-                // In the bar and in More. Only what sounds now keeps its row.
-                if (!roomy || !low && monitorState?.active == true) rows,
-              ],
+            );
+      // The tracks stay as they were left while the plugins lie over them.
+      final body = Stack(
+        fit: StackFit.expand,
+        children: [
+          Offstage(
+            offstage: pluginsShown,
+            child: ExcludeFocus(
+              excluding: pluginsShown,
+              child: Padding(
+                padding: const EdgeInsets.all(AppDesign.spaceMd),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: AppDesign.spaceMd,
+                  children: [
+                    Expanded(child: tracks),
+                    // In the bar and in More. Only what sounds now keeps its
+                    // row.
+                    if (!roomy || !low && monitorState?.active == true) rows,
+                  ],
+                ),
+              ),
             ),
-          );
+          ),
+          ?plugins,
+        ],
+      );
 
       // Only the recorder computer can recover a take, and only once.
       final canRecover =

@@ -14,7 +14,7 @@ Future<void> showPluginPresets(
   context,
   builder: (_) => _PluginPresets(
     store: store,
-    title: 'Plugin presets',
+    title: 'Presets',
     detail: slot.plugin.name,
     kind: PluginPresetKind.plugin,
     slot: slot.id,
@@ -44,9 +44,31 @@ Future<void> showChainPresets(
       }
       return store.saveChain(preset, chain.id, replace: replace);
     },
-    load: (preset) => store.loadChain(preset, channel),
+    replaces: () => _replaces(store, channel),
+    load: (preset) async {
+      await store.loadChain(preset, channel);
+      _afterLoad = store.rack.undo;
+    },
   ),
 );
+
+/// The step that undo would take back right after a preset was loaded. While it
+/// is the same nothing was changed since, and another preset loses nothing.
+String? _afterLoad;
+
+/// Whether loading a preset on [channel] has to be asked for.
+bool _replaces(PluginStore store, int channel) {
+  final chain = store.rack.chainOn(channel);
+  final live =
+      store.rack.scope == const PluginScope.inputs() &&
+      (chain?.channels ?? [channel]).any(
+        (input) => store.inserts.state?.on(input)?.on == true,
+      );
+  return live ||
+      chain != null &&
+          chain.slots.isNotEmpty &&
+          (_afterLoad == null || store.rack.undo != _afterLoad);
+}
 
 class _PluginPresets extends StatefulWidget {
   final PluginStore store;
@@ -54,6 +76,9 @@ class _PluginPresets extends StatefulWidget {
   final PluginPresetKind kind;
   final String? slot;
   final bool Function()? canSave;
+
+  /// Whether it takes the place of something that is worth a question.
+  final bool Function()? replaces;
   final Future<void> Function(String name, bool replace) save;
   final Future<void> Function(String preset) load;
   const _PluginPresets({
@@ -65,6 +90,7 @@ class _PluginPresets extends StatefulWidget {
     required this.load,
     this.slot,
     this.canSave,
+    this.replaces,
   });
 
   @override
@@ -74,6 +100,9 @@ class _PluginPresets extends StatefulWidget {
 class _PluginPresetsState extends State<_PluginPresets> {
   List<PluginPreset>? _presets;
   String? _error;
+
+  /// The names of the plugins on this computer. Null while not known.
+  Set<String>? _installed;
 
   /// The preset that is being loaded or deleted.
   String? _busy;
@@ -88,9 +117,13 @@ class _PluginPresetsState extends State<_PluginPresets> {
   Future<void> _read() async {
     try {
       final presets = await widget.store.presets(slot: widget.slot);
+      final installed = widget.kind == PluginPresetKind.plugin
+          ? null
+          : {for (final plugin in await widget.store.catalog()) plugin.name};
       if (!mounted) return;
       setState(() {
         _error = null;
+        _installed = installed;
         _presets = [
           for (final preset in presets)
             if (preset.kind == widget.kind) preset,
@@ -140,7 +173,34 @@ class _PluginPresetsState extends State<_PluginPresets> {
     if (done) await _read();
   }
 
+  /// Saves what is there now under the name of [preset].
+  Future<void> _replace(PluginPreset preset) async {
+    final sure = await showConsoleConfirmation(
+      context,
+      title: 'Replace preset?',
+      message: '“${preset.name}” gets the settings that are used now.',
+      confirmLabel: 'Replace preset',
+      danger: true,
+    );
+    if (!sure || !mounted) return;
+    setState(() => _busy = preset.id);
+    await changePlugins(context, () async => widget.save(preset.name, true));
+    if (!mounted) return;
+    setState(() => _busy = null);
+    await _read();
+  }
+
   Future<void> _load(PluginPreset preset) async {
+    if (_busy != null) return;
+    if (widget.replaces?.call() == true) {
+      final sure = await showConsoleConfirmation(
+        context,
+        title: 'Replace the plugins?',
+        message: '“${preset.name}” takes their place on ${widget.detail}.',
+        confirmLabel: 'Load',
+      );
+      if (!sure || !mounted) return;
+    }
     setState(() => _busy = preset.id);
     final done = await changePlugins(context, () => widget.load(preset.id));
     if (!mounted) return;
@@ -152,7 +212,7 @@ class _PluginPresetsState extends State<_PluginPresets> {
     final sure = await showConsoleConfirmation(
       context,
       title: 'Delete preset?',
-      message: '“${preset.name}” is deleted for good. This cannot be undone.',
+      message: '“${preset.name}” cannot be brought back.',
       confirmLabel: 'Delete preset',
       danger: true,
     );
@@ -172,10 +232,9 @@ class _PluginPresetsState extends State<_PluginPresets> {
     listenable: widget.store,
     builder: (context, _) => PluginDialog(
       title: widget.title,
-      detail: widget.detail,
-      store: widget.store,
+      note: PluginNote(warning: widget.store.problem, detail: widget.detail),
       busy: _saving || _busy != null,
-      actions: [
+      keys: [
         ConsoleKey(
           label: 'Save preset',
           icon: Icons.add,
@@ -211,48 +270,73 @@ class _PluginPresetsState extends State<_PluginPresets> {
     if (presets.isEmpty) {
       return ConsoleStatus(
         label: 'No presets yet',
-        detail: widget.kind == PluginPresetKind.chain
-            ? 'A channel preset holds all its plugins and their settings.'
-            : 'A preset holds the settings of this plugin.',
         icon: Icons.bookmark_border,
         framed: false,
       );
     }
-    return PluginSurface(
-      child: PluginList(
-        count: presets.length,
-        row: (context, index) {
-          final preset = presets[index];
-          final free = _busy == null;
-          return PluginRow(
-            key: ValueKey(preset.id),
-            child: Row(
-              spacing: AppDesign.spaceSm,
-              children: [
-                Expanded(
-                  child: PluginTitle(
-                    title: preset.name,
-                    role: ConsoleTextRole.controlLabel,
-                    detail: widget.kind == PluginPresetKind.chain
-                        ? preset.plugins.join(', ')
-                        : null,
-                  ),
-                ),
-                ConsoleKey(
-                  label: 'Load',
-                  semanticLabel: 'Load ${preset.name}',
-                  onPressed: free ? () => _load(preset) : null,
-                  unavailableReason: 'Another preset is being changed.',
-                ),
-                ConsoleIconButton(
-                  label: 'Delete ${preset.name}',
-                  onPressed: free ? () => _delete(preset) : null,
-                  child: const Icon(Icons.delete_outline),
-                ),
-              ],
+    return ConsoleSections(
+      children: [
+        Expanded(
+          child: PluginList(
+            count: presets.length,
+            row: (context, index) => _row(presets[index]),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _row(PluginPreset preset) {
+    final free = _busy == null;
+    final canSave = widget.canSave?.call() != false;
+    final installed = _installed;
+    final missing = [
+      if (installed != null)
+        for (final plugin in preset.plugins)
+          if (!installed.contains(plugin)) plugin,
+    ];
+    final actions = [
+      if (canSave)
+        ConsoleMoreAction(
+          'Replace',
+          Icons.save_outlined,
+          (_) => _replace(preset),
+        ),
+      ConsoleMoreAction('Delete', Icons.delete_outline, (_) => _delete(preset)),
+    ];
+    return PluginRow(
+      key: ValueKey(preset.id),
+      selected: preset.id == _busy,
+      onTap: free ? () => _load(preset) : null,
+      menu: () => free ? actions : const [],
+      padding: const EdgeInsets.only(left: AppDesign.spaceMd),
+      child: Row(
+        spacing: AppDesign.spaceSm,
+        children: [
+          Expanded(
+            child: Semantics(
+              button: true,
+              label: [
+                'Load ${preset.name}',
+                if (missing.isNotEmpty) 'not installed: ${missing.join(', ')}',
+              ].join(', '),
+              excludeSemantics: true,
+              child: PluginTitle(
+                title: preset.name,
+                role: ConsoleTextRole.controlLabel,
+                detail: widget.kind == PluginPresetKind.plugin
+                    ? null
+                    : missing.isEmpty
+                    ? preset.plugins.join(', ')
+                    : 'Not installed: ${missing.join(', ')}',
+                tone: missing.isEmpty
+                    ? ConsoleTextTone.muted
+                    : ConsoleTextTone.warning,
+              ),
             ),
-          );
-        },
+          ),
+          ConsoleMoreKey(label: 'More for ${preset.name}', actions: actions),
+        ],
       ),
     );
   }
