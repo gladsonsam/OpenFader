@@ -142,13 +142,20 @@ class _BackupDetail extends StatelessWidget {
               final file = await store.pickBackup();
               if (file == null || !context.mounted) return;
               if (file.parts.isEmpty) return toast('This backup is empty');
-              final parts = await showConsoleDialog<Set<BackupPart>>(
+              final meeting = await store.meetPrepared(file);
+              if (!context.mounted) return;
+              final chosen = await showConsoleDialog<_BackupChoice>(
                 context,
-                builder: (_) => _BackupParts(store: store, file: file),
+                builder: (_) =>
+                    _BackupParts(store: store, file: file, meeting: meeting),
               );
-              if (parts == null) return;
-              await store.addBackup(file, parts);
-              toast('${_listed(parts)} added');
+              if (chosen == null) return;
+              await store.addBackup(
+                file,
+                chosen.parts,
+                replacing: chosen.replacing,
+              );
+              toast('${_listed(chosen.parts)} added');
             },
           ),
         ],
@@ -168,11 +175,18 @@ String _listed(Set<BackupPart> parts) {
   return '${line[0].toUpperCase()}${line.substring(1)}';
 }
 
+typedef _BackupChoice = ({Set<BackupPart> parts, Set<PreparedCopy> replacing});
+
 /// What is in a backup, to choose what comes back.
 class _BackupParts extends StatefulWidget {
   final SettingsStore store;
   final BackupFile file;
-  const _BackupParts({required this.store, required this.file});
+  final PreparedMeeting meeting;
+  const _BackupParts({
+    required this.store,
+    required this.file,
+    required this.meeting,
+  });
 
   @override
   State<_BackupParts> createState() => _BackupPartsState();
@@ -183,6 +197,36 @@ class _BackupPartsState extends State<_BackupParts> {
     for (final part in widget.file.parts)
       if (widget.store.backupPartClosed(part) == null) part,
   };
+
+  /// The prepared shows that take the place of the one here.
+  final _replacing = <PreparedCopy>{};
+
+  /// Whether any prepared show comes from the backup.
+  bool get _addsPrepared {
+    final PreparedMeeting(:both, :unknown) = widget.meeting;
+    return _replacing.isNotEmpty ||
+        widget.file.prepared.length > both.length + unknown.length;
+  }
+
+  /// One show for each model, so one of the two stays.
+  Widget _which(({PreparedCopy here, PreparedCopy backup, bool open}) both) {
+    final (:here, :backup, :open) = both;
+    return ConsoleChoicesRow<bool>(
+      label: here.label,
+      semanticLabel: 'Keep for ${here.label}',
+      options: [
+        (false, 'Here, ${here.edits}'),
+        (true, 'Backup, ${backup.edits}'),
+      ],
+      selected: _replacing.contains(backup),
+      unavailableReason: 'Close this prepared show first.',
+      onSelected: open
+          ? null
+          : (use) => setState(
+              () => use ? _replacing.add(backup) : _replacing.remove(backup),
+            ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -213,8 +257,12 @@ class _BackupPartsState extends State<_BackupParts> {
 
         final parts = {
           for (final part in _chosen)
-            if (widget.store.backupPartClosed(part) == null) part,
+            if (widget.store.backupPartClosed(part) == null &&
+                (part != BackupPart.prepared || _addsPrepared))
+              part,
         };
+        final PreparedMeeting(:both, :unknown) = widget.meeting;
+        final prepared = _chosen.contains(BackupPart.prepared);
         return ConsoleDialog(
           title: made == null
               ? 'Add from backup'
@@ -227,8 +275,23 @@ class _BackupPartsState extends State<_BackupParts> {
               ConsoleSections(
                 children: [for (final part in widget.file.parts) row(part)],
               ),
-              const ConsoleText(
-                'Added beside what is here. Nothing is replaced.',
+              if (prepared && both.isNotEmpty) ...[
+                const ConsoleText(
+                  'There is one prepared show for each model. '
+                  'Choose which to keep, by its changes:',
+                ),
+                for (final pair in both) _which(pair),
+              ],
+              if (prepared && unknown.isNotEmpty)
+                ConsoleText(
+                  'Not added, this version does not know the mixer: '
+                  '${unknown.map((show) => show.label).join(', ')}',
+                  tone: ConsoleTextTone.muted,
+                ),
+              ConsoleText(
+                _replacing.isNotEmpty && prepared
+                    ? 'Everything else is added beside what is here.'
+                    : 'Added beside what is here. Nothing is replaced.',
                 tone: ConsoleTextTone.muted,
               ),
             ],
@@ -238,7 +301,10 @@ class _BackupPartsState extends State<_BackupParts> {
             confirmLabel: 'Add',
             onConfirm: parts.isEmpty
                 ? null
-                : () => Navigator.pop(context, parts),
+                : () => Navigator.pop<_BackupChoice>(context, (
+                    parts: parts,
+                    replacing: {..._replacing},
+                  )),
           ),
         );
       },

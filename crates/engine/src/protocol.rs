@@ -268,6 +268,11 @@ pub struct LayerScene {
 pub enum PrepareAction {
     /// Every model with a driver, and what was prepared for it.
     Models,
+    /// Read out everything that was prepared, for a file.
+    Read,
+    /// Put shows from a file in their places. Either all of them fit or
+    /// nothing changes.
+    Restore { shows: Vec<PreparedCopy> },
     /// Forget what was prepared for a model.
     Discard { driver: String, model: String },
     /// Take what the connected mixer has now, to work on it later. Without
@@ -310,8 +315,23 @@ pub enum PrepareAction {
 impl PrepareAction {
     /// Whether it asks or changes the connected mixer.
     pub fn uses_mixer(&self) -> bool {
-        !matches!(self, Self::Models | Self::Discard { .. })
+        !matches!(
+            self,
+            Self::Models | Self::Read | Self::Restore { .. } | Self::Discard { .. }
+        )
     }
+}
+
+/// A prepared show outside of its place.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PreparedCopy {
+    pub driver: String,
+    pub model: String,
+    /// The show as `read` gave it.
+    pub show: Value,
+    /// Another show of this model stays, unless this says otherwise.
+    #[serde(default)]
+    pub replace: bool,
 }
 
 /// Full local recall uses the same reviewed identity as selective recall.
@@ -2137,6 +2157,9 @@ pub enum Event {
         /// This engine understands protect.
         #[serde(default, skip_serializing_if = "is_false")]
         protect: bool,
+        /// The prepared shows can be read out and put back.
+        #[serde(default, skip_serializing_if = "is_false")]
+        prepared: bool,
     },
     /// Unicast answer to `local_library_document`.
     LocalLibraryDocument {

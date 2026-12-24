@@ -84,6 +84,61 @@ mixin _AppStorePrepared on _AppStoreContext {
         }),
       );
 
+  /// Every prepared show that has something in it.
+  Future<List<PreparedCopy>> readPrepared() async =>
+      _preparedCopies(await _askPrepared({'op': 'read'}));
+
+  static List<PreparedCopy> _preparedCopies(Map<String, dynamic> result) => [
+    for (final row in result['shows'] as List)
+      PreparedCopy.fromJson(row as Map<String, dynamic>),
+  ];
+
+  /// What the [shows] of a backup meet here.
+  Future<PreparedMeeting> meetPrepared(List<PreparedCopy> shows) async {
+    final result = await _askPrepared({'op': 'read'});
+    final here = _preparedCopies(result), models = _preparedRows(result);
+    final both = <({PreparedCopy here, PreparedCopy backup, bool open})>[];
+    final unknown = <PreparedCopy>[];
+    for (final show in shows) {
+      final model = models
+          .where((m) => m.driver == show.driver && m.model == show.model)
+          .firstOrNull;
+      if (model == null) {
+        unknown.add(show);
+        continue;
+      }
+      final present = here.where(show.sameModel).firstOrNull;
+      if (present != null && !present.sameShow(show)) {
+        both.add((here: present, backup: show, open: model.open));
+      }
+    }
+    return PreparedMeeting(both: both, unknown: unknown);
+  }
+
+  /// Puts [shows] in their places. Where another one is, it stays unless it
+  /// is in [replacing].
+  Future<void> restorePrepared(
+    List<PreparedCopy> shows, {
+    Set<PreparedCopy> replacing = const {},
+  }) async {
+    final models = await preparedModels();
+    await _askPrepared({
+      'op': 'restore',
+      'shows': [
+        for (final show in shows)
+          if (models.any(
+            (m) => m.driver == show.driver && m.model == show.model,
+          ))
+            {
+              'driver': show.driver,
+              'model': show.model,
+              'show': show.show,
+              if (replacing.contains(show)) 'replace': true,
+            },
+      ],
+    });
+  }
+
   static List<PreparedModel> _preparedRows(Map<String, dynamic> result) => [
     for (final row in result['models'] as List)
       (
@@ -482,7 +537,12 @@ mixin _AppStorePrepared on _AppStoreContext {
     final id =
         'prepare-${DateTime.now().microsecondsSinceEpoch}-${++_preparedSequence}';
     // A whole mixer can take a while, which nobody here can foresee.
-    final files = const {'models', 'discard'}.contains(action['op']);
+    final files = const {
+      'models',
+      'discard',
+      'read',
+      'restore',
+    }.contains(action['op']);
     final pending = _PreparedRequest(
       _clientId,
       files ? _nowMs() + 10000 : null,

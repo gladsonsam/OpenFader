@@ -28,9 +28,12 @@ class LocalLibraryStatus {
 
   /// Whether a show can keep channels and mixes out of its recalls.
   final bool protect;
+
+  /// Whether the prepared shows can be read out and put back.
+  final bool prepared;
   const LocalLibraryStatus._(this.mode, this.status, this.revision, this.error,
       this.bytes, this.moveNamed, this.deleteEmptyShow, this.guardedRecall,
-      this.document, this.protect);
+      this.document, this.protect, this.prepared);
 
   static LocalLibraryStatus? fromJson(Map<String, dynamic> frame) {
     final mode = _mode(frame['mode']);
@@ -59,7 +62,8 @@ class LocalLibraryStatus {
         frame['delete_empty_show'] == true,
         frame['guarded_recall'] == true,
         frame['document'] == true,
-        frame['protect'] == true);
+        frame['protect'] == true,
+        frame['prepared'] == true);
   }
 
   @override
@@ -74,11 +78,12 @@ class LocalLibraryStatus {
       other.deleteEmptyShow == deleteEmptyShow &&
       other.guardedRecall == guardedRecall &&
       other.document == document &&
-      other.protect == protect;
+      other.protect == protect &&
+      other.prepared == prepared;
   @override
   int get hashCode =>
       Object.hash(mode, status, revision, error, bytes, moveNamed,
-          deleteEmptyShow, guardedRecall, document, protect);
+          deleteEmptyShow, guardedRecall, document, protect, prepared);
 }
 
 /// An exact local target. A named scene and a numbered snapshot may share

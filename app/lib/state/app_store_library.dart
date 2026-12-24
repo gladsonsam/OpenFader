@@ -77,6 +77,10 @@ mixin _AppStoreLibrary on _AppStoreContext {
   bool get libraryInBackup =>
       libraryWritable && engine.localLibrary?.document == true;
 
+  /// The same for the prepared shows.
+  bool get preparedInBackup =>
+      libraryInBackup && engine.localLibrary?.prepared == true;
+
   /// All shows and snapshots as one document.
   Future<Map<String, dynamic>> readLocalLibrary() {
     if (!libraryInBackup) {

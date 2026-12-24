@@ -91,6 +91,16 @@ struct SavedWork {
 
 const VERSION: u8 = 1;
 
+impl SavedWork {
+    fn is_empty(&self) -> bool {
+        self.taken.count() == 0 && self.edited.count() == 0
+    }
+
+    fn same(&self, other: &Self) -> bool {
+        self.taken == other.taken && self.edited == other.edited
+    }
+}
+
 fn saved_values(values: &OfflineValues, topology: &[StripFamily]) -> SavedValues {
     let mut strips = BTreeMap::<_, BTreeMap<_, _>>::new();
     for ((strip, id), value) in &values.params {
@@ -293,6 +303,68 @@ impl Engine {
         json!({"ok": true, "models": rows, "undo": undo.map(|undo| undo.id())})
     }
 
+    /// The list of the models, with every show that has something in it.
+    fn read_prepared(&self) -> anyhow::Result<Value> {
+        // Keeps the open show first.
+        let mut all = self.prepared_models();
+        let mut shows = Vec::new();
+        for driver in &self.driver_order {
+            for OfflineModel { id, label } in self.real_drv(driver).offline_models() {
+                let work = self
+                    .saved_work(driver, &id)
+                    .map_err(|error| anyhow::anyhow!("{label}: {error}"))?;
+                if !work.is_empty() {
+                    shows.push(json!({
+                        "driver": driver, "model": id, "label": label,
+                        "edits": work.edited.count(), "show": work,
+                    }));
+                }
+            }
+        }
+        all["shows"] = json!(shows);
+        Ok(all)
+    }
+
+    fn restore_prepared(&self, shows: Vec<crate::protocol::PreparedCopy>) -> anyhow::Result<Value> {
+        self.save_prepared();
+        let open = self.offline_desk();
+        let mut fitting = Vec::new();
+        for copy in shows {
+            anyhow::ensure!(self.known(&copy.driver), "This mixer is not known");
+            let (model, _) = self
+                .real_drv(&copy.driver)
+                .offline_model(&copy.model)
+                .ok_or_else(|| anyhow::anyhow!("This mixer is not known"))?;
+            let label = model.label;
+            let version = copy.show["version"].as_u64();
+            anyhow::ensure!(
+                version.is_none_or(|version| version <= u64::from(VERSION)),
+                "{label}: this show was made by a newer OpenFader"
+            );
+            let mut show: SavedWork = serde_json::from_value(copy.show)
+                .map_err(|_| anyhow::anyhow!("{label}: this show is damaged"))?;
+            show.version = VERSION;
+            files::ensure_size(&show).map_err(|error| anyhow::anyhow!("{label}: {error}"))?;
+            let here = self
+                .saved_work(&copy.driver, &model.id)
+                .map_err(|error| anyhow::anyhow!("{label}: {error}"))?;
+            if here.same(&show) || !(here.is_empty() || copy.replace) {
+                continue;
+            }
+            anyhow::ensure!(
+                !open
+                    .as_ref()
+                    .is_some_and(|desk| desk.name() == copy.driver && desk.model.id == model.id),
+                "{label}: close this prepared show first"
+            );
+            fitting.push((copy.driver, model.id, show, copy.replace));
+        }
+        for (driver, model, show, replace) in fitting {
+            self.restore_work(&driver, &model, show, replace)?;
+        }
+        Ok(self.prepared_models())
+    }
+
     /// Read from the mixer until somebody stops it or wants another
     /// connection. Only for work that writes nothing to the mixer.
     async fn while_wanted(
@@ -338,6 +410,8 @@ impl Engine {
             };
             match action {
                 PrepareAction::Models => Ok(self.prepared_models()),
+                PrepareAction::Read => self.read_prepared(),
+                PrepareAction::Restore { shows } => self.restore_prepared(shows),
                 PrepareAction::Discard { driver, model } => {
                     anyhow::ensure!(self.known(&driver), "This mixer is not known");
                     let (model, _) = self
