@@ -287,7 +287,10 @@ class _MixerDetail extends StatelessWidget {
     ];
   }
 
-  /// These change the whole mixer, so they ask first. The key lights up when
+  /// Nobody hears these, and a second tap undoes them.
+  static const _silent = {'midi_setup', 'safe_levels'};
+
+  /// These change the whole mixer, so most ask first. The key lights up when
   /// the mixer has the new value.
   Future<void> _ask(
     BuildContext context,
@@ -297,6 +300,9 @@ class _MixerDetail extends StatelessWidget {
     required String confirm,
   }) async {
     final epoch = store.controlAccessEpoch;
+    if (_silent.contains(control.surface)) {
+      return _apply(context, control, choice.value, epoch);
+    }
     final confirmed = await showConsoleConfirmation(
       context,
       title: title,
