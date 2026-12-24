@@ -937,6 +937,20 @@ impl Engine {
         let mut affected_preamp = std::collections::BTreeSet::new();
         let late_affected_preamp = std::sync::Mutex::new(std::collections::BTreeSet::new());
         check_fx()?;
+        // Nobody can lock what the recall has begun to change. It names the
+        // locks that it went over.
+        affected_bus.extend(
+            fx_members
+                .iter()
+                .filter_map(|key| openfader_core::strip_index_for_key(&topo, key))
+                .map(|index| index as u16),
+        );
+        let same_output = |witness: &Option<(String, Option<_>, String)>| match witness {
+            Some((target, relationship, family)) => {
+                self.check_output_relationship_witness(&driver, target, family, relationship)
+            }
+            None => Ok(()),
+        };
         // The first provider call that may write follows. A later failure
         // cannot prove that the mixer stayed unchanged, even with no echo.
         if let Some(progress) = progress {
@@ -1349,7 +1363,7 @@ impl Engine {
                             }
                             let value = s.params.get(id).expect("key just listed");
                             let send_witness = send_witnesses.get(id).cloned().flatten();
-                            self.check_send_output_scope(&driver, &send_witness, writer)?;
+                            same_output(&send_witness)?;
                             if let Some((target, Some(relationship), family)) = &send_witness {
                                 // A dormant peer record is not an alternate value for the
                                 // active canonical send. Recall only the authoritative record.
@@ -1398,7 +1412,7 @@ impl Engine {
                                 continue;
                             }
                             check()?;
-                            self.check_send_output_scope(&driver, &send_witness, writer)?;
+                            same_output(&send_witness)?;
                             let stable_send = send_witness.as_ref().is_some_and(|(_, r, _)| r.is_some());
                             anyhow::ensure!(
                                 !stable_send || drv.guarded_send_writes(),
@@ -1421,7 +1435,7 @@ impl Engine {
                             {
                                 drv.recall_param_guarded_checked(StripId(r), &id, pv, &expected, &|members| {
                                     check()?;
-                                    self.check_send_output_scope(&driver, &send_witness, writer)?;
+                                    same_output(&send_witness)?;
                                     for member in members.iter().chain(std::iter::once(&StripId(r))) {
                                         if send_witness
                                             .as_ref()
@@ -1431,10 +1445,6 @@ impl Engine {
                                         } else {
                                             self.policy_of(writer).allow_strip(*member)?;
                                         }
-                                        anyhow::ensure!(
-                                            self.lock_holder(member.0).is_none_or(|h| h == writer),
-                                            "Scene send source locked"
-                                        );
                                     }
                                     late_affected_preamp
                                         .lock()
@@ -1565,7 +1575,7 @@ impl Engine {
         // FX + routing snapshots report write failures on every provider,
         // gated on their globals; Main LR on its own global.
         if !fx_rows.is_empty() {
-            self.recall_fx(fx_rows, drv.as_ref(), &inserts, &check_fx)
+            self.recall_fx(fx_rows, drv.as_ref(), &inserts, &check)
                 .await?;
         }
         if scope.is_none_or(|sc| sc.allows_global("routing")) {

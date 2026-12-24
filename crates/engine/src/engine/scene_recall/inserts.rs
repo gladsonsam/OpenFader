@@ -25,7 +25,7 @@ impl Engine {
                 anyhow::ensure!(
                     self.lock_holder(member)
                         .is_none_or(|holder| holder == writer),
-                    providers::Unfit("Another device has locked a channel or mix with an insert".into())
+                    providers::Unfit("Another device has locked a channel or mix with an insert. Unlock it there first".into())
                 );
                 Ok(member)
             })

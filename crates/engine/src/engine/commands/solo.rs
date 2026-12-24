@@ -1,5 +1,8 @@
 //! Provider-described solo scope and honest partial clear semantics.
 use super::*;
+
+const LOCKED: &str = "Another device has locked a channel or mix that this changes. Unlock it there first";
+
 impl Engine {
     fn solo_real_strips(&self, target: &str, control: &str) -> Vec<u16> {
         self.active_drv()
@@ -91,7 +94,7 @@ impl Engine {
                     }
                     anyhow::ensure!(
                         self.lock_holder(ch).is_none_or(|h| h == writer),
-                        providers::Unfit("Strip locked.".into())
+                        providers::Unfit(LOCKED.into())
                     );
                 }
             } else {
@@ -104,7 +107,7 @@ impl Engine {
                     }
                     anyhow::ensure!(
                         self.lock_holder(ch).is_none_or(|h| h == writer),
-                        providers::Unfit("Shared control locked.".into())
+                        providers::Unfit(LOCKED.into())
                     );
                 }
             }

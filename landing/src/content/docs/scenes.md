@@ -99,7 +99,7 @@ What gets louder is sent last. Faders and mutes work meanwhile and stay as you s
 
 ## Before the gig
 
-- A recall changes live levels and routing, also on locked strips. Protected channels stay as they are.
+- A recall changes live levels and routing, also on locked strips. If another device has locked a mix, an effect or a channel with an insert, the recall can stop before it changes anything and say so. Protected channels stay as they are.
 - A recall goes on when you switch to another window, or when a device that uses the mixer of another computer loses its connection. **Stop recall** ends it where it is.
 - After a recall, OpenFader reads the levels and mutes back and names the strips that are not where the scene has them. It does not check every other value. If it says **Partial recall · Check levels and routing.**, check the mixer.
 - Channels that a scene opens stay muted until the rest of it is set. If a recall stops before that, they are still muted. A channel that somebody mutes during a recall stays muted, and the others open. If the mixer does not confirm that a channel opened, OpenFader leaves it muted and names it.
