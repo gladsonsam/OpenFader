@@ -12,6 +12,8 @@ use std::{
 pub enum AnnotationKind {
     Manual,
     SnapshotChange,
+    /// An OpenFader scene was recalled.
+    Scene,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -54,6 +56,27 @@ struct Record {
     annotation: Annotation,
     checksum: u64,
 }
+/// A later change of a marker. The marker itself stays in the journal as it was
+/// observed, and this is applied when it is read.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AnnotationEdit {
+    pub request_id: String,
+    pub event_id: String,
+    pub change: AnnotationChange,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AnnotationChange {
+    Rename(String),
+    Delete,
+}
+#[derive(Serialize, Deserialize)]
+struct EditRecord {
+    edit: AnnotationEdit,
+    checksum: u64,
+}
+const JOURNAL: &str = "annotations.jsonl";
+const EDITS: &str = "annotations-edits.jsonl";
 fn checksum(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf29ce484222325u64, |a, b| {
         (a ^ u64::from(*b)).wrapping_mul(0x100000001b3)
@@ -96,19 +119,23 @@ fn journal_lock(dir: &Path, wait: bool) -> io::Result<JournalGuard> {
     }
     Ok(JournalGuard(f))
 }
-fn load(dir: &Path) -> io::Result<(Vec<Annotation>, Vec<u8>, u64)> {
-    let path = dir.join("annotations.jsonl");
+/// The bytes of a journal, and how many of them are whole lines.
+fn read_lines(path: &Path) -> io::Result<(Vec<u8>, usize)> {
     let mut bytes = Vec::new();
-    crate::transfer::reject_existing_link(&path)?;
-    match File::open(&path) {
+    crate::transfer::reject_existing_link(path)?;
+    match File::open(path) {
         Ok(mut f) => {
-            crate::transfer::reject_link(&path)?;
+            crate::transfer::reject_link(path)?;
             f.read_to_end(&mut bytes)?;
         }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((vec![], vec![], 0)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => return Err(e),
     }
     let valid_len = bytes.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
+    Ok((bytes, valid_len))
+}
+fn load(dir: &Path) -> io::Result<(Vec<Annotation>, Vec<u8>, u64)> {
+    let (bytes, valid_len) = read_lines(&dir.join(JOURNAL))?;
     let mut result: Vec<Annotation> = Vec::new();
     for line in bytes[..valid_len]
         .split(|b| *b == b'\n')
@@ -129,7 +156,106 @@ fn load(dir: &Path) -> io::Result<(Vec<Annotation>, Vec<u8>, u64)> {
     }
     Ok((result, bytes[valid_len..].to_vec(), valid_len as u64))
 }
-/// Read only; a torn tail is explicitly reported and remains untouched.
+fn load_edits(dir: &Path) -> io::Result<(Vec<AnnotationEdit>, Vec<u8>, u64)> {
+    let (bytes, valid_len) = read_lines(&dir.join(EDITS))?;
+    let mut edits = Vec::new();
+    for line in bytes[..valid_len]
+        .split(|b| *b == b'\n')
+        .filter(|s| !s.is_empty())
+    {
+        let row: EditRecord = serde_json::from_slice(line)
+            .map_err(|_| invalid("the marker changes of this take are damaged"))?;
+        if checksum(&serde_json::to_vec(&row.edit)?) != row.checksum {
+            return Err(invalid("the marker changes of this take are damaged"));
+        }
+        edits.push(row.edit);
+    }
+    Ok((edits, bytes[valid_len..].to_vec(), valid_len as u64))
+}
+/// Add a change once per request. Returns whether it is new.
+pub fn append_edit(dir: &Path, edit: AnnotationEdit) -> io::Result<bool> {
+    if edit.request_id.is_empty()
+        || edit.request_id.len() > 1024
+        || edit.event_id.is_empty()
+        || edit.event_id.len() > 512
+        || matches!(&edit.change, AnnotationChange::Rename(label) if label.len() > 65536)
+    {
+        return Err(invalid("marker change is not valid"));
+    }
+    let _guard = journal_lock(dir, true)?;
+    let (edits, tail, len) = load_edits(dir)?;
+    if let Some(old) = edits.iter().find(|old| old.request_id == edit.request_id) {
+        if old != &edit {
+            return Err(invalid("request ID already used for another marker change"));
+        }
+        return Ok(false);
+    }
+    recover_tail_locked(dir, EDITS, &tail, len)?;
+    let row = EditRecord {
+        checksum: checksum(&serde_json::to_vec(&edit)?),
+        edit,
+    };
+    append_line(dir, EDITS, &row)?;
+    Ok(true)
+}
+fn append_line(dir: &Path, name: &str, row: &impl Serialize) -> io::Result<()> {
+    let mut bytes = serde_json::to_vec(row)?;
+    bytes.push(b'\n');
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join(name))?;
+    file.write_all(&bytes)?;
+    file.sync_all()?;
+    sync_dir(dir)
+}
+/// What a take holds about its markers. A line that is not written completely
+/// is left out, so this also works while the take is recorded.
+pub struct Journal {
+    pub annotations: Vec<Annotation>,
+    pub edits: Vec<AnnotationEdit>,
+}
+impl Journal {
+    pub fn read(dir: &Path) -> io::Result<Self> {
+        Ok(Self {
+            annotations: load(dir)?.0,
+            edits: load_edits(dir)?.0,
+        })
+    }
+}
+/// The markers as they are after these changes, in their first order.
+pub fn edited(mut annotations: Vec<Annotation>, edits: &[AnnotationEdit]) -> Vec<Annotation> {
+    for edit in edits {
+        match &edit.change {
+            AnnotationChange::Rename(label) => annotations
+                .iter_mut()
+                .filter(|marker| marker.event_id == edit.event_id)
+                .for_each(|marker| marker.label.clone_from(label)),
+            AnnotationChange::Delete => {
+                annotations.retain(|marker| marker.event_id != edit.event_id);
+            }
+        }
+    }
+    annotations
+}
+/// The take that the markers of this folder name. A copy keeps the first name.
+pub fn take_identity(dir: &Path) -> io::Result<String> {
+    match read_recording_clock(dir) {
+        Ok(clock) => return Ok(clock.take_id),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    let first = load(dir)?.0.into_iter().next().map(|first| first.take_id);
+    first
+        .or_else(|| {
+            dir.file_name()
+                .and_then(|name| name.to_str())
+                .map(str::to_owned)
+        })
+        .ok_or_else(|| invalid("take identity unavailable"))
+}
+/// The markers with their later changes. A torn tail is reported and stays
+/// untouched.
 pub fn read_annotations(dir: &Path) -> io::Result<Vec<Annotation>> {
     let _guard = lock(dir)?;
     let (events, tail, _) = load(dir)?;
@@ -138,9 +264,14 @@ pub fn read_annotations(dir: &Path) -> io::Result<Vec<Annotation>> {
             "torn annotation tail; recover_annotation_tail before reading",
         ));
     }
-    Ok(events)
+    Ok(edited(events, &load_edits(dir)?.0))
 }
-fn recover_tail_locked(dir: &Path, tail: &[u8], valid_len: u64) -> io::Result<Option<PathBuf>> {
+fn recover_tail_locked(
+    dir: &Path,
+    name: &str,
+    tail: &[u8],
+    valid_len: u64,
+) -> io::Result<Option<PathBuf>> {
     if tail.is_empty() {
         return Ok(None);
     }
@@ -157,9 +288,7 @@ fn recover_tail_locked(dir: &Path, tail: &[u8], valid_len: u64) -> io::Result<Op
     backup.write_all(tail)?;
     backup.sync_all()?;
     sync_dir(dir)?;
-    let f = OpenOptions::new()
-        .write(true)
-        .open(dir.join("annotations.jsonl"))?;
+    let f = OpenOptions::new().write(true).open(dir.join(name))?;
     f.set_len(valid_len)?;
     f.sync_all()?;
     sync_dir(dir)?;
@@ -168,7 +297,7 @@ fn recover_tail_locked(dir: &Path, tail: &[u8], valid_len: u64) -> io::Result<Op
 pub fn recover_annotation_tail(dir: &Path) -> io::Result<Option<PathBuf>> {
     let _guard = lock(dir)?;
     let (_, tail, len) = load(dir)?;
-    recover_tail_locked(dir, &tail, len)
+    recover_tail_locked(dir, JOURNAL, &tail, len)
 }
 fn sync_dir(dir: &Path) -> io::Result<()> {
     #[cfg(unix)]
@@ -232,7 +361,7 @@ pub fn append_annotation(
     if identity != Some(annotation.take_id.as_str()) {
         return Err(invalid("annotation take identity mismatch"));
     }
-    if annotation.kind == AnnotationKind::SnapshotChange {
+    if annotation.kind != AnnotationKind::Manual {
         let ns = annotation.observed_source_monotonic_ns.ok_or_else(|| {
             invalid("snapshot event has no source monotonic observation; cannot align to audio")
         })?;
@@ -263,26 +392,21 @@ pub fn append_annotation(
             "annotation outside captured audio or inside an audio gap",
         ));
     }
-    let preserved_torn_tail = recover_tail_locked(dir, &tail, len)?;
+    let preserved_torn_tail = recover_tail_locked(dir, JOURNAL, &tail, len)?;
     let rec = Record {
         checksum: checksum(&serde_json::to_vec(&annotation)?),
         annotation: annotation.clone(),
     };
-    let mut bytes = serde_json::to_vec(&rec)?;
-    bytes.push(b'\n');
-    let path = dir.join("annotations.jsonl");
-    let mut file = OpenOptions::new().create(true).append(true).open(path)?;
-    file.write_all(&bytes)?;
-    file.sync_all()?;
-    sync_dir(dir)?;
+    append_line(dir, JOURNAL, &rec)?;
     Ok(AppendOutcome {
         annotation,
         duplicate: false,
         preserved_torn_tail,
     })
 }
-/// Snapshot changes always form boundaries: Off/unnamed and repeated labels are
-/// retained. Manual annotations do not split sections. Equal-frame changes are
+/// Snapshot changes and scenes always form boundaries: Off/unnamed and repeated
+/// labels are retained. A renamed one names its section, a deleted one forms no
+/// boundary. Manual annotations do not split sections. Equal-frame changes are
 /// ordered by journal order; zero-length sections are omitted.
 pub fn sections(dir: &Path) -> io::Result<Vec<Section>> {
     if capture_coverage_uncertain(dir)? {
@@ -305,7 +429,7 @@ pub fn sections(dir: &Path) -> io::Result<Vec<Section>> {
     }
     let mut events: Vec<_> = read_annotations(dir)?
         .into_iter()
-        .filter(|e| e.kind == AnnotationKind::SnapshotChange)
+        .filter(|e| e.kind != AnnotationKind::Manual)
         .collect();
     if events.iter().any(|e| e.frame >= manifest.frames) {
         return Err(invalid(
@@ -668,7 +792,8 @@ pub(crate) fn copy_sidecars(source: &Path, destination: &Path) -> io::Result<()>
         let Some(name) = name.to_str() else {
             continue;
         };
-        if name == "annotations.jsonl"
+        if name == JOURNAL
+            || name == EDITS
             || name == "annotations-source-gaps.jsonl"
             || name == "capture-integrity.jsonl"
             || name == "recording-clock.json"

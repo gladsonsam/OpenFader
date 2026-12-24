@@ -1546,8 +1546,12 @@ impl RecorderService {
         }
         let dir = self.root.join(&annotation.take_id);
         // Retries remain valid even if the stream failed after the first append.
-        if let Ok(events) = crate::annotations::read_annotations(&dir) {
-            if let Some(old) = events.iter().find(|e| e.event_id == annotation.event_id) {
+        if let Ok(journal) = crate::annotations::Journal::read(&dir) {
+            if let Some(old) = journal
+                .annotations
+                .iter()
+                .find(|e| e.event_id == annotation.event_id)
+            {
                 if old != &annotation {
                     return Err(error("event_id reused with different annotation"));
                 }

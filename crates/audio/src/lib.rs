@@ -245,11 +245,12 @@ fn publish(dir: &Path, manifest: &TakeManifest) -> io::Result<()> {
     Ok(())
 }
 /// What a take can hold before its first audio frame.
-const WITHOUT_AUDIO: [&str; 5] = [
+const WITHOUT_AUDIO: [&str; 6] = [
     "manifest.tmp",
     "annotations.lock",
     "capture-integrity.jsonl",
     "annotations-source-gaps.jsonl",
+    "annotations-edits.jsonl",
     // Last, so that a folder that cannot be emptied still shows as a take.
     "manifest.json",
 ];
