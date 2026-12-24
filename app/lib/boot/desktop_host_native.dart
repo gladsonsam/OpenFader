@@ -229,6 +229,7 @@ class DesktopHost with HostMailbox implements HostTransport, LocalSceneFileEngin
   Future<Map<String, dynamic>> _request(
     String path, {
     bool post = false,
+    Duration limit = const Duration(seconds: 3),
   }) async {
     final client = HttpClient();
     try {
@@ -240,9 +241,7 @@ class DesktopHost with HostMailbox implements HostTransport, LocalSceneFileEngin
         request.headers.contentType = ContentType.json;
         request.write('{}');
       }
-      final response = await request.close().timeout(
-        const Duration(seconds: 3),
-      );
+      final response = await request.close().timeout(limit);
       final text = await utf8.decoder
           .bind(response)
           .join()
@@ -338,7 +337,12 @@ class DesktopHost with HostMailbox implements HostTransport, LocalSceneFileEngin
     try {
       // Finish a connection already in flight before shutting down its host.
       await _connecting;
-      await _request('shutdown', post: true);
+      // It answers when the plugins have saved their settings and ended.
+      await _request(
+        'shutdown',
+        post: true,
+        limit: const Duration(seconds: 12),
+      );
       for (final client in _idleReads) {
         client.close(force: true);
       }

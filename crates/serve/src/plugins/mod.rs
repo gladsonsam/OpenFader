@@ -51,6 +51,9 @@ const SAVE_AFTER: (Duration, Duration) = (Duration::from_secs(3), Duration::from
 /// For plugins that are missing, such as on a disk that is not there yet.
 const LOOK_AGAIN: Duration = Duration::from_secs(2);
 const WRITE_AFTER: Duration = Duration::from_millis(300);
+/// The app asks for the state every few seconds while a window is open. When it
+/// has not for this long it is gone, and nobody could close the windows.
+const APP_GONE: Duration = Duration::from_secs(15);
 const WRITE_AGAIN: Duration = Duration::from_secs(5);
 /// The audio side needs this long at most to let go of a chain.
 const LET_GO: Duration = Duration::from_millis(500);
@@ -101,6 +104,8 @@ struct Handle {
     root: PathBuf,
     tx: mpsc::Sender<Msg>,
     shown: Shown,
+    /// The app has asked for something since the service last looked.
+    seen: Arc<AtomicBool>,
 }
 
 impl Drop for Handle {
@@ -113,12 +118,14 @@ impl Plugins {
     pub(crate) fn start(root: PathBuf) -> Self {
         let (tx, inbox) = mpsc::channel();
         let shown: Shown = Arc::new(Mutex::new(Arc::new(nothing("Plugins are starting."))));
+        let seen = Arc::new(AtomicBool::new(false));
         let handle = Handle {
             root: root.clone(),
             tx: tx.clone(),
             shown: shown.clone(),
+            seen: seen.clone(),
         };
-        std::thread::spawn(move || run(&root, tx, inbox, shown));
+        std::thread::spawn(move || run(&root, tx, inbox, shown, seen));
         Self(Arc::new(handle))
     }
 
@@ -299,7 +306,10 @@ pub(crate) async fn state(
         return (StatusCode::OK, Json(nothing(ONLY_HERE)));
     }
     match &app.plugins {
-        Some(plugins) => (StatusCode::OK, Json(plugins.state())),
+        Some(plugins) => {
+            plugins.0.seen.store(true, Relaxed);
+            (StatusCode::OK, Json(plugins.state()))
+        }
         None => error_reply(StatusCode::SERVICE_UNAVAILABLE, "recorder unavailable"),
     }
 }
@@ -322,6 +332,7 @@ pub(crate) async fn command(
     let Some(plugins) = app.plugins.clone() else {
         return error_reply(StatusCode::SERVICE_UNAVAILABLE, "recorder unavailable");
     };
+    plugins.0.seen.store(true, Relaxed);
     let refuse = |error: String| {
         let reply = json!({ "ok": false, "error": error, "state": plugins.state() });
         (StatusCode::OK, Json(reply))
@@ -363,10 +374,16 @@ pub(crate) async fn command(
 
 // Service
 
-fn run(root: &Path, tx: mpsc::Sender<Msg>, inbox: mpsc::Receiver<Msg>, shown: Shown) {
+fn run(
+    root: &Path,
+    tx: mpsc::Sender<Msg>,
+    inbox: mpsc::Receiver<Msg>,
+    shown: Shown,
+    seen: Arc<AtomicBool>,
+) {
     let store = Store::open(root);
     match (store, process::find_program()) {
-        (Ok(store), Some(program)) => Service::new(store, program, tx, shown).run(&inbox),
+        (Ok(store), Some(program)) => Service::new(store, program, tx, shown, seen).run(&inbox),
         (Ok(store), None) => {
             let reason = "The program that runs plugins is missing.";
             refuse(Some(&store), reason, &inbox, &shown);
@@ -568,6 +585,10 @@ struct Service {
     tx: mpsc::Sender<Msg>,
     to_take_in: mpsc::Sender<Save>,
     shown: Shown,
+    seen: Arc<AtomicBool>,
+    /// How long the app has not asked, and when that was last counted.
+    unseen: Duration,
+    counted: Instant,
     program: PathBuf,
     store: Store,
 
@@ -627,7 +648,13 @@ struct Service {
 }
 
 impl Service {
-    fn new(store: Store, program: PathBuf, tx: mpsc::Sender<Msg>, shown: Shown) -> Self {
+    fn new(
+        store: Store,
+        program: PathBuf,
+        tx: mpsc::Sender<Msg>,
+        shown: Shown,
+        seen: Arc<AtomicBool>,
+    ) -> Self {
         // Reading a large file takes its time.
         let (to_take_in, saves) = mpsc::channel::<Save>();
         let taken = tx.clone();
@@ -644,6 +671,9 @@ impl Service {
             tx,
             to_take_in,
             shown,
+            seen,
+            unseen: Duration::ZERO,
+            counted: Instant::now(),
             program,
             scope: Scope::Live,
             awake: false,
@@ -826,6 +856,16 @@ impl Service {
             if let (Some(running), Some(host)) = (number, self.hosts.get_mut(&id)) {
                 host.ask(running.number, Op::Status, What::Plain);
             }
+        }
+
+        // Counted in small steps: time in which the computer slept is not missed.
+        self.unseen += (now - self.counted).min(TICK * 4);
+        self.counted = now;
+        if self.seen.swap(false, Relaxed) {
+            self.unseen = Duration::ZERO;
+        } else if self.unseen > APP_GONE {
+            self.unseen = Duration::ZERO;
+            self.close_windows();
         }
 
         let again = !self.gone.is_empty() && now - self.looked > LOOK_AGAIN;
@@ -1050,6 +1090,10 @@ impl Service {
                 let slot = id.to_owned();
                 return self.ask_window(id, Op::CloseWindow { slot }, answer);
             }
+            "close_windows" => {
+                self.close_windows();
+                return Ok(json!({}));
+            }
             "presets" => return self.list_presets(command["slot"].as_str()),
             "save_preset" => return self.save_preset(command, text("name")?, saved),
             "load_preset" => return self.load_preset(command, text("id")?),
@@ -1143,6 +1187,31 @@ impl Service {
         }
         self.unanswered(what, NOT_LOADED);
         Err(Stop::Asked)
+    }
+
+    /// The app cannot be seen any more. What was changed is saved at once.
+    fn close_windows(&mut self) {
+        let mut open = Vec::new();
+        for running in self.running.values() {
+            let Some(host) = running.host else {
+                continue;
+            };
+            for slot in &running.told {
+                let known = self.slots.get(&slot.id);
+                if known.is_some_and(|known| known.status.window_open) {
+                    open.push((host, running.number, slot.id.clone()));
+                }
+            }
+        }
+        if open.is_empty() {
+            return;
+        }
+        for (id, number, slot) in open {
+            if let Some(host) = self.hosts.get_mut(&id) {
+                host.ask(number, Op::CloseWindow { slot }, What::Plain);
+            }
+        }
+        self.flush(None, false);
     }
 
     fn ask_window(

@@ -1,3 +1,4 @@
+import 'dart:async' show unawaited;
 import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
@@ -40,6 +41,8 @@ class _Plugins implements PluginAccess {
 
   @override
   void tick() => _store.tick();
+  @override
+  void closeWindows() => unawaited(_store.closeWindows());
   @override
   void dispose() => _store.dispose();
 

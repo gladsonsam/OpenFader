@@ -1092,9 +1092,7 @@ impl Instance for ClapInstance {
             .latency
             .and_then(|l| l.get)
             // SAFETY: main thread, active.
-            .map_or(0, |get| {
-                sane_latency(unsafe { get(self.plugin) }, setup.sample_rate)
-            });
+            .map_or(0, |get| unsafe { get(self.plugin) });
         // Whatever it asked for while starting is taken into account now.
         self.host.shared.wishes.take(RESTART);
         let ports = |list: &PortList| Ports::new(&list.channels, list.main, setup.max_block.max(1));

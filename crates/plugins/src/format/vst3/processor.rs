@@ -197,7 +197,9 @@ impl Processor for Vst3Processor {
                 self.line.lost.fetch_add(1, Relaxed);
             }
         }
-        if result == kResultOk {
+        // The format gives the answers no meaning beyond "done". Some plugins
+        // say false when they had nothing to do; the outputs are silent then.
+        if result == kResultOk || result == kResultFalse {
             Ok(())
         } else {
             Err(())

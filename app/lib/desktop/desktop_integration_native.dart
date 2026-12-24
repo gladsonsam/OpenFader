@@ -29,6 +29,7 @@ class DesktopIntegration {
   final _pointers = <int>{};
   SharedPreferences? _prefs;
   Future<bool> Function()? _prepareQuit;
+  VoidCallback? _hiddenAway;
   Object? _owner;
   Timer? _boundsDebounce;
   Window? _window;
@@ -169,15 +170,22 @@ class DesktopIntegration {
     return desktop;
   }
 
-  void attach(Object owner, Future<bool> Function() prepareQuit) {
+  /// [hidden] is called when the window has gone into the tray.
+  void attach(
+    Object owner,
+    Future<bool> Function() prepareQuit, {
+    VoidCallback? hidden,
+  }) {
     _owner = owner;
     _prepareQuit = prepareQuit;
+    _hiddenAway = hidden;
   }
 
   void detach(Object owner) {
     if (!identical(_owner, owner)) return;
     _owner = null;
     _prepareQuit = null;
+    _hiddenAway = null;
   }
 
   void updateStatus(String status) {
@@ -333,6 +341,8 @@ class DesktopIntegration {
         _hidden = true;
         if (!_trayReady || (Platform.isLinux && !_linuxTrayHost)) {
           await show();
+        } else {
+          _hiddenAway?.call();
         }
       } else {
         _window!.minimize();

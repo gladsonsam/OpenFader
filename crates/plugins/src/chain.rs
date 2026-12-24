@@ -28,6 +28,8 @@ const LOUDEST: f32 = 15.848_932;
 const MAX_PORT: usize = 32;
 /// Parameters of one plugin that change within one block.
 const MAX_CHANGES: usize = 256;
+/// A plugin that refuses this many blocks in a row is turned off.
+const REFUSALS: u32 = 8;
 const COMMANDS: usize = 1024;
 /// Places kept free for commands that are not parameter values.
 const RESERVED: usize = 64;
@@ -133,6 +135,10 @@ struct Unit {
     bypass: bool,
     detaching: bool,
     fault: Option<Fault>,
+    /// Blocks refused in a row.
+    refused: u32,
+    /// It refused one, and has not been faded out since.
+    skips: bool,
     told: bool,
     /// 1 is the plugin, 0 the same signal without it but with its delay.
     wet: f32,
@@ -151,8 +157,12 @@ struct Unit {
 }
 
 impl Unit {
+    fn failing(&self) -> bool {
+        self.fault.is_some() || self.skips
+    }
+
     fn works(&self) -> bool {
-        self.processor.is_some() && self.fault.is_none()
+        self.processor.is_some() && !self.failing()
     }
 
     fn wanted(&self) -> bool {
@@ -200,10 +210,25 @@ impl Unit {
             &self.params,
         );
         self.params.clear();
-        let used = self.outputs.iter().take(self.channels);
+        if frames == 0 {
+            // Only for the values. Some plugins do not know blocks without
+            // samples, and what they answer says nothing.
+            return;
+        }
         if result.is_err() {
-            self.fault = Some(Fault::Refused);
-        } else if used
+            // The dry signal stands in until it works again.
+            self.skips = true;
+            self.refused += 1;
+            if self.refused >= REFUSALS {
+                self.fault = Some(Fault::Refused);
+            }
+            return;
+        }
+        self.refused = 0;
+        // Back in from silence only, or there would be a jump.
+        self.skips &= self.wet > 0.0;
+        let used = self.outputs.iter().take(self.channels);
+        if used
             .flat_map(|buffer| &buffer[..frames])
             .fold(false, |bad, x| bad | x.is_nan() | (x.abs() > LOUDEST))
         {
@@ -259,10 +284,10 @@ impl Unit {
     /// Without a limiter or a cut the sound could be far louder. Only a bypass
     /// by hand gives the untouched signal.
     fn stand_in(&mut self, frames: usize) {
-        if self.fault.is_some() && self.wet == 0.0 {
+        if self.failing() && self.wet == 0.0 {
             self.level.recover(frames);
         }
-        let failed = (self.fault.is_some() || self.detaching) && !self.bypass;
+        let failed = (self.failing() || self.detaching) && !self.bypass;
         let target = if failed { self.level.gain() } else { 1.0 };
         if self.wet == 1.0 {
             // Not heard yet.
@@ -851,6 +876,8 @@ impl Chain {
             bypass: slot.spec.bypass,
             detaching: false,
             fault: None,
+            refused: 0,
+            skips: false,
             told: false,
             wet: f32::from(u8::from(!slot.spec.bypass)),
             here: 0.0,
@@ -975,7 +1002,10 @@ impl Chain {
         match &mut slot.window {
             Some(window) => window.raise(),
             None => {
-                slot.window = Some(PluginWindow::open(&mut **instance, title)?);
+                let window = PluginWindow::open(&mut **instance, title);
+                // Some plugins only show now that they have none.
+                slot.has_window = instance.has_window();
+                slot.window = Some(window?);
                 slot.window_gone = false;
             }
         }
@@ -1185,10 +1215,10 @@ impl Chain {
         }
     }
 
-    /// The state with every value set so far, empty if the plugin has none to
-    /// save. Waits shortly for the audio side.
-    pub fn save_state(&mut self, slot: &str) -> Result<Vec<u8>> {
-        self.instance(slot)?;
+    /// Until the plugins have every value set so far, for a short time at most.
+    fn catch_up(&mut self) {
+        // What was turned in their windows a moment ago counts too.
+        self.events = self.pump();
         let limit = Instant::now() + Duration::from_millis(500);
         let mut sent = false;
         while self.waker.is_some() && Instant::now() < limit {
@@ -1205,6 +1235,13 @@ impl Chain {
             }
             std::thread::sleep(Duration::from_millis(1));
         }
+    }
+
+    /// The state with every value set so far, empty if the plugin has none to
+    /// save. Waits shortly for the audio side.
+    pub fn save_state(&mut self, slot: &str) -> Result<Vec<u8>> {
+        self.instance(slot)?;
+        self.catch_up();
         Ok(self.instance(slot)?.save_state()?.unwrap_or_default())
     }
 
@@ -1216,6 +1253,10 @@ impl Chain {
     }
 
     pub fn load_state(&mut self, slot: &str, path: &str) -> Result<()> {
+        self.instance(slot)?;
+        // Values set before must not come after the new state, nor news of them.
+        self.catch_up();
+        self.events = self.pump();
         restore(self.instance(slot)?, path)?;
         let index = self.find(slot)?;
         self.slots[index].dirty = false;

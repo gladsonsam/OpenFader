@@ -21,8 +21,9 @@ class ShellPluginStore extends PluginStore {
   @override
   final ShellLiveInserts inserts;
 
-  /// While a plugin screen is open, and while a take plays through plugins.
-  /// Otherwise nothing is asked until the recorder changes.
+  /// While a plugin screen is open, and while a take plays through plugins or
+  /// a plugin's own window is open: the host closes the windows when nobody
+  /// asks. Otherwise nothing is asked until the recorder changes.
   static const _often = Duration(milliseconds: 400);
   static const _seldom = Duration(seconds: 5);
 
@@ -91,6 +92,7 @@ class ShellPluginStore extends PluginStore {
         ? Duration.zero
         : _problem != null ||
               _rack.scan.running ||
+              _windowOpen ||
               _playing && _rack.chains.isNotEmpty
         ? _seldom
         : null;
@@ -100,6 +102,9 @@ class ShellPluginStore extends PluginStore {
     _seen = now;
     unawaited(_read());
   }
+
+  bool get _windowOpen =>
+      _rack.chains.any((chain) => chain.slots.any((slot) => slot.windowOpen));
 
   /// A take is on its way to the outputs, or its routing is not undone yet.
   bool get _playing {
@@ -310,8 +315,21 @@ class ShellPluginStore extends PluginStore {
   Future<void> pair(int channel, bool on) =>
       _change('pair', {'channel': channel, 'on': on});
   @override
-  Future<void> setWindow(String slot, bool open) =>
-      _change(open ? 'open_window' : 'close_window', {'slot': slot});
+  Future<void> setWindow(String slot, bool open) async {
+    await _change(open ? 'open_window' : 'close_window', {'slot': slot});
+    // The answer can be older than the window, and the page may be left now.
+    _seen = null;
+  }
+
+  /// Also those that were opened since the last look.
+  Future<void> closeWindows() async {
+    if (!local || !_rack.available) return;
+    try {
+      await _change('close_windows');
+    } on PluginFailure {
+      // They stay open; the plugins do not answer.
+    }
+  }
 
   @override
   Future<List<PluginPreset>> presets({String? slot}) async => readAll(

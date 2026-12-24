@@ -148,6 +148,9 @@ abstract class PluginAccess implements InsertStop {
   /// Called from the loop of the shell.
   void tick();
 
+  /// The app is hidden, and the plugins' own windows go with it.
+  void closeWindows();
+
   /// All channels of [target] with their plugins. [onClose] leaves the page.
   Widget view(
     PluginTarget target, {
