@@ -239,9 +239,10 @@ mixin _AppStoreLibrary on _AppStoreContext {
     }));
   }
 
+  /// Ends the waiting only. The recall goes on, and the engine ends it when it
+  /// has to.
   void _interruptRecall(_LibraryRecall request) {
     if (request.done.isCompleted) return;
-    _stopRecall(request);
     request.done.complete(request.sent
         ? const LocalRecallResult.unconfirmed()
         : const LocalRecallResult.refused('Recall cancelled.'));
@@ -365,11 +366,15 @@ mixin _AppStoreLibrary on _AppStoreContext {
   }
 
   void _checkLibraryRecall(_LibraryRecall request, double now) {
-    if (!request.done.isCompleted &&
-        (_libraryDisposed || !engine.connected || !_recallCurrent(request) ||
-            engine.clientPolicy?.allowRecall == false ||
-            engine.clientPolicy?.allowsSharedChanges == false ||
-            blockedAccess.isNotEmpty || now >= request.deadline)) {
+    if (request.done.isCompleted) return;
+    // This device may not do it any more, or it takes far too long.
+    final stop = request.access != controlAccessEpoch ||
+        engine.clientPolicy?.allowRecall == false ||
+        engine.clientPolicy?.allowsSharedChanges == false ||
+        blockedAccess.isNotEmpty || now >= request.deadline;
+    if (stop) _stopRecall(request);
+    if (stop || _libraryDisposed || !engine.connected ||
+        !_recallCurrent(request)) {
       _interruptRecall(request);
     }
   }

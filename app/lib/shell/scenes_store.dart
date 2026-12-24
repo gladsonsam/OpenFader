@@ -146,16 +146,13 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
     notifyListeners();
   }
 
-  // The shared shell keeps Stop reachable across tabs. When that surface
-  // goes away, retire any open review and stop only its active full recall.
-  void suspendRecall() {
+  /// The screen goes out of sight, also when only another window comes to the
+  /// front. What was opened there to be confirmed has to be opened again. A
+  /// recall that runs goes on: half a scene is worse than either.
+  void closeReviews() {
     if (isDisposed) return;
     _surfaceRevision++;
-    if (canStopRecall) {
-      stopRecall();
-    } else {
-      notifyListeners();
-    }
+    notifyListeners();
   }
 
   static const _noticeTime = Duration(seconds: 5);

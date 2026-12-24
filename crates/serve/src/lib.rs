@@ -813,6 +813,11 @@ async fn handle_socket(
             _ = &mut pump => {},
             _ = &mut sender => {},
         }
+        // Who was sent away recalls nothing any more. Who only lost the
+        // connection gets the whole scene.
+        if !*active.borrow() {
+            engine.stop_recalls(&id);
+        }
         inbound.abort();
         pump.abort();
         sender.abort();

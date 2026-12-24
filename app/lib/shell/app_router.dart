@@ -1530,7 +1530,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           ? _settings.cancelTalkback()
           : _settings.letGoTalkback();
       _mixer.midi.release();
-      _scenes.suspendRecall();
+      _scenes.closeReviews();
     }
     if (state == AppLifecycleState.hidden ||
         state == AppLifecycleState.paused) {
@@ -2533,7 +2533,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   void _openConnectionsHome() {
     _frontOfHouseRun = null;
     _leftRun = _conn.connectionRun;
-    _scenes.suspendRecall();
+    _scenes.closeReviews();
     _leaveTab();
     setState(() {
       _tab = AppTab.mixer;
