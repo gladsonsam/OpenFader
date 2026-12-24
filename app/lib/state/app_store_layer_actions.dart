@@ -312,6 +312,8 @@ mixin _AppStoreLayerActions on _AppStoreContext, _AppStoreMixCopy, _AppStoreStri
         !_stillCurrent(run)) {
       return;
     }
+    // Looking at a scene changes nothing. This does.
+    if (run.owner is _SceneRecallHandle) _clearUndo();
     run.publish(run.review = LayerReview(LayerStage.running, rows: reviewed.rows));
     while (_stillCurrent(run)) {
       run.inFlight = true;
