@@ -539,7 +539,7 @@ class DesktopIntegration {
       case WindowBlurredEvent():
         _cancelPointers();
       case WindowFocusedEvent():
-        _hidden = false;
+        _shownByOthers();
       case WindowMovedEvent() ||
           WindowResizedEvent() ||
           WindowMaximizedEvent() ||
@@ -547,6 +547,23 @@ class DesktopIntegration {
         _scheduleBoundsSave();
       default:
         break;
+    }
+  }
+
+  /// Starting OpenFader again shows the window of the running one without
+  /// [show].
+  void _shownByOthers() {
+    final away = _hidden;
+    _hidden = false;
+    if (_restoring || !away) return;
+    try {
+      if (_deferMaximize) {
+        _deferMaximize = false;
+        _window!.maximize();
+      }
+      if (_offScreen) _restoreBounds();
+    } catch (error) {
+      debugPrint('Could not place the window: $error');
     }
   }
 
