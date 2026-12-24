@@ -102,7 +102,7 @@ What gets louder is sent last. Faders and mutes work meanwhile and stay as you s
 - A recall changes live levels and routing, also on locked strips. Protected channels stay as they are.
 - A recall goes on when you switch to another window, or when a device that uses the mixer of another computer loses its connection. **Stop recall** ends it where it is.
 - After a recall, OpenFader reads the levels and mutes back and names the strips that are not where the scene has them. It does not check every other value. If it says **Partial recall · Check levels and routing.**, check the mixer.
-- A channel that somebody mutes during a recall stays muted, and the others open. If the mixer does not confirm that a channel opened, OpenFader leaves it muted and names it.
+- Channels that a scene opens stay muted until the rest of it is set. If a recall stops before that, they are still muted. A channel that somebody mutes during a recall stays muted, and the others open. If the mixer does not confirm that a channel opened, OpenFader leaves it muted and names it.
 - **X Air, XR, X32 and M32:** a fader that somebody moves during a recall stays where they put it. On an X Air or XR, a muted channel whose fader still moves at the end stays muted, and OpenFader names it.
 - **X Air, XR, X32 and M32:** a scene does not change which channels or mixes are linked. If the links differ, the recall stops before it changes anything and names the pairs. Link or unlink them on the mixer, then recall again.
 - **X32 and M32:** if a scene has one half of a linked pair open and the other muted, both can end up muted, and OpenFader names the channel.

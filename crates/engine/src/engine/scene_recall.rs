@@ -1107,9 +1107,7 @@ impl Engine {
         }
         fade.close().await.map_err(surface::incomplete)?;
         fade.presses.copied();
-        fade.open_first(&strips, want_fader)
-            .await
-            .map_err(surface::incomplete)?;
+        let waiting = fade.waiting(&strips).await.map_err(surface::incomplete)?;
         if want_fader && !strips.is_empty() {
             let targets: Vec<_> = strips
                 .iter()
@@ -1130,7 +1128,10 @@ impl Engine {
         if !drv.reports_changes() {
             let sent: Vec<_> = strips
                 .iter()
-                .map(|(s, r)| (*r, want_fader.then_some(s.fader), want_mute.then_some(s.mute)))
+                .map(|(s, r)| {
+                    let closes = (want_mute && s.mute).then_some(true);
+                    (*r, want_fader.then_some(s.fader), closes)
+                })
                 .collect();
             fade.confirm_sent(&sent).await.map_err(surface::incomplete)?;
         }
@@ -1142,14 +1143,14 @@ impl Engine {
             let want_fader = want_fader && !fade.glides.contains_key(r) && !fade.by_hand(*r);
             // Somebody muted this one, or its open is not confirmed. Clients
             // keep what they show.
-            let want_mute =
-                want_mute && (s.mute || !fade.positions.is_empty() || !fade.presses.shut(*r));
+            let opens_last = waiting.contains(r) || (!s.mute && !fade.positions.is_empty());
+            let want_mute = want_mute && (s.mute || opens_last || !fade.presses.shut(*r));
             if want_fader {
                 check()?;
                 self.reconcile_scene_write(StripId(*r), "fader", &json!(s.fader))
                     .await;
             }
-            if want_mute {
+            if want_mute && !waiting.contains(r) {
                 check()?;
                 self.reconcile_scene_write(StripId(*r), "mute", &json!(s.mute))
                     .await;
@@ -1175,7 +1176,7 @@ impl Engine {
                     key,
                     authority: authority(),
                 };
-                if !s.mute && !fade.positions.is_empty() {
+                if opens_last {
                     release_echoes.push(event);
                 } else {
                     out.push(event);
@@ -1742,6 +1743,22 @@ impl Engine {
         // The main fader can have crossed a hand as well.
         fade.leave_to_hands().await.map_err(surface::incomplete)?;
         fade.finish().await.map_err(surface::incomplete)?;
+        let main_level = scene
+            .main_fader
+            .filter(|_| scope.is_none_or(|sc| sc.allows_global("main")))
+            .and_then(|level| {
+                let main = topo.iter().find(|family| family.kind == StripKind::Main)?;
+                Some((main.first as u16, level))
+            });
+        fade.open_last(&strips, &waiting, want_fader, main_level)
+            .await
+            .map_err(surface::incomplete)?;
+        for strip in &waiting {
+            if !fade.presses.shut(*strip) {
+                self.reconcile_scene_write(StripId(*strip), "mute", &json!(false))
+                    .await;
+            }
+        }
         // Clients keep the level of a hand that came after the fade.
         out.retain(|event| {
             !matches!(event, Event::Param { ch, field, .. } if field == "fader" && fade.by_hand(*ch))
@@ -2102,7 +2119,7 @@ impl ScopedSceneFade<'_> {
 impl openfader_core::show::FadeDriver for ScopedSceneFade<'_> {
     async fn fade_set_mute(&self, strip: StripId, muted: bool) -> anyhow::Result<()> {
         (self.check)()?;
-        // `open_first` and `release` open the strips.
+        // `open_last` and `release` open the strips.
         if muted && self.recall_mutes && self.before.get(&strip.0).is_none_or(|b| !b.1) {
             self.write(strip, "mute", ParamValue::Bool(true)).await
         } else {

@@ -475,42 +475,80 @@ impl ScopedSceneFade<'_> {
         self.presses.open_once(driver, strip, members, open).await
     }
 
-    /// Open the strips of a mixer whose surface is not checked one by one.
-    /// Each is only opened when it is muted. A mixer that reports no changes is
-    /// asked right after the open, and a lost open goes out again.
-    ///
-    /// A strip that is louder now than in the scene goes to its level while it
-    /// is still closed. It must not be heard at the old one.
-    pub(super) async fn open_first(
-        &mut self,
+    /// The strips that the scene opens and that are closed now, or may be. Only
+    /// for a mixer whose surface is not checked one by one.
+    pub(super) async fn waiting(
+        &self,
         strips: &[(&StoredStrip, u16)],
-        want_fader: bool,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<BTreeSet<u16>> {
         if !self.recall_mutes {
+            return Ok(BTreeSet::new());
+        }
+        (self.check)()?;
+        let looks = strips
+            .iter()
+            .filter(|(saved, _)| !saved.mute)
+            .map(|&(_, index)| async move {
+                let muted = match self.before.get(&index) {
+                    Some((_, muted)) => Some(*muted),
+                    None => self.look_now(index).await,
+                };
+                (muted != Some(false)).then_some(index)
+            });
+        let closed = futures::future::join_all(looks).await;
+        Ok(closed.into_iter().flatten().collect())
+    }
+
+    async fn look_now(&self, strip: u16) -> Option<bool> {
+        let muted = self.driver.get_mute(StripId(strip)).await.ok()?;
+        self.presses.look(strip, muted);
+        Some(muted)
+    }
+
+    /// Open the strips that waited until everything else of the scene is set:
+    /// nobody may hear them with the old settings. Each is only opened when it
+    /// is still muted. A mixer that reports no changes is asked right after the
+    /// open, and a lost open goes out again.
+    ///
+    /// `main` is the main strip and its level, which a scene can hold twice.
+    pub(super) async fn open_last(
+        &self,
+        strips: &[(&StoredStrip, u16)],
+        waiting: &BTreeSet<u16>,
+        want_fader: bool,
+        main: Option<(u16, f32)>,
+    ) -> anyhow::Result<()> {
+        if waiting.is_empty() {
             return Ok(());
         }
         let halves = self.halves_of_closed(strips).await;
         for &index in &halves {
             self.presses.leave(index);
         }
-        let strips: Vec<(u16, Option<f32>)> = strips
+        let opens: Vec<(u16, Option<f32>)> = strips
             .iter()
-            .filter(|(saved, index)| !saved.mute && !halves.contains(index))
-            .map(|(saved, index)| (*index, want_fader.then_some(saved.fader)))
+            .filter(|(_, index)| waiting.contains(index) && !halves.contains(index))
+            .map(|(saved, index)| {
+                let level = match main {
+                    Some((main, level)) if main == *index => Some(level),
+                    _ => want_fader.then_some(saved.fader),
+                };
+                (*index, level)
+            })
             .collect();
-        for group in strips.chunks(OPEN_AT_ONCE) {
+        for group in opens.chunks(OPEN_AT_ONCE) {
             (self.check)()?;
-            let fade = &*self;
-            let opens = group
+            let opened = group
                 .iter()
-                .map(|&(index, target)| fade.open_one(index, target));
-            let opened = futures::future::join_all(opens).await;
-            for (&(index, _), lowered) in group.iter().zip(opened) {
-                // The fade starts where the strip is now.
-                if let (Some(level), Some(before)) = (lowered?, self.before.get_mut(&index)) {
-                    before.0 = level;
-                }
-            }
+                .map(|&(index, target)| self.open_one(index, target));
+            futures::future::try_join_all(opened).await?;
+        }
+        if !self.driver.reports_changes() {
+            let sent: Vec<_> = opens
+                .iter()
+                .map(|(index, _)| (*index, None, Some(false)))
+                .collect();
+            self.confirm_sent(&sent).await?;
         }
         Ok(())
     }
@@ -554,34 +592,20 @@ impl ScopedSceneFade<'_> {
             .collect()
     }
 
-    /// Returns the level that the strip was lowered to.
-    async fn open_one(&self, index: u16, target: Option<f32>) -> anyhow::Result<Option<f32>> {
+    /// The fade has set the level. A strip that is louder than that must not be
+    /// heard, unless a hand put it there.
+    async fn open_one(&self, index: u16, target: Option<f32>) -> anyhow::Result<()> {
         let strip = StripId(index);
-        let muted = match self.before.get(&index) {
-            Some((_, muted)) => Some(*muted),
-            None => {
-                let muted = self.driver.get_mute(strip).await.ok();
-                if let Some(muted) = muted {
-                    self.presses.look(index, muted);
-                }
-                muted
-            }
-        };
-        if muted == Some(false) {
-            return Ok(None);
+        if self.look_now(index).await == Some(false) {
+            return Ok(());
         }
-        let mut lowered = None;
-        if let Some(target) = target {
-            let level = match self.before.get(&index) {
-                Some((level, _)) => Some(*level),
-                None => self.driver.get_fader(strip).await.ok(),
-            };
-            if level.is_none_or(|level| level > target) {
-                if !self.lower(strip, level, target).await? {
-                    self.presses.leave(index);
-                    return Ok(None);
-                }
-                lowered = Some(target);
+        if let Some(target) = target.filter(|_| !self.by_hand(index)) {
+            let level = self.driver.get_fader(strip).await.ok();
+            if level.is_none_or(|level| level > target + ROUNDED)
+                && !self.lower(strip, level, target).await?
+            {
+                self.presses.leave(index);
+                return Ok(());
             }
         }
         while self.send_open(strip, &[]).await? {
@@ -596,7 +620,7 @@ impl ScopedSceneFade<'_> {
                 Err(error) => return Err(error),
             }
         }
-        Ok(lowered)
+        Ok(())
     }
 
     /// Bring a closed strip down to this level. False when the mixer does not

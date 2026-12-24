@@ -26,6 +26,8 @@ pub(super) const TAP_LABELS: [&str; 11] = [
     "Pre fader + mute",
     "Post fader",
 ];
+/// Pause between two outputs that are read again.
+const REREAD: Duration = Duration::from_millis(250);
 type SourceGroups = &'static [(&'static str, &'static str, usize)];
 const SHARED: SourceGroups = &[
     ("Ch", "Ch", 16),
@@ -585,10 +587,35 @@ impl XAirDriver {
 
         // One session-owned worker for initial hydration, resume and damaged
         // rows. Only missing ports are queried, with bounded read-only retries.
+        // In between it reads one port after another again, for a change whose
+        // update got lost.
         let active = self.connection_generation.clone();
         let worker = tokio::spawn(async move {
+            let mut again = targets().iter().filter(|t| t.fits(model)).cycle();
             loop {
-                refresh.notified().await;
+                tokio::select! {
+                    () = refresh.notified() => {}
+                    () = tokio::time::sleep(REREAD) => {
+                        if active.load(Ordering::Acquire) != generation {
+                            return;
+                        }
+                        let Some(t) = again.next() else { return };
+                        let (writing, damaged) = {
+                            let cache = cache.lock().unwrap();
+                            cache.cells.get(&t.id).map_or((false, false), |cell| {
+                                (cell.pending, cell.not_before.is_some())
+                            })
+                        };
+                        if writing {
+                            continue;
+                        }
+                        if !damaged {
+                            // The observer above takes the answer.
+                            let _ = t.read(&session).await;
+                            continue;
+                        }
+                    }
+                }
                 for delay in [0, 30, 90] {
                     if delay > 0 {
                         tokio::time::sleep(Duration::from_millis(delay)).await;

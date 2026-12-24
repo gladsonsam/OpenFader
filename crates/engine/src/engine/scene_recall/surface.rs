@@ -542,7 +542,7 @@ impl ScopedSceneFade<'_> {
     /// were just sent and send the lost ones again. A fader outside the way to
     /// its level was moved by someone else and stays there. An open is not
     /// sent again here: a strip that is muted now may have been muted by
-    /// someone since `open_first` looked.
+    /// someone since `open_last` looked.
     pub(super) async fn confirm_sent(&self, sent: &[(u16, Option<f32>, Option<bool>)]) -> Result<()> {
         // Fader positions the mixer cannot tell apart, and the coarsest step
         // it may round a level to.
