@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../ui/console.dart';
 import 'recorder.dart';
 import 'recorder_header.dart';
+import 'recorder_mouse.dart';
 
 /// What the person chose in the Takes modal. The caller performs it after the
 /// modal closes so progress and errors show on the recorder page.
@@ -94,6 +95,62 @@ class _RecorderTakesState extends State<_RecorderTakes> {
   void _pop(RecorderTakeAction action, [String? id]) =>
       Navigator.pop(context, (action: action, id: id));
 
+  DateTime? _clicked;
+
+  /// A second click opens the take.
+  void _select(String id) {
+    final now = DateTime.now();
+    final again =
+        id == _selected &&
+        now.difference(_clicked ?? DateTime(0)) < recorderDoubleClick;
+    _clicked = again ? null : now;
+    if (again && widget.reasons.open == null) {
+      _pop(RecorderTakeAction.open, id);
+    } else {
+      setState(() => _selected = id);
+    }
+  }
+
+  void _menu(BuildContext row, String id, Offset at) {
+    setState(() => _selected = id);
+    final reasons = widget.reasons;
+    ConsoleMoreAction action(
+      String label,
+      IconData icon,
+      RecorderTakeAction does,
+      String? reason,
+    ) => ConsoleMoreAction(
+      label,
+      icon,
+      (_) => _pop(does, id),
+      unavailableReason: reason,
+    );
+    showConsoleMore(row, [
+      action('Open', Icons.folder_open, RecorderTakeAction.open, reasons.open),
+      if (widget.store.canOperate)
+        action(
+          'Rename',
+          Icons.edit_outlined,
+          RecorderTakeAction.rename,
+          reasons.rename,
+        ),
+      if (widget.snapshots)
+        action(
+          'Link snapshot',
+          Icons.link,
+          RecorderTakeAction.linkSnapshot,
+          reasons.linkSnapshot,
+        ),
+      if (widget.transfers)
+        action(
+          'Export',
+          Icons.file_download_outlined,
+          RecorderTakeAction.export,
+          reasons.export,
+        ),
+    ], at: at);
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: widget.store,
@@ -168,8 +225,9 @@ class _RecorderTakesState extends State<_RecorderTakes> {
                             ?recorderBits(manifest['capture_sample_format']),
                         ].join(', '),
                         duration: complete ? widget.durationOf(take) : '',
-                        onSelect: complete
-                            ? () => setState(() => _selected = id)
+                        onSelect: complete ? () => _select(id) : null,
+                        onMenu: complete
+                            ? (row, at) => _menu(row, id, at)
                             : null,
                         action: complete
                             ? ConsoleKey(
@@ -262,12 +320,16 @@ class _TakeRow extends StatelessWidget {
     required this.detail,
     required this.duration,
     required this.onSelect,
+    required this.onMenu,
     required this.action,
   });
   final ConsolePalette palette;
   final bool current;
   final String name, detail, duration;
   final VoidCallback? onSelect;
+
+  /// After a secondary click or a hold, at that place of the window.
+  final void Function(BuildContext row, Offset at)? onMenu;
   final Widget? action;
 
   static double heightOf(BuildContext context) =>
@@ -293,26 +355,34 @@ class _TakeRow extends StatelessWidget {
             height: heightOf(context),
             children: [
               Expanded(
-                child: InkWell(
-                  onTap: onSelect,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppDesign.spaceMd,
-                    ),
-                    child: Row(
-                      spacing: AppDesign.spaceMd,
-                      children: [
-                        Expanded(
-                          child: RecorderTitle(
-                            title: name,
-                            detail: detail.isEmpty ? null : detail,
+                child: GestureDetector(
+                  onLongPressStart: onMenu == null
+                      ? null
+                      : (d) => onMenu!(context, d.globalPosition),
+                  child: InkWell(
+                    onTap: onSelect,
+                    onSecondaryTapUp: onMenu == null
+                        ? null
+                        : (d) => onMenu!(context, d.globalPosition),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppDesign.spaceMd,
+                      ),
+                      child: Row(
+                        spacing: AppDesign.spaceMd,
+                        children: [
+                          Expanded(
+                            child: RecorderTitle(
+                              title: name,
+                              detail: detail.isEmpty ? null : detail,
+                            ),
                           ),
-                        ),
-                        ConsoleText(
-                          duration,
-                          role: ConsoleTextRole.parameterValue,
-                        ),
-                      ],
+                          ConsoleText(
+                            duration,
+                            role: ConsoleTextRole.parameterValue,
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),

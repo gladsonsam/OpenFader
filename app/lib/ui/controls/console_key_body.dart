@@ -124,6 +124,7 @@ class _ConsoleKeyBodyState extends State<ConsoleKeyBody> {
           onTapCancel: _enabled ? () => _press(false) : null,
           onTap: _enabled ? _tap : null,
           onLongPress: widget.onLongPress == null ? null : _hold,
+          onSecondaryTap: widget.onLongPress == null ? null : _hold,
           child: ConsolePressFeedback(
             enabled: widget.onPressed != null && flat == null,
             child: SizedBox(

@@ -32,6 +32,8 @@ Future<void> main(List<String> arguments) async {
   Timings.mark('main');
   WidgetsFlutterBinding.ensureInitialized();
   Timings.watchFrames();
+  // The app has menus of its own for the secondary button.
+  if (kIsWeb) unawaited(BrowserContextMenu.disableContextMenu());
   if (PageWindowLink.asked(arguments)) {
     final link = await PageWindowLink.join(arguments);
     await _readSettings();

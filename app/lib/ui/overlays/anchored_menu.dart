@@ -6,21 +6,26 @@ import '../../palette.dart';
 import '../layout/console_more_below.dart';
 
 /// Keep option menus attached to the control that opened them. Flutter fits
-/// the menu to the available space when its trigger is near a screen edge.
+/// the menu to the available space when its trigger is near a screen edge. After
+/// a secondary click the menu opens [at] that place of the window instead.
 Future<T?> showAnchoredMenu<T>(
   BuildContext anchor,
-  List<PopupMenuEntry<T>> items,
-) async {
+  List<PopupMenuEntry<T>> items, {
+  Offset? at,
+}) async {
   if (!anchor.mounted || items.isEmpty) return null;
   final box = anchor.findRenderObject() as RenderBox?;
   final overlay = Overlay.of(anchor).context.findRenderObject() as RenderBox?;
   if (box == null || overlay == null || !box.attached) return null;
-  final origin = box.localToGlobal(Offset.zero, ancestor: overlay);
+  final origin = at == null
+      ? box.localToGlobal(Offset.zero, ancestor: overlay)
+      : overlay.globalToLocal(at);
+  final size = at == null ? box.size : Size.zero;
   // Beside the control rather than over it: above it when there is more room
   // there, and scrolling when neither side has enough.
   const edge = AppDesign.spaceSm;
   final safe = MediaQuery.paddingOf(Overlay.of(anchor).context);
-  final bottom = origin.dy + box.size.height;
+  final bottom = origin.dy + size.height;
   final below = overlay.size.height - safe.bottom - bottom - edge;
   final above = origin.dy - safe.top - edge;
   final wanted =
@@ -32,6 +37,7 @@ Future<T?> showAnchoredMenu<T>(
   final tallest = beside
       ? room
       : overlay.size.height - safe.vertical - 2 * AppDesign.spaceSm;
+  final top = beside && up ? origin.dy - math.min(wanted, above) : bottom;
   return showMenu<T>(
     popUpAnimationStyle: AnimationStyle.noAnimation,
     context: anchor,
@@ -43,15 +49,13 @@ Future<T?> showAnchoredMenu<T>(
     constraints: beside
         ? AppDesign.menuConstraints.copyWith(maxHeight: room)
         : AppDesign.menuConstraints,
-    position: RelativeRect.fromRect(
-      Rect.fromLTWH(
-        origin.dx,
-        beside && up ? origin.dy - math.min(wanted, above) : bottom,
-        box.size.width,
-        0,
-      ),
-      Offset.zero & overlay.size,
-    ),
+    position: at == null
+        ? RelativeRect.fromRect(
+            Rect.fromLTWH(origin.dx, top, size.width, 0),
+            Offset.zero & overlay.size,
+          )
+        // To the right of the pointer wherever there is room.
+        : RelativeRect.fromLTRB(origin.dx, top, origin.dx, 0),
     items: wanted > tallest
         ? [_LongMenu<T>(items, tallest - 2 * AppDesign.spaceSm)]
         : items,

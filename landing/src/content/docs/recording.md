@@ -65,7 +65,7 @@ While a take is open:
 - Pinch to zoom, or hold Ctrl (Cmd on a Mac) and turn the mouse wheel. On a touch screen, double-tap to show the whole take.
 - The view follows the position. Scroll sideways to look at another part. It follows again when you jump to a point or start playback.
 
-To repeat one part, hold and drag across the waveform, or enter the times in **Loop range** in the menu. With a mouse you can also drag across the times above the tracks. You can do this before you tap **Play**. OpenFader keeps the range of each take until it quits. **Clear loop** in the menu removes it.
+To repeat one part, hold and drag across the waveform, or enter the times in **Loop range** in the menu. With a mouse, just drag. You can do this before you tap **Play**. OpenFader keeps the range of each take until it quits. **Clear loop** in the menu removes it.
 
 To hear only some tracks, use **M** (mute) and **S** (solo) beside the names. On a small screen, tap the name of the track. **All on** brings them all back. This changes only what is played, not the take, and it is forgotten when OpenFader quits.
 
@@ -79,6 +79,23 @@ Markers show where a song starts. When a mixer snapshot or scene is loaded while
 
 - Tap a marker above the tracks to go to it. Before you tap **Play**, the take will start there.
 - Hold it, or right-click it, for **Loop**, **Rename** and **Delete**. **Loop** repeats the part up to the next marker.
+- With a mouse, drag it to another place.
+
+### Mouse
+
+| Mouse | Does |
+| --- | --- |
+| Click | Go there. A click outside a loop turns the loop off |
+| Drag | Mark a part to loop. Drag its ends to change it |
+| Shift+click | Loop up to there |
+| Double-click | Loop the part between two markers. On a marker, rename it |
+| Right-click | Open a menu for the place, the marker, the track, the take or the overview |
+| Drag the triangle | Move the play position |
+| Ctrl+wheel | Zoom. Cmd on a Mac |
+| Shift+wheel, or drag with the middle button | Scroll sideways |
+| Ctrl+click on **S** | Hear only that track |
+
+What you drag snaps to markers and to the play position. Hold Shift to place it freely. On a touch screen, hold a place, a marker or the name of a track for the same menu.
 
 ### Keyboard
 

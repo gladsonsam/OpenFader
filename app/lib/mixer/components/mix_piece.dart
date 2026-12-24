@@ -151,6 +151,7 @@ class MixPiece extends StatelessWidget {
             color: surface,
             child: InkWell(
               onLongPress: onHold,
+              onSecondaryTap: onHold,
               onTap: handle == null
                   ? null
                   : onTap ??

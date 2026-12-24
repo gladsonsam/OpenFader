@@ -196,11 +196,15 @@ class RecorderFieldKey extends StatelessWidget {
     required this.label,
     required this.onPressed,
     this.unavailableReason,
+    this.onMenu,
     required this.child,
   });
   final String label;
   final VoidCallback? onPressed;
   final String? unavailableReason;
+
+  /// After a secondary click or a hold, at that place of the window.
+  final void Function(BuildContext anchor, Offset at)? onMenu;
   final Widget child;
 
   @override
@@ -219,6 +223,12 @@ class RecorderFieldKey extends StatelessWidget {
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: tap,
+            onSecondaryTapUp: onMenu == null
+                ? null
+                : (d) => onMenu!(context, d.globalPosition),
+            onLongPressStart: onMenu == null
+                ? null
+                : (d) => onMenu!(context, d.globalPosition),
             child: SizedBox(height: RecorderHeader.fieldHeight, child: child),
           ),
         ),

@@ -1000,6 +1000,8 @@ class _SpillButton extends StatelessWidget {
         borderRadius: AppDesign.actionCorners,
         onTap: controller.endSpill,
         onLongPress: () => showMonitorGroups(context, controller, spill.menu),
+        onSecondaryTap: () =>
+            showMonitorGroups(context, controller, spill.menu),
         child: SizedBox(
           height: AppDesign.touchTarget,
           child: switch (style) {

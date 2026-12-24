@@ -1,3 +1,4 @@
+import 'package:flutter/rendering.dart' show RendererBinding;
 import 'package:material_ui/material_ui.dart';
 
 import '../../design.dart';
@@ -30,6 +31,9 @@ class ConsoleMoreAction {
   /// Why it cannot be used now. Choosing it says so.
   final String? unavailableReason;
 
+  /// The key that does the same, for who has a mouse and so a keyboard.
+  final String? keys;
+
   /// Whether a line sets it apart from those above.
   final bool apart;
 
@@ -44,23 +48,26 @@ class ConsoleMoreAction {
     this.color,
     this.on,
     this.unavailableReason,
+    this.keys,
     this.apart = false,
     this.semanticLabel,
   });
 }
 
-/// The menu of a [ConsoleMoreKey], for a key that also shows something else.
+/// The menu of a [ConsoleMoreKey], for a key that also shows something else, or
+/// [at] the place of a secondary click.
 Future<void> showConsoleMore(
   BuildContext anchor,
-  List<ConsoleMoreAction> actions,
-) async {
+  List<ConsoleMoreAction> actions, {
+  Offset? at,
+}) async {
   final p = ConsolePalette.of(anchor);
   final chosen = await showAnchoredMenu<ConsoleMoreAction>(anchor, [
-    for (final action in actions) ...[
-      if (action.apart) const PopupMenuDivider(),
+    for (final (i, action) in actions.indexed) ...[
+      if (action.apart && i > 0) const PopupMenuDivider(),
       PopupMenuItem(value: action, child: _MoreLine(action, p)),
     ],
-  ]);
+  ], at: at);
   if (chosen == null || !anchor.mounted) return;
   if (chosen.unavailableReason case final reason?) {
     showConsoleNotice(
@@ -118,6 +125,15 @@ class _MoreLine extends StatelessWidget {
             ],
           ),
         ),
+        if (action.keys case final keys?
+            when RendererBinding.instance.mouseTracker.mouseIsConnected)
+          ExcludeSemantics(
+            child: ConsoleText(
+              keys,
+              role: ConsoleTextRole.caption,
+              tone: ConsoleTextTone.muted,
+            ),
+          ),
         if (on)
           Icon(Icons.check, size: AppDesign.iconSize, color: palette.accent),
       ],

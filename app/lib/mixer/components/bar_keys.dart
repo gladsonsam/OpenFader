@@ -349,6 +349,7 @@ class BarKey extends StatelessWidget {
             child: GestureDetector(
               excludeFromSemantics: true,
               onLongPress: steps,
+              onSecondaryTap: steps,
               child: key,
             ),
           ),

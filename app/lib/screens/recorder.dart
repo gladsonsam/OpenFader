@@ -2248,6 +2248,7 @@ class _RecorderPageState extends State<RecorderPage> {
     String takeId,
     RecorderMarker marker, {
     int? frames,
+    Offset? at,
   }) async {
     final end = frames == null
         ? marker.frame
@@ -2261,27 +2262,35 @@ class _RecorderPageState extends State<RecorderPage> {
       if (end > marker.frame) _menuItem('loop', 'Loop', icon: Icons.repeat),
       _menuItem('rename', 'Rename', icon: Icons.edit_outlined),
       _menuItem('delete', 'Delete', icon: Icons.delete_outline),
-    ]);
+    ], at: at);
     if (!mounted) return;
     final args = {'take_id': takeId, 'id': marker.id};
     switch (action) {
       case 'loop':
         await _keepRange(takeId, (marker.frame, end), frames!);
       case 'rename':
-        final entered = await showConsoleNameDialog(
-          context,
-          title: 'Rename marker',
-          confirmLabel: 'Rename',
-          initialValue: marker.label,
-          maxLength: 120,
-          typeOver: true,
-        );
-        final label = entered?.trim();
-        if (label == null || label == marker.label || !mounted) return;
-        await _changeMarkers('rename_marker', {...args, 'label': label});
+        await _renameMarker(takeId, marker);
       case 'delete':
         await _changeMarkers('delete_marker', args);
     }
+  }
+
+  Future<void> _renameMarker(String takeId, RecorderMarker marker) async {
+    final entered = await showConsoleNameDialog(
+      context,
+      title: 'Rename marker',
+      confirmLabel: 'Rename',
+      initialValue: marker.label,
+      maxLength: 120,
+      typeOver: true,
+    );
+    final label = entered?.trim();
+    if (label == null || label == marker.label || !mounted) return;
+    await _changeMarkers('rename_marker', {
+      'take_id': takeId,
+      'id': marker.id,
+      'label': label,
+    });
   }
 
   bool _loaded(String id) =>
@@ -2463,8 +2472,14 @@ class _RecorderPageState extends State<RecorderPage> {
     }
   }
 
+  void _switchWaveforms() =>
+      setState(() => _enlargeWaveforms = !_enlargeWaveforms);
+
+  /// The menu of the page, or only what is for the take: [ofTakeAt] is where
+  /// its name was clicked.
   Future<void> _openTools(
     BuildContext anchor, {
+    Offset? ofTakeAt,
     required Map<String, dynamic>? take,
     required bool prepared,
     required bool enabled,
@@ -2491,8 +2506,17 @@ class _RecorderPageState extends State<RecorderPage> {
     final complete = take?['complete'] == true;
     final linked = take != null && _snapshotLinks.containsKey(take['id']);
     final editing = _startingPlay || _editingLink;
+    final onlyTake = ofTakeAt != null;
     final ofTake = [
       if (take != null && !recording) ...[
+        if (onlyTake && store.canOperate)
+          _menuItem(
+            'rename',
+            'Rename take',
+            icon: Icons.edit_outlined,
+            enabled: _canPrepare && !_transferBusy,
+            reason: _transferBusy ? _transferRuns : _liveFirst,
+          ),
         if (prepared && store.canOperate && caps['seek'] == true)
           _menuItem(
             'goto',
@@ -2552,64 +2576,81 @@ class _RecorderPageState extends State<RecorderPage> {
           ),
       ],
     ];
-    final action = await showAnchoredMenu<String>(anchor, [
-      // The first line even for whoever may only look, before the first take.
-      if (store.canOperate || !recording && take == null)
-        _menuItem(
-          'new',
-          'New take',
-          icon: Icons.add,
-          enabled: _canPrepare,
-          reason: _liveFirst,
-        ),
-      if (onSoundcheck != null)
-        _menuItem(
-          'soundcheck',
-          'Start soundcheck',
-          icon: Icons.graphic_eq,
-          enabled: soundcheckReason == null,
-          reason: soundcheckReason,
-        ),
-      if (store.canShareMixer)
-        _menuItem('web_access', 'Web access', icon: Icons.phonelink_outlined),
-      if (onDevice != null)
-        _menuItem(
-          'device',
-          'Audio interface',
-          icon: Icons.settings_input_component,
-        ),
-      if (onMonitor != null)
-        _menuItem('monitor', 'Input monitor', icon: Icons.headphones),
-      if (dropouts > 0)
-        _menuItem(
-          'dropouts',
-          'Dropouts $dropouts',
-          icon: Icons.warning_amber_rounded,
-        ),
-      if (recording || take != null) ...[
-        if (store.canOperate ||
-            store.canShareMixer ||
-            onDevice != null ||
-            onMonitor != null ||
-            dropouts > 0)
-          const PopupMenuDivider(),
-        if (onMarker != null)
-          _menuItem('marker', 'Add marker', icon: Icons.outlined_flag),
-        _menuItem('fit', 'Show whole take', icon: Icons.fit_screen_outlined),
-        if (recording || prepared)
-          _menuItem(
-            'follow',
-            recording ? 'Follow recording' : 'Follow playback',
-            icon: Icons.keyboard_tab,
-          ),
-        _menuItem(
-          'waveforms',
-          _enlargeWaveforms ? 'Normal waveforms' : 'Enlarge quiet waveforms',
-          icon: Icons.graphic_eq,
-        ),
-      ],
-      if (ofTake.isNotEmpty) ...[const PopupMenuDivider(), ...ofTake],
-    ]);
+    if (onlyTake && ofTake.isEmpty) return;
+    final action = await showAnchoredMenu<String>(
+      anchor,
+      onlyTake
+          ? ofTake
+          : [
+              // The first line even for whoever may only look, before the first take.
+              if (store.canOperate || !recording && take == null)
+                _menuItem(
+                  'new',
+                  'New take',
+                  icon: Icons.add,
+                  enabled: _canPrepare,
+                  reason: _liveFirst,
+                ),
+              if (onSoundcheck != null)
+                _menuItem(
+                  'soundcheck',
+                  'Start soundcheck',
+                  icon: Icons.graphic_eq,
+                  enabled: soundcheckReason == null,
+                  reason: soundcheckReason,
+                ),
+              if (store.canShareMixer)
+                _menuItem(
+                  'web_access',
+                  'Web access',
+                  icon: Icons.phonelink_outlined,
+                ),
+              if (onDevice != null)
+                _menuItem(
+                  'device',
+                  'Audio interface',
+                  icon: Icons.settings_input_component,
+                ),
+              if (onMonitor != null)
+                _menuItem('monitor', 'Input monitor', icon: Icons.headphones),
+              if (dropouts > 0)
+                _menuItem(
+                  'dropouts',
+                  'Dropouts $dropouts',
+                  icon: Icons.warning_amber_rounded,
+                ),
+              if (recording || take != null) ...[
+                if (store.canOperate ||
+                    store.canShareMixer ||
+                    onDevice != null ||
+                    onMonitor != null ||
+                    dropouts > 0)
+                  const PopupMenuDivider(),
+                if (onMarker != null)
+                  _menuItem('marker', 'Add marker', icon: Icons.outlined_flag),
+                _menuItem(
+                  'fit',
+                  'Show whole take',
+                  icon: Icons.fit_screen_outlined,
+                ),
+                if (recording || prepared)
+                  _menuItem(
+                    'follow',
+                    recording ? 'Follow recording' : 'Follow playback',
+                    icon: Icons.keyboard_tab,
+                  ),
+                _menuItem(
+                  'waveforms',
+                  _enlargeWaveforms
+                      ? 'Normal waveforms'
+                      : 'Enlarge quiet waveforms',
+                  icon: Icons.graphic_eq,
+                ),
+              ],
+              if (ofTake.isNotEmpty) ...[const PopupMenuDivider(), ...ofTake],
+            ],
+      at: ofTakeAt,
+    );
     if (!mounted || action == null) return;
     switch (action) {
       case 'new':
@@ -2638,9 +2679,11 @@ class _RecorderPageState extends State<RecorderPage> {
       case 'fit':
         setState(() => _fitTimelineRequest++);
       case 'waveforms':
-        setState(() => _enlargeWaveforms = !_enlargeWaveforms);
+        _switchWaveforms();
       case 'follow':
         setState(() => _followTimelineRequest++);
+      case 'rename':
+        if (take != null) await _renameTake(take['id'] as String);
       case 'goto':
         if (take != null) await _goToTime(take);
       case 'loop':
@@ -2970,29 +3013,31 @@ class _RecorderPageState extends State<RecorderPage> {
           !tight ||
           modes == null ||
           !wordless && size.width >= _markerBreakpoint;
+      void openTools(BuildContext anchor, [Offset? ofTakeAt]) => _openTools(
+        anchor,
+        ofTakeAt: ofTakeAt,
+        take: take,
+        prepared: prepared,
+        enabled: enabled,
+        recording: recording,
+        soundcheck: soundcheck,
+        canSeek: canSeek,
+        loops: loops,
+        canExport: canExport,
+        dropouts: dropouts,
+        soundcheckReason: playReason,
+        onSoundcheck:
+            roomy && playbackView && offersSoundcheck && !barSoundcheck
+            ? () => _playSelected(previewId, anchor, throughMixer: true)
+            : null,
+        onDevice: roomy ? openDevice : null,
+        onMonitor: roomy && monitorState != null ? openMonitor : null,
+        onMarker: barMarker ? null : addMarker,
+      );
       final more = Builder(
         builder: (anchor) => ConsoleIconButton(
           label: 'More recorder actions',
-          onPressed: () => _openTools(
-            anchor,
-            take: take,
-            prepared: prepared,
-            enabled: enabled,
-            recording: recording,
-            soundcheck: soundcheck,
-            canSeek: canSeek,
-            loops: loops,
-            canExport: canExport,
-            dropouts: dropouts,
-            soundcheckReason: playReason,
-            onSoundcheck:
-                roomy && playbackView && offersSoundcheck && !barSoundcheck
-                ? () => _playSelected(previewId, anchor, throughMixer: true)
-                : null,
-            onDevice: roomy ? openDevice : null,
-            onMonitor: roomy && monitorState != null ? openMonitor : null,
-            onMarker: barMarker ? null : addMarker,
-          ),
+          onPressed: () => openTools(anchor),
           child: Icon(
             Icons.more_vert,
             size: AppDesign.spaceXl + AppDesign.spaceXs,
@@ -3210,6 +3255,7 @@ class _RecorderPageState extends State<RecorderPage> {
           label: take == null ? 'Choose take' : 'Choose take, $takeName',
           onPressed: store.pending ? null : () => _openTakes(previewId),
           unavailableReason: recorderWaits,
+          onMenu: take == null ? null : openTools,
           child: Row(
             spacing: AppDesign.spaceSm,
             children: [
@@ -3284,6 +3330,10 @@ class _RecorderPageState extends State<RecorderPage> {
                     onLoopToggle: marked != null && previewId != null
                         ? () => _toggleLoop(previewId)
                         : null,
+                    onLoopClear: marked != null && take != null
+                        ? () => _clearLoop(take)
+                        : null,
+                    onEnlarge: _switchWaveforms,
                     place: place,
                     onPlace: waits && previewId != null
                         ? (frame) => setState(
@@ -3294,14 +3344,29 @@ class _RecorderPageState extends State<RecorderPage> {
                         : null,
                     onMarker: addMarker,
                     onMarkerMenu: keepsMarkers && previewId != null
-                        ? (flag, marker) => _openMarker(
+                        ? (flag, marker, {at}) => _openMarker(
                             flag,
                             previewId,
                             marker,
+                            at: at,
                             frames: loops
                                 ? (take?['duration_frames'] as num?)?.toInt()
                                 : null,
                           )
+                        : null,
+                    onMarkerRename: keepsMarkers && previewId != null
+                        ? (marker) => _renameMarker(previewId, marker)
+                        : null,
+                    onMarkerMove:
+                        keepsMarkers &&
+                            !recording &&
+                            previewId != null &&
+                            take?['complete'] == true
+                        ? (marker, frame) => _changeMarkers('move_marker', {
+                            'take_id': previewId,
+                            'id': marker.id,
+                            'frame': frame,
+                          })
                         : null,
                     onPlayPause: _pauseOrResume,
                     // Also while the recorder is busy: a drag can follow a click.

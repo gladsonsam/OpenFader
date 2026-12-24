@@ -218,6 +218,13 @@ class _KeyboardKeys extends StatelessWidget {
           ('M / S', 'Mute or solo the selected track'),
           ('K', 'Add a marker'),
           ('[ / ]', 'Go to the previous or next marker'),
+          ('Click', 'Go there. Hold Shift to loop up to there'),
+          ('Drag', 'Loop a part, or move its ends or a marker'),
+          ('Double-click', 'Loop between two markers, or rename one'),
+          ('Right-click', 'What you can do with it'),
+          ('Ctrl+wheel', 'Zoom. Shift+wheel scrolls sideways'),
+          ('Middle button', 'Drag the view'),
+          ('Ctrl+click on S', 'Hear only that track'),
         ]),
       ],
     );
