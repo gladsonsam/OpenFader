@@ -188,7 +188,7 @@ class _U4MetersPageState extends State<U4MetersPage> {
   }) {
     final room =
         view.maxWidth - 2 * AppDesign.spaceSm - _MeterRow.scaleWidth;
-    final columns = _columnsIn(room);
+    final columns = _columnsIn(context, room);
     final rows = _rowsOf(banks, columns);
     final height = _ladderHeight(context, view.maxHeight, rows);
     // A large mixer has more meters than fit on the page.
@@ -273,15 +273,15 @@ class _Part {
   int get end => start + lanes;
 }
 
-/// The least width of a lane, on a phone and on a wider page.
-const _narrowLane = 38.0;
-const _wideLane = 48.0;
+/// The least width of a lane, for a name in the usual text size.
+const _leastLane = 48.0;
 
 /// Every row of the page has the same lanes, so all the bars stand in line.
-/// They come in fours, as the channels of a mixer do.
-int _columnsIn(double room) {
-  final least = room < AppDesign.narrowBreakpoint ? _narrowLane : _wideLane;
-  return math.max(4, (room / least / 4).floor() * 4);
+/// They come in fours, as the channels of a mixer do. A phone may take six.
+int _columnsIn(BuildContext context, double room) {
+  final least = MediaQuery.textScalerOf(context).scale(_leastLane);
+  final fit = (room / least).floor();
+  return fit >= 8 ? fit ~/ 4 * 4 : fit >= 6 ? 6 : 4;
 }
 
 /// A bank goes beside the one before it where all of it fits, with an empty
