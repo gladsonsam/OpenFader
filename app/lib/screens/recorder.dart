@@ -134,6 +134,9 @@ abstract class RecorderStore extends ChangeNotifier {
   Future<bool> quitHost();
   Future<bool> refreshDevices();
 
+  /// Reads how the recorder is now.
+  Future<bool> refresh();
+
   /// The extrema between two frames. `channels` holds a [Float32List] for each
   /// one, with the lowest and highest value of each step in turn.
   Future<Map<String, dynamic>> waveform(
@@ -2282,6 +2285,8 @@ class _RecorderPageState extends State<RecorderPage> {
           'Undo loop change',
           range: before,
           off: wasOff,
+          newRange: range,
+          newOff: off,
           frames: frames,
         ),
       );
@@ -2301,7 +2306,16 @@ class _RecorderPageState extends State<RecorderPage> {
     try {
       switch (step) {
         case RecorderLoopUndo():
-          if (!await _changeLoop(
+          // Only a loaded take shares its loop with other devices.
+          if (_loaded(takeId)) {
+            if (!await _whenFree()) return;
+            await store.refresh();
+            if (!mounted || !store.connected) return;
+          }
+          if (store.ranges[takeId] != step.newRange ||
+              store.rangesOff.contains(takeId) != step.newOff) {
+            _fail('The loop was changed again on another device.');
+          } else if (!await _changeLoop(
             takeId,
             step.range,
             off: step.off,

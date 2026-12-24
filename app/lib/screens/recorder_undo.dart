@@ -33,12 +33,19 @@ class RecorderLoopUndo extends RecorderUndo {
     super.label, {
     required this.range,
     required this.off,
+    required this.newRange,
+    required this.newOff,
     required this.frames,
   });
 
   /// The marked part before, and whether it did not repeat.
   final (int, int)? range;
   final bool off;
+
+  /// The same as this change left it. When it is not so any more, someone else
+  /// changed it since and keeps that.
+  final (int, int)? newRange;
+  final bool newOff;
 
   /// The length of the take.
   final int frames;
