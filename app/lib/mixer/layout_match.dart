@@ -404,10 +404,10 @@ class _Fitter {
         final prefix = '${step.kind.name}:';
         final at = _at('$prefix${step.target}');
         return on(at?.substring(prefix.length), at);
+      case ButtonKind.scene || ButtonKind.sceneStep || ButtonKind.snapshot:
+        // Another one can have this name or number here.
+        return _same ? step : step.withAsk(true);
       case ButtonKind.page ||
-          ButtonKind.scene ||
-          ButtonKind.sceneStep ||
-          ButtonKind.snapshot ||
           ButtonKind.recorder ||
           ButtonKind.undo:
         return step;
