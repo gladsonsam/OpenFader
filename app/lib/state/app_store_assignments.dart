@@ -331,7 +331,7 @@ mixin _AppStoreAssignments on _AppStoreContext {
             event['value'] == edit.value &&
             (_linkedEditFields(edit.id) != null
                 ? event['by'] == writer && event['authority'] == 'verified'
-                : (event['by'] == null || event['by'] == _clientId) &&
+                : (event['by'] == null || event['by'] == writer) &&
                     (event['authority'] == 'accepted' ||
                         event['authority'] == 'verified'))
         : event['type'] == '${group[1]}_assign' &&
