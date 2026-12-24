@@ -237,6 +237,8 @@ class LayoutEdit {
   bool arriveAtStrip(String key) => isAtStrip(key) && arrive(_spot!);
 
   void open(EditTab? next) {
+    // A drag in the panel needs what it began on.
+    if (holding) return;
     _pointing = null;
     _spot = null;
     _atPiece = null;
