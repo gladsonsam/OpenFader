@@ -434,37 +434,58 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     );
   }
 
-  Widget _wheelSurface(Widget child) =>
-      Listener(onPointerSignal: _wheel, child: child);
+  /// Hears the wheel over [child]. Only [overTimes] a zoom keeps the time under
+  /// the pointer.
+  Widget _wheelSurface(Widget child, {bool overTimes = false}) => Listener(
+    behavior: HitTestBehavior.opaque,
+    onPointerSignal: (event) => _wheel(event, overTimes: overTimes),
+    child: child,
+  );
 
-  void _wheel(PointerSignalEvent event) {
-    if (event is! PointerScrollEvent || !_horizontal.hasClients) return;
+  void _wheel(PointerSignalEvent event, {required bool overTimes}) {
+    if (!_horizontal.hasClients) return;
     final keys = HardwareKeyboard.instance;
-    final zoom = keys.isControlPressed || keys.isMetaPressed;
-    if (!zoom && !keys.isShiftPressed) {
+    final scroll = event is PointerScrollEvent
+        ? event.scrollDelta
+        : Offset.zero;
+    final delta = scroll.dy != 0 ? scroll.dy : scroll.dx;
+    // A browser tells Ctrl with the wheel, and a pinch, as a scale.
+    final scale = event is PointerScaleEvent
+        ? event.scale
+        : keys.isControlPressed || keys.isMetaPressed
+        ? math.exp((-delta * .004).clamp(-1.0, 1.0))
+        : null;
+    if (scale != null) {
+      if (scale == 1) return;
+      GestureBinding.instance.pointerSignalResolver.register(
+        event,
+        (_) => _setZoom(
+          _zoom * scale,
+          focusX: overTimes
+              ? event.localPosition.dx - _horizontal.offset
+              : null,
+        ),
+      );
+      return;
+    }
+    // Without this a browser moves a trackpad along one axis at a time.
+    final both = event.kind == PointerDeviceKind.trackpad;
+    if (event is! PointerScrollEvent || !both && !keys.isShiftPressed) {
       if (_followRecording) setState(() => _followRecording = false);
       return;
     }
-    GestureBinding.instance.pointerSignalResolver.register(event, (resolved) {
-      final wheel = resolved as PointerScrollEvent;
-      final delta = wheel.scrollDelta.dy != 0
-          ? wheel.scrollDelta.dy
-          : wheel.scrollDelta.dx;
-      if (!zoom) {
-        setState(() => _followRecording = false);
-        _horizontal.jumpTo(
-          (_horizontal.offset + delta).clamp(
-            0.0,
-            _horizontal.position.maxScrollExtent,
-          ),
-        );
-        return;
-      }
-      _setZoom(
-        _zoom * math.exp((-delta * .004).clamp(-1.0, 1.0)),
-        focusX: wheel.localPosition.dx - _horizontal.offset,
-      );
+    GestureBinding.instance.pointerSignalResolver.register(event, (_) {
+      setState(() => _followRecording = false);
+      _scrollBy(_horizontal, both ? scroll.dx : delta);
+      if (both) _scrollBy(_vertical, scroll.dy);
     });
+  }
+
+  static void _scrollBy(ScrollController scroll, double delta) {
+    if (!scroll.hasClients || delta == 0) return;
+    scroll.jumpTo(
+      (scroll.offset + delta).clamp(0.0, scroll.position.maxScrollExtent),
+    );
   }
 
   void _trackpadStart(PointerPanZoomStartEvent event) {
@@ -484,14 +505,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
   void _trackpadUpdate(PointerPanZoomUpdateEvent event) {
     if (!_trackpadNavigation) return;
     setState(() => _zoom = (_pinchZoom * event.scale).clamp(1.0, _maxZoom));
-    if (_vertical.hasClients) {
-      _vertical.jumpTo(
-        (_vertical.offset - event.panDelta.dy).clamp(
-          0.0,
-          _vertical.position.maxScrollExtent,
-        ),
-      );
-    }
+    _scrollBy(_vertical, -event.panDelta.dy);
     _scrollAfterLayout(
       (position) =>
           _pinchAnchor *
@@ -947,19 +961,21 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                               children: [
                                 SizedBox(
                                   width: labelWidth,
-                                  child: _laneHeaders(
-                                    p,
-                                    laneHeight,
-                                    [
-                                      for (var i = 0; i < laneCount; i++)
-                                        names[i],
-                                    ],
-                                    muted: muted,
-                                    solo: solo,
-                                    // Both keys and a name beside them.
-                                    keys:
-                                        labelWidth >= _wideLabel &&
-                                        laneHeight >= AppDesign.touchTarget,
+                                  child: _wheelSurface(
+                                    _laneHeaders(
+                                      p,
+                                      laneHeight,
+                                      [
+                                        for (var i = 0; i < laneCount; i++)
+                                          names[i],
+                                      ],
+                                      muted: muted,
+                                      solo: solo,
+                                      // Both keys and a name beside them.
+                                      keys:
+                                          labelWidth >= _wideLabel &&
+                                          laneHeight >= AppDesign.touchTarget,
+                                    ),
                                   ),
                                 ),
                                 Expanded(
@@ -1071,6 +1087,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                                                   }
                                                 : null,
                                             child: _wheelSurface(
+                                              overTimes: true,
                                               // Each in a layer of its own:
                                               // the waveforms cost most and
                                               // change least.
@@ -1356,31 +1373,33 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                                 d.localPosition.dx,
                                 overviewBox.maxWidth,
                               ),
-                              child: Stack(
-                                fit: StackFit.expand,
-                                children: [
-                                  RepaintBoundary(
-                                    child: CustomPaint(
-                                      painter: _OverviewPainter(
-                                        p,
-                                        _overviewPeaks,
-                                        frames,
-                                        laneCount,
-                                        _waveformGain,
+                              child: _wheelSurface(
+                                Stack(
+                                  fit: StackFit.expand,
+                                  children: [
+                                    RepaintBoundary(
+                                      child: CustomPaint(
+                                        painter: _OverviewPainter(
+                                          p,
+                                          _overviewPeaks,
+                                          frames,
+                                          laneCount,
+                                          _waveformGain,
+                                        ),
                                       ),
                                     ),
-                                  ),
-                                  RepaintBoundary(
-                                    child: CustomPaint(
-                                      painter: _OverviewViewPainter(
-                                        p,
-                                        offset / total,
-                                        (view / total).clamp(0, 1).toDouble(),
-                                        current / frames,
+                                    RepaintBoundary(
+                                      child: CustomPaint(
+                                        painter: _OverviewViewPainter(
+                                          p,
+                                          offset / total,
+                                          (view / total).clamp(0, 1).toDouble(),
+                                          current / frames,
+                                        ),
                                       ),
                                     ),
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
                             ),
                           ),
