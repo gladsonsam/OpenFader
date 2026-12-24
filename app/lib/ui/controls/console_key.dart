@@ -302,7 +302,8 @@ class ConsoleKey extends StatelessWidget {
       skin = on
           ? RubberKeySkin(fill: skin.fill, text: skin.text)
           : RubberKeySkin(
-              fill: p.sectionKey,
+              // Beside a chosen key that has no color of its own.
+              fill: outlined ? p.well : p.sectionKey,
               text: toggle ? p.mutedText : skin.text,
             );
     }

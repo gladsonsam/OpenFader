@@ -1895,7 +1895,7 @@ class _TimelinePainter extends CustomPainter {
           Paint()..color = on ? palette.accent : palette.lineCtl,
         );
       }
-      if (on) canvas.drawRect(part, Paint()..color = palette.selectionFill);
+      if (on) canvas.drawRect(part, Paint()..color = palette.rangeFill);
     }
     final grid = Paint()
       ..color = palette.line
@@ -2130,7 +2130,7 @@ class _OverviewViewPainter extends CustomPainter {
       width,
       size.height,
     );
-    c.drawRect(rect, Paint()..color = p.selectionFill);
+    c.drawRect(rect, Paint()..color = p.rangeFill);
     c.drawRect(
       rect.deflate(1),
       Paint()

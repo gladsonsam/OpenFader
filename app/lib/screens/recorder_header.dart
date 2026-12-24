@@ -250,8 +250,12 @@ class RecorderMode extends StatelessWidget {
           label: label,
           section: true,
           on: selected,
-          outlined: true,
-          foreground: selected ? p.text : p.mutedText,
+          outlined: !p.contrast,
+          foreground: !selected
+              ? p.mutedText
+              : p.contrast
+              ? p.onAccent
+              : p.text,
           height: AppDesign.touchTarget,
           horizontalPadding: AppDesign.spaceXs,
           onPressed: onPressed,

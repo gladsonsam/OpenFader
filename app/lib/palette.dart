@@ -140,6 +140,10 @@ class ConsolePalette extends ThemeExtension<ConsolePalette> {
   Color get selectionFill => isLight
       ? accentFill.withValues(alpha: .5)
       : accent.withValues(alpha: contrast ? .24 : .09);
+
+  /// A part of the timeline, which is far larger than a selected row.
+  Color get rangeFill =>
+      isLight ? accentFill.withValues(alpha: .25) : selectionFill;
   Color get selectedLine => accent;
   /// Cameras read a code best in black on white, in every look.
   static const qrInk = Color(0xff000000), qrPaper = Color(0xffffffff);
