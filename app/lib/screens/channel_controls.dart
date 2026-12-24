@@ -118,7 +118,7 @@ ChannelFocus _parameterFocus(ChannelStore store, String leaf, String title,
           return _timeAmount(value);
         }
         return steps.isEmpty
-            ? value.toStringAsFixed(increment?.decimals ?? 1)
+            ? _entryNumber(value, increment?.decimals)
             : double.parse(value.toStringAsPrecision(7)).toString();
       },
       min: 0,
@@ -175,6 +175,22 @@ ChannelFocus _eqQFocus(ChannelStore store, int band) => _parameterFocus(
     (v) => store.setEqParam(band, 'q', v),
     fullLabel: 'Band $band Q',
     compactLabel: 'Band $band Q');
+
+/// A value to type over: with a second decimal where the first one is not
+/// what the mixer has.
+String _entryNumber(double value, int? decimals) {
+  final rough = (value * 10).roundToDouble() / 10;
+  final digits =
+      decimals ?? (value.abs() >= 100 || (rough - value).abs() < .005 ? 1 : 2);
+  final text = value.toStringAsFixed(digits);
+  // Rounded to nothing, it has no sign.
+  return double.parse(text) == 0 ? 0.0.toStringAsFixed(digits) : text;
+}
+
+String _signed(double value) {
+  final text = _entryNumber(value, 1);
+  return double.parse(text) > 0 ? '+$text' : text;
+}
 
 // Sub-millisecond holds include distinct native steps at 0.020 and 0.022.
 String _timeAmount(double ms) {

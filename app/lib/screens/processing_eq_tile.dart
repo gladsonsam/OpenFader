@@ -60,7 +60,8 @@ class _EqValueTile extends StatefulWidget {
   /// edit based on a value that an earlier step is still changing.
   final _TileDrag? Function()? beginDrag;
   const _EqValueTile(
-      {required this.name,
+      {super.key,
+      required this.name,
       required this.label,
       required this.text,
       required this.unit,
@@ -113,6 +114,17 @@ class _EqValueTileState extends State<_EqValueTile> {
   }
 
   @override
+  void didUpdateWidget(_EqValueTile oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // The rest of the drag no longer comes in.
+    if (_drag != null && !widget.enabled) {
+      _motion?.cancel();
+      _motion = null;
+      _drag = null;
+    }
+  }
+
+  @override
   void dispose() {
     _motion?.cancel();
     super.dispose();
@@ -125,11 +137,15 @@ class _EqValueTileState extends State<_EqValueTile> {
     final v = _drag ?? widget.value;
     final enabled = widget.enabled;
     final reset = widget.resetValue;
-    final step = (widget.max - widget.min) / 100;
-    void nudge(double delta) {
+    // A step is as long on the bar at every value.
+    double step(bool right) =>
+        scale.fromUnit(stepped(scale.toUnit(v), right ? .01 : -.01));
+    void nudge(bool right) {
       widget.onFocus?.call();
-      widget.onChanged(stepped(v, delta, min: widget.min, max: widget.max));
+      widget.onChanged(step(right));
     }
+    // More of the value itself, for a screen reader.
+    final up = !widget.reversed;
 
     return Semantics(
             slider: enabled,
@@ -137,10 +153,10 @@ class _EqValueTileState extends State<_EqValueTile> {
             label: widget.label,
             value: enabled ? '${widget.text} ${widget.unit}'.trim() : null,
             increasedValue: enabled
-                ? widget.spoken(stepped(v, step, min: widget.min, max: widget.max))
+                ? widget.spoken(step(up))
                 : null,
             decreasedValue: enabled
-                ? widget.spoken(stepped(v, -step, min: widget.min, max: widget.max))
+                ? widget.spoken(step(!up))
                 : null,
             hint: enabled ? null : widget.unavailableReason,
             customSemanticsActions: enabled && reset != null
@@ -151,9 +167,9 @@ class _EqValueTileState extends State<_EqValueTile> {
                     },
                   }
                 : null,
-            onIncrease: enabled ? () => nudge(step) : null,
-            onDecrease: enabled ? () => nudge(-step) : null,
-            child: ConsoleFocus(onTap: enabled ? widget.onFocus : null, onStep: enabled ? (up) => nudge(up ? step : -step) : null, child: GestureDetector(
+            onIncrease: enabled ? () => nudge(up) : null,
+            onDecrease: enabled ? () => nudge(!up) : null,
+            child: ConsoleFocus(onTap: enabled ? widget.onFocus : null, onStep: enabled ? nudge : null, child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: enabled ? widget.onFocus : null,
                 onDoubleTap: enabled && reset != null

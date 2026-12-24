@@ -348,15 +348,11 @@ class _EqTabState extends State<_EqTab> {
 
   /// The same guarded gesture as a drag on the graph.
   _TileDrag? _bandDrag(EqBandVm band,
-      EqBandVm? Function(EqGesture, double) move, ChannelFocus Function() focus) {
+      EqBandVm? Function(EqGesture, double) move) {
     final motion = widget.store.beginEqGesture(band);
     if (motion == null) return null;
     return (
-      move: (v) {
-        if (move(motion, v) == null) return false;
-        widget.onFocus(focus());
-        return true;
-      },
+      move: (v) => move(motion, v) != null,
       finish: motion.finish,
       cancel: () => motion.finish(cancel: true),
     );
@@ -367,6 +363,8 @@ class _EqTabState extends State<_EqTab> {
     final captured = widget.store.linkedEditContext(leaf);
     final range = band.fRange;
     return _EqValueTile(
+        // A drag stays with the band it began on.
+        key: ValueKey(leaf),
         name: 'Frequency',
         inline: _sideways,
         label: 'Band ${band.band} frequency',
@@ -384,12 +382,10 @@ class _EqTabState extends State<_EqTab> {
           widget.onFocus(eqFreqFocus(widget.store, band.band));
         },
         beginDrag: () => _bandDrag(
-            band, (motion, v) => motion.move(f: v),
-            () => eqFreqFocus(widget.store, band.band)),
+            band, (motion, v) => motion.move(f: v)),
         onChanged: (v) {
           if (captured != widget.store.linkedEditContext(leaf)) return;
           widget.store.setEqParam(band.band, 'f', v);
-          widget.onFocus(eqFreqFocus(widget.store, band.band));
         });
   }
 
@@ -400,12 +396,14 @@ class _EqTabState extends State<_EqTab> {
     final min = range?.first ?? 0;
     final max = range?.last ?? 1;
     return _EqValueTile(
+        // A drag stays with the band it began on.
+        key: ValueKey(leaf),
         name: 'Gain',
         inline: _sideways,
         label: 'Band ${band.band} gain',
-        text: '${band.g > 0 ? '+' : ''}${band.g.toStringAsFixed(1)}',
+        text: _signed(band.g),
         unit: 'dB',
-        spoken: (v) => '${v > 0 ? '+' : ''}${v.toStringAsFixed(1)} dB',
+        spoken: (v) => '${_signed(v)} dB',
         value: band.g,
         min: min,
         max: max,
@@ -419,12 +417,10 @@ class _EqTabState extends State<_EqTab> {
           widget.onFocus(_eqGainFocus(widget.store, band.band));
         },
         beginDrag: () => _bandDrag(
-            band, (motion, v) => motion.move(g: v),
-            () => _eqGainFocus(widget.store, band.band)),
+            band, (motion, v) => motion.move(g: v)),
         onChanged: (v) {
           if (captured != widget.store.linkedEditContext(leaf)) return;
           widget.store.setEqParam(band.band, 'g', v);
-          widget.onFocus(_eqGainFocus(widget.store, band.band));
         });
   }
 
@@ -435,6 +431,8 @@ class _EqTabState extends State<_EqTab> {
     final nativeDefault =
         widget.store.paramMetadata('eq${band.band}_q')?['default'];
     return _EqValueTile(
+        // A drag stays with the band it began on.
+        key: ValueKey(leaf),
         name: 'Width',
         inline: _sideways,
         label: 'Band ${band.band} Q',
@@ -457,12 +455,10 @@ class _EqTabState extends State<_EqTab> {
           widget.onFocus(_eqQFocus(widget.store, band.band));
         },
         beginDrag: () => _bandDrag(
-            band, (motion, v) => motion.move(q: v),
-            () => _eqQFocus(widget.store, band.band)),
+            band, (motion, v) => motion.move(q: v)),
         onChanged: (v) {
           if (captured != widget.store.linkedEditContext(leaf)) return;
           widget.store.setEqParam(band.band, 'q', v);
-          widget.onFocus(_eqQFocus(widget.store, band.band));
         });
   }
 

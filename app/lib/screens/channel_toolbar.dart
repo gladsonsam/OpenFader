@@ -292,6 +292,7 @@ class _FocusedValueState extends State<_FocusedValue> {
   bool _editing = false;
   Object? _entry;
   String? _error;
+  String _shown = '';
 
   bool get _currentEntry =>
       _editing &&
@@ -346,7 +347,8 @@ class _FocusedValueState extends State<_FocusedValue> {
   void _start() {
     if (!widget.focus.enabled || !widget.isCurrent()) return;
     _entry = widget.focus.editIdentity?.call();
-    _controller.text = widget.focus.entryText?.call() ?? widget.focus.text();
+    _controller.text = _shown =
+        widget.focus.entryText?.call() ?? widget.focus.text();
     _controller.selection =
         TextSelection(baseOffset: 0, extentOffset: _controller.text.length);
     setState(() {
@@ -360,6 +362,15 @@ class _FocusedValueState extends State<_FocusedValue> {
     final focus = widget.focus;
     if (!_currentEntry) {
       setState(() => _editing = false);
+      return;
+    }
+    // What is only confirmed stays as it is, also what the text rounds off.
+    if (_controller.text == _shown) {
+      setState(() {
+        _editing = false;
+        _error = null;
+      });
+      _inputFocus.unfocus();
       return;
     }
     var input = _controller.text.trim().toLowerCase()
