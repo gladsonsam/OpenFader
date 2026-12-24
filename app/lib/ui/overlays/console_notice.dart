@@ -176,6 +176,7 @@ VoidCallback showConsoleNotice(
   final overlay = Overlay.of(context, rootOverlay: true);
   _shown[overlay]?.call();
   Timer? timer;
+  AppLifecycleListener? back;
   var closed = false;
   late final OverlayEntry entry;
   late final VoidCallback check;
@@ -183,6 +184,7 @@ VoidCallback showConsoleNotice(
     if (closed) return;
     closed = true;
     timer?.cancel();
+    back?.dispose();
     on?.removeListener(check);
     entry.remove();
     entry.dispose();
@@ -232,7 +234,15 @@ VoidCallback showConsoleNotice(
   }
   overlay.insert(entry);
   on?.addListener(check);
-  timer = Timer(Duration(seconds: notice.onAction == null ? 6 : 10), dismiss);
+  final time = Duration(seconds: notice.onAction == null ? 6 : 10);
+  timer = Timer(time, dismiss);
+  // The timer stands still while a phone sleeps.
+  final since = DateTime.now();
+  back = AppLifecycleListener(
+    onShow: () {
+      if (DateTime.now().difference(since).abs() >= time) dismiss();
+    },
+  );
   return dismiss;
 }
 
