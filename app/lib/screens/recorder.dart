@@ -105,6 +105,12 @@ const noRecorderComputer =
 String recorderGone(RecorderStore store) => store.recorderComputer == null
     ? 'The recorder does not answer. Reopen OpenFader.'
     : noRecorderComputer;
+
+/// What helps against gaps in the sound.
+String dropoutsHelp(RecorderStore store) => store.recorderComputer == null
+    ? 'Close other programs, or raise the buffer size of the interface.'
+    : 'On the recorder computer, close other programs or raise the buffer '
+          'size of the interface.';
 const recorderViewOnly = 'View only. Access is given on the recorder computer.';
 const monitoringStopped = 'Monitoring stopped. Start it again.';
 const recorderWaits = 'Waiting for the recorder…';
@@ -2623,19 +2629,25 @@ class _RecorderPageState extends State<RecorderPage> {
               Expanded(
                 child: !low || note == null && dropouts == 0
                     ? const SizedBox.shrink()
-                    : Tooltip(
-                        message: note ?? '',
-                        child: ConsoleText(
-                          [
-                            if (dropouts > 0) 'Dropouts $dropouts',
-                            ?note,
-                          ].join('. '),
-                          role: ConsoleTextRole.caption,
-                          tone: dropouts > 0
-                              ? ConsoleTextTone.warning
-                              : ConsoleTextTone.muted,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
+                    : RecorderHelpTap(
+                        help: dropouts > 0 ? dropoutsHelp(store) : null,
+                        child: Tooltip(
+                          message: note ?? '',
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: ConsoleText(
+                              [
+                                if (dropouts > 0) 'Dropouts $dropouts',
+                                ?note,
+                              ].join('. '),
+                              role: ConsoleTextRole.caption,
+                              tone: dropouts > 0
+                                  ? ConsoleTextTone.warning
+                                  : ConsoleTextTone.muted,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
                         ),
                       ),
               ),
@@ -2976,22 +2988,22 @@ class _RecorderPageState extends State<RecorderPage> {
       final tracks = ConsoleSections(
         children: [
           if (!low && !cramped)
-            Padding(
-              padding: AppDesign.panelPadding,
-              child: ConsoleGroupTitle(
-                'Tracks',
-                end: dropouts == 0
-                    ? null
-                    : Semantics(
-                        label: 'Audio dropouts $dropouts',
-                        excludeSemantics: true,
-                        child: ConsoleText(
+            // The whole line, so that the finger finds it.
+            RecorderHelpTap(
+              help: dropouts > 0 ? dropoutsHelp(store) : null,
+              child: Padding(
+                padding: AppDesign.panelPadding,
+                child: ConsoleGroupTitle(
+                  'Tracks',
+                  end: dropouts == 0
+                      ? null
+                      : ConsoleText(
                           'Dropouts $dropouts',
                           tone: ConsoleTextTone.warning,
                           weight: FontWeight.w600,
                           maxLines: 1,
                         ),
-                      ),
+                ),
               ),
             ),
           Expanded(
@@ -3025,6 +3037,7 @@ class _RecorderPageState extends State<RecorderPage> {
           format: deviceFormat,
           onDevice: openDevice,
           note: audioNote,
+          noteHelp: cramped && dropouts > 0 ? dropoutsHelp(store) : null,
           gone: recorderGone(store),
           oneLine: cramped && playbackView,
           monitor: monitorState == null
