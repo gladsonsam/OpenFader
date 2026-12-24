@@ -126,13 +126,17 @@ mixin _AppStorePoll on _AppStoreContext {
   bool? _spectrumTold;
   Object? _spectrumSource;
 
+  /// Whether somebody can see the window. The pages of a hidden one stay as
+  /// they are, but it needs no levels and no spectrum.
+  bool inSight = true;
+
   /// A spectrum is most of what a host sends, and it comes for every device as
   /// soon as one of them looks at it. Only an open equalizer page needs it.
   void _tellSpectrum() {
     if (!engine.connected || _api is LastKnownEngine) return;
     if (_spectrumSource != _behindSource) _spectrumTold = null;
     final source = _spectrumSource = _behindSource;
-    final shown = _audioSpectrum.shown || _spectrum.shown;
+    final shown = inSight && (_audioSpectrum.shown || _spectrum.shown);
     if (_spectrumTold == shown) return;
     _spectrumTold = shown;
     unawaited(
@@ -176,7 +180,8 @@ mixin _AppStorePoll on _AppStoreContext {
       _metersShownAt = now;
       return true;
     }
-    if (_metersShown || (now - _metersReadAt).abs() < _metersReturn) {
+    if (inSight && _metersShown ||
+        (now - _metersReadAt).abs() < _metersReturn) {
       _metersShownAt = now;
       if (_metersOff) {
         _metersAskedAt = now;
