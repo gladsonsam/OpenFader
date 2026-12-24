@@ -273,7 +273,7 @@ fn commit_dir(stage: &Path, dest: &Path) -> io::Result<()> {
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn commit_dir(stage: &Path, dest: &Path) -> io::Result<()> {
     no_target(dest)?;
-    fs::rename(stage, dest).export_at(
+    crate::replace_file(stage, dest).export_at(
         &format!("publish export directory from '{}'", stage.display()),
         dest,
     )

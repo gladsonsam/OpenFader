@@ -898,7 +898,7 @@ pub fn record_capture_failure(
                     Err(e) => return Err(e),
                 }
             };
-            std::fs::rename(staged, clock_path)?;
+            crate::replace_file(&staged, &clock_path)?;
             sync_dir(dir)?;
         }
     }

@@ -386,7 +386,8 @@ impl RoutingTransaction {
         serde_json::to_writer(&mut file, &value)?;
         file.write_all(b"\n")?;
         file.sync_all()?;
-        fs::rename(&temp, &self.path)?;
+        drop(file);
+        openfader_audio::replace_file(&temp, &self.path)?;
         sync_parent(&self.path)?;
         Ok(())
     }
