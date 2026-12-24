@@ -83,6 +83,9 @@ impl X32Driver {
             Ok(v) => v,
             Err(e) => return Ok(receipt(Status::Rejected, None, Some(e.to_string()))),
         };
+        if shared::is_signal(row) && desired.1 != openfader_core::ParamValue::Bool(false) {
+            return Ok(receipt(Status::Rejected, None, Some(shared::TURN_ON.into())));
+        }
         let session = self.session()?;
         let generation = self.route_generation_for(&session)?;
         let eq_path = if matches!(row.kind, specs::ConsoleControlKind::IQEq(_)) {
@@ -283,6 +286,23 @@ impl X32Driver {
                     Some("Console control authority expired before write".into()),
                 ));
             }
+        }
+        // Nobody expects the sound to jump to another output.
+        let refused = match shared::moves_running_oscillator(&session, row).await {
+            Ok(false) => None,
+            Ok(true) => Some("Turn the oscillator off first.".to_string()),
+            Err(e) => Some(format!("Could not read the oscillator: {e}")),
+        };
+        if refused.is_some() {
+            return Ok(receipt(Status::Rejected, None, refused));
+        }
+        self.ensure_current(&session)?;
+        if !check() {
+            return Ok(receipt(
+                Status::Rejected,
+                None,
+                Some("Console control authority expired before write".into()),
+            ));
         }
         // Console writes share `writes`, so this checked increment has one writer.
         let next_epoch = browser_epoch

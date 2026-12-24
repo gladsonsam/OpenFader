@@ -1,5 +1,6 @@
 //! Generic console descriptors from X32-owned domains.
 use super::codecs::json_value;
+use super::shared;
 use super::specs::{ConsoleControl, ConsoleControlKind, NumberScale};
 use openfader_core::ParamValue;
 
@@ -27,6 +28,9 @@ pub(super) fn descriptor(
     use openfader_core::console_controls::{
         ConsoleControl as Item, ConsoleControlChoice as Choice, ConsoleControlKind as Kind,
     };
+    // Off stays possible here.
+    let off_only = shared::is_signal(row) && value == Some(ParamValue::Bool(false));
+    let error = error.or_else(|| off_only.then(|| shared::TURN_ON.into()));
     let (kind, unit, min, max, step, choices) = match row.kind {
         ConsoleControlKind::Toggle => (Kind::Boolean, "", None, None, None, vec![]),
         ConsoleControlKind::Choice(options)
