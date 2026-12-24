@@ -7,7 +7,6 @@ use super::{
 };
 use crate::model::ParamInfo;
 use std::{
-    cell::Cell,
     collections::{BTreeMap, HashMap},
     ffi::c_void,
     mem::ManuallyDrop,
@@ -70,7 +69,8 @@ pub struct Vst3Instance {
     active: Option<Active>,
     setup: Option<Setup>,
     latency: u32,
-    has_window: Cell<Option<bool>>,
+    /// It gave no view when it was asked for one.
+    windowless: bool,
 }
 
 pub fn create(file: Rc<File>, class: &TUID) -> Result<Vst3Instance> {
@@ -109,7 +109,7 @@ pub fn create(file: Rc<File>, class: &TUID) -> Result<Vst3Instance> {
         active: None,
         setup: None,
         latency: 0,
-        has_window: Cell::new(None),
+        windowless: false,
     };
     instance.connect();
     instance.read_params();
@@ -764,17 +764,16 @@ impl Instance for Vst3Instance {
     }
 
     fn has_window(&self) -> bool {
-        // Only a view can tell, and making one can be slow, so once is enough.
-        if self.has_window.get().is_none() {
-            let has = self.parts.view.is_some() || self.new_view().is_some();
-            self.has_window.set(Some(has));
-        }
-        self.has_window.get() == Some(true)
+        // Only a view can tell, and making one can be slow. So most plugins are
+        // believed to have one until the user asks for it.
+        !self.windowless && self.parts.controller.is_some() && has_desktop()
     }
 
     fn attach_window(&mut self, parent: usize, scale: f64) -> Result<(u32, u32, bool)> {
         self.close_view();
-        let view = self.new_view().ok_or(NO_WINDOW)?;
+        let view = self.new_view();
+        self.windowless = view.is_none();
+        let view = view.ok_or(NO_WINDOW)?;
         let frame = Frame::new(self.notes.clone());
         // SAFETY for this block: main thread. The frame is counted and kept
         // until the view is closed; the caller gives a window of this system.
@@ -799,7 +798,6 @@ impl Instance for Vst3Instance {
         // SAFETY: as above.
         let can_resize = unsafe { view.canResize() } == kResultTrue;
         self.parts.view = Some(View { view, frame });
-        self.has_window.set(Some(true));
         let Some((width, height)) = size else {
             self.close_view();
             return Err(NO_VIEW.into());

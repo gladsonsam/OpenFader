@@ -975,7 +975,10 @@ impl Chain {
         match &mut slot.window {
             Some(window) => window.raise(),
             None => {
-                slot.window = Some(PluginWindow::open(&mut **instance, title)?);
+                let window = PluginWindow::open(&mut **instance, title);
+                // Some plugins only show now that they have none.
+                slot.has_window = instance.has_window();
+                slot.window = Some(window?);
                 slot.window_gone = false;
             }
         }
