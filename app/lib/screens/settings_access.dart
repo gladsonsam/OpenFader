@@ -122,8 +122,8 @@ class _AccessLimitsDetailState extends State<AccessLimitsDetail> {
       [
         if (store.serverAccessSummary case final summary?)
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceLg),
-            child: ConsoleText(summary),
+            padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
+            child: ConsoleText(summary, tone: ConsoleTextTone.muted),
           ),
         ConsoleForm(
           rows: [
@@ -138,14 +138,14 @@ class _AccessLimitsDetailState extends State<AccessLimitsDetail> {
                 onPressed: (_) => _lock(),
               ),
             ]),
-            for (final (label, mixes) in const [
+            for (final (label, outputs) in const [
               ('Blocked', false),
-              ('Blocked mixes', true),
+              ('Blocked outputs', true),
             ])
-              if (options.any((o) => o.key.startsWith('target:') == mixes))
+              if (options.any((o) => o.key.startsWith('target:') == outputs))
                 ConsoleFormRow(label, [
                   for (final option in options)
-                    if (option.key.startsWith('target:') == mixes)
+                    if (option.key.startsWith('target:') == outputs)
                       Semantics(
                         hint: option.coverage,
                         child: ConsoleFormKey(
