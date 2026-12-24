@@ -321,6 +321,13 @@ impl WingDriver {
             );
             let width = if mode == 0 { 1 } else { 2 };
             if width == 2 {
+                // The mixer pairs 1 with 2, 3 with 4 and so on.
+                ensure!(
+                    lane % 2 == 0,
+                    "Stereo input {} starts on USB {}. A stereo USB return starts on an odd number",
+                    strip + 1,
+                    lane + 1
+                );
                 ensure!(
                     inventory.capture_sources.get(lane + 1)
                         == Some(&identity(source_group, input + 1)),
@@ -338,8 +345,16 @@ impl WingDriver {
                     format!("/io/out/USB/{}/in", lane + offset + 1),
                 ]);
             }
-            let affected_width = if mode == 0 && usb_mode == 0 { 1 } else { 2 };
-            ensure!(lane + affected_width <= reserved.len() && reserved[lane..lane + affected_width].iter().all(|used| !used), "USB return {} is already selected by a live input or exceeds the USB channel range", lane + 1);
+            let affected = if mode == 0 && usb_mode == 0 {
+                lane..lane + 1
+            } else {
+                lane - lane % 2..lane - lane % 2 + 2
+            };
+            ensure!(
+                reserved.get(affected).is_some_and(|used| used.iter().all(|used| !used)),
+                "USB return {} is already selected by a live input or exceeds the USB channel range",
+                lane + 1
+            );
             if usb_mode != mode {
                 let definition = self.parameter_definition(&usb_mode_key).await?;
                 ensure!(
