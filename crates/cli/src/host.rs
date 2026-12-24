@@ -72,6 +72,8 @@ pub struct Host {
     token: String,
     instance: String,
     pub timeout: Duration,
+    /// How long a command may take until its receipt.
+    receipt: Duration,
 }
 
 pub fn default_descriptor() -> Result<PathBuf> {
@@ -257,7 +259,13 @@ impl Host {
             token: token.into(),
             instance: instance.into(),
             timeout,
+            receipt: timeout,
         })
+    }
+    /// Waits up to `receipt` for the receipt of a command.
+    pub fn waiting(mut self, receipt: Duration) -> Self {
+        self.receipt = receipt;
+        self
     }
     async fn request(&self, path: &str, body: Option<Value>) -> Result<Value> {
         self.request_within(self.timeout, path, body).await
@@ -316,7 +324,15 @@ impl Host {
                 ));
             }
             if !status.is_success() {
-                let message = format!("Host returned HTTP {}.", status.as_u16());
+                let mut message = format!("Host returned HTTP {}.", status.as_u16());
+                let reply = Limited::new(response.into_body(), 64 * 1024).collect().await;
+                if let Some(reason) = reply
+                    .ok()
+                    .and_then(|body| serde_json::from_slice::<Value>(&body.to_bytes()).ok())
+                    .and_then(|body| body["error"].as_str().map(str::to_owned))
+                {
+                    message.push_str(&format!(" {reason}"));
+                }
                 return Err(if status.is_client_error() {
                     Failure::usage(message)
                 } else if mutation {
@@ -375,7 +391,7 @@ impl Host {
         } = press.into();
         // A recall answers when its levels have arrived.
         let fade = args["fade_ms"].as_u64().unwrap_or(0).min(60_000);
-        let timeout = self.timeout + Duration::from_millis(fade);
+        let timeout = self.receipt + Duration::from_millis(fade);
         let mut command = json!({"request_id":request_id,"action":action,"args":args});
         if let Some(made) = made_ms {
             command["made_ms"] = json!(made);
@@ -573,6 +589,7 @@ mod tests {
             token: "x".repeat(32),
             instance: "i".into(),
             timeout: Duration::from_secs(2),
+            receipt: Duration::from_secs(2),
         };
         let server = tokio::spawn(async move {
             let (mut stream, _) = listener.accept().await.unwrap();
@@ -659,6 +676,7 @@ mod tests {
             token: "x".repeat(32),
             instance: "i".into(),
             timeout: Duration::from_secs(2),
+            receipt: Duration::from_secs(2),
         };
         let server = tokio::spawn(async move {
             let (mut stream, _) = listener.accept().await.unwrap();
@@ -700,6 +718,7 @@ mod tests {
             token: "x".repeat(32),
             instance: "i".into(),
             timeout: Duration::from_millis(30),
+            receipt: Duration::from_millis(30),
         };
         let server = tokio::spawn(async move {
             let (mut stream, _) = listener.accept().await.unwrap();

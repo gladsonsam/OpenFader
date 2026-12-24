@@ -17,6 +17,9 @@ use tokio_tungstenite::tungstenite::Message;
 
 /// More presses than the host can be busy with.
 const WAITING: usize = 256;
+/// The host answers a command within a minute, after any fade. The module
+/// waits a little longer than this.
+const RECEIPT: Duration = Duration::from_secs(63);
 
 /// Whether the host has to know which of these was pressed first. It decides
 /// what waits for what. Stopping never waits.
@@ -87,11 +90,20 @@ pub(crate) fn normalize(instance: &str, state: &Value, recorder: Value) -> Value
         }
     }
     let link = latest("link");
+    let mixer_connected = answers(&link);
     json!({"schema":"openfader.companion","version":1,"type":"feedback","instance_id":instance,
-        "observed_at_ms":now_ms(),"host":"connected","stale":false,"mixer_connected":link["state"] == "connected",
+        "observed_at_ms":now_ms(),"host":"connected","stale":false,"mixer_connected":mixer_connected,
         "link":link,"epoch":latest("sync_epoch")["epoch"],"strips":strips,"mute_groups":groups,
         "annotations":state["annotations"],"snapshot_history":state["snapshot_history"],
         "snapshots":latest("native_snapshots"),"shows":latest("shows"),"scenes":latest("scenes"),"caps":latest("caps"),"recorder":recorder})
+}
+/// Whether the values are those of a mixer that answers now, not the ones
+/// kept from before.
+fn answers(link: &Value) -> bool {
+    link["state"] == "connected"
+        && ["silent", "unread", "offline"]
+            .iter()
+            .all(|away| link[*away] != true)
 }
 fn unavailable(error: &str) -> Value {
     json!({"schema":"openfader.companion","version":1,"type":"feedback","observed_at_ms":now_ms(),
@@ -210,9 +222,9 @@ pub async fn run(path: &Path, timeout: Duration) -> Result<()> {
                 // A reply from a host that has since closed describes nothing current.
                 if !host.as_ref().is_some_and(|current| Arc::ptr_eq(current,&source)) { continue; }
                 match (state,recorder) {
-                    (Ok(state),Ok(recorder)) if state["version"] == 1 && state["frames"].is_array() => {
+                    (Ok(state),recorder) if state["version"] == 1 && state["frames"].is_array() => {
                         levels.snapshot(state["frames"].as_array().expect("checked frames"));
-                        let mut message = normalize(source.instance(),&state,recorder);
+                        let mut message = normalize(source.instance(),&state,recorder.unwrap_or(Value::Null));
                         // What the clock of the host shows now. It tells how old a press is.
                         if let Some(clock) = state["clock_ms"].as_u64() {
                             message["clock_ms"] = json!(clock + read.elapsed().as_millis() as u64);
@@ -227,7 +239,8 @@ pub async fn run(path: &Path, timeout: Duration) -> Result<()> {
             }
             _ = timer.tick() => {
                 if host.is_none() {
-                    match Host::discover(path, timeout.min(Duration::from_secs(2))).await {
+                    let found = Host::discover(path, timeout.min(Duration::from_secs(2))).await;
+                    match found.map(|found| found.waiting(RECEIPT)) {
                         Ok(current) => match current.socket().await {
                             Ok(mut session) => {
                                 if session.send(Message::Text(json!({"cmd":"hello","binary_meters":false}).to_string().into())).await.is_ok() {

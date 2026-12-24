@@ -29,9 +29,24 @@ class RemoteServer {
 /// TLS is established and the actual peer certificate checked before the
 /// HttpClient receives a socket and can send any request bytes.
 class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
-  RemoteHost._(this.endpoint, this._fingerprint, this.clientId, this._token);
+  RemoteHost._(this._endpoint, this._fingerprint, this.clientId, this._token);
   @override
-  final Uri endpoint;
+  Uri get endpoint => _endpoint;
+  Uri _endpoint;
+
+  /// Gives the addresses at which computers in this network say they are. Asked
+  /// only while this one does not answer.
+  Future<List<Uri>> Function()? nearby;
+
+  /// Called with the former address when the computer has a new one.
+  void Function(Uri before)? moved;
+
+  /// Since when it does not answer, and when to look for it next.
+  final _away = Stopwatch();
+  static const _firstSearch = Duration(seconds: 8);
+  static const _searchEvery = Duration(seconds: 30);
+  Duration _nextSearch = _firstSearch;
+  bool _searching = false;
   final String _fingerprint;
   final String clientId;
   @override
@@ -87,6 +102,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
       SecureSocket? connected;
       final future = SecureSocket.connect(endpoint.host, endpoint.port,
               context: context,
+              timeout: const Duration(seconds: 10),
               onBadCertificate: (cert) =>
                   sha256.convert(cert.der).toString() == fingerprint)
           .then<Socket>((socket) {
@@ -176,6 +192,36 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
     }
     return RemoteServer(endpoint, fingerprint, trustedFingerprint,
         challenge['password_required'] as bool);
+  }
+
+  /// The first of the [endpoints] where the computer with this [fingerprint]
+  /// answers. Only the holder of its private key can end the handshake, and
+  /// nothing else is sent.
+  static Future<Uri?> proven(Iterable<Uri> endpoints, String fingerprint) async {
+    Future<Uri?> prove(Uri endpoint) async {
+      try {
+        await _route(endpoint);
+        final socket = await SecureSocket.connect(
+          endpoint.host,
+          endpoint.port,
+          context: SecurityContext(withTrustedRoots: false),
+          onBadCertificate: (cert) =>
+              sha256.convert(cert.der).toString() == fingerprint,
+          timeout: const Duration(seconds: 3),
+        );
+        final cert = socket.peerCertificate;
+        socket.destroy();
+        return cert != null &&
+                sha256.convert(cert.der).toString() == fingerprint
+            ? endpoint
+            : null;
+      } catch (_) {
+        return null; // Another computer, or nobody.
+      }
+    }
+
+    final answers = await Future.wait(endpoints.take(16).map(prove));
+    return answers.nonNulls.firstOrNull;
   }
 
   /// [kept] is the [signInToken] of the last sign-in to this server.
@@ -277,15 +323,34 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
       Duration timeout = const Duration(seconds: 4)}) async {
     final client = _client(endpoint, fingerprint);
     try {
+      return await _exchange(client, endpoint, path,
+          token: token, body: body, refused: refused, timeout: timeout);
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  /// Leaves no connection behind in [client] that did not answer in time.
+  static Future<Map<String, dynamic>> _exchange(
+      HttpClient client, Uri endpoint, String path,
+      {String? token,
+      Map<String, dynamic>? body,
+      Object? refused,
+      required Duration timeout}) async {
+    HttpClientRequest? open;
+    try {
       // A long verification only delays response headers. Connection setup
       // and the small JSON acknowledgement still need short deadlines.
       final ioTimeout = timeout > const Duration(minutes: 1)
           ? const Duration(seconds: 10)
           : timeout;
       final uri = endpoint.replace(scheme: 'http', path: path);
-      final req =
-          await (body == null ? client.getUrl(uri) : client.postUrl(uri))
-              .timeout(ioTimeout);
+      final opening = body == null ? client.getUrl(uri) : client.postUrl(uri);
+      final req = await opening.timeout(ioTimeout, onTimeout: () {
+        opening.then((opened) => opened.abort(), onError: (_) {});
+        throw TimeoutException('The computer does not answer', ioTimeout);
+      });
+      open = req;
       req.followRedirects = false;
       req.headers.set(HttpHeaders.acceptHeader, 'application/json');
       if (token != null) {
@@ -296,7 +361,8 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
         req.write(jsonEncode(body));
       }
       final response = await req.close().timeout(timeout);
-      final text = await utf8.decoder.bind(response).join().timeout(ioTimeout);
+      final text =
+          await utf8.decoder.bind(response.timeout(ioTimeout)).join();
       if (response.statusCode == 401 || response.statusCode == 403) {
         throw refused ?? StateError(
             'Password incorrect, or access denied (HTTP ${response.statusCode})');
@@ -312,9 +378,27 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
       final value = jsonDecode(text);
       if (value is! Map) throw const FormatException('Invalid response');
       return Map<String, dynamic>.from(value);
-    } finally {
-      client.close(force: true);
+    } catch (_) {
+      open?.abort();
+      rethrow;
     }
+  }
+
+  /// Keeps its connections open between the many requests of the recorder.
+  /// Each new one checks the certificate like any other.
+  HttpClient? _requests;
+  Uri? _requestsTo;
+
+  HttpClient _requestClient(Uri endpoint) {
+    if (_requestsTo != endpoint) _endRequests();
+    _requestsTo = endpoint;
+    return _requests ??= _client(endpoint, _fingerprint);
+  }
+
+  /// A request that still runs may end, unless [now].
+  void _endRequests({bool now = false}) {
+    _requests?.close(force: now);
+    _requests = null;
   }
 
   String get _credential =>
@@ -331,14 +415,17 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
     if (!RegExp(r'^[a-z]+(?:/[a-z]+)*$').hasMatch(path)) {
       throw ArgumentError.value(path);
     }
-    return _request(endpoint, _fingerprint, '/api/recorder/v1/$path',
-        token: _credential, body: body, timeout: timeout);
+    final token = _credential, endpoint = this.endpoint;
+    return _exchange(
+        _requestClient(endpoint), endpoint, '/api/recorder/v1/$path',
+        token: token, body: body, timeout: timeout);
   }
 
   /// Permanently drops in-memory credentials and closes the active socket.
   Future<void> disconnect() async {
     _disposed = true;
     _token = null;
+    _endRequests(now: true);
     final socket = _socket;
     _socket = null;
     await socket?.close();
@@ -350,6 +437,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
   Future<void> _open() async {
     final token = _credential;
     if (_socket != null) return;
+    final endpoint = this.endpoint;
     await _route(endpoint);
     SecureSocket? wire;
     final client = _client(
@@ -374,6 +462,10 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
       resetMailbox();
       _socket = socket;
       _wire = wire;
+      _away
+        ..stop()
+        ..reset();
+      _nextSearch = _firstSearch;
       socket.listen((data) {
         if (identical(_socket, socket)) receiveHostData(data, socket.add);
       }, onDone: () {
@@ -394,14 +486,41 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
           token: token,
         );
         if (known == null && !_disposed) removed.value = true;
+      } else if (!_disposed) {
+        _away.start();
+        unawaited(_search());
       }
       rethrow;
+    }
+  }
+
+  /// The computer can have another address by now.
+  Future<void> _search() async {
+    final nearby = this.nearby;
+    if (nearby == null || _searching || _away.elapsed < _nextSearch) return;
+    _searching = true;
+    final before = _endpoint;
+    try {
+      final found = await proven([
+        for (final other in await nearby())
+          if (other != before) other,
+      ], _fingerprint);
+      if (found == null || _disposed || _socket != null) return;
+      _endpoint = found;
+      askHost(null);
+      moved?.call(before);
+    } catch (_) {
+      // The next search can find it.
+    } finally {
+      _nextSearch = _away.elapsed + _searchEvery;
+      _searching = false;
     }
   }
 
   /// Ends a dead connection without a last word. What still waits in it is
   /// thrown away, so that no edit from before arrives when the network is back.
   void _drop() {
+    _endRequests();
     final wire = _wire;
     _socket = null;
     _wire = null;

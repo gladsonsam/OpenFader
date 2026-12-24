@@ -327,6 +327,7 @@ pub(super) async fn keep_restoring(app: AppState) {
         // Held to the end, so that switching one off cannot fall in between.
         let mut listener = app.remote.listener.lock().await;
         let native = restore_app(&app, &mut listener).await;
+        *app.remote.app_startup_error.lock().unwrap() = native.as_ref().err().cloned();
         let web = restore(&app).await;
         *app.remote.web_startup_error.lock().unwrap() = web.as_ref().err().cloned();
         if native.is_ok() && web.is_ok() {
@@ -437,6 +438,17 @@ pub(super) async fn status(app: &AppState) -> serde_json::Value {
         .unwrap_or_default();
     serde_json::json!({"web_enabled":listener.is_some(),"web_port":listener.as_ref().map(|(a,_,_)|a.port()),"web_bind":listener.as_ref().map(|(a,_,_)|a.ip().to_string()),"web_urls":urls,"web_assets_available":available,"web_reason":if !available {Some("Browser app is missing from this installation".to_owned())} else {app.remote.web_startup_error.lock().unwrap().clone()}})
 }
+pub(super) fn bind_error(port: u16, what: &str, error: std::io::Error) -> String {
+    match error.kind() {
+        std::io::ErrorKind::AddrInUse => {
+            format!("Port {port} is already in use. Stop the other server and try again.")
+        }
+        std::io::ErrorKind::PermissionDenied => {
+            format!("Permission denied for {what} on port {port}.")
+        }
+        _ => format!("Could not start {what} on port {port}: {error}"),
+    }
+}
 pub(super) async fn enable(app: &AppState, ip: std::net::IpAddr, port: u16) -> Result<(), String> {
     let Some(dir) = app
         .remote
@@ -458,15 +470,7 @@ pub(super) async fn enable(app: &AppState, ip: std::net::IpAddr, port: u16) -> R
     }
     let bound = tokio::net::TcpListener::bind((ip, port))
         .await
-        .map_err(|e| match e.kind() {
-            std::io::ErrorKind::AddrInUse => {
-                format!("Port {port} is already in use. Stop the other server and try again.")
-            }
-            std::io::ErrorKind::PermissionDenied => {
-                format!("Permission denied for browser port {port}.")
-            }
-            _ => format!("Could not start web access on port {port}: {e}"),
-        })?;
+        .map_err(|e| bind_error(port, "web access", e))?;
     let addr = bound.local_addr().map_err(|e| e.to_string())?;
     let (stop, stopped) = tokio::sync::oneshot::channel();
     let mut state = app.clone();
@@ -543,6 +547,7 @@ mod tests {
             web_dir: Some(root.clone()),
             web_preferences: Some(root.join("web-host.json")),
             web_startup_error: std::sync::Mutex::new(None),
+            app_startup_error: std::sync::Mutex::new(None),
             microphone_authorized: std::sync::atomic::AtomicBool::new(false),
         });
         (

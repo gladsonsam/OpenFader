@@ -115,6 +115,13 @@ class ShellJoinHostStore extends ChangeNotifier implements JoinHostStore {
       : _status['web_reason'] as String? ?? 'Browser app unavailable';
 
   @override
+  String? get appProblem =>
+      appAccess ? null : _status['app_reason'] as String?;
+  @override
+  String? get webProblem =>
+      webAddress != null ? null : _status['web_reason'] as String?;
+
+  @override
   bool get complete {
     if (role != RemoteRole.musician) return true;
     final targets = access?.targets ?? const [];

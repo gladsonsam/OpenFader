@@ -188,6 +188,22 @@ class RecentMixers extends ChangeNotifier {
     await _save();
   }
 
+  /// The computer or mixer of this row has a new address.
+  Future<void> move(String before, String addr) async {
+    final i = _items.indexWhere((r) => r.addr == before);
+    if (i < 0 || before == addr) return;
+    final old = _items[i];
+    _items[i] = RecentMixerEntry(
+        name: old.name == before ? '' : old.name,
+        addr: addr,
+        driver: old.driver,
+        model: old.model,
+        reportedName: old.reportedName);
+    final moved = _items[i];
+    _items.removeWhere((r) => r.addr == addr && !identical(r, moved));
+    await _save();
+  }
+
   Future<void> forget(String addr) async {
     _items.removeWhere((r) => r.addr == addr);
     await LastViews.forget(addr);

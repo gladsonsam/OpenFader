@@ -1284,6 +1284,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   final _hostLooked = Stopwatch();
   bool _hostAsked = false;
+  int _hostMissed = 0;
 
   /// Asks now and then whether the host is back, while its last view is shown.
   void _lookForHost() {
@@ -1304,7 +1305,25 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final addr = PrefsService.instance.lastMixerAddr;
     unawaited(() async {
       try {
-        await RemoteHost.inspect(addr);
+        final endpoint = RemoteHost.parseAddress(addr);
+        final prefs = await SharedPreferences.getInstance();
+        final known = prefs.getString(RemoteHost.pinKey(endpoint));
+        var here = false;
+        try {
+          final server = await RemoteHost.inspect(
+            addr,
+            trustedFingerprint: known,
+          );
+          here = !server.identityChanged;
+        } catch (_) {
+          // It can be somewhere else.
+        }
+        if (here) {
+          _hostMissed = 0;
+        } else if (++_hostMissed % 6 != 0 ||
+            await _movedTo(endpoint, known) == null) {
+          return;
+        }
         if (mounted && _joining && !_serverConnecting) _retryView();
       } catch (_) {
         // Still away.
@@ -1638,6 +1657,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   /// A control surface goes on moving the mixer.
   bool get _midiUsed => _mixer.midi.on && _mixer.midi.input != null;
 
+  /// The page of another computer is over this one. What the engine here says
+  /// is still read, so that nothing piles up, but without meters.
+  bool _covered = false;
+
   bool _toldQuiet = false;
 
   /// The connection to the host that was told. A new one starts with meters.
@@ -1650,7 +1673,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       _quietSession = api.polledSession;
       _toldQuiet = false;
     }
-    final quiet = _resting;
+    final quiet = _resting || _covered;
     if (_toldQuiet == quiet) return;
     _toldQuiet = quiet;
     if (!await widget.store.setQuiet(quiet) && _toldQuiet == quiet) {
@@ -1659,7 +1682,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   int? _loopMs;
-  int get _loopEvery => _resting
+  int get _loopEvery => _resting || _covered
       ? 1000
       // A page waits for what the mixer sends.
       : _viewWait.isRunning || _conn.probing
@@ -1686,6 +1709,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       _restWhenAway();
       unawaited(_tellQuiet());
       await widget.store.pollMeters();
+      if (_covered) return;
       _settings.pollTalkback();
       _monitor.poll();
       _fx.syncMeters();
@@ -1801,12 +1825,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     });
     if (_joining) _updateViewNote();
     try {
-      final endpoint = RemoteHost.parseAddress(address);
       final prefs = await SharedPreferences.getInstance();
-      final server = await RemoteHost.inspect(
-        address,
-        trustedFingerprint: prefs.getString(RemoteHost.pinKey(endpoint)),
-      );
+      final server = await _inspectServer(RemoteHost.parseAddress(address));
+      final endpoint = server.endpoint;
       if (!mounted || left()) return;
       if (server.identityChanged) {
         final trust = await showConsoleDialog<bool>(
@@ -1859,6 +1880,65 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         if (_joining) _updateViewNote();
       }
       _takeJoinLink();
+    }
+  }
+
+  /// Asks who is at [endpoint]. When it is not the computer that was there
+  /// before, that one can have a new address.
+  Future<RemoteServer> _inspectServer(Uri endpoint) async {
+    final prefs = await SharedPreferences.getInstance();
+    final known = prefs.getString(RemoteHost.pinKey(endpoint));
+    RemoteServer? server;
+    Object? failure;
+    try {
+      server = await RemoteHost.inspect(
+        '$endpoint',
+        trustedFingerprint: known,
+      );
+      if (!server.identityChanged) return server;
+    } catch (error) {
+      failure = error;
+    }
+    if (await _movedTo(endpoint, known) case final moved?) {
+      return RemoteHost.inspect('$moved', trustedFingerprint: known);
+    }
+    return server ?? (throw failure!);
+  }
+
+  /// The new address of the computer that was at [endpoint]. Only one that
+  /// proves its [fingerprint] counts, whatever it is called.
+  Future<Uri?> _movedTo(Uri endpoint, String? fingerprint) async {
+    if (kIsWeb || fingerprint == null || !mounted) return null;
+    final others = [
+      for (final other in await _conn.computersNearby())
+        if (other != endpoint) other,
+    ];
+    final moved = await RemoteHost.proven(others, fingerprint);
+    if (moved != null) await _noteMove(endpoint, moved, fingerprint);
+    return moved;
+  }
+
+  /// Everything kept for the old address goes on at the new one.
+  Future<void> _noteMove(Uri from, Uri to, String fingerprint) async {
+    final before = '$from', addr = '$to';
+    final prefs = PrefsService.instance;
+    try {
+      await (await SharedPreferences.getInstance()).setString(
+        RemoteHost.pinKey(to),
+        fingerprint,
+      );
+      await RecentMixers.instance.move(before, addr);
+      await prefs.moveLast(before, addr);
+      if (prefs.lastMixerAddr == before) {
+        await RecentMixers.rememberLastConnection(
+          addr,
+          MixerType.server.driver,
+        );
+        await prefs.setLastMixerAddr(addr);
+      }
+      await LastViews.forget(before);
+    } catch (_) {
+      // It is connected all the same, and the next start searches again.
     }
   }
 
@@ -1946,7 +2026,13 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       if (!mounted || left?.call() == true) return null;
       // The same message can come again after this.
       setState(() => _serverConnectionError = null);
-      _shellLoop?.cancel();
+      _covered = true;
+      unawaited(_tellQuiet());
+      _restartLoop();
+      host.nearby = () async =>
+          _away || !mounted ? const [] : await _conn.computersNearby();
+      host.moved = (before) =>
+          unawaited(_noteMove(before, host.endpoint, host.fingerprint));
       // The server page goes on with the same view, in the same place.
       final view = _lastView, progress = _viewStatus.progress.value;
       _lastView = null;
@@ -1987,7 +2073,13 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     } finally {
       remoteStore?.dispose();
       await host.disconnect();
-      if (mounted) _restartLoop();
+      final covered = _covered;
+      _covered = false;
+      if (mounted) {
+        if (covered) _waitForLevels();
+        unawaited(_tellQuiet());
+        _restartLoop();
+      }
     }
   }
 
@@ -2696,6 +2788,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       mixerName: _mixer.connectionDisplayName,
       onReconnect: _personalMix.active ? null : () => _go(AppTab.connect),
       host: _givesAccess,
+      covered: () => _covered,
       barTells: () =>
           store.engine.driver != 'sim' &&
           (store.losingHost || !store.engine.connected) &&

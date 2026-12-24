@@ -934,6 +934,17 @@ class PrefsService extends ChangeNotifier {
     await setLastPage(addr, '');
   }
 
+  /// The same mixer or computer has a new address.
+  Future<void> moveLast(String before, String addr) async {
+    if (lastRole(before) case final role when role.isNotEmpty) {
+      await setLastRole(addr, role);
+    }
+    if (lastPage(before) case final page when page.isNotEmpty) {
+      await setLastPage(addr, page);
+    }
+    await forgetLast(before);
+  }
+
   Future<void> forgetAllLast() async {
     final prefs = await _store();
     await prefs.remove(_roleKey);

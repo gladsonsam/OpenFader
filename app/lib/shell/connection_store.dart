@@ -710,6 +710,42 @@ class ShellConnectionStore extends ShellStoreAdapter
     }
   }
 
+  /// Where computers with OpenFader say they are. That proves nothing, so
+  /// whoever uses an address has to check who answers there.
+  Future<List<Uri>> computersNearby() async {
+    if (isDisposed || _probing) return const [];
+    List<Uri> found() => [
+      for (final server in engine.servers)
+        if (!server.opensBrowser) Uri.parse(server.url),
+    ];
+    if (_scanning) {
+      while (_scanning && !isDisposed) {
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+      }
+      return isDisposed ? const [] : found();
+    }
+    final request = 'computers-${DateTime.now().microsecondsSinceEpoch}';
+    engine.serverDiscoveryRequest = request;
+    final waited = Stopwatch()..start();
+    try {
+      await WifiNet.scanStart();
+      if (isDisposed) return const [];
+      send(Cmds.discoverDevices(request));
+      while (engine.deviceOperationComplete?['request_id'] != request) {
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+        if (isDisposed ||
+            engine.serverDiscoveryRequest != request ||
+            waited.elapsed > const Duration(seconds: 10)) {
+          return const [];
+        }
+      }
+      return found();
+    } finally {
+      // A search that somebody asked for meanwhile goes on.
+      if (!_scanning) await WifiNet.scanStop();
+    }
+  }
+
   @override
   Future<void> scanIfAllowed() async {
     final run = _connectionRun;
