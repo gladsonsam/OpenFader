@@ -1149,6 +1149,7 @@ class _CustomButtonKeyState extends State<CustomButtonKey>
       return;
     }
     if (_action.kind == ButtonKind.level) {
+      if (_tooHigh(_action)) return _say('$_overLimit.');
       final held = _HeldLevel.press(this, controller, _action);
       // Otherwise it tells why not.
       held == null ? unawaited(_run()) : _held.add(held);
@@ -1175,6 +1176,18 @@ class _CustomButtonKeyState extends State<CustomButtonKey>
     }
   }
 
+  static const _overLimit = 'The level is over the limit of this device';
+
+  /// Held, the level could not come back.
+  bool _tooHigh(ButtonAction action) {
+    final level = widget.controller.buttonLevel(action).$1;
+    return level != null &&
+        level.ready &&
+        level.now.isFinite &&
+        !level.isAt(action.level!) &&
+        !level.mayReturn;
+  }
+
   /// Steps with a level among them. What cannot be used now stays out of it
   /// and is told.
   void _holdSteps() {
@@ -1185,6 +1198,8 @@ class _CustomButtonKeyState extends State<CustomButtonKey>
       if (now.gone) continue;
       if (!now.holds) {
         left.add('${buttonActionLabel(step)}. ${now.reason ?? 'Cannot be held'}');
+      } else if (step.kind == ButtonKind.level && _tooHigh(step)) {
+        left.add('${buttonActionLabel(step)}. $_overLimit');
       } else if (step.kind == ButtonKind.level) {
         final held = _HeldLevel.press(this, controller, step);
         if (held != null) _held.add(held);

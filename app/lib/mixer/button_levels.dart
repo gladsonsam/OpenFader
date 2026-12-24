@@ -57,6 +57,10 @@ class ButtonLevel {
   /// Whether the limit of this device lets it go up to [db].
   bool mayReach(double db) => mix != null || _store.faderMayReach(_at, db);
 
+  /// Whether this device could put it back where it is now. A level at the
+  /// limit itself counts, however it was rounded.
+  bool get mayReturn => mayReach(faderDb(now) - .1);
+
   void setDb(double db) {
     final position = switch (_at) {
       final at? => _store.stripLevelPosition(at, mix, db),
