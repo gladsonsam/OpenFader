@@ -1,6 +1,7 @@
 //! Guarded live scene transitions. Keep a muted source closed while the
 //! rest of the snapshot is restored. A refusal never starts a rollback.
 use super::*;
+use crate::side_by_side::{side_by_side, Step};
 use anyhow::{ensure, Result};
 use openfader_core::{
     layer_action::{Control, SceneLinks},
@@ -579,25 +580,17 @@ impl ScopedSceneFade<'_> {
         now: impl Fn((StripId, f32, bool)) -> Option<(StripId, f32, bool)>,
         closes: bool,
     ) -> Result<()> {
-        use futures::stream::{StreamExt, TryStreamExt};
         use openfader_core::show::FadeDriver;
-        let mut pairs = BTreeMap::<u16, Vec<(StripId, f32, bool)>>::new();
-        for row in targets.iter().filter_map(|row| now(*row)) {
-            if !closes || row.2 {
-                pairs.entry(row.0 .0 / 2).or_default().push(row);
+        let mut pairs = BTreeMap::<u16, Vec<Step<'_>>>::new();
+        for (strip, level, mute) in targets.iter().filter_map(|row| now(*row)) {
+            if closes && !mute {
+                continue;
             }
-        }
-        let mut work = Vec::<futures::future::BoxFuture<'_, Result<()>>>::new();
-        for rows in pairs.into_values() {
-            work.push(Box::pin(async move {
-                for (strip, level, _) in rows {
-                    if closes {
-                        self.fade_set_mute(strip, true).await?;
-                    } else {
-                        self.fade_set_fader(strip, level).await?;
-                    }
+            pairs.entry(strip.0 / 2).or_default().push(Box::pin(async move {
+                match closes {
+                    true => self.fade_set_mute(strip, true).await,
+                    false => self.fade_set_fader(strip, level).await,
                 }
-                Ok(())
             }));
         }
         // A long fade moves as many.
@@ -605,10 +598,7 @@ impl ScopedSceneFade<'_> {
             true => self.driver.scene_strips_at_once().max(glide::AT_ONCE),
             false => 1,
         };
-        futures::stream::iter(work)
-            .buffer_unordered(at_once)
-            .try_collect::<()>()
-            .await
+        side_by_side(pairs.into_values().collect(), at_once).await
     }
 
     pub(super) async fn after_levels(&self) -> Result<()> {

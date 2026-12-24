@@ -598,23 +598,23 @@ impl Engine {
         check: &(dyn Fn() -> anyhow::Result<()> + Send + Sync),
     ) -> anyhow::Result<()> {
         if review.rack.is_empty() && !drv.guarded_scene_fx() {
-            use futures::stream::{StreamExt, TryStreamExt};
-            let slots: Vec<_> = fx.iter().map(|row| async move {
-                check()?;
-                drv.fx_apply_row(row.slot, &row.fx_type, row.on, row.bypass, &row.params)
-                    .await?;
-                check()?;
-                let insert = row.insert.as_ref();
-                if let Some(insert) = insert.filter(|insert| insert.provider == drv.name()) {
-                    drv.set_fx_insert(row.slot, insert.enabled).await?;
+            let mut slots = Vec::<Vec<crate::side_by_side::Step<'_>>>::new();
+            for row in fx {
+                let step: crate::side_by_side::Step<'_> = Box::pin(async move {
                     check()?;
-                }
-                Ok(())
-            }).collect();
-            return futures::stream::iter(slots)
-                .buffer_unordered(drv.scene_strips_at_once())
-                .try_collect()
-                .await;
+                    drv.fx_apply_row(row.slot, &row.fx_type, row.on, row.bypass, &row.params)
+                        .await?;
+                    check()?;
+                    let insert = row.insert.as_ref();
+                    if let Some(insert) = insert.filter(|insert| insert.provider == drv.name()) {
+                        drv.set_fx_insert(row.slot, insert.enabled).await?;
+                        check()?;
+                    }
+                    Ok(())
+                });
+                slots.push(vec![step]);
+            }
+            return crate::side_by_side::side_by_side(slots, drv.scene_strips_at_once()).await;
         }
         for row in fx {
             check()?;
