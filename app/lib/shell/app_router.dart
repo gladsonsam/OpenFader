@@ -11,6 +11,7 @@ import '../boot/host_transport.dart';
 import '../core/app_window.dart';
 import '../core/client_policy.dart';
 import '../core/held_pointers.dart';
+import '../core/screen_awake.dart';
 import '../core/wifi_net.dart';
 import '../core/join_link.dart';
 import '../boot/browser_place.dart';
@@ -1686,6 +1687,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     if (_desktopQuitting) return;
     try {
       _restWhenAway();
+      ScreenAwake.instance.use(
+        this,
+        !_showStart || _lastView != null || widget.store.engine.connected,
+      );
       unawaited(_tellQuiet());
       await widget.store.pollMeters();
       if (_covered) return;
@@ -1739,6 +1744,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    ScreenAwake.instance.use(this, false);
     widget.desktop?.detach(this);
     widget.store.removeListener(_updateDesktopStatus);
     _recorder.removeListener(_updateDesktopStatus);

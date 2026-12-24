@@ -49,7 +49,7 @@ Things to know:
 
 - **Appearance:** Dark or Light. Dark is the default. **High contrast** makes text and lines stronger in both. **Accent color** is **Lime**, **Ocean**, **Violet** or **Your own color**.
 - **Interface size:** Comfortable, Compact, Large, Larger or Largest.
-- **Keep screen awake:** stop the device sleeping while OpenFader is open. On by default.
+- **Keep screen awake:** stop the device sleeping while a mixer is open. On by default.
 - **Meters:** **Refresh rate**, **Peak hold** and **Hold clip indicators**. A lower rate saves battery.
 - **Faders and selecting:**
   - **Larger fader touch targets** makes fader caps and keys easier to hit. On by default.

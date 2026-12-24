@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../boot/boot_controller.dart';
 import '../boot/launch_screen.dart';
 import '../core/held_pointers.dart';
+import '../core/screen_awake.dart';
 import '../desktop/page_windows.dart';
 import '../mixer/components/bar_keys.dart';
 import '../mixer/components/meter.dart';
@@ -121,6 +122,7 @@ class _PageWindowShellState extends State<PageWindowShell>
     );
     WidgetsBinding.instance.addObserver(this);
     _foreground(WidgetsBinding.instance.lifecycleState);
+    ScreenAwake.instance.use(this, true);
     PrefsService.instance.addListener(_onPrefs);
     _tune();
     _showTitle();
@@ -128,6 +130,7 @@ class _PageWindowShellState extends State<PageWindowShell>
 
   @override
   void dispose() {
+    ScreenAwake.instance.use(this, false);
     _loop?.cancel();
     PrefsService.instance.removeListener(_onPrefs);
     WidgetsBinding.instance.removeObserver(this);
