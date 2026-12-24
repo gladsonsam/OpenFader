@@ -357,6 +357,16 @@ abstract interface class _Holding {
   void release();
 }
 
+/// The control of [action], however many buttons have it.
+Object _controlOf(ButtonAction action) =>
+    (action.kind, action.target, action.mix);
+
+/// Whether what was let go can be sent, or read, now.
+bool _answers(MixerController controller, Object session) =>
+    controller.connected &&
+    !controller.store.engine.mixerSilent &&
+    controller.store.connectionEpoch == session;
+
 /// A level that goes back to the one before, unless somebody moved it since.
 class _HeldLevel implements _Holding {
   static final _all = <_HeldLevel>{};
@@ -406,6 +416,7 @@ class _HeldLevel implements _Holding {
       final shown = level.now;
       if (shown.isFinite) held._shown = shown;
     }
+    controller.store.forgetLetGo(_controlOf(action));
     _all.add(held);
     if (held._ofMix) controller.store.beforeMixChange.add(held._leaveMix);
     return held;
@@ -464,22 +475,36 @@ class _HeldLevel implements _Holding {
     _finish();
     if (arrived || ButtonLevel.same(now, _shown)) {
       controller.store.asOneChange(button, () => level.move(_before));
+      _follow();
     }
   }
 
   void _giveUp() {
     if (_done) return;
     _finish();
+    if (!_answers(controller, _session)) return _follow();
     final now = controller.buttonLevel(action).$1?.now ?? double.nan;
-    if (controller.store.connectionEpoch == _session &&
-        ButtonLevel.same(now, _before)) {
-      return;
-    }
-    controller.store.showControlNotice(
-      'Check the level of ${action.name}. It may still be at '
-      '${buttonLevelText(action)}.',
-    );
+    if (ButtonLevel.same(now, _before)) return;
+    controller.store.showControlNotice(_notice);
   }
+
+  String get _notice =>
+      'Check the level of ${action.name}. It may still be at '
+      '${buttonLevelText(action)}.';
+
+  void _follow() => controller.store.followLetGo(
+    _controlOf(action),
+    notice: _notice,
+    still: () {
+      if (!controller.connected) return null;
+      final level = controller.buttonLevel(action).$1;
+      if (level == null || !level.ready || !level.now.isFinite) return null;
+      final now = level.now;
+      return !ButtonLevel.same(now, _before) &&
+          (ButtonLevel.same(now, _sent) || ButtonLevel.same(now, _shown));
+    },
+    waiting: () => controller.buttonLevel(action).$1?.confirmed == false,
+  );
 
   void _finish() {
     _done = true;
@@ -499,13 +524,18 @@ class _Held implements _Holding {
 
   /// A mute belongs to the mix it was made in, so it ends with that mix.
   final bool _ofMix;
+  final Object _session;
+  final String _mix;
   final Listenable _changes;
   Timer? _patience;
   bool _done = false;
 
   _Held(this.button, this.controller, this.action, this.to)
     : _ofMix = action.kind == ButtonKind.mute,
+      _session = controller.store.connectionEpoch,
+      _mix = controller.store.mixerFaderDestination,
       _changes = _ButtonNow.changes(controller, action) {
+    controller.store.forgetLetGo(_controlOf(action));
     if (_ofMix) controller.store.beforeMixChange.add(_leaveMix);
   }
 
@@ -525,24 +555,43 @@ class _Held implements _Holding {
   /// The mixer can report the first change after the finger is up.
   void _back() {
     if (_done) return;
+    // Another connection has values of its own, so nothing is sent to it.
+    if (controller.store.connectionEpoch != _session) return _giveUp();
     final now = _ButtonNow.of(controller, action);
     if (!now.holds || now.on != to) return;
     _finish();
     controller.store.asOneChange(button, () => now.act?.call());
+    _follow();
   }
 
   void _giveUp() {
     if (_done) return;
     _finish();
+    if (!_answers(controller, _session)) return _follow();
     if (_ButtonNow.of(controller, action).on == !to) return;
+    controller.store.showControlNotice(_notice);
+  }
+
+  void _follow() => controller.store.followLetGo(
+    _controlOf(action),
+    notice: _notice,
+    still: () {
+      if (_ofMix && controller.store.mixerFaderDestination != _mix) return null;
+      final now = _ButtonNow.of(controller, action);
+      // A mute has no value until it is read. The others say why not.
+      if (now.on == null || !_ofMix && now.reason != null) return null;
+      return now.on == to;
+    },
+    waiting: () => !_ButtonNow.of(controller, action).confirmed,
+  );
+
+  String get _notice {
     final name = action.kind == ButtonKind.muteGroup
         ? 'Mute group ${action.name}'
         : action.kind == ButtonKind.effect
         ? action.name
         : '${action.name} ${action.kind.label.toLowerCase()}';
-    controller.store.showControlNotice(
-      'Check $name. It may still be ${to ? 'on' : 'off'}.',
-    );
+    return 'Check $name. It may still be ${to ? 'on' : 'off'}.';
   }
 
   void _finish() {
@@ -580,8 +629,30 @@ class CustomButtonKey extends StatefulWidget {
   State<CustomButtonKey> createState() => _CustomButtonKeyState();
 }
 
-class _CustomButtonKeyState extends State<CustomButtonKey> {
+class _CustomButtonKeyState extends State<CustomButtonKey>
+    with WidgetsBindingObserver {
   final _held = <_Holding>[];
+
+  /// Held by a key. The key can come up in another window, unseen here.
+  bool _byKey = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) return;
+    if (_held.isEmpty) return;
+    if (!_byKey && state == AppLifecycleState.inactive) return;
+    _release();
+    // The app can stop before the next turn of the writes.
+    if (state != AppLifecycleState.inactive) {
+      widget.controller.store.sendWaitingEdits();
+    }
+  }
 
   ButtonAction get _action => widget.button.action;
   _ButtonNow get _now => _ButtonNow.of(widget.controller, _action);
@@ -1008,6 +1079,12 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
     }
   }
 
+  void _pressKey() {
+    if (_held.isNotEmpty) return;
+    _press();
+    _byKey = _held.isNotEmpty;
+  }
+
   /// For a screen reader, which cannot hold: once is held, once more is let go.
   void _tapHeld() {
     if (widget.button.actions.every((action) => action.kind.switches)) {
@@ -1023,6 +1100,7 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
   }
 
   void _release() {
+    _byKey = false;
     for (final held in _held) {
       held.release();
     }
@@ -1037,6 +1115,7 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _release();
     super.dispose();
   }
@@ -1151,7 +1230,7 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
       label: spoken,
       onTap: _tapHeld,
       excludeSemantics: true,
-      child: ConsoleFocus(onPress: _press, onRelease: _release, child: RawGestureDetector(
+      child: ConsoleFocus(onPress: _pressKey, onRelease: _release, child: RawGestureDetector(
         behavior: HitTestBehavior.opaque,
         excludeFromSemantics: true,
         gestures: {

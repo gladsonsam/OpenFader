@@ -594,4 +594,8 @@ abstract interface class KeyListenStore {
   bool destinationControlIsCurrent(DestinationControlVm control);
   Future<DestinationEditResult> setDestinationControlWithReceipt(
       DestinationControlVm control, double value);
+
+  /// Tells when [control] stays on, after it was let go without an answer.
+  /// With [again] it is held again.
+  void followSwitch(DestinationControlVm control, {bool Function()? again});
 }
