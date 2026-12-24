@@ -289,7 +289,9 @@ mixin _AppStoreAssignments on _AppStoreContext {
     final edit = _assignmentEdit;
     _assignmentEdit = null;
     if (edit == null) return;
-    edit.done.complete(ChannelAssignmentResult(error));
+    edit.done.complete(
+      ChannelAssignmentResult(error, verified: edit.verified),
+    );
     notifyListeners();
   }
 
@@ -354,6 +356,7 @@ mixin _AppStoreAssignments on _AppStoreContext {
       // Events have no request ID: even own-writer verified state can be an
       // earlier ABA edit. Report observation only; let dispatch errors win.
       edit.observed = true;
+      edit.verified = event['authority'] == 'verified';
       if (edit.sent) _finishAssignmentEdit(null);
     }
   }
@@ -364,7 +367,7 @@ class _ChannelAssignmentEdit {
   final String id;
   final bool value;
   final double deadline;
-  bool sent = false, observed = false;
+  bool sent = false, observed = false, verified = false;
   final done = Completer<ChannelAssignmentResult>();
   _ChannelAssignmentEdit(this.target, this.id, this.value, this.deadline);
 }

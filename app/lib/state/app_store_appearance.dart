@@ -593,11 +593,12 @@ mixin _AppStoreAppearance on _AppStoreContext {
     final unavailable = nameEditError(target);
     if (unavailable != null) return unavailable;
     final rules = parameterTextRules(engine.parameterMetadata['name']);
-    if ((!nameCanBeEmpty(target) && name.trim().isEmpty) ||
-        name.runes.any(
-          (r) =>
-              r < 32 || (r >= 127 && r <= 159) || (r >= 0xd800 && r <= 0xdfff),
-        )) {
+    if (!nameCanBeEmpty(target) && name.trim().isEmpty) {
+      return 'Enter a name.';
+    }
+    if (name.runes.any(
+      (r) => r < 32 || (r >= 127 && r <= 159) || (r >= 0xd800 && r <= 0xdfff),
+    )) {
       return 'Use a name without hidden or unusual characters.';
     }
     final maxBytes = nameByteLimit;

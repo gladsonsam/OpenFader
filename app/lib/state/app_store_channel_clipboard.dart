@@ -376,6 +376,7 @@ extension _ChannelClipboard on _AppStorePresets {
     final plan = _channelPlans[proposal];
     _channelPlans[proposal] = null;
     var confirmed = 0, attempted = 0;
+    var before = const <String, Object?>{};
     final total = proposal.settings;
     _PresetRecall? recall;
     try {
@@ -407,6 +408,10 @@ extension _ChannelClipboard on _AppStorePresets {
       if (jsonEncode(snapshot) != jsonEncode(plan.snapshot)) {
         throw StateError('Processing changed. Review again.');
       }
+      before = {
+        for (final field in plan.changes)
+          field: settingOf(target.identity.channel, field),
+      };
       for (final field in plan.changes) {
         preset?.check();
         if (preset == null && !identical(_channelClipboard, copy)) {
@@ -447,6 +452,16 @@ extension _ChannelClipboard on _AppStorePresets {
         total: total,
       );
     } finally {
+      if (plan != null &&
+          attempted > 0 &&
+          recall != null &&
+          recall.target.session == engine.session) {
+        _noteUndoPaste(
+          plan.preset == null ? 'paste on' : 'preset on',
+          recall.target.channel,
+          before,
+        );
+      }
       if (recall != null) _endChannelProcessing(recall);
     }
   }

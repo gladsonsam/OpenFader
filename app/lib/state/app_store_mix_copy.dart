@@ -617,7 +617,13 @@ mixin _AppStoreMixCopy on _AppStoreContext {
     if (result['status'] == 'verified' &&
         preview.matchesProgress(progress, complete: true)) {
       final to = preview.menu.shortTitle(preview.to);
-      if (!preview.isPreset) _noteUndoSends('copy to $to', preview.undoSends);
+      if (!preview.isPreset) {
+        _noteUndoSends(
+          'copy to $to',
+          preview.undoSends,
+          muted: preview.needsMute ? preview.to : const [],
+        );
+      }
       return;
     }
     if (result['status'] == 'uncertain') {

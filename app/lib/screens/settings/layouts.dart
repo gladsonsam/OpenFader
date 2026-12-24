@@ -211,9 +211,7 @@ class _LayoutDetail extends StatelessWidget {
             final delete = await showConsoleConfirmation(
               context,
               title: 'Delete “${setup.name}”?',
-              message: store.prefs.autoBackup
-                  ? 'Its layout stays in Earlier layouts for a while.'
-                  : 'Its layout is deleted with it.',
+              message: 'Its layout stays in Earlier layouts for a while.',
               confirmLabel: 'Delete setup',
             );
             if (delete != true) return;

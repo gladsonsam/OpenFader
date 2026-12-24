@@ -671,8 +671,9 @@ mixin _AppStorePoll on _AppStoreContext {
               'The mixer reported an error during recall. $reason '
               'The last setting may have changed. Check the mixer.');
           final ch = (e['ch'] as num?)?.toInt();
-          // Colours, icons and names are sent without an id of their own.
+          // Colours, icons, names and solos are sent without an id of their own.
           final other = e['request_id'] != null;
+          if (!other && _takeBackSolos(ch)) dirty = true;
           for (final key in _appearanceEdits.keys.toList()) {
             if (other) break;
             if (ch == null || ps.splitKey(key)?.ch == ch) {
@@ -749,6 +750,7 @@ mixin _AppStorePoll on _AppStoreContext {
     }
     _pollGainFaders();
     if (_pollValues(_nowMs())) dirty = true;
+    if (_pollSolos(_nowMs())) dirty = true;
     if (_online && engine.strips.isNotEmpty) {
       _demo = engine.driver == 'sim';
     }
