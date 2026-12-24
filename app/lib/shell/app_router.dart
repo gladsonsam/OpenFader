@@ -2630,6 +2630,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   void _leaveTab() {
+    if (_tab == AppTab.recorder) _seenEnd = _recorder.state['capture_error'];
     _settings.cancelTalkback();
     _mixer.midi.release();
     _channelFocus.value = null;
@@ -3172,7 +3173,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final mode = '${state['input_mode']}';
     void open() => _go(AppTab.recorder);
     final ended = state['capture_error'];
-    if (_tab == AppTab.recorder) _seenEnd = ended;
+    // The next recording can end with the same words.
+    if (ended == null) _seenEnd = null;
     if (recorderTrouble(_recorder) case final trouble?) {
       return (
         label: trouble,
