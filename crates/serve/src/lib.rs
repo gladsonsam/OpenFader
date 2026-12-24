@@ -1718,8 +1718,13 @@ async fn remote_connect_info(
 /// Set for each connection by the listener that took it.
 type Peer = axum::Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>;
 
+/// How long a sign-in waits for its turn before it is turned away. The app gives
+/// up after four seconds.
+const TURN: Duration = Duration::from_millis(2500);
+
 /// Checks a password away from the tasks that serve the connections. [kept] is
-/// what the client has from its last sign-in, or empty.
+/// what the client has from its last sign-in, or empty. Several devices can
+/// share one address, so a short wait of that address passes unnoticed.
 async fn sign_in(
     remote: Arc<RemoteHost>,
     peer: Option<Peer>,
@@ -1727,16 +1732,28 @@ async fn sign_in(
     kept: Option<(remote_access::Keeper, String)>,
 ) -> Result<anyhow::Result<remote_access::ClientCredential>, tokio::task::JoinError> {
     let address = peer.map(|peer| peer.0 .0.ip().to_canonical());
-    tokio::task::spawn_blocking(move || {
-        remote.access.connect_from(
-            address,
-            body["password"].as_str().unwrap_or(""),
-            body["device"].as_str(),
-            kept.as_ref()
-                .map(|(keeper, token)| (*keeper, token.as_str())),
-        )
-    })
-    .await
+    let asked = Arc::new((body, kept));
+    let began = Instant::now();
+    loop {
+        let (remote, asked) = (remote.clone(), asked.clone());
+        let result = tokio::task::spawn_blocking(move || {
+            let (body, kept) = &*asked;
+            remote.access.connect_from(
+                address,
+                body["password"].as_str().unwrap_or(""),
+                body["device"].as_str(),
+                kept.as_ref()
+                    .map(|(keeper, token)| (*keeper, token.as_str())),
+            )
+        })
+        .await?;
+        match result {
+            Err(e) if e.to_string() == "retry later" && began.elapsed() < TURN => {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            result => return Ok(result),
+        }
+    }
 }
 async fn remote_connect(
     AxumState(app): AxumState<AppState>,
