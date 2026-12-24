@@ -689,7 +689,8 @@ fn playback_worker_inner(
                 continue;
             }
             if let Some((start, end)) = looping {
-                if at >= end {
+                // Before it there is only silence, since the start fades in.
+                if at < start || at >= end {
                     at = start;
                 }
             }

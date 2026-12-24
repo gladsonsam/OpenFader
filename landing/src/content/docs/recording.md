@@ -62,8 +62,9 @@ If OpenFader can switch the inputs of your mixer, the take plays through the mix
 While a take is ready to play:
 
 - Tap the waveform to jump to that point. **More**, **Go to time** takes an exact time.
-- Hold and drag across the waveform to choose a **Loop range**. **Clear loop** in **More** turns it off.
 - Pinch to zoom. Double-tap to show the whole take.
+
+To repeat one part, hold and drag across the waveform, or enter the times in **More**, **Loop range**. You can do this before you tap **Play**. OpenFader keeps the range of each take until it quits. **Clear loop** in **More** removes it.
 
 To hear only some tracks, use **M** (mute) and **S** (solo) beside the names. On a small screen, tap the name of the track. **All on** brings them all back. This changes only what is played, not the take, and it is forgotten when OpenFader quits.
 
@@ -75,12 +76,13 @@ On mixers with snapshots, **More** also has **Link mixer snapshot**. The snapsho
 
 1. If a soundcheck is running, tap **Return to live**. If you are listening to a take, tap **Close**.
 2. Open **Takes**, tap the take and tap **Export**.
-3. Choose **Separate tracks** for one WAV file per channel, or **Stereo mix** for one stereo WAV file.
-4. Pick a folder and wait for the message that the take is exported. Long takes can take several minutes. **Cancel** beside the progress ends the export and removes what was written.
+3. If you marked a **Loop range** in this take, choose whether to export that part or the **Whole take**. This is how to get one song out of a long take.
+4. Choose **Separate tracks** for one WAV file per channel, or **Stereo mix** for one stereo WAV file.
+5. Pick a folder and wait for the message that the take is exported. Long takes can take several minutes. **Cancel** beside the progress ends the export and removes what was written.
 
 The file or folder is named after the day, the time and the take, for example **2026-12-20 10-02 Take 1 mix.wav**. Separate tracks carry the number and name of the channel, for example **01 Kick.wav**. Keep these names if you want to import the folder again. Older versions of OpenFader cannot import it.
 
-Stereo mix combines every recorded track at equal level, centered. If the combined signal would clip, OpenFader reduces the level of the entire mix to prevent clipping. It does not include the mixer's live fader settings, EQ, dynamics or effects. It does not assume any recorded channel is a master output.
+Stereo mix combines the tracks at equal level, centered. Tracks you muted are left out. If you soloed tracks, only those are in it. Separate tracks always include all of them. If the combined signal would clip, OpenFader reduces the level of the entire mix to prevent clipping. It does not include the mixer's live fader settings, EQ, dynamics or effects. It does not assume any recorded channel is a master output.
 
 Exports use 24-bit WAV, with RF64 for files over 4 GiB. Your audio software must support RF64 for those files, and the destination drive must support large files (FAT32 does not). Separate tracks also include the channel names and a file OpenFader needs to import them again.
 

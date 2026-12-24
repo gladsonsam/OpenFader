@@ -716,8 +716,19 @@ pub fn import_tracks(source: &Path, destination: &Path) -> io::Result<TakeManife
 
 /// Export numbered mono PCM WAV tracks and an ordered manifest in a new folder.
 pub fn export_tracks(source: &Path, destination: &Path) -> io::Result<TakeManifest> {
+    export_tracks_between(source, destination, None)
+}
+
+/// The same for the frames from the first up to the second of `range`.
+pub fn export_tracks_between(
+    source: &Path,
+    destination: &Path,
+    range: Option<(u64, u64)>,
+) -> io::Result<TakeManifest> {
     no_target(destination)?;
     let m = validate_take(source)?;
+    let (start, end) = part(&m, range)?;
+    let length = end - start;
     let audio_gain = crate::take_gain::linear(&m)?;
     let capture_sources = crate::take_capture_sources(&m)?;
     let playback_sources = if m.metadata.contains_key("playback_sources") {
@@ -726,7 +737,7 @@ pub fn export_tracks(source: &Path, destination: &Path) -> io::Result<TakeManife
         None
     };
     let mono = ChannelLayout::new(1)?;
-    let bytes = m.frames * u64::from(m.channels) * 3;
+    let bytes = length * u64::from(m.channels) * 3;
     room(destination, bytes)?;
     begin(bytes);
     let tmp = stage(destination)?;
@@ -744,7 +755,7 @@ pub fn export_tracks(source: &Path, destination: &Path) -> io::Result<TakeManife
                 .create_new(true)
                 .open(staged.join(&filename))?,
         );
-        export_header(&mut file, m.sample_rate, m.frames, mono, 0)?;
+        export_header(&mut file, m.sample_rate, length, mono, 0)?;
         let mut entry = serde_json::json!({"channel":index + 1,"name":name,"file":filename});
         if !capture_sources.is_empty() {
             entry["capture_source"] = serde_json::to_value(&capture_sources[index as usize])?;
@@ -758,35 +769,27 @@ pub fn export_tracks(source: &Path, destination: &Path) -> io::Result<TakeManife
         outputs.push(file);
     }
     let channels = usize::from(m.channels);
-    let mut block = vec![0u8; channels * 3 * 1024];
-    let mut track = vec![0u8; 3 * 1024];
-    for segment in &m.segments {
-        let mut input = File::open(source.join(&segment.file))?;
-        input.seek(SeekFrom::Start(44))?;
-        let mut remaining = segment.frames;
-        while remaining > 0 {
-            let frames = remaining.min(1024) as usize;
-            input.read_exact(&mut block[..frames * channels * 3])?;
-            crate::take_gain::block(&mut block[..frames * channels * 3], audio_gain);
-            for (channel, output) in outputs.iter_mut().enumerate() {
-                for frame in 0..frames {
-                    let offset = (frame * channels + channel) * 3;
-                    track[frame * 3..frame * 3 + 3].copy_from_slice(&block[offset..offset + 3]);
-                }
-                output.write_all(&track[..frames * 3])?;
+    let mut track = vec![0u8; 3 * BLOCK_FRAMES];
+    visit_blocks(source, &m, start, end, |block| {
+        crate::take_gain::block(block, audio_gain);
+        let frames = block.len() / (channels * 3);
+        for (channel, output) in outputs.iter_mut().enumerate() {
+            for frame in 0..frames {
+                let offset = (frame * channels + channel) * 3;
+                track[frame * 3..frame * 3 + 3].copy_from_slice(&block[offset..offset + 3]);
             }
-            remaining -= frames as u64;
-            advance((frames * channels * 3) as u64)?;
+            output.write_all(&track[..frames * 3])?;
         }
-    }
+        Ok(())
+    })?;
     for mut file in outputs {
-        if m.frames % 2 != 0 {
+        if length % 2 != 0 {
             file.write_all(&[0])?;
         }
         file.flush()?;
         file.get_ref().sync_all()?;
     }
-    let manifest = serde_json::json!({"version":1,"sample_rate":m.sample_rate,"frames":m.frames,"tracks":entries});
+    let manifest = serde_json::json!({"version":1,"sample_rate":m.sample_rate,"frames":length,"tracks":entries});
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -861,30 +864,43 @@ pub fn export_wav(source: &Path, destination: &Path) -> io::Result<TakeManifest>
     Ok(m)
 }
 
-// Read bounded PCM blocks across every segment; no mixer or audio device needed.
-fn visit_mix(
+const BLOCK_FRAMES: usize = 8192;
+
+/// The frames of `range`, or all of them.
+fn part(m: &TakeManifest, range: Option<(u64, u64)>) -> io::Result<(u64, u64)> {
+    let (start, end) = range.unwrap_or((0, m.frames));
+    if range.is_some() && start >= end || end > m.frames {
+        return Err(invalid("the part is not within the take"));
+    }
+    Ok((start, end))
+}
+
+// Read bounded PCM blocks across the segments; no mixer or audio device needed.
+fn visit_blocks(
     source: &Path,
     m: &TakeManifest,
-    mut visit: impl FnMut(i64) -> io::Result<()>,
+    start: u64,
+    end: u64,
+    mut visit: impl FnMut(&mut [u8]) -> io::Result<()>,
 ) -> io::Result<()> {
     let frame_bytes = usize::from(m.channels) * 3;
-    let mut block = vec![0u8; frame_bytes * 8192];
+    let mut block = vec![0u8; frame_bytes * BLOCK_FRAMES];
     for segment in &m.segments {
+        let from = start.max(segment.start_frame);
+        let to = end.min(segment.start_frame + segment.frames);
+        if from >= to {
+            continue;
+        }
         let mut input = File::open(source.join(&segment.file))?;
-        input.seek(SeekFrom::Start(44))?;
-        let mut remaining = segment.frames;
+        input.seek(SeekFrom::Start(
+            44 + (from - segment.start_frame) * frame_bytes as u64,
+        ))?;
+        let mut remaining = to - from;
         while remaining > 0 {
-            let frames = remaining.min(8192) as usize;
-            input.read_exact(&mut block[..frames * frame_bytes])?;
-            for frame in block[..frames * frame_bytes].chunks_exact(frame_bytes) {
-                let sum = frame
-                    .as_chunks::<3>()
-                    .0
-                    .iter()
-                    .map(|b| i64::from(crate::pcm24_sample(b)))
-                    .sum();
-                visit(sum)?;
-            }
+            let frames = remaining.min(BLOCK_FRAMES as u64) as usize;
+            let bytes = &mut block[..frames * frame_bytes];
+            input.read_exact(bytes)?;
+            visit(bytes)?;
             remaining -= frames as u64;
             advance((frames * frame_bytes) as u64)?;
         }
@@ -892,17 +908,64 @@ fn visit_mix(
     Ok(())
 }
 
+/// Visits the sum of the tracks that are `heard`.
+fn visit_mix(
+    source: &Path,
+    m: &TakeManifest,
+    (start, end): (u64, u64),
+    heard: &[bool],
+    mut visit: impl FnMut(i64) -> io::Result<()>,
+) -> io::Result<()> {
+    let frame_bytes = usize::from(m.channels) * 3;
+    visit_blocks(source, m, start, end, |block| {
+        for frame in block.chunks_exact(frame_bytes) {
+            let sum = frame
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .zip(heard)
+                .filter(|(_, heard)| **heard)
+                .map(|(b, _)| i64::from(crate::pcm24_sample(b)))
+                .sum();
+            visit(sum)?;
+        }
+        Ok(())
+    })
+}
+
 /// Equal-level, centered stereo mix of the recorded tracks. Attenuate the whole
 /// take only when its summed peak would clip; preserve dynamics across segments.
 pub fn export_mix(source: &Path, destination: &Path) -> io::Result<TakeManifest> {
+    export_mix_of(source, destination, None, None)
+}
+
+/// The same for the frames from the first up to the second of `range`, and only
+/// of `tracks`, counted from zero.
+pub fn export_mix_of(
+    source: &Path,
+    destination: &Path,
+    range: Option<(u64, u64)>,
+    tracks: Option<&[usize]>,
+) -> io::Result<TakeManifest> {
     no_target(destination)?;
     let m = validate_take(source)?;
+    let range = part(&m, range)?;
+    let length = range.1 - range.0;
+    let mut heard = vec![tracks.is_none(); usize::from(m.channels)];
+    for track in tracks.unwrap_or_default() {
+        *heard
+            .get_mut(*track)
+            .ok_or_else(|| invalid("the take has no such track"))? = true;
+    }
+    if !heard.contains(&true) {
+        return Err(invalid("a mix needs at least one track"));
+    }
     let audio_gain = crate::take_gain::linear(&m)?;
-    room(destination, m.frames.saturating_mul(6))?;
+    room(destination, length.saturating_mul(6))?;
     // Once for the peak, once for the mix.
-    begin(m.frames * u64::from(m.channels) * 3 * 2);
+    begin(length * u64::from(m.channels) * 3 * 2);
     let mut peak = 0i64;
-    visit_mix(source, &m, |sum| {
+    visit_mix(source, &m, range, &heard, |sum| {
         peak = peak.max(sum.abs());
         Ok(())
     })?;
@@ -916,8 +979,8 @@ pub fn export_mix(source: &Path, destination: &Path) -> io::Result<TakeManifest>
             .create_new(true)
             .open(&staged)?,
     );
-    export_header(&mut out, m.sample_rate, m.frames, ChannelLayout::new(2)?, 0)?;
-    visit_mix(source, &m, |sum| {
+    export_header(&mut out, m.sample_rate, length, ChannelLayout::new(2)?, 0)?;
+    visit_mix(source, &m, range, &heard, |sum| {
         let sample =
             crate::take_gain::pcm24((sum * 8_388_607 / divisor) as i32, audio_gain).to_le_bytes();
         out.write_all(&sample[..3])?;
