@@ -424,6 +424,23 @@ class _HeldLevel implements _Holding {
     if (level == null || !level.ready || !level.now.isFinite) return;
     final now = level.now;
     final arrived = ButtonLevel.same(now, _sent);
+    if (!arrived && !ButtonLevel.same(now, _shown)) {
+      // Another button that is still held took it from here, and goes back to
+      // where this one found it. That one can hold it at the same level.
+      final next = _all.where(
+        (other) =>
+            !identical(other, this) &&
+            other.action.sameControl(action) &&
+            (ButtonLevel.same(other._before, _shown) ||
+                ButtonLevel.same(other._before, _sent)),
+      );
+      if (next.isNotEmpty) {
+        for (final other in next) {
+          other._before = _before;
+        }
+        return _finish();
+      }
+    }
     if (!arrived && ButtonLevel.same(now, _before)) {
       // The mixer can report the change after the finger is up.
       return;
@@ -431,16 +448,6 @@ class _HeldLevel implements _Holding {
     _finish();
     if (arrived || ButtonLevel.same(now, _shown)) {
       controller.store.asOneChange(button, () => level.move(_before));
-      return;
-    }
-    // Another button that is still held took it from here, and goes back to
-    // where this one found it.
-    for (final other in _all) {
-      if (other.action.sameControl(action) &&
-          (ButtonLevel.same(other._before, _shown) ||
-              ButtonLevel.same(other._before, _sent))) {
-        other._before = _before;
-      }
     }
   }
 

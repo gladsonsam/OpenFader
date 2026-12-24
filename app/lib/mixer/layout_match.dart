@@ -394,7 +394,7 @@ class _Fitter {
               );
       case ButtonKind.muteGroup:
         final group = int.tryParse(step.target) ?? -1;
-        return group < here.muteGroups ? step : null;
+        return group >= 0 && group < here.muteGroups ? step : null;
       case ButtonKind.mix:
         final id = _mixId(step.target);
         return on(id, id == null ? null : LayoutHere.mixKey(id, here.main));
@@ -404,10 +404,10 @@ class _Fitter {
         final prefix = '${step.kind.name}:';
         final at = _at('$prefix${step.target}');
         return on(at?.substring(prefix.length), at);
+      case ButtonKind.scene || ButtonKind.sceneStep || ButtonKind.snapshot:
+        // Another one can have this name or number here.
+        return _same ? step : step.withAsk(true);
       case ButtonKind.page ||
-          ButtonKind.scene ||
-          ButtonKind.sceneStep ||
-          ButtonKind.snapshot ||
           ButtonKind.recorder ||
           ButtonKind.undo:
         return step;
@@ -415,8 +415,12 @@ class _Fitter {
   }
 
   CustomButton? _button(CustomButton button) {
-    final fit = [for (final step in button.actions) ?_step(step)];
+    var fit = [for (final step in button.actions) ?_step(step)];
     final lost = button.actions.length - fit.length;
+    // What is left of a list still switches on, and not to and fro.
+    if (lost > 0 && !button.switches) {
+      fit = [for (final step in fit) step.asStep];
+    }
     // A single step always switches to and fro, which is not what this did.
     final gone =
         fit.isEmpty || lost > 0 && fit.length == 1 && fit[0].to != null;
