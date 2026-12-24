@@ -1,8 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../core/assignment_queue.dart';
 import '../core/channel_name.dart';
 import '../ui/console.dart';
+import 'assignment_keys.dart';
 
 /// The channels that can be in the group [id], in the order of the mixer. A
 /// tap switches one in or out.
@@ -11,7 +11,7 @@ class GroupChannels extends StatelessWidget {
   final String id;
   final List<NamedStrip> strips;
 
-  /// Null where what is around the list says it.
+  /// Null where what is around the keys says it.
   final String? title;
   const GroupChannels({
     super.key,
@@ -37,58 +37,23 @@ class GroupChannels extends StatelessWidget {
           strip,
   ];
 
-  @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, box) {
-      final least = MediaQuery.textScalerOf(
-        context,
-      ).scale(AppDesign.touchTarget * 5);
-      final columns = (box.maxWidth / least).floor().clamp(1, 4);
-      final rows = [
-        for (var at = 0; at < strips.length; at += columns)
-          ConsoleSectionRow(
-            children: [
-              for (var i = at; i < at + columns; i++)
-                Expanded(
-                  child: i < strips.length
-                      ? _row(context, strips[i])
-                      : const SizedBox.shrink(),
-                ),
-            ],
-          ),
-      ];
-      return switch (title) {
-        final title? => ConsoleGroup(title: title, rows: rows),
-        null => ConsoleSections(children: rows),
-      };
-    },
-  );
+  static String _name(NamedStrip strip) =>
+      strip.named ? '${strip.number} ${strip.name}' : strip.name;
 
-  Widget _row(BuildContext context, NamedStrip strip) {
-    final queue = AssignmentQueue.of(store);
-    final target = store.captureNameTarget(strip.channel);
-    final member = target == null
-        ? null
-        : store.assignmentForChannel(target, id);
-    final reason = target == null || member == null
-        ? 'Not read yet'
-        : queue.running
-        ? null
-        : store.assignmentEditError(target, id);
-    // The reason comes on a tap.
-    return ConsoleReasonTap(
-      reason: reason,
-      child: ConsoleCheckRow(
-        label: strip.named ? '${strip.number}  ${strip.name}' : strip.name,
-        checked: member ?? false,
-        onTap: target == null || reason != null
-            ? null
-            : () => queue.toggle(target, id, (error) {
-                if (context.mounted) {
-                  showConsoleFeedback(context, error, problem: true);
-                }
-              }),
-      ),
+  @override
+  Widget build(BuildContext context) {
+    final keys = AssignmentKeys(
+      store: store,
+      nameWidth: AppDesign.touchTarget * 3,
+      keys: [
+        for (final strip in strips)
+          if (store.captureNameTarget(strip.channel) case final target?)
+            (target: target, id: id, name: _name(strip), label: _name(strip)),
+      ],
     );
+    return switch (title) {
+      final title? => ConsoleGroup(title: title, children: [keys]),
+      null => keys,
+    };
   }
 }

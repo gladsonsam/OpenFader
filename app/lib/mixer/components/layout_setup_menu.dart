@@ -34,9 +34,9 @@ Future<void> showLayoutSetups(
       if (!anchor.mounted) return;
       final use = await showConsoleConfirmation(
         anchor,
-        title: 'Use this setup?',
+        title: 'Use this layout?',
         message: '“${chosen.name}” was made on another mixer. $note',
-        confirmLabel: 'Use setup',
+        confirmLabel: 'Use layout',
       );
       if (use != true ||
           controller.edit.active ||

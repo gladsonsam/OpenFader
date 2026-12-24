@@ -22,7 +22,7 @@ enum BarItem {
   mixTools('Mix tools'),
   names('Channel names', 'Names'),
   channels('Several channels', 'Several'),
-  setups('Setups'),
+  setups('Layouts'),
   connections('Connections', 'Connect'),
   layout('Edit mixer', 'Edit');
 
@@ -259,6 +259,7 @@ class SurfaceLayout {
 
   @override
   bool operator ==(Object other) =>
+      identical(this, other) ||
       other is SurfaceLayout &&
       jsonEncode(other.toJson()) == jsonEncode(toJson());
 
@@ -303,6 +304,7 @@ class SavedSurface {
 
   @override
   bool operator ==(Object other) =>
+      identical(this, other) ||
       other is SavedSurface &&
       jsonEncode(other.toJson()) == jsonEncode(toJson());
 

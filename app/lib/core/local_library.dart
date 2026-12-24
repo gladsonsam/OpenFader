@@ -375,7 +375,7 @@ class LocalLibraryCompletion {
     return switch (value.status) {
       LocalLibraryResultStatus.committed => value.mode ==
               LocalLibraryMode.device
-          ? 'Change saved on this device.'
+          ? 'Saved.'
           : 'This is lost when OpenFader closes. It could not be saved here.',
       LocalLibraryResultStatus.rejected
           when value.error?.startsWith('Could not save') == true =>

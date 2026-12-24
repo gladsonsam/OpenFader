@@ -139,6 +139,19 @@ extension _StripValues on _AppStoreContext {
 
   bool _stripParamApplies(int ch, String field) {
     if (!engine.supportedParams.contains(field)) return false;
+    // Each of them is replaced when it changes.
+    if (!identical(_stripParamStrips, engine.strips) ||
+        !identical(_stripParamMetadata, engine.parameterMetadata) ||
+        !identical(_stripParamTopology, engine.topology)) {
+      _stripParams.clear();
+      _stripParamStrips = engine.strips;
+      _stripParamMetadata = engine.parameterMetadata;
+      _stripParamTopology = engine.topology;
+    }
+    return _stripParams[(ch, field)] ??= _readStripParam(ch, field);
+  }
+
+  bool _readStripParam(int ch, String field) {
     final metadata = engine.parameterMetadata[field];
     final rows = metadata?['presentations'];
     if (metadata?.containsKey('presentations') == true && rows is! List) return false;

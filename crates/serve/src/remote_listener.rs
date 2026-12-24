@@ -1,8 +1,9 @@
-//! Reusable TLS listener. The caller is responsible for authenticating routes.
+//! Listeners for other devices, with TLS for the app and without it for browsers.
+//! The caller is responsible for authenticating routes.
 use crate::remote_access::TlsIdentity;
 use axum::Router;
 use hyper_util::{
-    rt::{TokioExecutor, TokioIo},
+    rt::{TokioExecutor, TokioIo, TokioTimer},
     server::conn::auto::Builder,
     service::TowerToHyperService,
 };
@@ -10,11 +11,11 @@ use std::{
     collections::HashMap,
     future::Future,
     io,
-    net::Shutdown,
+    net::{IpAddr, Shutdown},
     pin::Pin,
     sync::{Arc, Mutex},
     task::{Context, Poll},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::{
     io::{AsyncRead, AsyncWrite, ReadBuf},
@@ -29,7 +30,50 @@ use tokio_rustls::{
     TlsAcceptor,
 };
 
-type Sockets = Arc<Mutex<HashMap<u64, std::net::TcpStream>>>;
+type Sockets = Arc<Mutex<HashMap<u64, Open>>>;
+
+struct Open {
+    address: IpAddr,
+    control: std::net::TcpStream,
+    /// When the client last took something, or when it came. None while the
+    /// host has something of it to answer.
+    quiet_since: Option<Instant>,
+}
+
+/// How many connections may be open at once. Anyone on the network can open
+/// some before signing in, and a recording needs free files as well.
+const MOST: usize = 240;
+/// How many of them one address may have. A browser takes about seven.
+const MOST_OF_ONE: usize = 96;
+/// How long a connection may take to ask for something, or to ask again. A
+/// WebSocket stays open for as long as it is used.
+const PATIENCE: Duration = Duration::from_secs(30);
+/// A connection that took nothing for this long goes when a new one needs its
+/// place. Phones leave such ones behind in weak Wi-Fi, and browsers keep some
+/// that they no longer use. The host writes to a WebSocket every few seconds.
+const QUIET: Duration = Duration::from_secs(15);
+
+/// Makes a place for one more connection from [address]. Says whether there is
+/// one.
+fn make_place(open: &mut HashMap<u64, Open>, address: IpAddr) -> bool {
+    let of_one = open.values().filter(|o| o.address == address).count();
+    let own = of_one >= MOST_OF_ONE;
+    if !own && open.len() < MOST {
+        return true;
+    }
+    let quiet = open
+        .iter()
+        .filter(|(_, o)| !own || o.address == address)
+        .filter_map(|(id, o)| Some((*id, o.quiet_since?)))
+        .filter(|(_, since)| since.elapsed() >= QUIET)
+        .min_by_key(|(_, since)| *since)
+        .map(|(id, _)| id);
+    let Some(gone) = quiet.and_then(|id| open.remove(&id)) else {
+        return false;
+    };
+    let _ = gone.control.shutdown(Shutdown::Both);
+    true
+}
 
 // Hyper transfers this IO into an upgraded connection, so its guard survives
 // the HTTP connection task and also covers WebSocket lifetimes.
@@ -37,6 +81,13 @@ struct Tracked<T> {
     inner: T,
     id: u64,
     sockets: Sockets,
+}
+impl<T> Tracked<T> {
+    fn note(&self, since: Option<Instant>) {
+        if let Some(open) = self.sockets.lock().unwrap().get_mut(&self.id) {
+            open.quiet_since = since;
+        }
+    }
 }
 impl<T> Drop for Tracked<T> {
     fn drop(&mut self) {
@@ -49,7 +100,12 @@ impl<T: AsyncRead + Unpin> AsyncRead for Tracked<T> {
         cx: &mut Context<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.inner).poll_read(cx, buf)
+        let before = buf.filled().len();
+        let result = Pin::new(&mut self.inner).poll_read(cx, buf);
+        if buf.filled().len() > before {
+            self.note(None);
+        }
+        result
     }
 }
 impl<T: AsyncWrite + Unpin> AsyncWrite for Tracked<T> {
@@ -58,7 +114,11 @@ impl<T: AsyncWrite + Unpin> AsyncWrite for Tracked<T> {
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
-        Pin::new(&mut self.inner).poll_write(cx, buf)
+        let result = Pin::new(&mut self.inner).poll_write(cx, buf);
+        if matches!(result, Poll::Ready(Ok(1..))) {
+            self.note(Some(Instant::now()));
+        }
+        result
     }
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         Pin::new(&mut self.inner).poll_flush(cx)
@@ -75,8 +135,8 @@ pub(crate) fn crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
 
-/// Serve an injected router until `shutdown` resolves. Shutdown closes every
-/// accepted socket, including upgraded connections, before returning.
+/// Serve an injected router with TLS until `shutdown` resolves. Shutdown closes
+/// every accepted socket, including upgraded connections, before returning.
 pub async fn serve<F: Future<Output = ()>>(
     listener: TcpListener,
     app: Router,
@@ -105,6 +165,39 @@ pub async fn serve<F: Future<Output = ()>>(
         }
     };
 
+    accept(listener, app, Some(acceptor), shutdown).await;
+    Ok(())
+}
+
+/// The same without TLS, for browsers.
+pub(crate) async fn serve_plain<F: Future<Output = ()>>(
+    listener: TcpListener,
+    app: Router,
+    shutdown: F,
+) {
+    accept(listener, app, None, shutdown).await;
+}
+
+async fn answer<T>(stream: T, app: Router)
+where
+    T: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let mut builder = Builder::new(TokioExecutor::new()).http1_only();
+    builder
+        .http1()
+        .timer(TokioTimer::new())
+        .header_read_timeout(PATIENCE);
+    let _ = builder
+        .serve_connection_with_upgrades(TokioIo::new(stream), TowerToHyperService::new(app))
+        .await;
+}
+
+async fn accept<F: Future<Output = ()>>(
+    listener: TcpListener,
+    app: Router,
+    acceptor: Option<TlsAcceptor>,
+    shutdown: F,
+) {
     let sockets: Sockets = Arc::default();
     let mut tasks = JoinSet::new();
     let mut next_id = 0u64;
@@ -131,6 +224,10 @@ pub async fn serve<F: Future<Output = ()>>(
                         continue;
                     }
                 };
+                let address = peer.ip().to_canonical();
+                if !make_place(&mut sockets.lock().unwrap(), address) {
+                    continue;
+                }
                 let result = (|| -> io::Result<_> {
                     crate::configure_accepted(&stream)?;
                     let stream = stream.into_std()?;
@@ -140,24 +237,26 @@ pub async fn serve<F: Future<Output = ()>>(
                 let (stream, control) = match result { Ok(v) => v, Err(_) => continue };
                 let id = next_id;
                 next_id = next_id.wrapping_add(1);
-                sockets.lock().unwrap().insert(id, control);
+                sockets.lock().unwrap().insert(id, Open { address, control, quiet_since: Some(Instant::now()) });
                 let tracked = Tracked { inner: stream, id, sockets: sockets.clone() };
                 let acceptor = acceptor.clone();
-                let svc = TowerToHyperService::new(app.clone().layer(axum::Extension(axum::extract::ConnectInfo(peer))));
+                let app = app.clone().layer(axum::Extension(axum::extract::ConnectInfo(peer)));
                 tasks.spawn(async move {
+                    let Some(acceptor) = acceptor else {
+                        return answer(tracked, app).await;
+                    };
                     if let Ok(Ok(stream)) = tokio::time::timeout(Duration::from_secs(5), acceptor.accept(tracked)).await {
-                        let _ = Builder::new(TokioExecutor::new()).serve_connection_with_upgrades(TokioIo::new(stream), svc).await;
+                        answer(stream, app).await;
                     }
                 });
             }
         }
     }
-    for socket in sockets.lock().unwrap().values() {
-        let _ = socket.shutdown(Shutdown::Both);
+    for open in sockets.lock().unwrap().values() {
+        let _ = open.control.shutdown(Shutdown::Both);
     }
     tasks.abort_all();
     while tasks.join_next().await.is_some() {}
-    Ok(())
 }
 
 #[cfg(test)]

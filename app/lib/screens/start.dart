@@ -10,6 +10,7 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 
 import '../core/mix_draft.dart';
+import '../core/model_names.dart';
 import '../mixer/components/mix_draft.dart';
 import '../ui/console.dart';
 import '../settings/prefs.dart';
@@ -452,7 +453,7 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
     final name = row.name != row.addr
         ? row.name
         : row.model.isNotEmpty
-        ? row.model
+        ? ModelNames.of(row.model)
         : row.mixerType != MixerType.automatic
         ? row.mixerType.label
         : row.addr;

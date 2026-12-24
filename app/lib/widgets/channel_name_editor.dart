@@ -5,7 +5,6 @@ import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/semantics.dart';
 
 import '../core/plain_error.dart';
 import '../core/channel_clipboard.dart';
@@ -15,6 +14,7 @@ import '../core/file_dialog.dart';
 import '../core/plain_key.dart';
 import '../core/processor_presets.dart';
 import '../ui/console.dart';
+import 'assignment_keys.dart';
 import 'channel_preset_library.dart';
 import 'channel_symbol.dart';
 
@@ -208,7 +208,6 @@ class _NameEditorState extends State<_NameEditor> {
   }
 
   int _pageVersion = 0;
-  String? _assignmentPendingId, _assignmentErrorId, _assignmentFailure;
   bool _pending = false, _clipboardActive = false;
   bool _statusError = false;
   String? _nameError, _status;
@@ -482,31 +481,6 @@ class _NameEditorState extends State<_NameEditor> {
       if (!mounted) return;
       _message('Image removed.');
     });
-  }
-
-  Future<void> _assign(String id, bool value, bool expected) async {
-    if (_pending) return;
-    setState(() {
-      _assignmentPendingId = id;
-      _assignmentErrorId = null;
-      _assignmentFailure = null;
-      _statusError = false;
-    });
-    await _run(() async {
-      final result = await widget.store
-          .assignChannel(widget.target, id, value, expected: expected);
-      _report(result.error,
-          result.verified ? 'Assignment changed' : 'Assignment sent to mixer');
-    });
-    if (mounted) {
-      setState(() {
-        _assignmentPendingId = null;
-        if (_statusError) {
-          _assignmentErrorId = id;
-          _assignmentFailure = _status;
-        }
-      });
-    }
   }
 
   Future<void> _link(bool linked) async {
@@ -850,7 +824,7 @@ class _NameEditorState extends State<_NameEditor> {
               : ChannelIconArtwork(artwork,
                   color: iconError == null ? p.text : p.disabledText)),
       if (assignments.isNotEmpty)
-        _option('Quick Assign', Icons.playlist_add_check,
+        _option('Assign', Icons.playlist_add_check,
             () => _go(_ChannelPage.assign)),
       if (widget.muteLock case final lock?
           when widget.store.canChange(target, 'mute'))
@@ -1083,145 +1057,6 @@ class _NameEditorState extends State<_NameEditor> {
     ]);
   }
 
-  Widget _assignPage() => LayoutBuilder(builder: (context, box) {
-        final choices = widget.store.assignmentsForChannel(widget.target);
-        final p = ConsolePalette.of(context);
-        const gap = AppDesign.spaceSm;
-        const minTile = AppDesign.touchTarget + AppDesign.spaceXl;
-        final columns =
-            ((box.maxWidth + gap) / (minTile + gap)).floor().clamp(1, 4);
-        final extent = (box.maxWidth - gap * (columns - 1)) / columns;
-        return Wrap(spacing: gap, runSpacing: gap, children: [
-          for (final choice in choices)
-            Builder(builder: (context) {
-              final current =
-                  widget.store.assignmentForChannel(widget.target, choice.id);
-              final guard =
-                  widget.store.channelEditContext(widget.target, choice.id);
-              final unavailable = widget.store
-                      .assignmentEditError(widget.target, choice.id) ??
-                  (current == null ? 'The assignments are not read yet.' : null);
-              final selected = current == true;
-              final sending = _pending && _assignmentPendingId == choice.id;
-              final failed = _assignmentErrorId == choice.id;
-              final reason =
-                  unavailable ?? (failed ? _assignmentFailure : null);
-              final enabled =
-                  !_pending && unavailable == null && current != null;
-              void toggle() {
-                if (guard ==
-                    widget.store.channelEditContext(widget.target, choice.id)) {
-                  _assign(choice.id, !current!, current);
-                } else {
-                  _message('Assignment changed. Review it.', error: true);
-                }
-              }
-              void explain() => _info(choice.label, reason!);
-              final status = sending
-                  ? SizedBox.square(
-                      dimension: AppDesign.removeIconSize,
-                      child: CircularProgressIndicator(
-                          strokeWidth: 2, color: p.selectedLine))
-                  : Icon(
-                      failed
-                          ? Icons.error_outline
-                          : selected
-                              ? Icons.check_circle
-                              : Icons.circle_outlined,
-                      size: AppDesign.removeIconSize,
-                      color: failed
-                          ? p.readable(p.mute)
-                          : selected
-                              ? p.selectedLine
-                              : p.mutedText);
-              final indicator = guard?.paired == true
-                  ? Row(mainAxisSize: MainAxisSize.min, children: [
-                      status,
-                      const SizedBox(width: AppDesign.spaceXs),
-                      Icon(Icons.link,
-                          size: AppDesign.removeIconSize, color: p.mutedText),
-                    ])
-                  : status;
-              return SizedBox.square(
-                  dimension: extent,
-                  child: Semantics(
-                      label: guard?.paired == true
-                          ? '${choice.label}, linked pair'
-                          : choice.label,
-                      button: true,
-                      enabled: enabled,
-                      selected: current,
-                      toggled: current,
-                      value: sending
-                          ? 'Sending change'
-                          : current == null
-                              ? 'State unavailable'
-                              : null,
-                      onTap: enabled ? toggle : null,
-                      customSemanticsActions: !_pending && reason != null
-                          ? {
-                              const CustomSemanticsAction(
-                                  label: 'Why unavailable'): explain,
-                            }
-                          : null,
-                      child: ExcludeSemantics(
-                          child: Container(
-                              decoration: BoxDecoration(
-                                  color: selected
-                                      ? p.selectionFill
-                                      : unavailable != null
-                                          ? p.well
-                                          : p.navigationTile,
-                                  borderRadius: AppDesign.radius,
-                                  border: Border.all(
-                                      width: 2,
-                                      color: failed
-                                          ? p.readable(p.mute)
-                                          : selected
-                                              ? p.selectedLine
-                                              : p.line)),
-                              child: Material(
-                                  color: Colors.transparent,
-                                  child: InkWell(
-                                      borderRadius: AppDesign.radius,
-                                      onTap: enabled
-                                          ? toggle
-                                          : !_pending && reason != null
-                                              ? explain
-                                              : null,
-                                      onLongPress: !_pending && reason != null
-                                          ? explain
-                                          : null,
-                                      child: Padding(
-                                          padding: const EdgeInsets.all(
-                                              AppDesign.spaceXs),
-                                          child: Column(
-                                              mainAxisAlignment:
-                                                  MainAxisAlignment.center,
-                                              children: [
-                                                Flexible(child: Text(choice.label,
-                                                    maxLines: 3,
-                                                    overflow:
-                                                        TextOverflow.ellipsis,
-                                                    textAlign: TextAlign.center,
-                                                    style: AppDesign.type(
-                                                        AppDesign.smallLabel,
-                                                        color:
-                                                            enabled || sending
-                                                                ? p.text
-                                                                : p.mutedText,
-                                                        weight:
-                                                            FontWeight.w600))),
-                                                const SizedBox(
-                                                    height: AppDesign.spaceXs),
-                                                indicator,
-                                              ]))))))));
-            }),
-          if (choices.isEmpty)
-            const Text('Assignments are no longer available.'),
-        ]);
-      });
-
   Widget _morePage() => ConsoleSections(children: _moreRows());
 
   List<Widget> _moreRows() {
@@ -1342,7 +1177,8 @@ class _NameEditorState extends State<_NameEditor> {
         _ChannelPage.overview => _overview(),
         _ChannelPage.color => _appearancePage(),
         _ChannelPage.icon => _iconPage(),
-        _ChannelPage.assign => _assignPage(),
+        _ChannelPage.assign =>
+            ChannelGroups(store: widget.store, target: widget.target),
         _ChannelPage.more => _morePage(),
         _ChannelPage.presets => ConsoleSections(children: [
             for (final target in widget.presets)
@@ -1425,7 +1261,7 @@ class _NameEditorState extends State<_NameEditor> {
         _ChannelPage.color => 'Color',
         _ChannelPage.icon => widget.target.givenName.isNotEmpty
             ? widget.target.givenName : _identityLabel(widget.target),
-        _ChannelPage.assign => 'Quick Assign',
+        _ChannelPage.assign => 'Assign',
         _ChannelPage.more => 'More',
         _ChannelPage.presets => 'Presets',
         _ChannelPage.channelPresets => 'Channel presets',
@@ -1582,8 +1418,6 @@ class _NameEditorState extends State<_NameEditor> {
                                 status: _pending && !overview
                                     ? (_readingPair
                                         ? 'Checking pair…'
-                                        : _page == _ChannelPage.assign
-                                        ? 'Sending assignment…'
                                         : 'Applying change…')
                                     : _status,
                                 statusError: _statusError && !_pending,

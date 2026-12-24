@@ -86,11 +86,11 @@ Tap the name on a mixer strip.
 
 - Type a new name and tap the check mark.
 - **Color** and **Icon** change as soon as you pick one. The colors come from your mixer.
-- **Quick Assign** puts the channel in groups, where your mixer has them.
+- **Assign** puts the channel in the DCAs, mute groups and outputs your mixer has.
 - **Lock mute** keeps the **Mute** key from being tapped by accident.
 - **More** has the stereo link, **Presets**, **Copy processing** and **Paste processing**.
 
-If the mixer refuses a change, the reason appears in the dialog.
+If the mixer refuses a change, the app shows the reason.
 
 ## On a phone
 

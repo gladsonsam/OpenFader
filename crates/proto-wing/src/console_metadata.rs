@@ -2,6 +2,7 @@
 use crate::{
     mapping::{Mapping, WireKind},
     native::{Definition, Kind},
+    words,
 };
 use anyhow::{ensure, Context};
 use openfader_core::{
@@ -282,7 +283,7 @@ pub(crate) fn descriptor(path: String, def: &Definition) -> ConsoleControl {
             c.choices = options
                 .iter()
                 .map(|(v, l)| ConsoleControlChoice {
-                    label: l.clone(),
+                    label: words::choice(v, l),
                     value: json!(v),
                 })
                 .collect();
@@ -292,7 +293,7 @@ pub(crate) fn descriptor(path: String, def: &Definition) -> ConsoleControl {
             c.choices = options
                 .iter()
                 .map(|(v, l)| ConsoleControlChoice {
-                    label: l.clone(),
+                    label: words::choice(&v.to_string(), l),
                     value: json!(v),
                 })
                 .collect();

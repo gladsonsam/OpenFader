@@ -266,6 +266,19 @@ impl Engine {
                 | Cmd::Offline { .. }
         );
         if connecting {
+            // Before anything of those who may do this stops for it.
+            if let Err(error) = self.policy_of(writer).allow_shared_change() {
+                self.unicast(
+                    writer,
+                    Event::Error {
+                        message: error.to_string(),
+                        locked_by: None,
+                        ch: None,
+                        request_id: cmd.request_id(),
+                    },
+                );
+                return;
+            }
             // A prepared show on its way to the mixer ends for this.
             let leaving = cmd.leaves_mixer().then(|| self.prepared.leave());
             let completed = self

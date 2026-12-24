@@ -10,7 +10,10 @@ pub const FAMILY: &str = "X32 or M32";
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct ModelFacts {
+    /// The model as the console reports it.
     pub name: &'static str,
+    /// The model as a person knows it.
+    pub label: &'static str,
     pub brand: &'static str,
     /// Mic preamps on the console itself, counted from local input 1. Preamps
     /// on a stagebox are separate and exist on every model.
@@ -24,13 +27,14 @@ pub struct ModelFacts {
 }
 
 const fn console(
-    name: &'static str,
+    (name, label): (&'static str, &'static str),
     brand: &'static str,
     (local_inputs, local_outputs, aux_inputs): (u16, u16, u16),
     aes_outputs: Option<u16>,
 ) -> ModelFacts {
     ModelFacts {
         name,
+        label,
         brand,
         local_inputs,
         local_outputs,
@@ -44,14 +48,14 @@ const HALF: (u16, u16, u16) = (16, 8, 6);
 /// No analog inputs or outputs: everything arrives over AES50 or the card.
 const CORE: (u16, u16, u16) = (0, 0, 0);
 
-static X32: ModelFacts = console("X32", "Behringer", FULL, Some(1));
-static X32C: ModelFacts = console("X32C", "Behringer", HALF, Some(1));
-static X32P: ModelFacts = console("X32P", "Behringer", HALF, None);
-static X32RACK: ModelFacts = console("X32RACK", "Behringer", HALF, Some(0));
-static X32CORE: ModelFacts = console("X32CORE", "Behringer", CORE, Some(0));
-static M32: ModelFacts = console("M32", "Midas", FULL, Some(1));
-static M32R: ModelFacts = console("M32R", "Midas", HALF, None);
-static M32C: ModelFacts = console("M32C", "Midas", CORE, Some(0));
+static X32: ModelFacts = console(("X32", "X32"), "Behringer", FULL, Some(1));
+static X32C: ModelFacts = console(("X32C", "X32C"), "Behringer", HALF, Some(1));
+static X32P: ModelFacts = console(("X32P", "X32P"), "Behringer", HALF, None);
+static X32RACK: ModelFacts = console(("X32RACK", "X32 Rack"), "Behringer", HALF, Some(0));
+static X32CORE: ModelFacts = console(("X32CORE", "X32 Core"), "Behringer", CORE, Some(0));
+static M32: ModelFacts = console(("M32", "M32"), "Midas", FULL, Some(1));
+static M32R: ModelFacts = console(("M32R", "M32R"), "Midas", HALF, None);
+static M32C: ModelFacts = console(("M32C", "M32C"), "Midas", CORE, Some(0));
 
 /// Every model, in the order people choose from.
 pub static ALL: [&ModelFacts; 8] =
@@ -100,7 +104,7 @@ pub fn has_output_groups(firmware: &str) -> bool {
 /// Name shown for a discovered or connected console.
 pub fn display_name(model: &str) -> String {
     match facts(model) {
-        Some(facts) => format!("{} {model}", facts.brand),
+        Some(facts) => format!("{} {}", facts.brand, facts.label),
         None => model.to_string(),
     }
 }

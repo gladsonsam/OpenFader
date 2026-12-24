@@ -41,7 +41,7 @@ extension _ControlGroupInfluence on _AppStoreContext {
         final visible = master != null && accessTargetAllowed(master.key);
         final name = visible
             ? engine.stripName(master)
-            : '${family['name_prefix'] ?? 'Group'} ${n + 1}';
+            : stripPlace(family, n) ?? 'Group ${n + 1}';
         if (holding) heldBy.add(name);
         if (!visible) {
           complete = false;

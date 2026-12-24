@@ -64,7 +64,10 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
     fn connection_ended(&self) -> bool { Self::connection_ended(self) }
     fn silent_for(&self) -> std::time::Duration { Self::silent_for(self) }
     fn is_hardware(&self) -> bool { true }
-    fn display_name(&self, model: &str) -> String { format!("Behringer WING ({model})") }
+    fn model_name(&self, model: &str) -> String {
+        openfader_proto_wing::models::facts(model).map_or_else(|| model.to_string(), |facts| facts.name.to_string())
+    }
+    fn display_name(&self, model: &str) -> String { format!("Behringer {}", DynDriver::model_name(self, model)) }
     fn offline_models(&self) -> Vec<OfflineModel> {
         let models = openfader_proto_wing::models::ALL.iter();
         models.map(|(id, facts)| offline_model(format!("Behringer {}", facts.name), id)).collect()

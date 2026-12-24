@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/channel_views.dart' show DynKind, ParameterGrid;
 import '../../core/local_group.dart';
+import '../../core/strip_name.dart';
 import '../../ui/console.dart';
 import '../design.dart';
 

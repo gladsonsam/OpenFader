@@ -7,6 +7,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/model_names.dart';
 import 'last_views.dart';
 import 'prefs.dart';
 
@@ -25,12 +26,14 @@ class RecentMixerEntry {
       this.reportedName = ''});
 
   /// Its name, or the address where none is known.
-  String get title => _named ? name.trim() : addr;
+  String get title =>
+      !_named ? addr : name.trim() == model ? shownModel : name.trim();
+  String get shownModel => ModelNames.of(model);
   bool get _named => name.trim().isNotEmpty && name.trim() != addr;
 
   /// What the title leaves out.
   String get detail => [
-        if (model.isNotEmpty && model != title) model,
+        if (model.isNotEmpty && shownModel != title) shownModel,
         if (addr != title) addr,
       ].join(', ');
 }
@@ -61,6 +64,9 @@ class RecentMixers extends ChangeNotifier {
     if (raw == null || raw.isEmpty) return [];
     try {
       final list = jsonDecode(raw) as List;
+      for (final e in list.whereType<Map<String, dynamic>>()) {
+        ModelNames.learn('${e['model'] ?? ''}', e['model_name']);
+      }
       return [
         for (final e in list)
           if (e is Map<String, dynamic> && '${e['addr'] ?? ''}'.isNotEmpty)
@@ -87,6 +93,7 @@ class RecentMixers extends ChangeNotifier {
               'addr': r.addr,
               'driver': r.driver,
               if (r.model.isNotEmpty) 'model': r.model,
+              if (r.shownModel != r.model) 'model_name': r.shownModel,
               if (r.reportedName.isNotEmpty) 'reported_name': r.reportedName,
             }
         ]));
@@ -117,7 +124,7 @@ class RecentMixers extends ChangeNotifier {
     for (final entry in instance._items) {
       if (entry.addr.trim().toLowerCase() == host) {
         final name = entry.name.trim();
-        if (name.isNotEmpty) return name;
+        if (name.isNotEmpty) return entry.title;
       }
     }
     return addr;
@@ -172,7 +179,9 @@ class RecentMixers extends ChangeNotifier {
     final old = _items[i];
     final own = old._named &&
         old.name.trim() != old.reportedName &&
-        old.name.trim() != model;
+        old.name.trim() != old.model &&
+        old.name.trim() != model &&
+        old.name.trim() != ModelNames.of(model);
     final entry = RecentMixerEntry(
         name: name.isEmpty || own ? old.name : name,
         addr: addr,

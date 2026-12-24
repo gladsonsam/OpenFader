@@ -32,8 +32,8 @@ class SettingsFile extends SettingsValues {
   /// Once all changes up to now are in the file, or have failed.
   static Future<void> settled() => instance._turn;
 
-  /// Told of each change that was made through the newer interface.
-  void Function()? onPlainChange;
+  /// Told of each change, and once more when it could not be saved.
+  void Function()? onChange;
 
   static const _name = 'shared_preferences';
   late String _folder;
@@ -169,12 +169,9 @@ class SettingsFile extends SettingsValues {
     }
     if (changes.isEmpty) return true;
     _waiting.addAll(changes);
-    final plain = changes.keys.any(
-      (key) => !key.startsWith(SettingsValues.prefix),
-    );
-    if (plain) onPlainChange?.call();
+    onChange?.call();
     final saved = await _save();
-    if (!saved && plain) onPlainChange?.call();
+    if (!saved) onChange?.call();
     return saved;
   }
 

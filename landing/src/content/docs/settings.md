@@ -39,7 +39,7 @@ Things to know:
 ## Mixer page
 
 - **Edit mixer** changes the layout itself. See [Edit mixer](/docs/mixing#edit-mixer).
-- **Setups:** keep several layouts by name, for example one per person or venue.
+- **Layouts:** keep several by name, for example one per person or venue.
 - **Starting layouts:** begin again from **Front of house**, **Monitors** or **Broadcast**.
 - **Layout file:** **Save to a file**, **Share** and **Open a file** take a layout to another device. On another mixer model, channels, mixes and effects are matched by name first, then by number. You see how many match and what is left out before the layout opens.
 - **Earlier:** **Go back to previous layout** and **Earlier layouts** undo a change you do not like.
@@ -48,7 +48,7 @@ Things to know:
 
 - **Appearance:** Dark or Light. Dark is the default. **High contrast** makes text and lines stronger in both. **Accent color** is **Lime**, **Ocean**, **Violet** or **Your own**.
 - **Interface size:** Compact, Comfortable, Large, Larger or Largest. Comfortable is the default. Sizes that would look the same on a device with large text are left out.
-- **Keep screen awake:** stop the device sleeping while a mixer is open. On by default.
+- **Keep screen awake:** stop the device sleeping while a mixer is open. A window that is minimised or hidden in the tray does so only while the mixer is connected. On by default.
 - **Meters:** **Refresh rate** (30 or 60 fps, 30 is the default), **Peak hold** (1, 3 or 5 seconds) and **Hold clip indicators**. A lower rate saves battery.
 - **Faders and selecting:**
   - **Larger fader touch targets** makes fader caps and keys easier to hit. On by default.
@@ -67,7 +67,7 @@ In a browser there is no **Backup** and there are no **Local mixes**.
 
 **Export backup** saves local mixes, shows, prepared shows, local snapshots, layouts and presets to one file. Open the mixer first to include its layouts. The file has no passcodes, join codes or network addresses in it.
 
-**Import backup** shows what is in the file. Choose what to add. Nothing is replaced: if a name is already in use, the added one gets a number. Layouts are added under **Setups**. There is one prepared show for each mixer model: if you have another one already, choose which to keep.
+**Import backup** shows what is in the file. Choose what to add. Nothing is replaced: if a name is already in use, the added one gets a number. Layouts are added under **Layouts**. There is one prepared show for each mixer model: if you have another one already, choose which to keep.
 
 **Local mixes** are mix files stored on this device. Add one with **Import mix**. Tap a mix to **Export** or **Delete** it. Nothing there sends anything to the mixer. **Back up automatically**, under **Backup**, keeps a copy of them on this device as you work.
 
@@ -76,9 +76,9 @@ In a browser there is no **Backup** and there are no **Local mixes**.
 **App data** has what frees space or starts again:
 
 - **Clear cache**, on a phone or tablet, removes temporary files.
-- **Reset preferences** puts display, meter and connection settings back to their defaults. Pages and layouts stay.
-- **Delete layouts** removes every page, setup and saved layout for every mixer. **Go back to previous layout** in **Mixer page** takes it back.
-- **Reset all app data** removes scenes, shows, local mixes, presets, saved mixers, pages, layouts and preferences. This cannot be undone. Access limits stay, so unlock them first.
+- **Reset preferences** puts display, meter and connection settings back to their defaults. Layouts stay.
+- **Delete layouts** removes every layout of every mixer, with its pages, bars and strips. **Go back to previous layout** in **Mixer page** takes it back.
+- **Reset all app data** removes scenes, shows, local mixes, presets, saved mixers, layouts and preferences. This cannot be undone. Access limits stay, so unlock them first.
 
 None of these change anything on the mixer.
 

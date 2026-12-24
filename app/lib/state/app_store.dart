@@ -43,6 +43,7 @@ import '../settings/mix_draft_storage.dart';
 
 import '../core/channel_views.dart';
 import '../core/mixer_provider_policy.dart';
+import '../core/model_names.dart';
 import '../core/output_processing.dart';
 import '../core/output_meters.dart';
 import '../core/output_presets.dart';
@@ -191,7 +192,11 @@ abstract class _AppStoreContext extends ChangeNotifier
         _AppStoreChannelContract,
         _AppStoreEqMotionContract,
         _AppStoreDestinationsContract,
-        _AppStoreAccessContract {}
+        _AppStoreAccessContract {
+  /// Which strip has which control, for as long as these three stay the same.
+  final _stripParams = <(int, String), bool>{};
+  Object? _stripParamStrips, _stripParamMetadata, _stripParamTopology;
+}
 
 abstract interface class _AppStoreCoreContract {
   EngineApi get _api;

@@ -25,7 +25,7 @@ class _LanRequest {
   LanException get interrupted => LanException(
     write
         ? 'The mixer did not confirm that change. Check the mixer.'
-        : 'Could not read stored LAN settings.',
+        : 'Could not read network settings.',
   );
 }
 
@@ -87,8 +87,8 @@ mixin _AppStoreLan on _AppStoreContext {
     if (_lanScope != scope || result['status'] != 'read') {
       throw LanException(
         result['status'] == 'unsupported'
-            ? 'This mixer has no LAN settings here.'
-            : 'Could not read LAN settings. Check access and connection.',
+            ? 'This mixer has no network settings here.'
+            : 'Could not read network settings. Check access and connection.',
       );
     }
     final snapshot = StoredLan.parse(result, engine.linkIp);
@@ -107,7 +107,7 @@ mixin _AppStoreLan on _AppStoreContext {
         !snapshot.modes.contains(desired.mode) ||
         (apply && !snapshot.canApply) ||
         (!apply && desired == snapshot.stored)) {
-      throw const LanException('LAN settings changed. Read again.');
+      throw const LanException('Network settings changed. Read again.');
     }
     final error = desired.validate(snapshot.stored);
     if (error != null) throw LanException(error);

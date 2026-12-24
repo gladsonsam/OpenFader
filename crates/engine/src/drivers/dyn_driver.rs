@@ -138,6 +138,10 @@ pub trait DynDriver: Send + Sync {
     fn claims_device(&self, id: &str, _model: &str) -> bool {
         id.starts_with(&format!("{}-", self.name()))
     }
+    /// The model as a person knows it, for the text that the mixer reports.
+    fn model_name(&self, model: &str) -> String {
+        model.to_string()
+    }
     /// Display name for a discovered device.
     fn display_name(&self, model: &str) -> String {
         format!("{} {model}", self.name())
@@ -1868,9 +1872,19 @@ pub trait DynDriver: Send + Sync {
     fn scene_shared_preamp(&self, _params: &std::collections::HashMap<String, serde_json::Value>) -> Option<i64> {
         None
     }
-    /// How many stereo pairs of strips a recall may write at the same time.
+    /// How many stereo pairs of strips, or routes, a recall may write at the
+    /// same time.
     fn scene_strips_at_once(&self) -> usize {
         1
+    }
+    /// Whether it takes the input sources of several strips at the same time.
+    fn scene_sources_together(&self) -> bool {
+        false
+    }
+    /// Routes with the same group can move each other. A recall sets them one
+    /// after the other.
+    fn scene_route_group<'a>(&self, target: &'a str) -> &'a str {
+        target
     }
 
     // ---- Native library and files ----

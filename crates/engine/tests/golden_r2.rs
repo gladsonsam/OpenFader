@@ -31,6 +31,7 @@ fn examples() -> Vec<(String, Value)> {
                         id: "foh".to_string(),
                         name: "FOH Console".to_string(),
                         model: "SimConsole 48".to_string(),
+                        model_name: String::new(),
                         ip: "192.168.1.120".to_string(),
                         kind: "console".to_string(),
                         state: "connected".to_string(),
@@ -41,6 +42,7 @@ fn examples() -> Vec<(String, Value)> {
                         id: "sb1".to_string(),
                         name: "Stage Box A".to_string(),
                         model: "SimIO 32".to_string(),
+                        model_name: String::new(),
                         ip: "192.168.1.40".to_string(),
                         kind: "io".to_string(),
                         state: "in_use".to_string(),
@@ -68,6 +70,7 @@ fn examples() -> Vec<(String, Value)> {
             "info",
             Event::Info {
                 model: "SimDriver 32+8".to_string(),
+                model_name: String::new(),
                 firmware: "0.1.0".to_string(),
                 sample_rate: 48000,
                 console_name: "sim".to_string(),

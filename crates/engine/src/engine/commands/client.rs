@@ -113,6 +113,7 @@ impl Engine {
                 if self.reads_behind(writer) {
                     return Ok(None);
                 }
+                fields.retain(|field| field.len() <= 64);
                 fields.truncate(16);
                 *self.read_first.write().unwrap() = fields;
                 Ok(None)
@@ -145,8 +146,13 @@ impl Engine {
                 // event, never a disconnect.
                 let mut want: Vec<u16> = Vec::new();
                 match (ch, chs) {
-                    (_, Some(list)) => {
-                        want = self.resolve_focus_list(&list)?;
+                    (_, Some(mut list)) => {
+                        list.truncate(poll_lanes::MOST_SHOWN);
+                        for ch in self.resolve_focus_list(&list)? {
+                            if !want.contains(&ch) {
+                                want.push(ch);
+                            }
+                        }
                     }
                     (Some(n), None) => want.push(n),
                     (None, None) => {

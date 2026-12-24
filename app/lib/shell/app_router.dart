@@ -378,6 +378,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _recorder.addListener(_updateDesktopStatus);
     _updateDesktopStatus();
     WidgetsBinding.instance.addObserver(this);
+    // It can start in the tray, and is told nothing then.
+    final started = WidgetsBinding.instance.lifecycleState;
+    _away = _wasAway =
+        started == AppLifecycleState.hidden ||
+        started == AppLifecycleState.paused;
+    widget.store.inSight = !_away;
     WifiNet.watch(_checkConnection);
     if (widget.api case final RemoteHost host) {
       host.removed.addListener(_onSignedOut);
@@ -515,7 +521,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             ? 'Disconnected'
             : engine.noMixer
             ? 'Working offline'
-            : 'Connected, ${engine.linkName.isEmpty ? engine.model : engine.linkName}',
+            : 'Connected, ${engine.shownLinkName}',
         if (recorder == 'recording') 'Recording',
         if (recorder == 'playing') 'Playing',
       ].join(', '),
@@ -1141,7 +1147,14 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     if (waiting
         ? !_hold.has(context, _placeOf(_tab))
         : engine.connected && !widget.store.hostLost) {
-      return null;
+      return !waiting &&
+              _tellsOld &&
+              _mixerPages.contains(_tab) &&
+              // These have the same place, and a Stop.
+              _scenes.recallNotice?.pending != true &&
+              !_prepared.writing
+          ? const LinkLostBar.reading()
+          : null;
     }
     final stopped = _linkStopped;
     // Nothing was connected yet.
@@ -1622,10 +1635,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       widget.store.savePrepared();
     }
     if (state == AppLifecycleState.resumed) _conn.resumeDiscovery();
-    _away = switch (state) {
-      AppLifecycleState.resumed || AppLifecycleState.inactive => false,
-      _ => true,
-    };
+    _away = !appInSight(state);
+    widget.store.inSight = !_away;
     _restWhenAway();
     if (state == AppLifecycleState.paused) {
       unawaited(_saveView());
@@ -1693,6 +1704,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   /// The page shows levels from before a sleep. Nobody can grab them until they
   /// have been read again.
   final _oldLevels = ValueNotifier(false);
+
+  /// It takes long enough to say why the page takes no touch.
+  bool _tellsOld = false;
+  final _oldFor = Stopwatch();
   final _backFor = Stopwatch();
 
   /// The answers there were before the engine heard that somebody looks again.
@@ -1719,8 +1734,17 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       _hellosBefore = null;
       _backFor.stop();
     }
-    _oldLevels.value =
-        _hellosBefore != null || engine.connected && engine.unread;
+    final old = _hellosBefore != null || engine.connected && engine.unread;
+    _oldLevels.value = old;
+    if (old) {
+      _oldFor.start();
+    } else {
+      _oldFor
+        ..stop()
+        ..reset();
+    }
+    final tells = _oldFor.elapsed > const Duration(milliseconds: 300);
+    if (tells != _tellsOld) setState(() => _tellsOld = tells);
   }
 
   Widget _onceRead(Widget page) => ValueListenableBuilder(
@@ -1792,7 +1816,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       _restWhenAway();
       ScreenAwake.instance.use(
         this,
-        !_showStart || _lastView != null || widget.store.engine.connected,
+        // A hidden window keeps no screen on for a mixer that is not there.
+        widget.store.engine.connected ||
+            !_away && (!_showStart || _lastView != null),
       );
       unawaited(_tellQuiet());
       await widget.store.pollMeters();
@@ -2623,6 +2649,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   void _leaveTab() {
+    if (_tab == AppTab.recorder) _seenEnd = _recorder.state['capture_error'];
     _settings.cancelTalkback();
     _mixer.midi.release();
     _channelFocus.value = null;
@@ -3165,18 +3192,19 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final mode = '${state['input_mode']}';
     void open() => _go(AppTab.recorder);
     final ended = state['capture_error'];
-    if (_tab == AppTab.recorder) _seenEnd = ended;
-    if (recorderLastMinutes(state) case final minutes?) {
+    // The next recording can end with the same words.
+    if (ended == null) _seenEnd = null;
+    if (recorderTrouble(_recorder) case final trouble?) {
       return (
-        label: 'Recording, $minutes min of disk left',
+        label: trouble,
         icon: Icons.warning_amber_outlined,
         color: palette.amber,
         onOpen: open,
       );
     }
-    if (recorderTrouble(_recorder) case final trouble?) {
+    if (recorderLastMinutes(state) case final minutes?) {
       return (
-        label: trouble,
+        label: 'Recording, $minutes min of disk left',
         icon: Icons.warning_amber_outlined,
         color: palette.amber,
         onOpen: open,

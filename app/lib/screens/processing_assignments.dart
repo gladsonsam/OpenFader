@@ -37,7 +37,7 @@ class _InputGroups extends StatelessWidget {
     bool current() => identity ==
         (store.connectionEpoch, store.controlAccessEpoch, store.stripKey);
 
-    // Use the same captured channel and verified observations as Quick Assign.
+    // Use the same captured channel and verified observations as Assign.
     // A rejected write must leave the displayed membership unchanged.
     Widget membership(String id, String label, String short, bool? observed,
         ({Object context, bool paired})? scope) {

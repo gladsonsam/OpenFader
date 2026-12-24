@@ -125,7 +125,7 @@ class _PageWindowShellState extends State<PageWindowShell>
     );
     WidgetsBinding.instance.addObserver(this);
     _foreground(WidgetsBinding.instance.lifecycleState);
-    ScreenAwake.instance.use(this, true);
+    ScreenAwake.instance.use(this, !_resting);
     PrefsService.instance.addListener(_onPrefs);
     _tune();
     _showTitle();
@@ -174,6 +174,7 @@ class _PageWindowShellState extends State<PageWindowShell>
   void _rest(bool resting) {
     if (_resting == resting) return;
     _resting = resting;
+    ScreenAwake.instance.use(this, !resting);
     unawaited(_tellQuiet());
     if (_loop == null) return;
     _tune();

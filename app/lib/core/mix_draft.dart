@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart'
 
 import 'channel_views.dart' show FaderQuantization;
 import 'fader_law.dart';
+import 'model_names.dart';
 import 'plain_error.dart';
 
 part 'mix_draft_rebase.dart';
@@ -32,6 +33,9 @@ enum MixDraftReceiptStatus { verified, pending, blocked, unconfirmed }
 
 abstract interface class MixDraftStore {
   ValueListenable<MixDraftState> get mixDraft;
+
+  /// Which strip this is, whatever its name, such as "Ch 5".
+  String placeOf(String key);
   Future<void> inspectMixDraft();
   Future<void> pullMixDraft({bool replace = false});
   void editMixDraftFader(String key, int tick);
@@ -256,7 +260,7 @@ class MixDraft {
 
   String get sourceLabel {
     final when = DateTime.fromMillisecondsSinceEpoch(capturedAt);
-    return '${grid.driver == 'sim' ? 'Offline' : grid.model} · ${when.toString().substring(0, 16)}';
+    return '${grid.driver == 'sim' ? 'Offline' : ModelNames.of(grid.model)} · ${when.toString().substring(0, 16)}';
   }
 
   static List<MixDraftInput> unavailable(Map result, MixDraftGrid grid) {

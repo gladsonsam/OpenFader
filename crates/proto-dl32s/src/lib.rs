@@ -34,6 +34,7 @@ pub mod soundcheck;
 pub mod strips;
 mod telemetry;
 
+pub use global_controls::monitor_page;
 pub use metadata::DL32S_CAPABILITIES;
 use native::NativeCache;
 use openfader_core::ParamUpdate;

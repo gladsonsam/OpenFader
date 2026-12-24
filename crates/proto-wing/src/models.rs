@@ -6,6 +6,7 @@
 
 #[derive(Debug, PartialEq)]
 pub struct ModelFacts {
+    /// The model as a person knows it.
     pub name: &'static str,
     /// Mic preamps on the console itself. Stagebox preamps are separate.
     pub local_inputs: u8,

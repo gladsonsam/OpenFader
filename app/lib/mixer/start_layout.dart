@@ -16,10 +16,10 @@ enum StartLayout {
   LayoutFile get file => switch (this) {
     // What every mixer has before it is edited.
     frontOfHouse => const LayoutFile(MixerSetup()),
-    // Levels first, the mixes above the pages, and what talks to the stage and
-    // copies a mix in the toolbar, on a phone too. The pan row is where the
-    // main strip has its mix picker. All strips have the same rows, so their
-    // faders line up.
+    // Levels first, the mixes above the pages, and what talks to the stage,
+    // opens the monitor page and copies a mix in the toolbar, on a phone too.
+    // The pan row is where the main strip has its mix picker. All strips have
+    // the same rows, so their faders line up.
     monitors => _monitors,
     // One mix that is watched and recorded: its keys first in the toolbar, and
     // the mixes above the pages. The strips show their EQ and dynamics.
@@ -37,6 +37,7 @@ enum StartLayout {
             sections: RailSection.order(const [RailSection.outputs]),
             toolbar: const [
               BarItem.talkback,
+              BarItem.monitor,
               BarItem.mixTools,
               ...SurfaceLayout.defaultToolbar,
             ],

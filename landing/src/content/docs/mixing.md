@@ -109,7 +109,7 @@ Hold a key in a bar, a page in the sidebar or a button of your own to start edit
 - **Bars:** choose which keys go in the **Toolbar**, in the **Sidebar** or **Not on a bar**. You can also pin channels to every page and add a bar with the meters of all channels.
 - **Buttons:** add a button to the page, to the sidebar or to a strip. See [Your own buttons](/docs/own-pages#your-own-buttons).
 
-To keep a layout under a name, use **Saved layouts** in **Bars**. To save it to a file or go back to an earlier one, use **Settings**, **Mixer page**, **Layout file** and **Earlier**.
+To use the same bars and strips again, keep them under a name with **Saved bars and strips** in **Bars**. To keep several layouts, save one to a file or go back to an earlier one, use [Mixer page](/docs/settings#mixer-page) in **Settings**.
 
 ## Several channels
 

@@ -179,6 +179,9 @@ abstract class RecorderStore extends ChangeNotifier {
   Listenable get live;
   List<Map<String, dynamic>> get devices;
   List<Map<String, dynamic>> get takes;
+
+  /// The takes that were seen on a disk that is not connected now.
+  List<Map<String, dynamic>> get takesAway;
   Map<int, String> get channelNames;
   Future<void> command(String action, [Map<String, dynamic> args = const {}]);
 
@@ -2316,8 +2319,8 @@ class _RecorderPageState extends State<RecorderPage> {
     final manifest = take['manifest'];
     final value = take['name'] ?? (manifest is Map ? manifest['name'] : null);
     if (value is String && value.trim().isNotEmpty) return value;
-    return _importNames[take['id']] ??
-        'Take ${store.takes.indexWhere((t) => t['id'] == take['id']) + 1}';
+    final place = store.takes.indexWhere((t) => t['id'] == take['id']);
+    return _importNames[take['id']] ?? (place < 0 ? 'Take' : 'Take ${place + 1}');
   }
 
   bool get _canPrepare =>

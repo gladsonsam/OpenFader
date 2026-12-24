@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'core/client_policy.dart';
 import 'core/master_updates.dart';
 import 'core/mixer_check.dart';
+import 'core/model_names.dart';
 import 'core/monitor_page.dart';
 import 'core/plain_error.dart';
 import 'core/plain_key.dart';
@@ -814,7 +815,12 @@ class EngineState {
   bool get noMixer => driver == 'sim' || prepared;
 
   /// [model] for a person. Working offline there is none.
-  String get shownModel => driver == 'sim' ? 'Offline' : model;
+  String get shownModel => driver == 'sim' ? 'Offline' : ModelNames.of(model);
+
+  /// The name of the open mixer, or its model before that is read.
+  String get shownLinkName => linkName.isEmpty || linkName == model
+      ? ModelNames.of(model)
+      : linkName;
   List<Strip> _strips = [];
 
   /// Without those the host does not show to this device.
@@ -2452,6 +2458,11 @@ class EngineState {
         return true;
       case 'devices':
         final raw = (e['list'] as List?) ?? const [];
+        for (final d in raw.whereType<Map>()) {
+          if (d['model'] case final String model) {
+            ModelNames.learn(model, d['model_name']);
+          }
+        }
         devices = [
           for (final d in raw)
             if (d is Map && d['id'] is String)
@@ -2472,6 +2483,7 @@ class EngineState {
           _acceptDriver(next);
         }
         model = e['model'] as String? ?? model;
+        ModelNames.learn(model, e['model_name']);
         // A later read that found no name does not make this another mixer.
         if (e['console_name'] case final String name when name.isNotEmpty) {
           consoleName = name;

@@ -25,6 +25,12 @@ impl Engine {
         }
     }
 
+    /// The model as a person knows it, or nothing where it is the reported one.
+    pub(super) fn other_model_name(drv: &dyn DynDriver, model: &str) -> String {
+        let name = drv.model_name(model);
+        if name == model { String::new() } else { name }
+    }
+
     /// Current `devices` event (link-aware states: the linked console
     /// reads `connected`, other consoles `available`, I/O `in_use`).
     pub(super) fn devices_message(&self) -> Event {
@@ -48,6 +54,12 @@ impl Engine {
                     id: d.id.clone(),
                     name: d.name.clone(),
                     model: d.model.clone(),
+                    model_name: self
+                        .drivers
+                        .values()
+                        .find(|row| d.kind == "console" && row.driver.claims_device(&d.id, &d.model))
+                        .map(|row| Self::other_model_name(row.driver.as_ref(), &d.model))
+                        .unwrap_or_default(),
                     ip: d.ip.clone(),
                     kind: d.kind.clone(),
                     state,
@@ -76,7 +88,7 @@ impl Engine {
             return None;
         }
         let name = if info.name.trim().is_empty() {
-            info.model.clone()
+            self.drv(driver).model_name(&info.model)
         } else {
             info.name.clone()
         };
@@ -84,6 +96,7 @@ impl Engine {
             id: format!("{driver}-{ip}"),
             name,
             model: info.model,
+            model_name: String::new(),
             ip,
             kind: "console".to_string(),
             state: "available".to_string(),
@@ -312,6 +325,7 @@ pub(super) fn device_row(
         id: format!("{}-{ip}", d.driver),
         name: display_name,
         model: d.model,
+        model_name: String::new(),
         ip,
         kind: "console".to_string(),
         state: "available".to_string(),

@@ -188,7 +188,13 @@ impl Engine {
         let n = self.next_client.fetch_add(1, Ordering::Relaxed);
         let id = format!("client-{n}");
         let clean = name.map(str::trim).filter(|s| !s.is_empty());
-        let label = clean.unwrap_or(&id).to_string();
+        // The other devices show it.
+        let label = clean
+            .unwrap_or(&id)
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(64)
+            .collect();
         (id, label)
     }
 

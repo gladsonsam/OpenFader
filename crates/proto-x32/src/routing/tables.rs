@@ -374,6 +374,47 @@ pub fn missing_sources(model: &ModelFacts, group: &str, options: &[String]) -> V
     }
 }
 
+/// The words for a bank, an effect source or a routing mode, whose short names are
+/// the ones of the protocol. An unknown name shows as it is.
+pub fn source_words(name: &str) -> String {
+    let words = match name {
+        "INS" => "Insert",
+        "M/C" => "Main M/C",
+        "REC" => "Record",
+        "PLAY" => "Playback",
+        // The document calls it AUX1-4 but it holds all six.
+        "AUX1-4" => "Aux In 1-6",
+        "AUX1-6/Mon" => "Aux Out 1-6, monitor",
+        "AuxIN1-6/TB" => "Aux In 1-6, talkback",
+        "AUX/CR" => "Aux, control room",
+        "AUX/TB" => "Aux, talkback",
+        _ => "",
+    };
+    if !words.is_empty() {
+        return words.into();
+    }
+    // The name of these ends with a digit.
+    if let Some(range) = name.strip_prefix("P16") {
+        return format!("P16 {range}");
+    }
+    let Some(at) = name.find(|c: char| c.is_ascii_digit()) else {
+        return name.into();
+    };
+    let (kind, range) = name.split_at(at);
+    let kind = match kind {
+        "MIX" => "Bus",
+        "AN" => "Local In",
+        "A" => "AES50 A",
+        "B" => "AES50 B",
+        "CARD" => "Card",
+        "UIN" => "User In",
+        "OUT" => "Out",
+        "UOUT" => "User Out",
+        _ => return name.into(),
+    };
+    format!("{kind} {range}")
+}
+
 /// False when a bank starts past the last local input of this model.
 fn bank_fits(model: &ModelFacts, option: &str) -> bool {
     if option == "AUX1-4" {

@@ -210,9 +210,13 @@ impl Engine {
         out: &mut Vec<Event>,
     ) {
         let drv = self.active_drv();
-        for id in drv.param_dependents(field) {
+        let ids = drv.param_dependents(field);
+        for id in ids {
             self.evict_param_unless_fresh(StripId(strip), id, Instant::now());
-            if let Ok(value) = drv.get_param_display(StripId(strip), id).await {
+        }
+        let reads = ids.iter().map(|id| drv.get_param_display(StripId(strip), id));
+        for (id, value) in ids.iter().zip(futures::future::join_all(reads).await) {
+            if let Ok(value) = value {
                 out.push(Event::Param {
                     ch: strip,
                     field: id.to_string(),
@@ -470,9 +474,16 @@ impl Engine {
         check: &(dyn Fn() -> anyhow::Result<()> + Send + Sync),
     ) -> anyhow::Result<()> {
         let drv = self.active_drv();
-        if drv.routing_planes().is_empty() {
+        let planes = drv.routing_planes();
+        if planes.is_empty() {
             return Ok(());
         }
+        let outputs: HashMap<&str, &crate::protocol::RoutingDestinationCaps> = planes
+            .iter()
+            .flat_map(|plane| &plane.destinations)
+            .filter(|destination| destination.output)
+            .map(|destination| (destination.id.as_str(), destination))
+            .collect();
         let driver = self.active_driver();
         let topo = self.driver_topology(&driver);
         let strip_of = |row: &StoredRoute| {
@@ -500,53 +511,88 @@ impl Engine {
             live.await.is_ok_and(|label| label == wanted)
         }))
         .await;
-        let mut unchanged = Vec::new();
-        for (row, in_place) in routing.iter().zip(in_place) {
+        // Routes that can move each other stay in order, and so do the two of a
+        // stereo pair. The others do not wait for them.
+        let at_once = drv.scene_strips_at_once().max(1);
+        let mut lanes = BTreeMap::<String, Vec<(usize, &StoredRoute)>>::new();
+        for (place, (row, in_place)) in routing.iter().zip(in_place).enumerate() {
             if in_place {
                 continue;
             }
-            check()?;
-            let output_destination = drv
-                .routing_planes()
-                .into_iter()
-                .flat_map(|p| p.destinations)
-                .find(|d| d.output && d.id == row.target);
-            if let Some(dest) = output_destination {
-                let source = if row.group.is_empty() && row.index == 0 {
-                    anyhow::ensure!(dest.clearable, "snapshot output cannot be cleared");
-                    "-".to_string()
-                } else {
-                    anyhow::ensure!(
-                        dest.source_groups.iter().any(|g| g.key == row.group
-                            && row.index > 0
-                            && usize::from(row.index) <= g.count),
-                        "snapshot output source unavailable"
-                    );
-                    format!("{} {}", row.group, row.index)
-                };
-                let state = drv.read_output_route(&row.target).await?;
-                if state.source == source {
-                    unchanged.push((row, state));
-                    continue;
-                }
-                drv.set_output_route(&row.target, &source, &state, &|| check().is_ok())
-                    .await?;
-                continue;
-            }
-            anyhow::ensure!(
-                !row.target.starts_with("output/") && !row.target.starts_with("physical/"),
-                "snapshot output {} unavailable",
-                row.target
-            );
-            let strip = strip_of(row);
-            let patch = if row.group.is_empty() && row.index == 0 {
-                drv.patch_target_clear(StripId(strip), &row.target).await?
+            let lane = if at_once == 1 {
+                String::new()
+            } else if outputs.contains_key(row.target.as_str()) {
+                drv.scene_route_group(&row.target).to_string()
             } else {
-                drv.patch_target_set(StripId(strip), &row.target, &row.group, row.index)
-                    .await?
+                format!("strips {}", strip_of(row) / 2)
             };
-            self.project_routing_patch(strip, writer, &patch, out).await;
+            lanes.entry(lane).or_default().push((place, row));
         }
+        let unchanged = std::sync::Mutex::new(Vec::new());
+        let events = std::sync::Mutex::new(BTreeMap::new());
+        let turn = tokio::sync::Mutex::new(());
+        let mut work = Vec::<Vec<crate::side_by_side::Step<'_>>>::new();
+        for rows in lanes.into_values() {
+            let (drv, outputs, strip_of) = (drv.as_ref(), &outputs, &strip_of);
+            let (unchanged, events, turn) = (&unchanged, &events, &turn);
+            let mut lane = Vec::<crate::side_by_side::Step<'_>>::new();
+            for (place, row) in rows {
+                lane.push(Box::pin(async move {
+                    check()?;
+                    if let Some(dest) = outputs.get(row.target.as_str()) {
+                        let source = if row.group.is_empty() && row.index == 0 {
+                            anyhow::ensure!(dest.clearable, "snapshot output cannot be cleared");
+                            "-".to_string()
+                        } else {
+                            anyhow::ensure!(
+                                dest.source_groups.iter().any(|g| g.key == row.group
+                                    && row.index > 0
+                                    && usize::from(row.index) <= g.count),
+                                "snapshot output source unavailable"
+                            );
+                            format!("{} {}", row.group, row.index)
+                        };
+                        let state = drv.read_output_route(&row.target).await?;
+                        if state.source == source {
+                            unchanged.lock().unwrap().push((row, state));
+                            return Ok(());
+                        }
+                        drv.set_output_route(&row.target, &source, &state, &|| check().is_ok())
+                            .await?;
+                        return Ok(());
+                    }
+                    anyhow::ensure!(
+                        !row.target.starts_with("output/") && !row.target.starts_with("physical/"),
+                        "snapshot output {} unavailable",
+                        row.target
+                    );
+                    let strip = strip_of(row);
+                    // Look again after the wait, as somebody may have stopped it.
+                    let alone = match drv.scene_sources_together() {
+                        true => None,
+                        false => Some(turn.lock().await),
+                    };
+                    check()?;
+                    let patch = if row.group.is_empty() && row.index == 0 {
+                        drv.patch_target_clear(StripId(strip), &row.target).await?
+                    } else {
+                        drv.patch_target_set(StripId(strip), &row.target, &row.group, row.index)
+                            .await?
+                    };
+                    drop(alone);
+                    let mut told = Vec::new();
+                    self.project_routing_patch(strip, writer, &patch, &mut told).await;
+                    events.lock().unwrap().insert(place, told);
+                    Ok(())
+                }));
+            }
+            work.push(lane);
+        }
+        let set = crate::side_by_side::side_by_side(work, at_once).await;
+        // The clients hear of these also when another route fails.
+        out.extend(events.into_inner().unwrap().into_values().flatten());
+        set?;
+        let unchanged = unchanged.into_inner().unwrap();
         let live = || check().is_ok();
         futures::future::try_join_all(unchanged.iter().map(|(row, state)| {
             drv.set_output_route(&row.target, &state.source, state, &live)

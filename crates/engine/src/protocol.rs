@@ -1601,6 +1601,9 @@ pub struct DeviceDesc {
     pub id: String,
     pub name: String,
     pub model: String,
+    /// The model as a person knows it, where that differs from `model`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub model_name: String,
     pub ip: String,
     pub kind: String,
     pub state: String,
@@ -2154,6 +2157,9 @@ pub enum Event {
     /// Sent on connect and as the `info` reply.
     Info {
         model: String,
+        /// The model as a person knows it, where that differs from `model`.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        model_name: String,
         firmware: String,
         sample_rate: u32,
         console_name: String,
@@ -2981,6 +2987,16 @@ pub(crate) fn parse_session_cmd(text: &str) -> Result<(Cmd, Option<u64>), String
     }
     let epoch = v.get("epoch").map(Value::as_u64);
     let cmd: Cmd = serde_json::from_value(v).map_err(|e| format!("invalid command: {e}"))?;
+    // Anyone who joins can send these, and their names are kept for a while.
+    if text.len() > 16 * 1024
+        && (cmd.live_edit()
+            || matches!(
+                cmd,
+                Cmd::Focus { .. } | Cmd::Shown { .. } | Cmd::ReadFirst { .. }
+            ))
+    {
+        return Err("command too large".into());
+    }
     if cmd.live_edit() && epoch == Some(None) {
         return Err("invalid command: epoch must be an unsigned integer".into());
     }

@@ -3,6 +3,9 @@
 library;
 
 final _range = RegExp(r'\s*(\d+)\s*[-–]\s*\d+$');
+final _wordEdge = RegExp(r'([a-z])([A-Z])');
+final _gaps = RegExp(r'[\s/]');
+final _zeros = RegExp(r'(\D)0+(?=\d)');
 
 /// The number of the first strip of [family]. A label such as "Ch 33-48"
 /// tells the numbers in it.
@@ -23,7 +26,7 @@ String? stripPlace(Map family, int offset) {
       : prefix.isEmpty
       ? label.replaceFirst(_range, '')
       : prefix.replaceAllMapped(
-          RegExp(r'([a-z])([A-Z])'),
+          _wordEdge,
           (m) => '${m[1]} ${m[2]}',
         );
   return word.isEmpty ? null : '$word ${offset + firstStripNumber(family)}';
@@ -31,8 +34,8 @@ String? stripPlace(Map family, int offset) {
 
 String _plain(String text) => text
     .toLowerCase()
-    .replaceAll(RegExp(r'[\s/]'), '')
-    .replaceAllMapped(RegExp(r'(\D)0+(?=\d)'), (m) => m[1]!);
+    .replaceAll(_gaps, '')
+    .replaceAllMapped(_zeros, (m) => m[1]!);
 
 /// Whether both say the same, as "BUS04" and "Bus 4" do.
 bool sameStripName(String a, String b) => _plain(a) == _plain(b);

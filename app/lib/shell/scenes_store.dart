@@ -46,6 +46,8 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
   bool get _canRun => !isDisposed && !_busy && !nativeBusy && online && app.libraryWritable;
 
   @override
+  String placeOf(String key) => engine.placeOfKey(key);
+  @override
   Object get actionContext => (
         _context,
         _runId,

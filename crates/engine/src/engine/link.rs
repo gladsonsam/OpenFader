@@ -120,7 +120,7 @@ impl Engine {
                     Ok(info) if !info.name.is_empty() => (info.name, None),
                     Ok(info) if !info.model.is_empty() => {
                         openfader_core::diagnostic!("engine: link name from model fallback {:?}", info.model);
-                        (info.model, None)
+                        (self.drv(&driver).model_name(&info.model), None)
                     }
                     _ => {
                         openfader_core::diagnostic!(
@@ -829,6 +829,7 @@ impl Engine {
             }
         }
         Ok(Event::Info {
+            model_name: Self::other_model_name(drv.as_ref(), &info.model),
             model: info.model,
             firmware: info.firmware,
             sample_rate,

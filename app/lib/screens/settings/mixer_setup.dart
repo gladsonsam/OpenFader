@@ -116,7 +116,7 @@ class _MixerDetail extends StatelessWidget {
           if (lan)
             ofMixer(
               _Line(
-                'Stored LAN settings',
+                'Network settings',
                 icon: Icons.chevron_right,
                 unavailableReason: store.storedLan.lanUnavailable,
                 onTap: (_) => showStoredLan(context, store.storedLan),

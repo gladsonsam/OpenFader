@@ -80,7 +80,7 @@ class ShellRecorderStore extends RecorderStore {
   @override
   String? get recordingAccessHint => _recordingAccessHint;
   Map<String, dynamic> _state = {};
-  List<Map<String, dynamic>> _devices = [], _takes = [];
+  List<Map<String, dynamic>> _devices = [], _takes = [], _takesAway = [];
   DateTime _lastRefresh = DateTime.fromMillisecondsSinceEpoch(0);
   late final RecorderCommandGate _gate = RecorderCommandGate(_notify);
   bool _uncertain = false;
@@ -147,6 +147,8 @@ class ShellRecorderStore extends RecorderStore {
   List<Map<String, dynamic>> get devices => _devices;
   @override
   List<Map<String, dynamic>> get takes => _takes;
+  @override
+  List<Map<String, dynamic>> get takesAway => _takesAway;
   void _notify() {
     if (!_disposed) notifyListeners();
   }
@@ -623,18 +625,8 @@ class ShellRecorderStore extends RecorderStore {
       if (takes != null) {
         _takesDue = false;
         _takesRevision = takes['revision'];
-        _takes = _list(takes['takes']).map((take) {
-          final manifest = take['manifest'];
-          return manifest is Map
-              ? {
-                  ...take,
-                  'name': manifest['name'] ?? take['name'],
-                  'duration_frames': manifest['frames'],
-                  'sample_rate': manifest['sample_rate'],
-                  'complete': manifest['complete']
-                }
-              : take;
-        }).toList();
+        _takes = _takeList(takes['takes']);
+        _takesAway = _takeList(takes['away']);
       }
       final failures =
           [...results, ?listed].map((result) => result.$2).whereType<String>().toList();
@@ -651,6 +643,19 @@ class ShellRecorderStore extends RecorderStore {
     }
   }
 
+  List<Map<String, dynamic>> _takeList(dynamic value) =>
+      _list(value).map((take) {
+        final manifest = take['manifest'];
+        return manifest is Map
+            ? {
+                ...take,
+                'name': manifest['name'] ?? take['name'],
+                'duration_frames': manifest['frames'],
+                'sample_rate': manifest['sample_rate'],
+                'complete': manifest['complete']
+              }
+            : take;
+      }).toList();
   List<Map<String, dynamic>> _list(dynamic value) => value is List
       ? value.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
       : [];

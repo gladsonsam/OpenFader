@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart' show listEquals, mapEquals, setEquals;
 
 import '../engine.dart' show EngineState, Strip;
+import '../core/model_names.dart';
 import 'custom_buttons.dart';
 import 'page_layout.dart';
 import 'strip_layout.dart';
@@ -214,7 +215,7 @@ class MixerLayer {
 
   /// The model that the key of an arrangement names.
   static String modelLabel(String key) =>
-      (_modelOf(key) ?? key).split(':').last;
+      ModelNames.of((_modelOf(key) ?? key).split(':').last);
 
   /// A copy for another device. The controls arranged for [endpoint] win over
   /// those for another mixer of the same model.
@@ -409,6 +410,7 @@ class MixerLayer {
 
   @override
   bool operator ==(Object other) =>
+      identical(this, other) ||
       other is MixerLayer &&
       id == other.id &&
       name == other.name &&

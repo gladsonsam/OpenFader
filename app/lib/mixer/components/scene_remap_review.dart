@@ -1,7 +1,9 @@
 part of 'layer_action_review.dart';
 
-String _identity(SceneRemapTarget input) =>
-    [plainKey(input.strip), if (input.name.trim().isNotEmpty) input.name, input.source].join(', ');
+String _identity(BuildContext context, SceneRemapTarget input) {
+  final (place, name) = _StripPlaces.of(context, input.strip, input.name);
+  return [place, ?name, input.source].join(', ');
+}
 
 /// A name with its value beside it, and where it comes from under it.
 Widget _inputLabel(
@@ -12,7 +14,7 @@ Widget _inputLabel(
   Color? color,
 }) {
   final p = ConsolePalette.of(context);
-  final name = input.name.trim();
+  final (place, name) = _StripPlaces.of(context, input.strip, input.name);
   return Column(
     mainAxisSize: MainAxisSize.min,
     crossAxisAlignment: CrossAxisAlignment.start,
@@ -23,7 +25,7 @@ Widget _inputLabel(
           Flexible(
             child: ConsoleShrink(
               child: Text(
-                name.isEmpty ? plainKey(input.strip) : name,
+                name ?? place,
                 style: mixerType(
                   context,
                   AppDesign.controlLabel,
@@ -52,7 +54,7 @@ Widget _inputLabel(
         ],
       ),
       ConsoleText(
-        name.isEmpty ? input.source : '${plainKey(input.strip)} · ${input.source}',
+        name == null ? input.source : '$place · ${input.source}',
         role: ConsoleTextRole.caption,
         tone: ConsoleTextTone.muted,
         maxLines: 1,
@@ -178,8 +180,8 @@ class _RemapPicker extends StatelessWidget {
           button: true,
           enabled: enabled,
           excludeSemantics: true,
-          label: '${_identity(from)}, ${target.label}',
-          value: to == null ? 'Skip' : 'To ${_identity(to)}',
+          label: '${_identity(context, from)}, ${target.label}',
+          value: to == null ? 'Skip' : 'To ${_identity(context, to)}',
           hint: enabled ? 'Choose destination' : 'Selection full',
           onTap: enabled ? choose : null,
           child: InkWell(
@@ -257,7 +259,9 @@ class _RemapExclusions extends StatelessWidget {
   Widget build(BuildContext context) {
     final reasons = <String, List<String>>{};
     for (final row in excluded.entries) {
-      (reasons[row.value] ??= []).add(plainKey(row.key));
+      (reasons[row.value] ??= []).add(
+        _StripPlaces.of(context, row.key, '').$1,
+      );
     }
     final detail = reasons.entries.map((e) => '${e.key} · ${e.value.join(', ')}').join('\n');
     return Semantics(
@@ -295,7 +299,7 @@ class _RemapReceipt extends StatelessWidget {
     return Semantics(
       container: true,
       excludeSemantics: true,
-      label: '${_identity(origin)} to ${_identity(to)}',
+      label: '${_identity(context, origin)} to ${_identity(context, to)}',
       value: [change.replaceFirst(' → ', ' to '), ?status].join(', '),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: AppDesign.spaceSm),

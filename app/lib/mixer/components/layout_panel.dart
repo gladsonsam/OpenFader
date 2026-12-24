@@ -6,7 +6,6 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/plain_key.dart';
 import '../../ui/console.dart';
 import '../../widgets/channel_symbol.dart';
 import '../../widgets/inline_feedback.dart';
@@ -993,7 +992,13 @@ class _ChannelTile extends StatelessWidget {
     this.label,
   });
 
-  bool get _drawn => icon != null || channel.spacer || channel.showsArtwork;
+  static final _word = RegExp(r'[^\d–]');
+
+  /// The name is under it, so a strip without one needs only its number here.
+  String get _number {
+    final digits = channel.number.replaceAll(_word, '');
+    return channel.showsNumber || digits.isEmpty ? channel.number : digits;
+  }
 
   @override
   Widget build(BuildContext context) => _Tile(
@@ -1001,8 +1006,7 @@ class _ChannelTile extends StatelessWidget {
     height: _tallTile,
     on: on,
     selected: selected,
-    // Without a name of its own, the picture says all.
-    caption: !channel.named && !_drawn ? null : channel.name,
+    caption: channel.name,
     foot: mixerTapeColor(ConsolePalette.of(context), channel),
     onTap: onTap,
     child: icon != null || channel.spacer
@@ -1013,10 +1017,7 @@ class _ChannelTile extends StatelessWidget {
             child: ChannelIconArtwork(channel.icon),
           )
         : Text(
-            channel.showsNumber ? channel.number : channel.name,
-            maxLines: 2,
-            textAlign: TextAlign.center,
-            overflow: TextOverflow.ellipsis,
+            _number,
             style: AppDesign.type(
               AppDesign.controlLabel,
               weight: FontWeight.w600,

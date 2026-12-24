@@ -73,6 +73,7 @@ class MixPiece extends StatelessWidget {
         () =>
             context.mounted &&
             controller.pageLayout?.tiles.contains(tile) == true,
+        controller.store.engine.placeOfKey,
       );
     } finally {
       guard.reviewing = false;

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:collection' show UnmodifiableMapView;
 import 'dart:convert';
 import 'dart:math' as math;
 
@@ -177,12 +176,15 @@ class MixerChannel {
   /// An empty place between strips.
   bool get spacer => isSpace(key);
 
+  static final _signs = RegExp(r'[^a-z0-9]');
+  static final _zeros = RegExp(r'([a-z])0+(?=\d)');
+
   /// False where the name says the same, as on "DCA 1" without a name.
   bool get showsNumber {
     String plain(String text) => text
         .toLowerCase()
-        .replaceAll(RegExp(r'[^a-z0-9]'), '')
-        .replaceAllMapped(RegExp(r'([a-z])0+(?=\d)'), (m) => m[1]!);
+        .replaceAll(_signs, '')
+        .replaceAllMapped(_zeros, (m) => m[1]!);
     final label = plain(number);
     if (int.tryParse(label) != null) return true;
     if (!named && rememberedName == null) return false;
@@ -1000,12 +1002,17 @@ class MixerController extends ChangeNotifier {
   (MixerChannel?, String?) buttonStrip(String key, {bool send = false}) {
     if (!send && key == store.masterProcessingTarget) return (master, null);
     final strip = store.engine.strips.where((s) => s.key == key).firstOrNull;
-    if (strip == null) return (null, 'Not on this mixer');
-    if (!store.accessTargetAllowed(key)) return (null, 'Limited for you');
-    if (!store.engine.hasConnector(strip.ch)) return (null, noInputReason);
+    // The main mix has no strip on some mixers.
     final main = store.busRows
         .where((row) => row.id == key && row.role == MixerBusRole.main)
         .firstOrNull;
+    if (strip == null) {
+      return !send && main != null && store.accessTargetAllowed(key)
+          ? (null, 'Choose ${main.name} first')
+          : (null, 'Not on this mixer');
+    }
+    if (!store.accessTargetAllowed(key)) return (null, 'Limited for you');
+    if (!store.engine.hasConnector(strip.ch)) return (null, noInputReason);
     if (!send && main != null) return (null, 'Choose ${main.name} first');
     return (_channel(strip), null);
   }
@@ -1290,6 +1297,7 @@ class MixerController extends ChangeNotifier {
     return _singleNumber(strip);
   }
 
+
   String _singleNumber(Strip strip) {
     final family = store.engine.topology.where((row) {
       final first = (row['first'] as num).toInt();
@@ -1368,8 +1376,8 @@ class MixerController extends ChangeNotifier {
     eqStrip: monitor ? null : s.ch,
     params: monitor
         ? const {}
-        : UnmodifiableMapView({
-            ...?store.engine.params[s.ch],
+        : {
+            ..._shownParams(s.ch),
             // Gain edits are optimistic; engine snapshots lag behind the drag.
             if (store.channelIndex == s.ch && store.paramNum('gain') != null)
               'gain': store.paramNum('gain')!,
@@ -1377,7 +1385,7 @@ class MixerController extends ChangeNotifier {
               'gate_gr': store.engine.grGate[s.ch]!,
             if (store.engine.grComp.containsKey(s.ch))
               'comp_gr': store.engine.grComp[s.ch]!,
-          }),
+          },
     unavailable: store.engine.hasConnector(s.ch) ? null : noInputReason,
   );
   ResolvedChannelIcon _icon(int channel) {
@@ -1428,8 +1436,19 @@ class MixerController extends ChangeNotifier {
       eqStrip: strip?.ch,
       params: strip == null
           ? const {}
-          : Map.unmodifiable(store.engine.params[strip.ch] ?? const {}),
+          : _shownParams(strip.ch),
     );
+  }
+
+  /// The values that a strip shows from [MixerChannel.params]. A mixer has
+  /// hundreds of them for each channel.
+  Map<String, Object> _shownParams(int ch) {
+    final all = store.engine.params[ch];
+    if (all == null) return const {};
+    return {
+      for (final name in const ['gain', 'phantom', 'gate_gr', 'comp_gr'])
+        name: ?all[name],
+    };
   }
 
   MixerChannel? get selected {

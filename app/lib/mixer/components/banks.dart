@@ -645,9 +645,12 @@ class _GroupMembershipState extends State<_GroupMembership> {
           for (var group = 0;
               group < widget.controller.muteGroupCount;
               group++) {
+            final label = widget.controller.muteGroupLabel(group);
             choices.putIfAbsent(
                 'mute_group:$group',
-                () => widget.controller.muteGroupLabel(group));
+                () => int.tryParse(label) == null
+                    ? label
+                    : 'Mute group $label');
           }
           final id = choices.containsKey(selected)
               ? selected

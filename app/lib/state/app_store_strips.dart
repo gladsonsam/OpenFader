@@ -1702,7 +1702,13 @@ mixin _AppStoreStrips on _AppStoreContext {
   @override
   bool get showMasterSolo => _busId != 'main' || _targetSolo(-1) != null;
 
-  String _busPlace(int index) => 'Bus ${index + 1}';
+  String _busPlace(int index) {
+    final key = 'bus/${(index + 1).toString().padLeft(2, '0')}';
+    final strip = engine.strips.where((s) => s.key == key).firstOrNull;
+    if (strip != null) return engine.placeOf(strip);
+    // Without a strip, the route has the word of the mixer, such as "Aux 1".
+    return _routes[key]?.label ?? 'Bus ${index + 1}';
+  }
 
   String _busDisplayName(int index) {
     final key = 'bus/${(index + 1).toString().padLeft(2, '0')}';

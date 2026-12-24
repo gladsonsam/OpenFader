@@ -49,6 +49,7 @@ const GROUPS: &[Group] = &[
 pub(crate) const PARTS: usize = GROUPS.len();
 const GROUP_TRIES: usize = 2;
 const READS_AT_ONCE: usize = 8;
+pub(crate) const WRITE_LANES: usize = 64;
 
 /// Source groups that only an output can play.
 const OUTPUT_SOURCES: &[(&str, &str, u8)] = &[("SEND", "FX send", 32), ("MON", "Monitor", 4)];
@@ -276,7 +277,17 @@ impl WingDriver {
         };
         ensure!(check(), "WING: output session or access changed");
         let session = self.session()?;
-        let _guard = self.writes.write().await;
+        // Someone can set the same output during a recall. The second one finds
+        // it changed then, and the two do not overwrite each other in turn.
+        let lane = id.bytes().fold(0usize, |sum, byte| {
+            (sum * 31 + usize::from(byte)) % WRITE_LANES
+        });
+        let _one = self.output_writes[lane].lock().await;
+        // A recall sets each output once, and they do not depend on each other.
+        let (_alone, _shared) = match session.logging_writes() {
+            true => (None, Some(self.writes.read().await)),
+            false => (Some(self.writes.write().await), None),
+        };
         self.ensure_current(&session)?;
         let now = self.read_output(id).await?;
         ensure!(

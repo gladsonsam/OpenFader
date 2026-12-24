@@ -762,6 +762,7 @@ impl Engine {
         }
         // A gain belongs to its preamp. If this recall leaves the input as it is,
         // it must be the saved one; find out before anything is written.
+        let mut kept_inputs = Vec::new();
         for (saved, strip) in &strips {
             let mut inputs = std::collections::BTreeSet::new();
             for id in saved.params.keys() {
@@ -777,14 +778,20 @@ impl Engine {
                 if drv.param_read_only(field) {
                     continue;
                 }
-                let now = drv.get_param(StripId(*strip), field).await?;
-                if now != json_to_param_value(wanted)? {
-                    return Err(super::providers::Unfit(format!(
-                        "Strip {} has another input than in the scene. Recall the input source too",
-                        strip + 1
-                    ))
-                    .into());
-                }
+                kept_inputs.push((*strip, field, json_to_param_value(wanted)?));
+            }
+        }
+        let inputs_now = kept_inputs
+            .iter()
+            .map(|(strip, field, _)| drv.get_param(StripId(*strip), field));
+        let inputs_now = futures::future::try_join_all(inputs_now).await?;
+        for ((strip, _, wanted), now) in kept_inputs.iter().zip(inputs_now) {
+            if now != *wanted {
+                return Err(super::providers::Unfit(format!(
+                    "Strip {} has another input than in the scene. Recall the input source too",
+                    strip + 1
+                ))
+                .into());
             }
         }
         check()?;
@@ -1058,15 +1065,27 @@ impl Engine {
         let sharers = std::sync::Mutex::new(std::collections::BTreeSet::new());
         let late_affected_bus = std::sync::Mutex::new(Vec::new());
         let echoes: Vec<_> = strips.iter().map(|_| std::sync::Mutex::new(Vec::new())).collect();
-        // The two of a stereo pair stay in order. Other strips do not depend on
+        // The two of a linked pair stay in order. Other strips do not depend on
         // each other.
-        let mut pairs = Vec::<(u16, Vec<_>)>::new();
+        let mut single = HashSet::new();
+        if drv.scene_strips_at_once() > 1 {
+            let members = strips
+                .iter()
+                .map(|(_, r)| drv.control_members(StripId(*r), "fader"));
+            let members = futures::future::join_all(members).await;
+            check()?;
+            single.extend(strips.iter().zip(members).filter_map(|((_, r), members)| {
+                members.is_ok_and(|members| members == [StripId(*r)]).then_some(*r)
+            }));
+        }
+        let mut pairs = Vec::<((bool, u16), Vec<_>)>::new();
         for ((s, r), echoes) in strips.iter().zip(&echoes) {
             let contexts = route_contexts.remove(r).unwrap_or_default();
             let row = (s, *r, contexts, echoes);
-            match pairs.iter_mut().find(|(pair, _)| *pair == r / 2) {
+            let place = if single.contains(r) { (true, *r) } else { (false, r / 2) };
+            match pairs.iter_mut().find(|(pair, _)| *pair == place) {
                 Some((_, rows)) => rows.push(row),
-                None => pairs.push((r / 2, vec![row])),
+                None => pairs.push((place, vec![row])),
             }
         }
         let hands = self.recall_presses();
@@ -1397,17 +1416,20 @@ impl Engine {
                 .iter()
                 .map(|(s, r)| (StripId(*r), s.fader, s.mute))
                 .collect();
-            openfader_core::show::fade_strips(&fade, &targets, fade_ms)
-                .await
-                .map_err(surface::incomplete)?;
+            let set = if drv.fades_scene_levels() {
+                fade.set_levels(&targets, fade_ms).await
+            } else {
+                openfader_core::show::fade_strips(&fade, &targets, fade_ms).await
+            };
+            set.map_err(surface::incomplete)?;
             fade.after_levels().await.map_err(surface::incomplete)?;
             fade.leave_to_hands().await.map_err(surface::incomplete)?;
         } else if fade.recall_mutes {
-            for (_, r) in strips.iter().filter(|(s, _)| s.mute) {
-                check()?;
-                fade.write(StripId(*r), "mute", ParamValue::Bool(true))
-                    .await?;
-            }
+            let mutes: Vec<_> = strips
+                .iter()
+                .map(|(s, r)| (StripId(*r), s.fader, s.mute))
+                .collect();
+            fade.together(&mutes, Some, true).await?;
         }
         if !drv.reports_changes() {
             let sent: Vec<_> = strips
@@ -1581,44 +1603,50 @@ impl Engine {
                         saved.target
                     );
                 }
+                let mut sets = Vec::<Vec<crate::side_by_side::Step<'_>>>::new();
                 for saved in &taps.values {
-                    check()?;
                     let row = live.iter().find(|v| v.target == saved.target).unwrap();
-                    let route = match drv.output_route(&saved.target) {
-                        Ok(route) => route,
-                        Err(_) => drv.read_output_route(&saved.target).await?,
-                    };
-                    anyhow::ensure!(
-                        route.source == saved.source,
-                        "snapshot output source changed for {}; mixer may be partly changed",
-                        saved.target
-                    );
-                    if row.tap == saved.tap {
-                        continue;
-                    }
-                    let descriptors: Vec<_> = drv
-                        .destination_controls()
-                        .into_iter()
-                        .filter(|d| {
-                            d.surface == "routing" && d.id == "tap" && d.target == saved.target
+                    let (drv, check) = (drv.as_ref(), &check);
+                    let step: crate::side_by_side::Step<'_> = Box::pin(async move {
+                        check()?;
+                        let route = match drv.output_route(&saved.target) {
+                            Ok(route) => route,
+                            Err(_) => drv.read_output_route(&saved.target).await?,
+                        };
+                        anyhow::ensure!(
+                            route.source == saved.source,
+                            "snapshot output source changed for {}; mixer may be partly changed",
+                            saved.target
+                        );
+                        if row.tap == saved.tap {
+                            return Ok(());
+                        }
+                        let descriptors: Vec<_> = drv
+                            .destination_controls()
+                            .into_iter()
+                            .filter(|d| {
+                                d.surface == "routing" && d.id == "tap" && d.target == saved.target
+                            })
+                            .collect();
+                        anyhow::ensure!(
+                            descriptors.len() == 1
+                                && !descriptors[0].read_only
+                                && descriptors[0]
+                                    .current
+                                    .as_ref()
+                                    .is_some_and(|v| v.verified && v.value == f32::from(row.tap)),
+                            "snapshot output tap descriptor unavailable for {}",
+                            saved.target
+                        );
+                        drv.set_output_tap_guarded(saved, f32::from(row.tap), &descriptors, &|| {
+                            check().is_ok()
                         })
-                        .collect();
-                    anyhow::ensure!(
-                        descriptors.len() == 1
-                            && !descriptors[0].read_only
-                            && descriptors[0]
-                                .current
-                                .as_ref()
-                                .is_some_and(|v| v.verified && v.value == f32::from(row.tap)),
-                        "snapshot output tap descriptor unavailable for {}",
-                        saved.target
-                    );
-                    drv.set_output_tap_guarded(saved, f32::from(row.tap), &descriptors, &|| {
-                        check().is_ok()
-                    })
-                    .await?;
-                    check()?;
+                        .await?;
+                        check()
+                    });
+                    sets.push(vec![step]);
                 }
+                crate::side_by_side::side_by_side(sets, drv.scene_strips_at_once()).await?;
                 // Each changed target is independently checked/read back by its
                 // native write. Confirm the complete final state once, including
                 // targets that did not need a write.

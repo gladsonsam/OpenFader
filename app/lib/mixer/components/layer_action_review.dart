@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/in_sight.dart';
 import '../../core/layer_action.dart';
 import '../../core/plain_key.dart';
+import '../../core/strip_name.dart';
 import '../../ui/console.dart';
 import '../design.dart';
 
@@ -16,9 +17,13 @@ Future<void> showLayerActionReview(
   String main,
   String focus,
   bool Function() visible,
+  String Function(String key) placeOf,
 ) => showConsoleDialog<void>(context,
   barrierDismissible: false,
-  builder: (_) => _Review(initial: handle, main: main, focus: focus, visible: visible),
+  builder: (_) => _StripPlaces(
+    placeOf: placeOf,
+    child: _Review(initial: handle, main: main, focus: focus, visible: visible),
+  ),
 );
 
 Future<void> showSelectiveRecall(
@@ -26,10 +31,40 @@ Future<void> showSelectiveRecall(
   required String scene,
   required Future<SceneRecallMenu> Function() load,
   required bool Function() visible,
+  required String Function(String key) placeOf,
 }) => showConsoleDialog<void>(context,
   barrierDismissible: false,
-  builder: (_) => _Review(scene: scene, load: load, visible: visible),
+  builder: (_) => _StripPlaces(
+    placeOf: placeOf,
+    child: _Review(scene: scene, load: load, visible: visible),
+  ),
 );
+
+/// Tells the rows which strip a key is.
+class _StripPlaces extends InheritedWidget {
+  final String Function(String key) placeOf;
+  const _StripPlaces({required this.placeOf, required super.child});
+
+  /// The place of a strip, and its name where somebody gave it one.
+  static (String place, String? name) of(
+    BuildContext context,
+    String key,
+    String name,
+  ) {
+    final places = context.getInheritedWidgetOfExactType<_StripPlaces>();
+    final place = places?.placeOf(key) ?? plainKey(key);
+    final own = name.trim();
+    return (
+      place,
+      own.isEmpty || sameStripName(own, place) || sameStripName(own, key)
+          ? null
+          : own,
+    );
+  }
+
+  @override
+  bool updateShouldNotify(_StripPlaces old) => placeOf != old.placeOf;
+}
 
 class _Review extends StatefulWidget {
   final LayerActionHandle? initial;
@@ -216,17 +251,20 @@ class _ReviewState extends State<_Review> with WidgetsBindingObserver {
     }
 
     Widget detail(SavedInput row) {
-      final name = row.name.trim();
-      final key = row.action.strip;
+      final (place, name) = _StripPlaces.of(
+        context,
+        row.action.strip,
+        row.name,
+      );
       return Row(
         children: [
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(name.isEmpty ? key : name, style: mixerType(context, 15)),
+                Text(name ?? place, style: mixerType(context, 15)),
                 Text(
-                  name.isEmpty ? row.source : '$key · ${row.source}',
+                  name == null ? row.source : '$place · ${row.source}',
                   style: mixerType(context, 13, color: p.mutedText),
                 ),
               ],
@@ -339,8 +377,7 @@ class _ReviewState extends State<_Review> with WidgetsBindingObserver {
         highlight: !same && louder && !done,
       );
     }
-    final key = row.action.strip;
-    final name = row.name.trim();
+    final (place, name) = _StripPlaces.of(context, row.action.strip, row.name);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: AppDesign.spaceSm),
       child: Row(
@@ -367,11 +404,11 @@ class _ReviewState extends State<_Review> with WidgetsBindingObserver {
                       ),
                       const SizedBox(width: AppDesign.spaceXs),
                     ],
-                    Expanded(child: Text(name.isEmpty ? key : name, style: mixerType(context, 15))),
+                    Expanded(child: Text(name ?? place, style: mixerType(context, 15))),
                   ],
                 ),
                 Text(
-                  name.isEmpty ? row.source : '$key · ${row.source}',
+                  name == null ? row.source : '$place · ${row.source}',
                   style: mixerType(context, 13, color: p.mutedText),
                 ),
               ],

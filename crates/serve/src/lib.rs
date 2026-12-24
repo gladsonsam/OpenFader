@@ -26,6 +26,7 @@ mod automation;
 mod awake;
 pub mod capture_client;
 pub mod coordinator_backend;
+mod disk_look;
 pub mod engine_adapter;
 mod monitor_interrupt;
 pub mod playback_client;
@@ -165,12 +166,38 @@ pub(crate) fn configure_accepted(stream: &tokio::net::TcpStream) -> std::io::Res
     Ok(())
 }
 
+/// Whether a page of another website asks. A program that is no browser does not
+/// say where it comes from.
+fn from_elsewhere(headers: &axum::http::HeaderMap) -> bool {
+    let Some(origin) = headers.get(header::ORIGIN) else {
+        return false;
+    };
+    let host = headers.get(header::HOST).and_then(|h| h.to_str().ok());
+    let page = origin.to_str().ok().and_then(|v| v.parse::<axum::http::Uri>().ok());
+    let page = page.as_ref().and_then(|page| page.authority());
+    !matches!((page, host), (Some(page), Some(host)) if page.as_str().eq_ignore_ascii_case(host))
+}
+
 async fn ws_handler(
     ws: WebSocketUpgrade,
     Query(params): Query<std::collections::HashMap<String, String>>,
     AxumState(app): AxumState<AppState>,
     headers: axum::http::HeaderMap,
 ) -> axum::response::Response {
+    if !app.remote_audience && from_elsewhere(&headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    // Only full access sends libraries. A device that got it since it connected
+    // may have to connect again before a large one.
+    let largest = if app.remote_audience
+        && remote_token(&app, &headers)
+            .and_then(|token| app.remote.access.recorder_permit(token))
+            .is_none()
+    {
+        4 * 1024 * 1024
+    } else {
+        160 * 1024 * 1024
+    };
     let page = params.get("page").filter(|page| page.len() <= 64).cloned();
     let active = if app.remote_audience {
         remote_token(&app, &headers)
@@ -192,8 +219,8 @@ async fn ws_handler(
         return StatusCode::UNAUTHORIZED.into_response();
     }
     let name = params.get("name").cloned();
-    ws.max_message_size(160 * 1024 * 1024)
-        .max_frame_size(160 * 1024 * 1024)
+    ws.max_message_size(largest)
+        .max_frame_size(largest)
         .on_upgrade(move |socket| handle_socket(socket, app.engine, name, app.sim_only, active))
         .into_response()
 }
@@ -930,7 +957,9 @@ async fn recorder_request(
     }
     // Whoever sees the recorder may see the markers of its takes.
     let looks = request["command"]["action"] == "list_markers";
-    let automatic_permit = if app.remote_audience && request["op"] == "command" && !looks {
+    // A scan opens the audio interfaces of the computer.
+    let acts = matches!(request["op"].as_str(), Some("command" | "refresh_devices")) && !looks;
+    let automatic_permit = if app.remote_audience && acts {
         let Some(permit) =
             remote_token(&app, &headers).and_then(|value| app.remote.access.recorder_permit(value))
         else {
@@ -1041,6 +1070,13 @@ fn sees_part(app: &AppState, headers: &axum::http::HeaderMap) -> bool {
     app.remote_audience
         && remote_token(app, headers).is_some_and(|token| app.remote.access.sees_part(token))
 }
+/// Whether this one may operate the recorder. A device that may only look has
+/// workers of its own, so it cannot keep an operator waiting.
+fn operates(app: &AppState, headers: &axum::http::HeaderMap) -> bool {
+    !app.remote_audience
+        || remote_token(app, headers)
+            .is_some_and(|token| app.remote.access.recorder_permit(token).is_some())
+}
 fn part_reply() -> (StatusCode, Json<serde_json::Value>) {
     (
         StatusCode::FORBIDDEN,
@@ -1141,10 +1177,16 @@ async fn recorder_waveform(
         return error_reply(StatusCode::BAD_REQUEST, "invalid waveform resolution");
     };
     static LIMIT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    static LOOKING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    let limit = if operates(&app, &headers) {
+        &LIMIT
+    } else {
+        &LOOKING
+    };
     let id = id.to_owned();
     let worker_id = id.clone();
     let packed = request["packed"] == true;
-    match take_worker(&LIMIT, "waveform", move || {
+    match take_worker(limit, "waveform", move || {
         let folders = take_folders::TakeFolders::read(&root);
         let root = folders.of(&worker_id);
         let preview = openfader_audio::waveform_preview(root, &worker_id, start, end, buckets)?;
@@ -1187,13 +1229,15 @@ fn pack_peaks(peaks: &[[f32; 2]]) -> String {
     text
 }
 /// Run blocking take analysis on a bounded worker pool; `kind` names the
-/// worker in the busy and failure replies.
+/// worker in the busy and failure replies. Several devices that open a take at
+/// once wait for each other, for less time than the app waits.
 async fn take_worker<T: Send + 'static, E: std::fmt::Display + Send + 'static>(
     limit: &'static tokio::sync::Semaphore,
     kind: &str,
     work: impl FnOnce() -> Result<T, E> + Send + 'static,
 ) -> Result<T, (StatusCode, Json<serde_json::Value>)> {
-    let Ok(permit) = limit.try_acquire() else {
+    let turn = tokio::time::timeout(Duration::from_secs(2), limit.acquire()).await;
+    let Ok(Ok(permit)) = turn else {
         return Err(error_reply(
             StatusCode::SERVICE_UNAVAILABLE,
             format!("{kind} workers busy"),
@@ -1228,8 +1272,14 @@ async fn recorder_inspect(
         return error_reply(StatusCode::BAD_REQUEST, "invalid inspection request");
     };
     static LIMIT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    static LOOKING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    let limit = if operates(&app, &headers) {
+        &LIMIT
+    } else {
+        &LOOKING
+    };
     let id = id.to_owned();
-    match take_worker(&LIMIT, "inspection", move || {
+    match take_worker(limit, "inspection", move || {
         let folders = take_folders::TakeFolders::read(&root);
         openfader_audio::inspect_take(folders.of(&id), &id)
     })
@@ -1671,8 +1721,13 @@ async fn remote_connect_info(
 /// Set for each connection by the listener that took it.
 type Peer = axum::Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>;
 
+/// How long a sign-in waits for its turn before it is turned away. The app gives
+/// up after four seconds.
+const TURN: Duration = Duration::from_millis(2500);
+
 /// Checks a password away from the tasks that serve the connections. [kept] is
-/// what the client has from its last sign-in, or empty.
+/// what the client has from its last sign-in, or empty. Several devices can
+/// share one address, so a short wait of that address passes unnoticed.
 async fn sign_in(
     remote: Arc<RemoteHost>,
     peer: Option<Peer>,
@@ -1680,16 +1735,28 @@ async fn sign_in(
     kept: Option<(remote_access::Keeper, String)>,
 ) -> Result<anyhow::Result<remote_access::ClientCredential>, tokio::task::JoinError> {
     let address = peer.map(|peer| peer.0 .0.ip().to_canonical());
-    tokio::task::spawn_blocking(move || {
-        remote.access.connect_from(
-            address,
-            body["password"].as_str().unwrap_or(""),
-            body["device"].as_str(),
-            kept.as_ref()
-                .map(|(keeper, token)| (*keeper, token.as_str())),
-        )
-    })
-    .await
+    let asked = Arc::new((body, kept));
+    let began = Instant::now();
+    loop {
+        let (remote, asked) = (remote.clone(), asked.clone());
+        let result = tokio::task::spawn_blocking(move || {
+            let (body, kept) = &*asked;
+            remote.access.connect_from(
+                address,
+                body["password"].as_str().unwrap_or(""),
+                body["device"].as_str(),
+                kept.as_ref()
+                    .map(|(keeper, token)| (*keeper, token.as_str())),
+            )
+        })
+        .await?;
+        match result {
+            Err(e) if e.to_string() == "retry later" && began.elapsed() < TURN => {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            result => return Ok(result),
+        }
+    }
 }
 async fn remote_connect(
     AxumState(app): AxumState<AppState>,
@@ -1772,7 +1839,9 @@ fn client_routes() -> Router<AppState> {
         )
         .route(
             "/api/recorder/v1/command",
-            axum::routing::post(recorder_command),
+            // Each is kept for some minutes with its answer.
+            axum::routing::post(recorder_command)
+                .layer(axum::extract::DefaultBodyLimit::max(256 * 1024)),
         )
 }
 fn remote_router(app: AppState) -> Router {
