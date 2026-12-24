@@ -64,7 +64,7 @@ To change a button, hold it on the mixer, or tap it in **Buttons**. **Steps** an
 
 Tap a fader to add its level as it is now, for example for speech. While the faders show a mix, it is the send to that mix. The button sets that level again, or with **Only while held** goes back to the level before when you let go, unless somebody moved the fader meanwhile.
 
-**Recorder** in the list records, plays and stops, adds a marker and goes to the next or previous one. It asks before it stops a recording. **Play** needs a take that is open in the recorder.
+**Recorder** in the list records, plays and stops, adds a marker and goes to the next or previous one. It asks before it stops a recording. **Play**, **Stop playback** and the markers of a take work once you have started that take in the recorder.
 
 ## Group faders
 
