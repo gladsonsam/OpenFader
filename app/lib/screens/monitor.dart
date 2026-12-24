@@ -546,7 +546,7 @@ class _TalkKeyState extends State<_TalkKey> {
     if (key != LogicalKeyboardKey.space && key != LogicalKeyboardKey.enter) {
       return KeyEventResult.ignored;
     }
-    if (event is KeyDownEvent && _held == null && gesture.canPress) {
+    if (event is KeyDownEvent && _held == null && gesture.takesPress) {
       _held = key;
       gesture.press(widget.mode);
     } else if (event is KeyUpEvent && key == _held) {
