@@ -32,19 +32,15 @@ pub fn parse_name_table(body: &[u8]) -> Option<Vec<(u32, String)>> {
     } else {
         count.min(chunks.len())
     };
-    Some(
-        chunks
-            .iter()
-            .take(n)
-            .enumerate()
-            .map(|(i, chunk)| {
-                (
-                    start + i as u32,
-                    String::from_utf8_lossy(chunk).trim().to_string(),
-                )
-            })
-            .collect(),
-    )
+    chunks
+        .iter()
+        .take(n)
+        .enumerate()
+        .map(|(i, chunk)| {
+            let slot = start.checked_add(u32::try_from(i).ok()?)?;
+            Some((slot, String::from_utf8_lossy(chunk).trim().to_string()))
+        })
+        .collect()
 }
 
 /// A snapshot event relayed by the mixer (`SHOW_SNAPSHOT` op 1/5 pushes).
