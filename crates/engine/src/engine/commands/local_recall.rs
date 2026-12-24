@@ -271,6 +271,8 @@ impl Engine {
                     .collect();
                 let (missed, unchecked) = engine.missed_levels(&req.driver, &moved).await;
                 done.missed.extend(missed);
+                done.missed.sort_unstable();
+                done.missed.dedup();
                 done.unchecked |= unchecked;
                 engine.touch_holder_locks(&writer);
                 engine.scene_loaded(&req.scene.name, started);

@@ -288,11 +288,14 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
           1 => ' · 1 level kept as moved',
           final n => ' · $n levels kept as moved',
         };
-        final missed = result.unchecked
-            ? ' · Levels could not be checked'
-            : result.missed.isEmpty
+        final off = result.missed.isEmpty
             ? ''
             : ' · Not at the saved level: ${_names(result.missed)}';
+        final missed = !result.unchecked
+            ? off
+            : off.isEmpty
+            ? ' · Levels could not be checked'
+            : '$off · Others could not be checked';
         _finish(switch (result.status) {
           LocalRecallStatus.success =>
             '$target · Recall sent$missed$kept$locks$skipped',
