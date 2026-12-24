@@ -59,7 +59,7 @@ Things to know:
   - **Start on:** open on the **Connections** screen or straight on the **Last mixer**.
   - **Find mixers automatically:** scan for mixers when the start screen opens.
   - **Reconnect to the last mixer:** reconnect at launch.
-  - On a computer, **Close to tray** keeps OpenFader running when you close the window, and **Start in tray at sign-in** starts it with the computer.
+  - On a computer, **Close to tray** keeps OpenFader running when you close the window. On Windows, **Start in tray at sign-in** starts it when you sign in.
 
 ## Files
 
