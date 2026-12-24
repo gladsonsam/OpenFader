@@ -159,11 +159,11 @@ If your mixer has mute groups, tap a group under **Mute** in the sidebar to turn
 
 To change which channels are in a group, tap **Tools**, **Edit mixer**, **Pages**, **Group members**. You can also do it on the **Input** page of [channel processing](/docs/channel-processing).
 
-DCAs show up as their own strips when the mixer has them.
+DCAs show up as their own strips when the mixer has them. To put the channels of a DCA on the faders, hold its name, or right-click its strip and choose **Show its channels**. Tap its name with the **X** in the top bar to go back. If you chose another action for **Hold** in **Touching a channel name**, holding does that.
 
 ## Channel names
 
-Tap a channel name on the mixer to open its settings. Hold it to change the icon. To name many channels, choose **All channel names** there. The same list is **Channel names** in **Edit mixer**, **Pages**. You can choose what tap, double tap and hold do in **Settings**, **Look and controls**, **Touching a channel name**.
+Tap a channel name on the mixer to open its settings. Hold it to change the icon, except on a DCA with channels. To name many channels, choose **All channel names** there. The same list is **Channel names** in **Edit mixer**, **Pages**. You can choose what tap, double tap and hold do in **Settings**, **Look and controls**, **Touching a channel name**.
 
 ## Stereo pairs
 

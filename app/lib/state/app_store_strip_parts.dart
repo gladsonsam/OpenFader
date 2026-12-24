@@ -90,6 +90,32 @@ extension StripParts on AppStore {
       [for (var g = 0; g < engine.muteGroupCount; g++) g]
           .any((g) => engine.muteGroupAssign.containsKey('$ch:$g'));
 
+  /// The channels that the DCA [key] moves, as far as the mixer has reported
+  /// them. Null for a strip that is not a DCA.
+  List<String>? controlGroupMembers(String key) {
+    final master = engine.strips.where((s) => s.key == key).firstOrNull;
+    if (master == null) return null;
+    var before = 0;
+    for (final family in engine.topology.where((f) => f['kind'] == 'dca')) {
+      final first = (family['first'] as num).toInt();
+      final count = (family['count'] as num).toInt();
+      if (master.ch >= first && master.ch < first + count) {
+        final field = 'dca${before + master.ch - first + 1}_assign';
+        return [
+          for (final strip in engine.strips)
+            if (strip.ch != master.ch &&
+                engine.hasConnector(strip.ch) &&
+                accessTargetAllowed(strip.key) &&
+                _stripParamApplies(strip.ch, field) &&
+                ps.optimisticValue(_maps, strip.ch, field) == true)
+              strip.key,
+        ];
+      }
+      before += count;
+    }
+    return null;
+  }
+
   /// The groups [ch] is in. Null until the mixer has reported them.
   List<StripGroup>? stripGroups(int ch) {
     final fields = _controlGroupsOf(ch).toList()

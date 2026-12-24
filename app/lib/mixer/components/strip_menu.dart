@@ -21,6 +21,7 @@ Future<void> showStripMenu(
   required int? identityChannel,
   bool gain = false,
   VoidCallback? onOpen,
+  VoidCallback? onMembers,
   ValueChanged<BuildContext>? onMixes,
   ValueChanged<BuildContext>? onSettings,
   VoidCallback? onChoose,
@@ -49,6 +50,13 @@ Future<void> showStripMenu(
       if (onOpen != null)
         (apart) =>
             ConsoleMoreAction('Open channel', Icons.tune, (_) => onOpen()),
+      if (onMembers != null)
+        (apart) => ConsoleMoreAction(
+          'Show its channels',
+          Icons.view_column_outlined,
+          (_) => onMembers(),
+          on: controller.spill?.id == ch.key,
+        ),
       if (onSettings != null)
         (apart) => ConsoleMoreAction(
           'Channel settings',
