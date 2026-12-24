@@ -48,7 +48,7 @@ impl Engine {
                 .unwrap()
                 .get(&validate_scene_n(number)?)
                 .filter(|s| s.number == number && s.name == target.name)
-                .cloned()
+                .map(KeptScene::to_scene)
                 .ok_or_else(|| anyhow!("This snapshot changed. Choose it again"))?,
             (None, Some(show)) if clean_name(show, "show")? == show => self
                 .named_recall_scene(show, &target.name)

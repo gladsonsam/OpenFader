@@ -4,7 +4,8 @@ use super::*;
 
 impl Engine {
     /// Build the commit candidate for one library action (legacy and new
-    /// commands share this): clones live memory and applies the mutation.
+    /// commands share this): copies live memory, whose scenes are shared, and
+    /// applies the mutation.
     /// Capture actions read the driver here, under the caller's `lib_lock`,
     /// pinned to the `pin` desk session (generation + driver sampled under
     /// the `sync_state` barrier before the build); preflight/capture errors
@@ -13,7 +14,7 @@ impl Engine {
         &self,
         action: &LibraryAction,
         pin: Option<(u64, String, u64)>,
-    ) -> anyhow::Result<(HashMap<u16, StoredScene>, Vec<Show>, Option<u16>)> {
+    ) -> anyhow::Result<(HashMap<u16, KeptScene>, Vec<Show>, Option<u16>)> {
         let mut numbered = self.scenes_lib.read().unwrap().clone();
         let mut shows = self.shows.read().unwrap().clone();
         let mut current = *self.scenes_current.read().unwrap();
@@ -31,7 +32,7 @@ impl Engine {
                         )
                     });
                 let scene = self.capture_full_on(n, &name, &pin_driver, pin_gen).await?;
-                numbered.insert(n, scene);
+                numbered.insert(n, scene.into());
             }
             LibraryAction::Rename { n, name } => {
                 let n = validate_scene_n(*n)?;
@@ -149,14 +150,14 @@ impl Engine {
         &self,
         action: &LibraryAction,
         pin: &Option<(u64, String, u64)>,
-        numbered: &HashMap<u16, StoredScene>,
+        numbered: &HashMap<u16, KeptScene>,
         shows: &[Show],
     ) -> anyhow::Result<()> {
         let Some((generation, driver, native_generation)) = pin else {
             return Ok(());
         };
         let scene = match action {
-            LibraryAction::Save { n, .. } => numbered.get(n),
+            LibraryAction::Save { n, .. } => numbered.get(n).map(|s| &**s),
             LibraryAction::Capture { show, name } => {
                 let show = clean_name(show, "show")?;
                 let name = clean_name(name, "name")?;

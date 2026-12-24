@@ -50,6 +50,7 @@ impl Engine {
             status: v.status,
             revision: v.revision,
             error: v.error,
+            notice: self.lib_notice.lock().unwrap().clone(),
             bytes: v.bytes,
             move_named: true,
             delete_empty_show: true,
@@ -161,7 +162,7 @@ impl Engine {
     pub(super) fn commit_with_capture_guard(
         &self,
         pin: Option<(u64, String, u64)>,
-        numbered: HashMap<u16, StoredScene>,
+        numbered: HashMap<u16, KeptScene>,
         shows: Vec<Show>,
         current: Option<u16>,
     ) -> Result<CommitDisposition, String> {
@@ -192,6 +193,7 @@ impl Engine {
             *self.scenes_lib.write().unwrap() = numbered;
             *self.shows.write().unwrap() = shows;
             *self.scenes_current.write().unwrap() = current;
+            *self.lib_notice.lock().unwrap() = None;
             self.lib_revision.fetch_add(1, Ordering::Relaxed) + 1
         };
         let Some(file) = file else {

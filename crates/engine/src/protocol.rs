@@ -2151,6 +2151,9 @@ pub enum Event {
         revision: u64,
         #[serde(skip_serializing_if = "Option::is_none", default)]
         error: Option<String>,
+        /// What became of a damaged library file at the last start.
+        #[serde(skip_serializing_if = "Option::is_none", default)]
+        notice: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none", default)]
         bytes: Option<u64>,
         /// This engine understands move_named. Write policy still applies.

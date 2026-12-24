@@ -219,7 +219,7 @@ impl Engine {
                 .unwrap()
                 .get(&validate_scene_n(number)?)
                 .filter(|s| s.number == number && s.name == target.name)
-                .cloned(),
+                .map(KeptScene::to_scene),
             (None, Some(show)) if clean_name(show, "show")? == *show => self
                 .shows
                 .read()

@@ -110,5 +110,6 @@ What gets louder is sent last. Faders and mutes work meanwhile and stay as you s
 - **DL32S:** a scene has the inputs, returns, FX returns and VCAs with their sends, the routing and the main fader. It does not have the level, mute and processing of the Aux and subgroup outputs, the main mute and processing, mute groups, or the effects. A recall leaves those as they are.
 - Recall safes on the mixer are separate from **Protected channels**. OpenFader does not read them.
 - Shows, prepared shows and local snapshots stay on this device. To keep a copy or move them to another device, use **Export backup** in **Settings**, **Files**.
+- If the file with your shows is damaged, OpenFader keeps it under another name and goes on with the shows as they were at the last start. A message names the kept file.
 - Scenes cannot be used while an access limit is on, because a recall could change controls you locked.
 - **Not saved after the app closes.** means the device could not store the library.
