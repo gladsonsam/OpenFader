@@ -45,7 +45,7 @@ class _HelpDetail extends StatelessWidget {
           site(
             'Request a feature',
             '$_repo/issues/new?labels=enhancement',
-            'Ask for more',
+            'Suggest an idea',
           ),
         ]),
         ConsoleFormRow('Diagnostics', [

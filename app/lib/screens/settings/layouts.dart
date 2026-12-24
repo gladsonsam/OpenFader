@@ -19,7 +19,7 @@ class _LayoutDetail extends StatelessWidget {
     final ready = layouts.unavailable == null;
     final backups = ready ? layouts.backups : const <LayoutBackup>[];
     return _Form([
-      ConsoleFormRow('Mixer page', [
+      ConsoleFormRow('Layout', [
         _Key(
           'Edit mixer',
           label: 'Edit',
