@@ -686,7 +686,8 @@ struct Clock {
     lowest: usize,
     window: usize,
     last_gap: Option<u64>,
-    /// Fewest frames left over since then.
+    /// Fewest frames left over since then, without the last second: a gap
+    /// empties the ring before it is one.
     spare: usize,
 }
 
@@ -885,11 +886,10 @@ impl Engine {
 
         // An output that missed its turn leaves frames behind for good.
         let clock = &mut self.clock;
-        let left = self.input.slots();
-        clock.lowest = clock.lowest.min(left);
-        clock.spare = clock.spare.min(left);
+        clock.lowest = clock.lowest.min(self.input.slots());
         clock.window += frames;
         if clock.window >= self.rate {
+            clock.spare = clock.spare.min(clock.lowest);
             let extra = clock.lowest.saturating_sub(clock.cushion);
             (clock.lowest, clock.window) = (usize::MAX, 0);
             if extra >= frames {
