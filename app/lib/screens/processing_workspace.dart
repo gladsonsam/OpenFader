@@ -11,6 +11,7 @@ class _ProcessingButton extends StatelessWidget {
 
   /// Paints the key as wide as its place, so that keys in a row end in line.
   final bool fill;
+  final double? height;
   final double fontSize;
   final VoidCallback? onTap;
   const _ProcessingButton(
@@ -21,6 +22,7 @@ class _ProcessingButton extends StatelessWidget {
       this.choice = false,
       this.enabled,
       this.fill = false,
+      this.height,
       this.fontSize = AppDesign.body,
       this.onTap});
   @override
@@ -35,6 +37,7 @@ class _ProcessingButton extends StatelessWidget {
           on: active,
           outlined: choice,
           expand: fill,
+          height: height,
           onPressed: usable ? onTap : null);
     }
     final skin = active

@@ -1,7 +1,7 @@
 part of 'channel.dart';
 
 /// What the rows of the Input page open.
-enum _InputPart { source, insert, delay, groups, automix, taps }
+enum _InputPart { source, insert, delay, automix, taps }
 
 class _InputTab extends StatelessWidget {
   final ChannelStore store;
@@ -926,8 +926,6 @@ class _InputTab extends StatelessWidget {
         return insert();
       case _InputPart.delay:
         return delay();
-      case _InputPart.groups:
-        return _InputGroups(store: store);
       case _InputPart.automix:
         return _InputAutomix(store: store, onFocus: onFocus);
       case _InputPart.taps:
@@ -997,7 +995,13 @@ class _InputTab extends StatelessWidget {
     );
     final preamp = preampControls.isEmpty ? null : body(preampControls);
     final groups = _InputGroups.exists(store)
-        ? body([_InputGroups(store: store)])
+        ? body([
+            _InputGroups(
+              store: store,
+              nameWidth: nameWidth,
+              rowHeight: rowHeight,
+            ),
+          ])
         : null;
     final empty = preamp == null && groups == null && setupRow == null;
     Widget surfaces(List<Widget> children) => Column(

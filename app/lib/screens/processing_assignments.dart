@@ -3,7 +3,14 @@ part of 'channel.dart';
 /// Where a channel goes: the main mix and its groups.
 class _InputGroups extends StatelessWidget {
   final ChannelStore store;
-  const _InputGroups({required this.store});
+
+  /// Of the names at the left and of a row of keys.
+  final double nameWidth, rowHeight;
+  const _InputGroups({
+    required this.store,
+    required this.nameWidth,
+    required this.rowHeight,
+  });
 
   static bool exists(ChannelStore store) =>
       store.paramApplies('lr_assign') ||
@@ -36,6 +43,7 @@ class _InputGroups extends StatelessWidget {
           target == null ? null : store.assignmentEditError(target, id);
       final button = _ProcessingButton(
         fill: true,
+        height: ConsoleSlider.barHeight(rowHeight),
         fontSize: assignmentFont,
         label: short,
         semanticsLabel: scope?.paired == true ? '$label, linked pair' : label,
@@ -87,9 +95,11 @@ class _InputGroups extends StatelessWidget {
         title: 'Main',
         linked: link?.paired == true,
         numbered: true,
+        nameWidth: nameWidth,
         buttons: [
           _ProcessingButton(
             fill: true,
+            height: ConsoleSlider.barHeight(rowHeight),
             fontSize: assignmentFont,
             label: 'LR',
             semanticsLabel:
@@ -114,7 +124,7 @@ class _InputGroups extends StatelessWidget {
       for (var g = 0; g < count; g++) {
         final name = label(g);
         final number = '${g + 1}';
-        final plain = const ['', ' ', ' group '].any((between) =>
+        final plain = name == number || const ['', ' ', ' group '].any((between) =>
             name.toLowerCase() == '$title$between$number'.toLowerCase());
         final short = plain ? number : name;
         final observed = value(g);
@@ -126,7 +136,8 @@ class _InputGroups extends StatelessWidget {
       }
       if (buttons.isEmpty) return;
       rows.add(_AssignmentRow(
-          title: title, linked: linked, numbered: numbered, buttons: buttons));
+          title: title, linked: linked, numbered: numbered,
+          nameWidth: nameWidth, buttons: buttons));
     }
 
     family('Sub', store.subgroupCount, (g) => 'subgroup:$g',
@@ -203,9 +214,11 @@ class _AssignmentRow extends StatelessWidget {
     required this.title,
     required this.linked,
     required this.numbered,
+    required this.nameWidth,
     required this.buttons,
   });
   final String title;
+  final double nameWidth;
   final bool linked, numbered;
   final List<Widget> buttons;
 
@@ -226,7 +239,7 @@ class _AssignmentRow extends StatelessWidget {
       final minWidth = numbered
           ? math.max(AppDesign.touchTarget, scale.scale(14) * 1.4 + 24)
           : 108.0;
-      final labelWidth = math.max(58.0, scale.scale(14) * 4.2);
+      final labelWidth = nameWidth;
       final inline = box.maxWidth >=
           labelWidth +
               (minWidth + gap) * (numbered ? math.min(4, buttons.length) : buttons.length);

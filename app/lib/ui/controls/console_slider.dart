@@ -126,7 +126,7 @@ class ConsoleSlider extends StatefulWidget {
 
   /// What a [bar] paints of a row this tall.
   static double barHeight(double row) =>
-      math.min(row - AppDesign.spaceSm, AppDesign.space2xl * 2);
+      math.min(row - AppDesign.spaceSm, AppDesign.controlHeight);
 
   @override
   State<ConsoleSlider> createState() => _ConsoleSliderState();
@@ -354,7 +354,7 @@ class _ConsoleSliderState extends State<ConsoleSlider> {
           final label = !widget.showValue || width < AppDesign.touchTarget * 2.5
               ? ''
               // The unit is left out of a short bar.
-              : unit && width < AppDesign.touchTarget * 5
+              : unit && width < AppDesign.touchTarget * 4.5
               ? shown.substring(0, cut)
               : shown;
           return draggable(
