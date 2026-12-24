@@ -23,7 +23,7 @@ To start the AppImage, make it executable in the file properties, or run `chmod 
 
 Before you install on Windows:
 
-- Quit OpenFader if it is running. Setup stops and asks you to quit it from the system tray first.
+- Stop a recording that runs. Setup closes OpenFader by itself.
 - The installer is not code-signed.
 - If you want to record, install your audio interface's ASIO driver. See [Recording](/docs/recording).
 
@@ -71,7 +71,7 @@ The **Type** list has **Behringer X-Air**, **Behringer X32**, **Mackie DL32S**, 
 
 A computer running OpenFader can share its mixer connection with other devices.
 
-The quickest way is a code: tap **Add device** on **Connections**. See [Joining with a code](/docs/joining).
+The quickest way is a code: on **Connections**, tap **More**, the three dots, then **Add device**. See [Joining with a code](/docs/joining).
 
 To use an address and a password instead:
 
@@ -85,30 +85,36 @@ Then connect from the other device:
 - In another OpenFader app, tap **Discover** on **Connections**. Then tap **Connect**, or **Browser** to use the browser. You can also tap **Add manually** and enter the computer's address and app port.
 - In a browser, open the address shown on the computer, such as `http://<computer address>:8846`.
 
-The browser loads the same OpenFader app and connects to the same mixer session.
-If the computer has a password, enter it before connecting. With no password set, it connects directly.
+The browser loads the same app. If the computer has a password, enter it before connecting.
 
-New devices start with **View only**, unless you chose **Full access** for them in **Access settings**. To give a device access, tap **Device waiting** on the computer, choose what it can do and tap **Apply**. On a phone or small tablet **Device waiting** is in **Tools**. The device keeps this access when it connects again.
+**New devices** in **Access settings** sets whether they start with **View only** or **Full access**. To give a device access, tap **Device waiting** on the computer, choose what it can do and tap **Apply**. On a phone or small tablet **Device waiting** is in **Tools**. The device keeps this access when it connects again.
 
 Keep the computer running and both devices on the same network. If local discovery is unavailable on your device or network, use the displayed address.
 
 ### Run it in Docker
 
-The Docker image bundles the same Flutter web app and uses the same connection and optional password. Browser hosting is enabled when the container starts.
+The container serves the browser page and lets OpenFader apps connect.
 
 ```sh
 docker build -t openfader-serve .
 docker run --rm -p 8080:8080 -p 8845:8845 -v openfader-data:/data openfader-serve
 ```
 
-Open `http://localhost:8080` on the host, or use the host's address from another device. The OpenFader app connects to the host on port `8845`. Both control the same mixer session. Use **Connections** in the browser to select a mixer reachable from the container. You can also append the `--driver` and `--addr` flags to the run command.
+Open `http://localhost:8080` on the host, or use the host's address from another device. The OpenFader app connects to the host on port `8845`. Use **Connections** in the browser to select a mixer the container can reach, or add the `--driver` and `--addr` flags to the run command.
 
+- Every device that connects gets **Full access** at first. Set a password if others use the same network.
 - Set `OPENFADER_SERVER_PASSWORD` in the container environment to require a password. It is saved in `/data`; leaving the variable unset on a later run keeps the saved password. Setting it to an empty string removes the saved password.
 - To change the browser port, set `PORT=9090` and publish `-p 9090:9090`.
 - To change the native app port, set `APP_PORT=9190` and publish `-p 9190:9190`.
 - Keep the `/data` volume to preserve takes, scenes and settings.
 - Mixer discovery broadcasts may need host networking on Linux. Directed connections use the container's route to the mixer.
 - Recording uses the container's Linux audio devices. Give it access to the intended device and its host audio group if you want to record; the image cannot create an audio interface.
+
+## Control from other programs
+
+The Windows and Linux apps and the Docker image include `openfader-cli`, for scripts and MCP clients. It works with the OpenFader that runs on the same computer. See its [guide](https://github.com/gladsonsam/OpenFader/blob/main/crates/cli/README.md).
+
+For button panels there is a [Companion module](https://github.com/gladsonsam/OpenFader/blob/main/scripts/companion/README.md).
 
 ## Next time
 

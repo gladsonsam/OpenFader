@@ -12,6 +12,7 @@ Connect a MIDI control surface to move levels, mute, solo, select channels and p
 1. Connect the MIDI device.
 2. Tap **Settings**, then **MIDI**.
 3. Choose the device next to **Input**. If it is not in the list, tap **Look for devices**, the key with the round arrow.
+   On Linux, **Virtual port** lets another program on the computer connect to OpenFader.
 4. If the device has lights or motor faders, choose it next to **Lights** too.
 5. For motor faders, turn on **Motor faders**.
 

@@ -63,22 +63,22 @@ Things to know:
 
 ## Files
 
+In a browser there is no **Backup** and there are no **Local mixes**.
+
 **Export backup** saves local mixes, shows, prepared shows, local snapshots, layouts and presets to one file. Open the mixer first to include its layouts. The file has no passcodes, join codes or network addresses in it.
 
 **Import backup** shows what is in the file. Choose what to add. Nothing is replaced: if a name is already in use, the added one gets a number. Layouts are added under **Setups**. There is one prepared show for each mixer model: if you have another one already, choose which to keep.
 
-**Local mixes** are mix files stored on this device. Add one with **Import mix**, and use the export button on a mix to share it. Nothing there sends anything to the mixer. **Back up automatically**, under **Backup**, keeps a copy of them on this device as you work.
+**Local mixes** are mix files stored on this device. Add one with **Import mix**. Tap a mix to **Export** or **Delete** it. Nothing there sends anything to the mixer. **Back up automatically**, under **Backup**, keeps a copy of them on this device as you work.
 
 **Saved mixers** lists the mixers on this device. Tap the forget button on one to remove it.
 
 **App data** has what frees space or starts again:
 
 - **Clear cache**, on a phone or tablet, removes temporary files.
-- **Forget saved mixers** removes saved mixer names and addresses.
 - **Reset preferences** puts display, meter and connection settings back to their defaults. Pages and layouts stay.
 - **Delete layouts** removes every page, setup and saved layout for every mixer. **Go back to previous layout** in **Mixer page** takes it back.
-- **Delete local mixes** removes the mix files and their backups.
-- **Reset all app data** removes local mixes, scenes, shows, presets and preferences. Access limits stay, so unlock them first.
+- **Reset all app data** removes scenes, shows, local mixes, presets, saved mixers, pages, layouts and preferences. This cannot be undone. Access limits stay, so unlock them first.
 
 None of these change anything on the mixer.
 
