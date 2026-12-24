@@ -447,8 +447,7 @@ impl Vst3Instance {
             return Err(REFUSED_SETUP.into());
         }
         // SAFETY: active.
-        let latency = unsafe { self.parts.audio.getLatencySamples() };
-        self.latency = sane_latency(latency, setup.sample_rate);
+        self.latency = unsafe { self.parts.audio.getLatencySamples() };
         // SAFETY: active. Many plugins do not implement it, so the answer says nothing.
         unsafe { self.parts.audio.setProcessing(1) };
         // Whatever it asked for while starting is taken into account now.
@@ -541,8 +540,9 @@ impl Vst3Instance {
 
     fn close_view(&mut self) {
         if let Some(View { view, frame }) = self.parts.view.take() {
-            // SAFETY: main thread; the view was attached. It can still reach
-            // the frame while it closes.
+            // SAFETY: main thread; the view was attached. It keeps the frame
+            // until it has closed: on Linux the frame is also its event loop,
+            // where it takes its timers back now. The frame outlives both.
             unsafe {
                 view.removed();
                 view.setFrame(null_mut());

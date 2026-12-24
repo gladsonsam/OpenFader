@@ -90,6 +90,10 @@ impl IParamValueQueueTrait for Queue {
 pub struct Changes {
     queues: Box<[ComWrapper<Queue>]>,
     used: Cell<usize>,
+    /// Finds the queue of an id at once: the round it was entered in and its
+    /// place. At least half stays free. Entries of older rounds do not count.
+    index: Box<[Cell<(u64, usize)>]>,
+    round: Cell<u64>,
 }
 
 impl Class for Changes {
@@ -109,19 +113,36 @@ impl Changes {
                 })
                 .collect(),
             used: Cell::new(0),
+            index: (0..(params * 2).next_power_of_two())
+                .map(|_| Cell::new((0, 0)))
+                .collect(),
+            round: Cell::new(1),
         })
     }
 
     pub fn clear(&self) {
         self.used.set(0);
+        self.round.set(self.round.get() + 1);
     }
 
     fn queue(&self, id: u32) -> Option<usize> {
-        let used = self.used.get();
-        if let Some(found) = self.queues[..used].iter().position(|q| q.id.get() == id) {
-            return Some(found);
+        let (used, round) = (self.used.get(), self.round.get());
+        let mask = self.index.len() - 1;
+        // Ids are often numbers in a row or multiples of something.
+        let mixed = u64::from(id).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32;
+        let mut at = mixed as usize & mask;
+        loop {
+            let (entered, place) = self.index[at].get();
+            if entered != round {
+                break;
+            }
+            if self.queues[place].id.get() == id {
+                return Some(place);
+            }
+            at = (at + 1) & mask;
         }
         let queue = self.queues.get(used)?;
+        self.index[at].set((round, used));
         queue.id.set(id);
         queue.len.set(0);
         self.used.set(used + 1);

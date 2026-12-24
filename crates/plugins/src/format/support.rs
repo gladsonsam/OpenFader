@@ -161,11 +161,6 @@ pub fn has_desktop() -> bool {
 
 // Numbers and text
 
-/// More than ten seconds of delay is a mistake.
-pub fn sane_latency(samples: u32, sample_rate: f64) -> u32 {
-    samples.min((sample_rate * 10.0) as u32)
-}
-
 pub fn unit(value: f64) -> f64 {
     if value.is_finite() {
         value.clamp(0.0, 1.0)

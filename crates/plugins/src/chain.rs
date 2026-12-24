@@ -28,6 +28,8 @@ const LOUDEST: f32 = 15.848_932;
 const MAX_PORT: usize = 32;
 /// Parameters of one plugin that change within one block.
 const MAX_CHANGES: usize = 256;
+/// A plugin that refuses this many blocks in a row is turned off.
+const REFUSALS: u32 = 8;
 const COMMANDS: usize = 1024;
 /// Places kept free for commands that are not parameter values.
 const RESERVED: usize = 64;
@@ -133,6 +135,8 @@ struct Unit {
     bypass: bool,
     detaching: bool,
     fault: Option<Fault>,
+    /// Blocks refused in a row.
+    refused: u32,
     told: bool,
     /// 1 is the plugin, 0 the same signal without it but with its delay.
     wet: f32,
@@ -151,8 +155,13 @@ struct Unit {
 }
 
 impl Unit {
+    /// The last block was no use, or it is turned off.
+    fn failing(&self) -> bool {
+        self.fault.is_some() || self.refused > 0
+    }
+
     fn works(&self) -> bool {
-        self.processor.is_some() && self.fault.is_none()
+        self.processor.is_some() && !self.failing()
     }
 
     fn wanted(&self) -> bool {
@@ -200,10 +209,22 @@ impl Unit {
             &self.params,
         );
         self.params.clear();
-        let used = self.outputs.iter().take(self.channels);
+        if frames == 0 {
+            // Only for the values. Some plugins do not know blocks without
+            // samples, and what they answer says nothing.
+            return;
+        }
         if result.is_err() {
-            self.fault = Some(Fault::Refused);
-        } else if used
+            // The dry signal stands in until it works again.
+            self.refused += 1;
+            if self.refused >= REFUSALS {
+                self.fault = Some(Fault::Refused);
+            }
+            return;
+        }
+        self.refused = 0;
+        let used = self.outputs.iter().take(self.channels);
+        if used
             .flat_map(|buffer| &buffer[..frames])
             .fold(false, |bad, x| bad | x.is_nan() | (x.abs() > LOUDEST))
         {
@@ -259,10 +280,10 @@ impl Unit {
     /// Without a limiter or a cut the sound could be far louder. Only a bypass
     /// by hand gives the untouched signal.
     fn stand_in(&mut self, frames: usize) {
-        if self.fault.is_some() && self.wet == 0.0 {
+        if self.failing() && self.wet == 0.0 {
             self.level.recover(frames);
         }
-        let failed = (self.fault.is_some() || self.detaching) && !self.bypass;
+        let failed = (self.failing() || self.detaching) && !self.bypass;
         let target = if failed { self.level.gain() } else { 1.0 };
         if self.wet == 1.0 {
             // Not heard yet.
@@ -851,6 +872,7 @@ impl Chain {
             bypass: slot.spec.bypass,
             detaching: false,
             fault: None,
+            refused: 0,
             told: false,
             wet: f32::from(u8::from(!slot.spec.bypass)),
             here: 0.0,
