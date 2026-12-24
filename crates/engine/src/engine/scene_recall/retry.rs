@@ -106,6 +106,7 @@ impl Engine {
             };
             if attempt == ATTEMPTS
                 || same_refusal == 3
+                || error.is::<providers::Unfit>()
                 || state.released.load(Ordering::Acquire)
                 || check().is_err()
             {

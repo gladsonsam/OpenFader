@@ -4,6 +4,7 @@
 use super::*;
 use crate::protocol::{LayerScene, LocalRecallCommand, LocalRecallStatus};
 use anyhow::{anyhow, ensure, Context, Result};
+use providers::Unfit;
 use scene_recall::{Glide, Protected, RecallProgress, Recalled, SceneRecallAccess};
 
 const NO_ROUTING: &str =
@@ -182,7 +183,12 @@ impl Engine {
     /// Why a recall stopped before its first change, in plain words.
     fn plain_refusal(&self, access: &SceneRecallAccess<'_>, error: anyhow::Error) -> anyhow::Error {
         openfader_core::diagnostic!("recall refused: {error}");
-        anyhow!(if self.check_scene_recall(access).is_err() {
+        let current = self.check_scene_recall(access).is_ok();
+        if let Some(reason) = error.downcast_ref::<Unfit>().filter(|_| current) {
+            let reason = reason.0.trim_end_matches('.');
+            return anyhow!("{reason}. Nothing was changed");
+        }
+        anyhow!(if !current {
             "The mixer or your access changed. Nothing was changed. Try again"
         } else if is_timeout_error(&error) {
             "The mixer did not answer. Nothing was changed. Try again"

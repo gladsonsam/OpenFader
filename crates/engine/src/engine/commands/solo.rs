@@ -91,7 +91,7 @@ impl Engine {
                     }
                     anyhow::ensure!(
                         self.lock_holder(ch).is_none_or(|h| h == writer),
-                        "Strip locked."
+                        providers::Unfit("Strip locked.".into())
                     );
                 }
             } else {
@@ -104,7 +104,7 @@ impl Engine {
                     }
                     anyhow::ensure!(
                         self.lock_holder(ch).is_none_or(|h| h == writer),
-                        "Shared control locked."
+                        providers::Unfit("Shared control locked.".into())
                     );
                 }
             }

@@ -179,8 +179,10 @@ pub(crate) fn scene_input_routes(
             // A saved USB source can come from another model.
             anyhow::ensure!(
                 p[2].unwrap_or(0) == 0 && saved == Some((0, analog)),
-                "Scene uses a USB source on channel {}. This mixer has no USB audio",
-                strip + 1
+                super::Unfit(format!(
+                    "The scene uses a USB source on channel {}. This mixer has no USB audio",
+                    strip + 1
+                ))
             );
             let route = InputRoute {
                 analog,

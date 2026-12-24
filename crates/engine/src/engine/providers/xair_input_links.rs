@@ -92,12 +92,24 @@ impl Engine {
                 .map(|link| self.read_scene_input_link(driver, link.pair, check)),
         )
         .await?;
-        for (link, state) in result.iter().zip(states) {
-            anyhow::ensure!(
-                state == link.wanted,
-                "Review {} before recalling this scene",
-                pair_label(topo, link.pair)
-            );
+        // One reason at a time. The other shows after this one is solved.
+        for wanted in [true, false] {
+            let pairs: Vec<_> = result
+                .iter()
+                .zip(&states)
+                .filter(|(link, state)| link.wanted == wanted && **state != wanted)
+                .map(|(link, _)| pair_label(topo, link.pair))
+                .collect();
+            if pairs.is_empty() {
+                continue;
+            }
+            let are = if pairs.len() == 1 { "is" } else { "are" };
+            let pairs = pairs.join(", ");
+            return Err(anyhow::Error::new(super::Unfit(if wanted {
+                format!("{pairs} {are} linked in the scene but not on the mixer")
+            } else {
+                format!("{pairs} {are} linked on the mixer but not in the scene")
+            })));
         }
         Ok(result)
     }
