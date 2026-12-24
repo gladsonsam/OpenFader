@@ -226,7 +226,8 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
   }
 
   /// What the keys act on, as drawn last.
-  double _frames = 1, _rate = 1, _current = 0;
+  double _frames = 1, _rate = 1, _current = 0, _laneHeight = laneMax;
+  int _laneCount = 0;
   bool _canSeek = false;
 
   void _onKey(RecorderAction action, {required bool fine}) {
@@ -252,6 +253,40 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
         if (_follow) _reveal(_current);
       case RecorderAction.loop:
         widget.onLoopToggle?.call();
+      case RecorderAction.trackUp:
+        _selectLane(-1);
+      case RecorderAction.trackDown:
+        _selectLane(1);
+      case RecorderAction.mute || RecorderAction.solo:
+        final lane = _selectedLane;
+        if (lane == null || lane >= _laneCount) return;
+        _showLane(lane);
+        _mixTrack(lane, solo: action == RecorderAction.solo);
+    }
+  }
+
+  /// The first time it takes the first track in view.
+  void _selectLane(int by) {
+    if (_laneCount == 0 || !_vertical.hasClients) return;
+    final lane = switch (_selectedLane) {
+      final now? when now < _laneCount => now + by,
+      _ => (_vertical.offset / _laneHeight).ceil(),
+    }.clamp(0, _laneCount - 1);
+    setState(() => _selectedLane = lane);
+    _showLane(lane);
+  }
+
+  void _showLane(int lane) {
+    if (!_vertical.hasClients) return;
+    // The ruler lies over the top of the tracks.
+    final area = _vertical.position.viewportDimension - rulerHeight;
+    final top = lane * _laneHeight;
+    final to = math.max(
+      math.min(_vertical.offset, top),
+      math.min(top, top + _laneHeight - area),
+    );
+    if (to != _vertical.offset) {
+      _vertical.jumpTo(to.clamp(0.0, _vertical.position.maxScrollExtent));
     }
   }
 
@@ -580,6 +615,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
       _requestKey = null;
       _desiredKey = null;
       _seekTo = null;
+      _selectedLane = null;
       _marking.value = null;
       _follow = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1019,6 +1055,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     _rate = rate;
     _current = current;
     _canSeek = canSeek;
+    _laneCount = laneCount;
     // On the ruler the mouse marks at once, without holding first.
     double shareAt(double x, double width) =>
         ((_offset + x) / width).clamp(0.0, 1.0);
@@ -1100,6 +1137,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                           ((constraints.maxHeight - rulerHeight) / laneCount)
                               .clamp(minLane, laneMax)
                               .toDouble();
+                      _laneHeight = laneHeight;
                       final width = math.max(viewport, viewport * _zoom);
                       // Gesture navigation owns both axes while it runs.
                       final scrollPhysics =

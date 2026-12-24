@@ -14,6 +14,10 @@ enum RecorderAction {
   zoomFit,
   follow,
   loop,
+  trackUp,
+  trackDown,
+  mute,
+  solo,
 }
 
 /// The keys for the tracks of the recorder. They are asked before the controls
@@ -44,6 +48,10 @@ class RecorderKeys {
     LogicalKeyboardKey.keyZ: RecorderAction.zoomFit,
     LogicalKeyboardKey.keyF: RecorderAction.follow,
     LogicalKeyboardKey.keyL: RecorderAction.loop,
+    LogicalKeyboardKey.arrowUp: RecorderAction.trackUp,
+    LogicalKeyboardKey.arrowDown: RecorderAction.trackDown,
+    LogicalKeyboardKey.keyM: RecorderAction.mute,
+    LogicalKeyboardKey.keyS: RecorderAction.solo,
   };
 
   /// A control that has the keyboard uses these itself.
@@ -53,6 +61,8 @@ class RecorderKeys {
     RecorderAction.forward,
     RecorderAction.start,
     RecorderAction.end,
+    RecorderAction.trackUp,
+    RecorderAction.trackDown,
   };
 
   /// Go on while the key is held.
@@ -61,6 +71,8 @@ class RecorderKeys {
     RecorderAction.forward,
     RecorderAction.zoomIn,
     RecorderAction.zoomOut,
+    RecorderAction.trackUp,
+    RecorderAction.trackDown,
   };
 
   /// The arrows take finer steps with Shift, and many keyboards need it for +.
