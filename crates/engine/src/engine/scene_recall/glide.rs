@@ -452,6 +452,23 @@ impl Engine {
         }
     }
 
+    /// For a change that is reviewed first. The next step of the fade would
+    /// undo it.
+    pub(in crate::engine) fn levels_rest(&self, strips: &[StripId]) -> anyhow::Result<()> {
+        let glide = self.glide.lock().unwrap().clone();
+        let moving = glide.is_some_and(|glide| {
+            glide
+                .moving()
+                .iter()
+                .any(|row| strips.iter().any(|strip| row.members.contains(&strip.0)))
+        });
+        anyhow::ensure!(
+            !moving,
+            "The levels are still moving. Try again when the recall is complete"
+        );
+        Ok(())
+    }
+
     /// Another recall starts. The levels on their way stop where they are.
     pub(in crate::engine) async fn end_glide(&self) {
         let Some(glide) = self.glide.lock().unwrap().take() else {
