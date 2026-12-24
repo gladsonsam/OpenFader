@@ -119,201 +119,218 @@ class _U4MetersPageState extends State<U4MetersPage> {
           listenable: widget.store,
           builder: (context, _) {
             final store = widget.store;
-            final offline = store.online ? '' : ' · Offline';
-            return LayoutBuilder(
-              builder: (context, view) {
-                final width = view.maxWidth - 2 * AppDesign.spaceMd;
-                final banks = [
-                  for (final group in store.groups)
-                    if (group.ladders.isNotEmpty)
-                      _Bank(
-                        '${group.title}$offline',
-                        group.ladders.length,
-                        strips: true,
-                        (height) => _LadderGroup(
-                          group: group,
-                          tapOf: store.tapOf,
-                          openChannel: widget.openChannel,
+            final banks = [
+              for (final group in store.groups)
+                if (group.ladders.isNotEmpty)
+                  _Bank(group.title, [
+                    for (final ladder in group.ladders)
+                      _Lanes(
+                        1,
+                        (width, height) => _strip(ladder, width, height),
+                      ),
+                  ]),
+              for (final group in store.physicalOutputGroups)
+                if (group.meters.isNotEmpty)
+                  _Bank(group.title, [
+                    for (final port in group.meters)
+                      _Lanes(
+                        // An unknown width keeps room for both sides.
+                        port.stereo == false ? 1 : 2,
+                        (width, height) => _PhysicalLadder(
+                          key: ValueKey(port.target),
+                          width: width,
                           height: height,
+                          port: port,
+                          meter: store.outputMeterFor(port.target),
                         ),
                       ),
-                  for (final group in store.physicalOutputGroups)
-                    if (group.meters.isNotEmpty)
-                      _Bank(
-                        group.title,
-                        _lanesOf(group),
-                        (height) => _PhysicalOutputs(
-                          group: group,
-                          meterOf: store.outputMeterFor,
-                          height: height,
-                        ),
+                  ]),
+            ];
+            if (banks.isEmpty) {
+              return store.online
+                  ? const SizedBox.shrink()
+                  : const ConsoleStatus(
+                      label: 'No meters while offline',
+                      icon: Icons.bar_chart,
+                    );
+            }
+            return Padding(
+              padding: const EdgeInsets.all(AppDesign.spaceSm),
+              child: LayoutBuilder(
+                builder: (context, view) => ConsoleSections(
+                  children: [
+                    SizedBox(
+                      height: view.maxHeight,
+                      child: _bridge(
+                        context,
+                        banks,
+                        view,
+                        offline: !store.online,
                       ),
-                ];
-                if (banks.isEmpty) {
-                  return store.online
-                      ? const SizedBox.shrink()
-                      : const ConsoleStatus(
-                          label: 'No meters while offline',
-                          icon: Icons.bar_chart,
-                        );
-                }
-                final rows = _packBanks(banks, width);
-                final height = _ladderHeight(context, view, rows);
-                // A large mixer has more banks than fit on the page.
-                return ListView.separated(
-                  padding: const EdgeInsets.all(AppDesign.spaceMd),
-                  itemCount: rows.length,
-                  separatorBuilder: (context, index) =>
-                      const SizedBox(height: AppDesign.spaceMd),
-                  itemBuilder: (context, index) => Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    spacing: AppDesign.spaceMd,
-                    children: [
-                      for (final bank in rows[index])
-                        Expanded(
-                          flex: bank.width,
-                          child: ConsoleGroup(
-                            title: bank.title,
-                            children: [bank.build(height)],
-                          ),
-                        ),
-                    ],
-                  ),
-                );
-              },
+                    ),
+                  ],
+                ),
+              ),
             );
           },
         ),
       ),
     );
   }
+
+  Widget _bridge(
+    BuildContext context,
+    List<_Bank> banks,
+    BoxConstraints view, {
+    required bool offline,
+  }) {
+    final room =
+        view.maxWidth - 2 * AppDesign.spaceSm - _MeterRow.scaleWidth;
+    final columns = _columnsIn(room);
+    final rows = _rowsOf(banks, columns);
+    final height = _ladderHeight(context, view.maxHeight, rows);
+    // A large mixer has more meters than fit on the page.
+    return ListView.separated(
+      padding: _bridgePadding,
+      itemCount: rows.length,
+      separatorBuilder: (context, index) =>
+          const SizedBox(height: AppDesign.spaceMd),
+      itemBuilder: (context, index) => _MeterRow(
+        parts: rows[index],
+        lane: room / columns,
+        height: height,
+        note: offline && index == 0 ? 'Offline' : null,
+      ),
+    );
+  }
+
+  Widget _strip(BridgeLadder ladder, double width, double height) => Tooltip(
+    excludeFromSemantics: true,
+    message: [ladder.sub, ?ladder.label].join(' '),
+    child: _opens(
+      ladder,
+      _Ladder(
+        ladder: ladder,
+        tap: widget.store.tapOf(ladder.ch),
+        width: width,
+        height: height,
+      ),
+    ),
+  );
+
+  Widget _opens(BridgeLadder ladder, Widget child) =>
+      switch (widget.openChannel?.call(ladder.ch)) {
+        final open? => MergeSemantics(
+          child: Semantics(
+            button: true,
+            onTap: open,
+            child: ConsoleFocus(
+              onTap: open,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                excludeFromSemantics: true,
+                onTap: open,
+                child: MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: child,
+                ),
+              ),
+            ),
+          ),
+        ),
+        null => child,
+      };
 }
 
-/// Meters that belong together, on a surface of their own.
-class _Bank {
-  final String title;
-
-  /// Lanes, not ports: a stereo port takes two.
-  final int lanes;
-
-  /// Of the mixer strips, not of the sockets.
-  final bool strips;
-  final Widget Function(double height) build;
-  const _Bank(this.title, this.lanes, this.build, {this.strips = false});
-
-  static const _gutter = 2 * AppDesign.spaceMd + _MeterRow.scaleWidth;
-
-  /// With all lanes in one row.
-  int get width =>
-      math.max(162, (_gutter + lanes * _MeterRow.minWidth).ceil());
-}
-
-/// Unknown stereo widths keep room for both sides.
-int _lanesOf(BridgeOutputGroup group) => group.meters.fold<int>(
-  0,
-  (total, meter) => total + (meter.stereo == false ? 1 : 2),
+const _bridgePadding = EdgeInsets.symmetric(
+  horizontal: AppDesign.spaceSm,
+  vertical: AppDesign.spaceMd,
 );
 
-/// Short banks that follow each other share a row where they both fit. Where
-/// the first one would stand alone in a mostly empty row, the shortest of the
-/// others comes up beside it.
-List<List<_Bank>> _packBanks(List<_Bank> all, double available) {
-  final banks = [...all];
-  if (banks.length > 2) {
-    final room = available - banks.first.width - AppDesign.spaceMd;
-    if (banks.first.width < available / 2 && banks[1].width > room) {
-      _Bank? shortest;
-      for (final bank in banks.skip(2)) {
-        if (bank.strips &&
-            bank.width <= room &&
-            bank.width <= (shortest?.width ?? bank.width)) {
-          shortest = bank;
-        }
-      }
-      if (shortest != null) {
-        banks
-          ..remove(shortest)
-          ..insert(1, shortest);
-      }
-    }
-  }
-  final rows = <List<_Bank>>[];
-  var used = 0.0;
+/// One meter, or the two sides of a stereo port. They stay together.
+class _Lanes {
+  final int count;
+  final Widget Function(double width, double height) build;
+  const _Lanes(this.count, this.build);
+}
+
+/// Meters that belong together, under one name.
+class _Bank {
+  final String title;
+  final List<_Lanes> meters;
+  const _Bank(this.title, this.meters);
+
+  int get lanes => meters.fold(0, (total, meter) => total + meter.count);
+}
+
+/// What one row shows of a bank, from the lane [start] on.
+class _Part {
+  /// Null where the bank goes on from the row above.
+  final String? title;
+  final int start;
+  final meters = <_Lanes>[];
+  _Part(this.title, this.start);
+
+  int get lanes => meters.fold(0, (total, meter) => total + meter.count);
+  int get end => start + lanes;
+}
+
+/// The least width of a lane, on a phone and on a wider page.
+const _narrowLane = 38.0;
+const _wideLane = 48.0;
+
+/// Every row of the page has the same lanes, so all the bars stand in line.
+/// They come in fours, as the channels of a mixer do.
+int _columnsIn(double room) {
+  final least = room < AppDesign.narrowBreakpoint ? _narrowLane : _wideLane;
+  return math.max(4, (room / least / 4).floor() * 4);
+}
+
+/// A bank goes beside the one before it where all of it fits, with an empty
+/// lane between them. Else it starts a row, and goes on in the next ones.
+List<List<_Part>> _rowsOf(List<_Bank> banks, int columns) {
+  final rows = <List<_Part>>[];
   for (final bank in banks) {
-    if (rows.isEmpty || used + bank.width > available) {
+    var start = rows.isEmpty ? 0 : rows.last.last.end + 1;
+    if (rows.isEmpty || start + bank.lanes > columns) {
       rows.add([]);
-      used = 0;
+      start = 0;
     }
-    rows.last.add(bank);
-    used += bank.width + AppDesign.spaceMd;
+    var part = _Part(bank.title, start);
+    rows.last.add(part);
+    for (final meter in bank.meters) {
+      if (part.end + meter.count > columns) {
+        part = _Part(null, 0);
+        rows.add([part]);
+      }
+      part.meters.add(meter);
+    }
   }
   return rows;
 }
+
+bool _isTitled(List<_Part> row) => row.any((part) => part.title != null);
 
 /// The height at which all the meters fill the page. When that is too short
 /// to read, the page scrolls.
 double _ladderHeight(
   BuildContext context,
-  BoxConstraints view,
-  List<List<_Bank>> banks,
+  double page,
+  List<List<_Part>> rows,
 ) {
   final scale = MediaQuery.textScalerOf(context);
-  final width =
-      view.maxWidth -
-      2 * AppDesign.spaceMd -
-      AppDesign.panelPadding.horizontal -
-      _MeterRow.scaleWidth;
-  final rows = banks.fold<int>(
-    0,
-    (total, row) =>
-        total +
-        (row.length == 1 ? _MeterRow.rowsOf(row.single.lanes, width) : 1),
-  );
-  final names =
-      AppDesign.spaceXs +
-      _Ladder.nameHeight(scale) +
-      scale.scale(AppDesign.minorText) * 1.3;
+  final names = AppDesign.spaceXs + _Ladder.textHeight(scale);
   final around =
-      AppDesign.spaceMd * 2 +
-      banks.length *
-          (AppDesign.panelPadding.vertical +
-              scale.scale(AppDesign.sectionTitle) * 1.3 +
-              AppDesign.spaceSm) +
-      (banks.length - 1) * AppDesign.spaceMd +
-      rows * names +
-      (rows - banks.length) * AppDesign.spaceSm;
-  return ((view.maxHeight - around) / rows).clamp(_leastLadder, _mostLadder);
+      _bridgePadding.vertical +
+      // Rounded lines of text need a little more.
+      rows.length * (names + 1) +
+      rows.where(_isTitled).length * _MeterRow.titleHeight(scale) +
+      (rows.length - 1) * AppDesign.spaceMd;
+  return ((page - around) / rows.length).clamp(_leastLadder, _mostLadder);
 }
 
-const _leastLadder = 84.0;
-const _mostLadder = 340.0;
-
-class _PhysicalOutputs extends StatelessWidget {
-  final BridgeOutputGroup group;
-  final ValueListenable<OutputMeterVm> Function(String) meterOf;
-  final double height;
-  const _PhysicalOutputs({
-    required this.group,
-    required this.meterOf,
-    required this.height,
-  });
-
-  @override
-  Widget build(BuildContext context) => _MeterRow(
-    lanes: _lanesOf(group),
-    height: height,
-    buildLadders: (width, height) => [
-      for (final meter in group.meters)
-        _PhysicalLadder(
-          key: ValueKey(meter.target),
-          width: width,
-          height: height,
-          port: meter,
-          meter: meterOf(meter.target),
-        ),
-    ],
-  );
-}
+const _leastLadder = 132.0;
+const _mostLadder = 400.0;
 
 // Adapt provider telemetry to the same visual scale as channel meters.
 // Listen directly to the existing meter notifier; this owns no polling timer.
@@ -424,145 +441,117 @@ class _PhysicalLadderState extends State<_PhysicalLadder> {
   );
 }
 
-class _LadderGroup extends StatelessWidget {
-  final BridgeGroup group;
-  final BridgeTap Function(int ch) tapOf;
-  final VoidCallback? Function(int ch)? openChannel;
-  final double height;
-
-  const _LadderGroup({
-    required this.height,
-    required this.group,
-    required this.tapOf,
-    this.openChannel,
-  });
-
-  @override
-  Widget build(BuildContext context) => _MeterRow(
-    lanes: group.ladders.length,
-    height: height,
-    stacks: true,
-    buildLadders: (width, height) => [
-      for (final ladder in group.ladders)
-        Tooltip(
-          excludeFromSemantics: true,
-          message: [
-            ladder.sub,
-            if (ladder.label != null) ladder.label,
-          ].join(' '),
-          child: _opens(
-            ladder,
-            _Ladder(
-              ladder: ladder,
-              tap: tapOf(ladder.ch),
-              width: width,
-              height: height,
-            ),
-          ),
-        ),
-    ],
-  );
-
-  Widget _opens(BridgeLadder ladder, Widget child) =>
-      switch (openChannel?.call(ladder.ch)) {
-        final open? => MergeSemantics(
-          child: Semantics(
-          button: true,
-          onTap: open,
-          child: ConsoleFocus(onTap: open, child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            excludeFromSemantics: true,
-            onTap: open,
-            child: MouseRegion(cursor: SystemMouseCursors.click, child: child),
-          ),),
-        )),
-        null => child,
-      };
-}
-
+/// One row of the page: the scale, and the meters in their lanes.
 class _MeterRow extends StatelessWidget {
-  // The scale stays in view while the bank scrolls. Use the same spacing for
-  // input, output and stereo lanes so the ticks read across the whole bank.
-  static const scaleWidth = 24.0;
-  static const minWidth = 40.0;
-  final int lanes;
+  static const scaleWidth = AppDesign.spaceXl;
+  final List<_Part> parts;
+  final double lane;
   final double height;
-  final List<Widget> Function(double width, double height) buildLadders;
 
-  /// Puts what does not fit in one row below it. One lane for each ladder.
-  final bool stacks;
+  /// At the right end of the names.
+  final String? note;
   const _MeterRow({
-    required this.lanes,
+    required this.parts,
+    required this.lane,
     required this.height,
-    required this.buildLadders,
-    this.stacks = false,
+    this.note,
   });
 
-  static int rowsOf(int lanes, double width) =>
-      (lanes / math.max(1, (width / minWidth).floor())).ceil();
+  static double titleHeight(TextScaler scale) =>
+      scale.scale(AppDesign.smallLabel) * AppDesign.fullHeight +
+      AppDesign.spaceSm;
 
   @override
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
-    final scale = SizedBox(
-      height: height,
-      width: scaleWidth,
-      child: ExcludeSemantics(
-        child: Stack(
-          clipBehavior: Clip.none,
-          children: [
-            for (final mark in _bridgeMarks)
-              Positioned(
-                top: _LadderPainter.yOf(mark, height) - 6,
-                right: 4,
-                child: Text(
-                  mark.toInt().toString(),
-                  textScaler: TextScaler.noScaling,
-                  style: AppDesign.type(
-                    AppDesign.tickLabel,
-                    color: palette.mutedText,
+    Widget gap(int lanes) => SizedBox(width: lanes * lane);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (_isTitled(parts))
+          SizedBox(
+            height: titleHeight(MediaQuery.textScalerOf(context)),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const SizedBox(width: scaleWidth),
+                Expanded(
+                  child: Stack(
+                    children: [
+                      for (final (i, part) in parts.indexed)
+                        if (part.title case final title?)
+                          Positioned(
+                            left: part.start * lane + AppDesign.spaceSm,
+                            // Up to the next name.
+                            width: i + 1 < parts.length
+                                ? (parts[i + 1].start - part.start) * lane -
+                                      AppDesign.spaceSm
+                                : null,
+                            right: i + 1 < parts.length ? null : 0,
+                            child: Semantics(
+                              header: true,
+                              child: ConsoleText(
+                                title,
+                                role: ConsoleTextRole.smallLabel,
+                                tone: ConsoleTextTone.muted,
+                                weight: FontWeight.w600,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ),
+                    ],
                   ),
                 ),
+                if (note case final note?)
+                  ConsoleText(
+                    note,
+                    role: ConsoleTextRole.smallLabel,
+                    tone: ConsoleTextTone.muted,
+                  ),
+              ],
+            ),
+          ),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              height: height,
+              width: scaleWidth,
+              child: ExcludeSemantics(
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    for (final mark in _bridgeMarks)
+                      Positioned(
+                        top:
+                            _LadderPainter.yOf(mark, height) -
+                            AppDesign.microText * AppDesign.lineHeight / 2,
+                        right: AppDesign.spaceXs,
+                        child: Text(
+                          mark.toInt().toString(),
+                          textScaler: TextScaler.noScaling,
+                          style: AppDesign.type(
+                            AppDesign.microText,
+                            color: palette.mutedText,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
               ),
+            ),
+            for (final (i, part) in parts.indexed) ...[
+              if (i > 0) gap(part.start - parts[i - 1].end),
+              for (final meter in part.meters)
+                SizedBox(
+                  width: meter.count * lane,
+                  child: meter.build(lane, height),
+                ),
+            ],
           ],
         ),
-      ),
-    );
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final room = constraints.maxWidth - scaleWidth;
-        final rows = stacks ? rowsOf(lanes, room) : 1;
-        final across = (lanes / rows).ceil();
-        final visible = (room / minWidth).floor().clamp(1, across);
-        final ladders = buildLadders(
-          (room / visible).clamp(minWidth, 76.0),
-          height,
-        );
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: AppDesign.spaceSm,
-          children: [
-            for (var row = 0; row < rows; row++)
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  scale,
-                  Expanded(
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: rows == 1
-                            ? ladders
-                            : ladders.skip(row * across).take(across).toList(),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-          ],
-        );
-      },
+      ],
     );
   }
 }
@@ -583,6 +572,11 @@ class _Ladder extends StatelessWidget {
   /// Two lines for every name, so that the numbers stay on one line.
   static double nameHeight(TextScaler scale) =>
       scale.scale(AppDesign.caption) * 2.2;
+
+  /// Of the name and the number.
+  static double textHeight(TextScaler scale) =>
+      nameHeight(scale) +
+      scale.scale(AppDesign.minorText) * AppDesign.fullHeight;
 
   @override
   Widget build(BuildContext context) {
@@ -669,8 +663,8 @@ class _LadderPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    const colW = 12.0;
-    final colL = (size.width - colW) / 2;
+    final colW = (size.width * .42).clamp(16.0, 28.0).roundToDouble();
+    final colL = ((size.width - colW) / 2).roundToDouble();
     const clipS = 6.0;
     const colTop = _top;
     final h = size.height - colTop;
@@ -679,6 +673,14 @@ class _LadderPainter extends CustomPainter {
     final db = tap.db.value;
     final hasData = db.isFinite;
     final lv = hasData ? db.clamp(bridgeFloorDb, bridgeTopDb) : bridgeFloorDb;
+
+    // They run on through the lanes beside this one.
+    for (final mark in _bridgeMarks) {
+      canvas.drawRect(
+        Rect.fromLTWH(0, yOf(mark, size.height) - .5, size.width, 1),
+        Paint()..color = palette.line,
+      );
+    }
 
     canvas.drawRect(
       Rect.fromLTWH(colL, colTop, colW, h),
@@ -714,18 +716,6 @@ class _LadderPainter extends CustomPainter {
       }
     }
 
-    for (final mark in _bridgeMarks) {
-      final y = yOf(mark, size.height);
-      canvas.drawRect(
-        Rect.fromLTWH(colL - 4, y - 0.5, 4, 1),
-        Paint()..color = palette.scaleTick,
-      );
-      canvas.drawRect(
-        Rect.fromLTWH(colL + colW, y - 0.5, 4, 1),
-        Paint()..color = palette.scaleTick,
-      );
-    }
-
     final peak = tap.peakDb.value;
     if (hasData && peak.isFinite && peak > bridgeFloorDb) {
       final py = yOf(
@@ -739,7 +729,7 @@ class _LadderPainter extends CustomPainter {
     }
 
     canvas.drawRect(
-      Rect.fromLTWH(colL + 1, 0, clipS, clipS),
+      Rect.fromLTWH(colL, 0, colW, clipS),
       Paint()..color = tap.clip.value ? palette.clipOn : palette.clipOff,
     );
   }
