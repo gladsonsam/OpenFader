@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../ui/console.dart';
+import '../../u4law.dart';
 import '../controller.dart';
 import '../custom_buttons.dart';
 import '../store.dart';
@@ -66,7 +67,8 @@ class _ButtonNow {
 
   static _ButtonNow of(MixerController controller, ButtonAction action) {
     final now = _read(controller, action);
-    if (controller.connected) return now;
+    // The recorder needs no mixer.
+    if (controller.connected || action.kind == ButtonKind.recorder) return now;
     return _ButtonNow(
       now.name,
       label: now.label,
@@ -147,6 +149,33 @@ class _ButtonNow {
             return null;
           },
         );
+      case ButtonKind.level:
+        final (level, reason) = controller.buttonLevel(action);
+        if (level == null) {
+          return action.mix == null &&
+                  store.accessTargetAllowed(action.target) &&
+                  store.busRows.any((row) => row.id == action.target)
+              ? _ButtonNow(action.name, reason: reason)
+              : missing(reason!);
+        }
+        final ready = level.ready, open = level.open;
+        return _ButtonNow(
+          level.strip.name,
+          label: buttonLevelText(action),
+          mix: level.mixName,
+          on: level.now.isFinite ? level.isAt(action.level!) : null,
+          confirmed: level.confirmed,
+          reason: ready
+              ? null
+              : open
+              ? 'Level unavailable'
+              : 'Level locked',
+          gone: !ready && !open && known,
+          act: () {
+            level.setDb(action.level!);
+            return null;
+          },
+        );
       case ButtonKind.muteGroup:
         final index = int.tryParse(action.target) ?? -1;
         if (index < 0 || index >= controller.muteGroupCount) {
@@ -208,7 +237,9 @@ class _ButtonNow {
           ButtonKind.tap ||
           ButtonKind.scene ||
           ButtonKind.sceneStep ||
-          ButtonKind.snapshot:
+          ButtonKind.snapshot ||
+          ButtonKind.recorder:
+        final recorder = action.kind == ButtonKind.recorder;
         final library =
             action.kind == ButtonKind.scene ||
             action.kind == ButtonKind.sceneStep ||
@@ -221,11 +252,15 @@ class _ButtonNow {
           return missing(
             action.kind == ButtonKind.sceneStep
                 ? 'No scenes in this show'
+                : recorder
+                ? 'No recorder here'
                 : library
                 ? 'No longer in the library'
                 : 'Not on this mixer now',
             // The library and the effects arrive after the mixer itself.
-            read: library
+            read: recorder
+                ? true
+                : library
                 ? engine.localLibrary != null
                 : engine.fxSlotCount == 0 && engine.fx.isEmpty ||
                       targets.any(
@@ -256,10 +291,19 @@ class _ButtonNow {
       _ => null,
     };
     final at = ch == null || ch.master ? -1 : ch.channel ?? -1;
+    final level = action.kind == ButtonKind.level
+        ? controller.buttonLevel(action).$1
+        : null;
     return Listenable.merge([
       controller,
       ?controller.buttonTargets?.changes,
       if (action.kind == ButtonKind.undo) controller.store.undoName,
+      if (level != null) ...[
+        ?level.changes,
+        controller.store.controlReadyNote(
+          level.strip.master ? -1 : level.strip.channel ?? -1,
+        ),
+      ],
       if (ch != null) ...[
         controller.store.controlReadyNote(at),
         action.kind == ButtonKind.mute
@@ -308,7 +352,122 @@ class _AllNow {
 
 /// A change that lasts as long as a button is held. It outlives the button, so
 /// a page that closes under the finger does not leave the change behind.
-class _Held {
+abstract interface class _Holding {
+  void release();
+}
+
+/// A level that goes back to the one before, unless somebody moved it since.
+class _HeldLevel implements _Holding {
+  static final _all = <_HeldLevel>{};
+
+  final Object button;
+  final MixerController controller;
+  final ButtonAction action;
+  final Object _session;
+
+  /// Where the fader was, where it was sent, and what it showed at once, which
+  /// is less where this device has a limit.
+  double _before;
+  final double _sent;
+  double _shown;
+
+  /// The main fader belongs to the open mix.
+  final bool _ofMix;
+  final Listenable _changes;
+  Timer? _patience;
+  bool _done = false;
+
+  _HeldLevel._(this.button, this.controller, this.action, ButtonLevel level)
+    : _session = controller.store.connectionEpoch,
+      _before = level.now,
+      _shown = level.now,
+      _sent = dbToPos(action.level!),
+      _ofMix = level.strip.master,
+      _changes = _ButtonNow.changes(controller, action);
+
+  /// Null when it cannot be moved now, or is at the level already.
+  static _HeldLevel? press(
+    Object button,
+    MixerController controller,
+    ButtonAction action,
+  ) {
+    if (!_ButtonNow.of(controller, action).holds) return null;
+    final level = controller.buttonLevel(action).$1;
+    if (level == null || level.isAt(action.level!)) return null;
+    final held = _HeldLevel._(button, controller, action, level);
+    controller.store.asOneChange(button, () => level.setDb(action.level!));
+    final shown = level.now;
+    if (shown.isFinite) held._shown = shown;
+    _all.add(held);
+    if (held._ofMix) controller.store.beforeMixChange.add(held._leaveMix);
+    return held;
+  }
+
+  @override
+  void release() {
+    if (_done || _patience != null) return;
+    _patience = Timer(const Duration(seconds: 3), _giveUp);
+    _changes.addListener(_back);
+    _back();
+  }
+
+  void _leaveMix() {
+    release();
+    if (!_done) _giveUp();
+  }
+
+  void _back() {
+    if (_done) return;
+    if (controller.store.connectionEpoch != _session) return _giveUp();
+    final level = controller.buttonLevel(action).$1;
+    if (level == null || !level.ready || !level.now.isFinite) return;
+    final now = level.now;
+    final arrived = ButtonLevel.same(now, _sent);
+    if (!arrived && ButtonLevel.same(now, _before)) {
+      // The mixer can report the change after the finger is up.
+      return;
+    }
+    _finish();
+    if (arrived || ButtonLevel.same(now, _shown)) {
+      controller.store.asOneChange(button, () => level.move(_before));
+      return;
+    }
+    // Another button that is still held took it from here, and goes back to
+    // where this one found it.
+    for (final other in _all) {
+      if (other.action.sameControl(action) &&
+          (ButtonLevel.same(other._before, _shown) ||
+              ButtonLevel.same(other._before, _sent))) {
+        other._before = _before;
+      }
+    }
+  }
+
+  void _giveUp() {
+    if (_done) return;
+    _finish();
+    final now = controller.buttonLevel(action).$1?.now ?? double.nan;
+    if (controller.store.connectionEpoch == _session &&
+        ButtonLevel.same(now, _before)) {
+      return;
+    }
+    controller.store.showControlNotice(
+      'Check the level of ${action.name}. It may still be at '
+      '${buttonLevelText(action)}.',
+    );
+  }
+
+  void _finish() {
+    _done = true;
+    _patience?.cancel();
+    _changes.removeListener(_back);
+    controller.store.beforeMixChange.remove(_leaveMix);
+    _all.remove(this);
+  }
+}
+
+/// The same for what has an on and an off.
+class _Held implements _Holding {
   final Object button;
   final MixerController controller;
   final ButtonAction action;
@@ -326,6 +485,7 @@ class _Held {
     if (_ofMix) controller.store.beforeMixChange.add(_leaveMix);
   }
 
+  @override
   void release() {
     if (_done || _patience != null) return;
     _patience = Timer(const Duration(seconds: 3), _giveUp);
@@ -392,7 +552,7 @@ class CustomButtonKey extends StatefulWidget {
 }
 
 class _CustomButtonKeyState extends State<CustomButtonKey> {
-  final _held = <_Held>[];
+  final _held = <_Holding>[];
 
   ButtonAction get _action => widget.button.action;
   _ButtonNow get _now => _ButtonNow.of(widget.controller, _action);
@@ -418,10 +578,11 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
     final now = _now;
     if (now.reason case final reason?) return _say(reason);
     if (now.review case final review?) {
-      await _confirm(context, _action, review);
-      return;
+      if (!await _confirm(context, _action, review)) return;
+      // What a recall did is told where the scenes are.
+      if (_action.kind != ButtonKind.recorder) return;
     }
-    final error = await now.act?.call();
+    final error = await (now.review != null ? now.result : now.act)?.call();
     if (error != null && mounted) _say(error);
   }
 
@@ -536,7 +697,8 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
     final now = read();
     if (now.reason case final reason?) return reason;
     final opens = step.kind == ButtonKind.page || step.kind == ButtonKind.mix;
-    final to = opens ? true : step.to;
+    final to = opens || step.kind == ButtonKind.level ? true : step.to;
+    final recorder = step.kind == ButtonKind.recorder;
     if (to != null && now.on == null) return 'Its state is not known';
     if (to != null && now.on == to && now.confirmed) return null;
     if (to != null && now.on == to) {
@@ -554,13 +716,15 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
     var asked = false;
     for (var waited = 0; waited < 30; waited++) {
       final now = read();
-      if (!controller.connected) return 'Mixer disconnected';
+      if (!controller.connected && !recorder) return 'Mixer disconnected';
       if (now.confirmed && now.on == to) return null;
       if (now.confirmed && asked) return 'The mixer did not accept it';
       asked = asked || !now.confirmed;
       await Future<void>.delayed(const Duration(milliseconds: 100));
     }
-    return 'The mixer did not answer';
+    return recorder
+        ? 'The recorder did not answer'
+        : 'The mixer did not answer';
   }
 
   /// [small], or larger where the button is.
@@ -599,18 +763,34 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
         if (_hides && isButtonGone(widget.controller, button)) {
           return _emptyPlace;
         }
-        final off = reasons.first != null && edit == null;
+        // Held, the steps do not wait for each other.
+        final hold = button.hold;
+        final off =
+            edit == null &&
+            (hold
+                ? reasons.every((reason) => reason != null)
+                : reasons.first != null);
         final running = _step;
-        return Opacity(
+        final on = hold
+            ? steps.every(
+                (step) =>
+                    _ButtonNow.of(widget.controller, step).on ==
+                    (step.to ?? true),
+              )
+            : running != null;
+        final spoken = [
+          button.title,
+          '${steps.length} steps',
+          if (hold) 'while held',
+          if (off) reasons.first!,
+        ].join(', ');
+        final names = [if (hold) 'Hold · ${button.title}', button.title];
+        final key = Opacity(
           opacity: off ? p.dimmed(.6) : 1,
           child: ConsoleKey(
             label: button.title,
-            semanticLabel: [
-              button.title,
-              '${steps.length} steps',
-              if (off) reasons.first!,
-            ].join(', '),
-            on: running != null,
+            semanticLabel: spoken,
+            on: on,
             foreground: off ? p.disabledText : null,
             height: widget.height,
             expand: true,
@@ -622,7 +802,7 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
                 children: [
                   ButtonStepIcons(widget.controller, steps, at: running),
                   ConsoleFitText(
-                    [button.title],
+                    names,
                     leastSize: AppDesign.microText,
                     style: AppDesign.text(
                       size: AppDesign.body,
@@ -632,7 +812,7 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
                   ),
                 ],
               ),
-              names: [button.title],
+              names: names,
               picture: (size) => ButtonStepIcons(
                 widget.controller,
                 steps,
@@ -643,6 +823,7 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
             ),
           ),
         );
+        return hold && edit == null ? _holdable(key, spoken, on: on) : key;
       },
     );
   }
@@ -738,6 +919,7 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
     final controller = widget.controller;
     if (widget.button.many) {
       if (_step != null) return;
+      if (!widget.button.switches) return _holdSteps();
       final all = _AllNow(controller, widget.button.actions);
       // One that asks first cannot last as long as a finger.
       if (all.usable.isEmpty ||
@@ -754,9 +936,52 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
       }
       return;
     }
+    if (_action.kind == ButtonKind.level) {
+      final held = _HeldLevel.press(this, controller, _action);
+      // Otherwise it tells why not.
+      held == null ? unawaited(_run()) : _held.add(held);
+      return;
+    }
     final now = _now;
     if (now.holds) _held.add(_Held(this, controller, _action, !now.on!));
     unawaited(_run());
+  }
+
+  /// Steps with a level among them. What cannot be used now stays out of it
+  /// and is told.
+  void _holdSteps() {
+    final controller = widget.controller;
+    final left = <String>[];
+    for (final step in widget.button.steps) {
+      final now = _ButtonNow.of(controller, step);
+      if (now.gone) continue;
+      if (!now.holds) {
+        left.add('${buttonActionLabel(step)}. ${now.reason ?? 'Cannot be held'}');
+      } else if (step.kind == ButtonKind.level) {
+        final held = _HeldLevel.press(this, controller, step);
+        if (held != null) _held.add(held);
+      } else if (now.on != step.to) {
+        _held.add(_Held(this, controller, step, step.to!));
+        unawaited(controller.store.asOneChange(this, () => _act(now)));
+      }
+    }
+    if (left.isNotEmpty) {
+      _say(
+        [
+          'Not switched: ${left.first}',
+          if (left.length > 1) '${left.length - 1} more',
+        ].join(', '),
+      );
+    }
+  }
+
+  /// For a screen reader, which cannot hold: once is held, once more is let go.
+  void _tapHeld() {
+    if (widget.button.actions.every((action) => action.kind.switches)) {
+      unawaited(_run());
+      return;
+    }
+    _held.isEmpty ? _press() : _release();
   }
 
   Future<void> _act(_ButtonNow now) async {
@@ -791,7 +1016,7 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
           builder: (context, _) {
             final now = _now;
             if (now.gone && _hides) return _emptyPlace;
-            final hold = widget.button.hold && _action.kind.switches;
+            final hold = widget.button.hold && _action.kind.holds;
             final kind = now.label ?? _action.kind.label;
             final verb = [
               [if (hold) 'Hold', kind, ?now.mix].join(' · '),
@@ -807,6 +1032,7 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
                 [now.name, ?now.place].join(' ')
               else
                 '${_action.kind.label} ${now.name}',
+              if (_action.kind == ButtonKind.level) buttonLevelText(_action),
               ?now.mix,
               if (hold) 'while held',
               if (edit == null) ?now.reason,
@@ -828,11 +1054,14 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
               outlined: const {
                 ButtonKind.page,
                 ButtonKind.mix,
+                ButtonKind.level,
               }.contains(_action.kind),
-              toggle: _action.kind.switches,
+              toggle: _action.sides,
               tone: switch (_action.kind) {
                 ButtonKind.mute || ButtonKind.muteGroup => ConsoleKeyTone.mute,
                 ButtonKind.solo => ConsoleKeyTone.solo,
+                ButtonKind.recorder when _action.target == recorderRecord =>
+                  ConsoleKeyTone.danger,
                 _ when now.mutes => ConsoleKeyTone.mute,
                 _ => ConsoleKeyTone.accent,
               },
@@ -873,7 +1102,7 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
       button: true,
       toggled: on,
       label: spoken,
-      onTap: _run,
+      onTap: _tapHeld,
       excludeSemantics: true,
       child: ConsoleFocus(onPress: _press, onRelease: _release, child: RawGestureDetector(
         behavior: HitTestBehavior.opaque,
@@ -927,10 +1156,16 @@ ButtonWords buttonWords(MixerController controller, CustomButton button) {
 /// What a step does, in words.
 String buttonActionLabel(ButtonAction action) => [
   // Its name already says what it does.
-  if (action.kind != ButtonKind.sceneStep) action.kind.label,
+  if (action.kind != ButtonKind.sceneStep && action.kind != ButtonKind.recorder)
+    action.kind.label,
   action.name,
+  if (action.kind == ButtonKind.level) buttonLevelText(action),
   if (action.to case final to?) to ? 'on' : 'off',
 ].join(' ');
+
+/// The level that [action] sets.
+String buttonLevelText(ButtonAction action) =>
+    '${fmtDb(dbToPos(action.level!))} dB';
 
 IconData buttonActionIcon(
   MixerController controller,
@@ -947,6 +1182,16 @@ IconData buttonActionIcon(
     action.to == false ? Icons.headset_off_outlined : Icons.headset_outlined,
   ButtonKind.effect =>
     action.to == false ? Icons.power_off_outlined : Icons.power_settings_new,
+  ButtonKind.level => Icons.tune,
+  ButtonKind.recorder => switch (action.target) {
+    recorderRecord =>
+      action.to == false ? Icons.stop : Icons.fiber_manual_record,
+    recorderPlay => action.to == false ? Icons.pause : Icons.play_arrow,
+    recorderStop => Icons.stop,
+    recorderPrevious => Icons.skip_previous,
+    recorderNext => Icons.skip_next,
+    _ => Icons.outlined_flag,
+  },
   ButtonKind.tap => Icons.av_timer,
   ButtonKind.page => Icons.layers_outlined,
   ButtonKind.mix => Icons.call_split,
@@ -1179,7 +1424,16 @@ Future<void> showButtonOptions(
             () => edit.switchButton(place, button, to),
             on: button.steps.every((step) => step.to == to),
           ),
-    ],
+    ] else if (button.actions.every((action) => action.kind.holds))
+      item(
+        'Only while held',
+        () => edit.changeButton(
+          place,
+          button.id,
+          (other) => other.copyWith(hold: !button.hold),
+        ),
+        on: button.hold,
+      ),
     if (!button.many && button.action.kind.recalls)
       item(
         'Ask first',
@@ -1303,7 +1557,9 @@ Future<void> showButtonSteps(
                           overflow: TextOverflow.ellipsis,
                         ),
                         ConsoleText(
-                          step.kind.label,
+                          step.kind == ButtonKind.level
+                              ? 'Level ${buttonLevelText(step)}'
+                              : step.kind.label,
                           role: ConsoleTextRole.caption,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -1361,7 +1617,7 @@ Future<void> showButtonSteps(
 /// Whether there is nothing here for [button] to act on: this mixer or this mix
 /// does not have it, or this device may not use it.
 bool isButtonGone(MixerController controller, CustomButton button) =>
-    button.switches
+    button.switches || button.hold
     ? button.actions.every((step) => _ButtonNow.of(controller, step).gone)
     : _ButtonNow.of(controller, button.actions.first).gone;
 
@@ -1371,6 +1627,7 @@ bool hasButtonTarget(MixerController controller, CustomButton button) =>
       (action) => switch (action.kind) {
         ButtonKind.mute ||
         ButtonKind.solo => controller.buttonStrip(action.target).$1 != null,
+        ButtonKind.level => controller.buttonLevel(action).$1 != null,
         ButtonKind.muteGroup =>
           (int.tryParse(action.target) ?? -1) < controller.muteGroupCount,
         ButtonKind.page => controller.pages.any(
@@ -1384,7 +1641,8 @@ bool hasButtonTarget(MixerController controller, CustomButton button) =>
         ButtonKind.tap ||
         ButtonKind.scene ||
         ButtonKind.sceneStep ||
-        ButtonKind.snapshot =>
+        ButtonKind.snapshot ||
+        ButtonKind.recorder =>
           controller.buttonTargets?.targets.any(
                 (t) => t.kind == action.kind && t.key == action.target,
               ) ??
@@ -1409,12 +1667,12 @@ Future<void> runButtonAction(
   final now = _ButtonNow.of(controller, action);
   if (now.reason case final reason?) return say('${now.name}: $reason');
   if (now.review case final review?) {
-    await _confirm(context, action, review);
-    return;
+    if (!await _confirm(context, action, review)) return;
+    if (action.kind != ButtonKind.recorder) return;
   }
   final error = await controller.store.asOneChange(
     Object(),
-    () async => await now.act?.call(),
+    () async => await (now.review != null ? now.result : now.act)?.call(),
   );
   if (error != null && context.mounted) say(error);
 }
@@ -1468,6 +1726,7 @@ List<(String, List<ButtonAction>)> buttonChoices(MixerController controller) {
       ),
       ('Effects on and off', of(ButtonKind.effect)),
       ('Tap tempo', of(ButtonKind.tap)),
+      ('Recorder', of(ButtonKind.recorder)),
       ('Snapshots', of(ButtonKind.snapshot)),
       ('Show', of(ButtonKind.sceneStep)),
       ('Scenes', of(ButtonKind.scene)),
@@ -1479,6 +1738,13 @@ List<(String, List<ButtonAction>)> buttonChoices(MixerController controller) {
       if (group.$2.isNotEmpty) group,
   ];
 }
+
+/// The levels that the faders show now, one for each strip.
+List<ButtonAction> buttonLevels(MixerController controller) => [
+  for (final channel in controller.pageOptions)
+    if (!channel.master) ?controller.levelAction(channel),
+  ?controller.levelAction(controller.master),
+];
 
 /// The same as a list, for what cannot be tapped on the screen.
 Future<void> showButtonActions(
@@ -1558,7 +1824,7 @@ class StripPointOverlay extends StatelessWidget {
   final MixerController controller;
   final MixerChannel channel;
 
-  /// Mute and Solo, where the strip shows them.
+  /// Mute, Solo and the fader, where the strip shows them.
   final Map<ButtonKind, Rect> keys;
   const StripPointOverlay({
     super.key,
@@ -1570,22 +1836,36 @@ class StripPointOverlay extends StatelessWidget {
   String get _target =>
       channel.master ? controller.store.masterProcessingTarget : channel.key;
 
-  void _choose(ButtonKind kind) =>
-      controller.edit.choose(ButtonAction(kind, _target, channel.name));
+  /// A level is the one that the fader has now.
+  ButtonAction? _action(ButtonKind kind) => kind == ButtonKind.level
+      ? controller.gainOnFaders && !channel.master
+            ? null
+            : controller.levelAction(channel)
+      : ButtonAction(kind, _target, channel.name);
 
-  bool _chosen(ButtonKind kind) => controller.edit.pointed.any(
-    (action) => action.kind == kind && action.target == _target,
-  );
+  void _choose(ButtonKind kind) {
+    if (_action(kind) case final action?) controller.edit.choose(action);
+  }
+
+  bool _chosen(ButtonKind kind) {
+    final own = _action(kind);
+    return own != null && controller.edit.pointed.any(own.sameControl);
+  }
 
   Future<void> _menu(BuildContext anchor) async {
     final kind = await showAnchoredMenu<ButtonKind>(anchor, [
       for (final kind in [
         ButtonKind.mute,
         if (!channel.master || controller.store.showMasterSolo) ButtonKind.solo,
+        if (_action(ButtonKind.level) != null) ButtonKind.level,
       ])
         PopupMenuItem(
           value: kind,
-          child: Text('${kind.label} ${channel.name}'),
+          child: Text(
+            kind == ButtonKind.level
+                ? buttonActionLabel(_action(kind)!)
+                : '${kind.label} ${channel.name}',
+          ),
         ),
     ]);
     if (kind != null) _choose(kind);
@@ -1649,30 +1929,31 @@ class StripPointOverlay extends StatelessWidget {
           ),
         ),
         for (final MapEntry(key: kind, value: rect) in keys.entries)
-          Positioned.fromRect(
-            rect: rect,
-            child: target(
-              '${kind.label} ${channel.name}',
-              () => _choose(kind),
-              selected: _chosen(kind),
-              child: Padding(
-                padding: const EdgeInsets.all(AppDesign.spaceXs / 2),
-                child: frame(
-                  chosen: _chosen(kind),
-                  child: _chosen(kind)
-                      ? Align(
-                          alignment: Alignment.centerRight,
-                          child: Icon(
-                            Icons.check,
-                            size: AppDesign.removeIconSize,
-                            color: p.accent,
-                          ),
-                        )
-                      : null,
+          if (kind != ButtonKind.level || _action(kind) != null)
+            Positioned.fromRect(
+              rect: rect,
+              child: target(
+                '${kind.label} ${channel.name}',
+                () => _choose(kind),
+                selected: _chosen(kind),
+                child: Padding(
+                  padding: const EdgeInsets.all(AppDesign.spaceXs / 2),
+                  child: frame(
+                    chosen: _chosen(kind),
+                    child: _chosen(kind)
+                        ? Align(
+                            alignment: Alignment.centerRight,
+                            child: Icon(
+                              Icons.check,
+                              size: AppDesign.removeIconSize,
+                              color: p.accent,
+                            ),
+                          )
+                        : null,
+                  ),
                 ),
               ),
             ),
-          ),
       ],
     );
   }

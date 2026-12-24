@@ -1202,7 +1202,7 @@ class LayoutEdit {
       final actions = replaced.actions;
       final kept = [
         for (final other in actions)
-          if (other.kind != action.kind || other.target != action.target) other,
+          if (!other.sameControl(action)) other,
       ];
       if (kept.length == actions.length) return addStep(place, id!, action);
       if (kept.isNotEmpty) {
@@ -1226,7 +1226,7 @@ class LayoutEdit {
     final old = place.strip == pageButtons ? replaced : buttons.firstOrNull;
     final next = CustomButton(old?.id ?? CustomButton.newId(), [
       action,
-    ], hold: old != null && old.hold && action.kind.switches);
+    ], hold: old != null && old.hold && action.kind.holds);
     _pointing = (place: place, id: next.id, adds: true);
     _putButtons(place, [
       for (final button in buttons)

@@ -131,8 +131,11 @@ class MidiTarget {
       other.part == part &&
       other.place == place &&
       other.strip == strip &&
-      other.action?.kind == action?.kind &&
-      other.action?.target == action?.target &&
+      (identical(other.action, action) ||
+          other.action != null &&
+              action != null &&
+              other.action!.sameControl(action!) &&
+              other.action!.level == action!.level) &&
       listEquals(other.group, group);
   @override
   int get hashCode =>
@@ -455,6 +458,14 @@ class MidiControls extends ChangeNotifier {
   // --- learn ------------------------------------------------------------------
   MidiTarget? _learning;
 
+  /// The levels that keys of the surface set.
+  List<ButtonAction> get levels => [
+    for (final target in _targets.values)
+      if (target.action case final action?
+          when action.kind == ButtonKind.level)
+        action,
+  ];
+
   /// The target that takes the next control that is moved.
   MidiTarget? get learning => _learning;
 
@@ -772,7 +783,11 @@ class MidiControls extends ChangeNotifier {
       _sent.remove(address);
       if (value < .5) {
         _down.remove(address);
-      } else if (_down.add(address) && _live) {
+      } else if (_down.add(address) &&
+          // The recorder needs no mixer.
+          (_live ||
+              target.action?.kind == ButtonKind.recorder &&
+                  !_mixer.edit.active)) {
         _press(target);
       }
     }

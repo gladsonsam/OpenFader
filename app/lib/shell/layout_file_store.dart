@@ -168,7 +168,7 @@ class ShellLayoutFileStore implements LayoutFileStore {
     final others = _mixer.buttonTargets?.targets ?? const <ButtonTarget>[];
     // What cannot be told now stays. The button itself says what is wrong.
     bool has(ButtonAction action) => switch (action.kind) {
-      ButtonKind.mute || ButtonKind.solo =>
+      ButtonKind.mute || ButtonKind.solo || ButtonKind.level =>
         action.target == 'main' || known.contains(action.target),
       ButtonKind.muteGroup =>
         (int.tryParse(action.target) ?? -1) < _mixer.muteGroupCount,
@@ -183,6 +183,7 @@ class ShellLayoutFileStore implements LayoutFileStore {
       ButtonKind.scene ||
       ButtonKind.sceneStep ||
       ButtonKind.snapshot ||
+      ButtonKind.recorder ||
       ButtonKind.undo => true,
     };
     final strips = <String>{};

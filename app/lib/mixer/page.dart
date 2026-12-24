@@ -1355,6 +1355,8 @@ class _MixerPageState extends State<MixerPage> {
                                         ))
                                           ButtonKind.solo:
                                               ?rows[StripElement.solo]?.rect,
+                                        ButtonKind.level:
+                                            ?rows[StripElement.fader]?.rect,
                                       },
                                     )
                                   : StripEditOverlay(

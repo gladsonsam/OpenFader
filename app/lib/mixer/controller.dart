@@ -33,6 +33,7 @@ import 'page_fit.dart';
 import 'page_layout.dart';
 import 'pan_control.dart';
 
+part 'button_levels.dart';
 part 'channel_choice.dart';
 part 'group_faders.dart';
 part 'layout_edit.dart';
@@ -866,9 +867,9 @@ class MixerController extends ChangeNotifier {
   }
 
   /// The strip with this key for a button, or why there is none. The main strip
-  /// belongs to the selected mix.
-  (MixerChannel?, String?) buttonStrip(String key) {
-    if (key == store.masterProcessingTarget) return (master, null);
+  /// belongs to the selected mix, but not the [send] of an output.
+  (MixerChannel?, String?) buttonStrip(String key, {bool send = false}) {
+    if (!send && key == store.masterProcessingTarget) return (master, null);
     final strip = store.engine.strips.where((s) => s.key == key).firstOrNull;
     if (strip == null) return (null, 'Not on this mixer');
     if (!store.accessTargetAllowed(key)) return (null, 'Limited for you');
@@ -876,7 +877,7 @@ class MixerController extends ChangeNotifier {
     final main = store.busRows
         .where((row) => row.id == key && row.role == MixerBusRole.main)
         .firstOrNull;
-    if (main != null) return (null, 'Choose ${main.name} first');
+    if (!send && main != null) return (null, 'Choose ${main.name} first');
     return (_channel(strip), null);
   }
 

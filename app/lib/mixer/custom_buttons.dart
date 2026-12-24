@@ -6,6 +6,9 @@ import 'store.dart' show MixerActionReview;
 enum ButtonKind {
   mute('Mute', switches: true),
   solo('Solo', switches: true),
+
+  /// Sets a fader or a send.
+  level('Level'),
   muteGroup('Mute group', switches: true),
   effect('Effect', switches: true),
   tap('Tap tempo'),
@@ -16,14 +19,18 @@ enum ButtonKind {
   /// To the scene after or before the last one of the open show.
   sceneStep('Show', recalls: true),
   snapshot('Snapshot', recalls: true),
+  recorder('Recorder'),
 
   /// Takes back the last change that was made on this device.
   undo('Undo');
 
   final String label;
 
-  /// Has an on and an off, so it can also act only while it is held.
+  /// Has an on and an off, and switches between them.
   final bool switches;
+
+  /// Can also act only while it is held.
+  bool get holds => switches || this == level;
 
   /// Changes the whole mix.
   final bool recalls;
@@ -43,20 +50,49 @@ class ButtonAction {
 
   /// A recall asks before it starts.
   final bool ask;
+
+  /// Of a [ButtonKind.level], in dB.
+  final double? level;
+
+  /// The mix of a send, by the key the mixer has for it. Null is the fader of
+  /// the strip itself.
+  final String? mix;
   const ButtonAction(
     this.kind,
     this.target,
     this.name, {
     this.to,
     this.ask = true,
+    this.level,
+    this.mix,
   });
 
+  /// One of several steps can always go to the same side.
+  bool get sides =>
+      kind.switches ||
+      kind == ButtonKind.recorder &&
+          (target == recorderRecord || target == recorderPlay);
+
   /// The same as one of several steps.
-  ButtonAction get asStep => kind.switches && to == null ? withTo(true) : this;
-  ButtonAction withTo(bool? to) =>
-      ButtonAction(kind, target, name, to: to, ask: ask);
-  ButtonAction withAsk(bool ask) =>
-      ButtonAction(kind, target, name, to: to, ask: ask);
+  ButtonAction get asStep => sides && to == null ? withTo(true) : this;
+  ButtonAction withTo(bool? to) => _with(to: to, ask: ask);
+  ButtonAction withAsk(bool ask) => _with(to: to, ask: ask);
+  ButtonAction withTarget(String target) =>
+      _with(target: target, to: to, ask: ask);
+  ButtonAction _with({String? target, required bool? to, required bool ask}) =>
+      ButtonAction(
+        kind,
+        target ?? this.target,
+        name,
+        to: to,
+        ask: ask,
+        level: level,
+        mix: mix,
+      );
+
+  /// Whether both work the same control.
+  bool sameControl(ButtonAction other) =>
+      kind == other.kind && target == other.target && mix == other.mix;
 
   static ButtonAction? decode(Object? data) {
     if (data is! Map) return null;
@@ -65,14 +101,27 @@ class ButtonAction {
         .firstOrNull;
     final target = data['on'], name = data['name'];
     if (kind == null || target is! String || target.isEmpty) return null;
-    final to = data['to'];
-    return ButtonAction(
+    final to = data['to'], mix = data['mix'];
+    final level = switch (data['level']) {
+      _ when kind != ButtonKind.level => null,
+      'off' => double.negativeInfinity,
+      final num db when db.isFinite => db.toDouble(),
+      _ => null,
+    };
+    // A damaged send must not become the fader of the strip.
+    if (kind == ButtonKind.level &&
+        (level == null || mix != null && (mix is! String || mix.isEmpty))) {
+      return null;
+    }
+    final action = ButtonAction(
       kind,
       target,
       name is String ? name : target,
-      to: kind.switches && to is bool ? to : null,
       ask: !kind.recalls || data['ask'] != false,
+      level: level,
+      mix: kind == ButtonKind.level && mix is String ? mix : null,
     );
+    return action.sides && to is bool ? action.withTo(to) : action;
   }
 
   Map<String, Object> toJson() => {
@@ -81,6 +130,8 @@ class ButtonAction {
     'name': name,
     'to': ?to,
     if (!ask) 'ask': false,
+    if (level case final level?) 'level': level.isFinite ? level : 'off',
+    'mix': ?mix,
   };
 
   @override
@@ -90,10 +141,12 @@ class ButtonAction {
       target == other.target &&
       name == other.name &&
       to == other.to &&
-      ask == other.ask;
+      ask == other.ask &&
+      level == other.level &&
+      mix == other.mix;
 
   @override
-  int get hashCode => Object.hash(kind, target, name, to, ask);
+  int get hashCode => Object.hash(kind, target, name, to, ask, level, mix);
 }
 
 class CustomButton {
@@ -123,6 +176,13 @@ class CustomButton {
         action.kind.switches && (actions.length == 1 || action.to == null),
   );
 
+  /// Whether these can last as long as a button is held. With a level among
+  /// them every step has its side, so nothing goes to and fro.
+  static bool _holds(List<ButtonAction> actions) =>
+      _switches(actions) ||
+      actions.every((action) => action.kind.holds) &&
+          actions.any((action) => !action.kind.switches);
+
   /// What a tap does. In a list a step without a choice switches on.
   List<ButtonAction> get steps => switches || !many
       ? actions
@@ -150,7 +210,7 @@ class CustomButton {
   }) => CustomButton(
     id,
     actions ?? this.actions,
-    hold: (hold ?? this.hold) && _switches(actions ?? this.actions),
+    hold: (hold ?? this.hold) && _holds(actions ?? this.actions),
     name: name ?? this.name,
   );
 
@@ -184,7 +244,9 @@ class CustomButton {
                       ],
                 hold:
                     entry['hold'] == true &&
-                    (actions.length == 1 || _switches(actions)),
+                    (actions.length == 1
+                        ? actions.single.kind.holds
+                        : _holds(actions)),
                 name: switch (entry['name']) {
                   final String name when name.trim().isNotEmpty => name,
                   _ => null,
@@ -198,13 +260,7 @@ class CustomButton {
     actions: [
       for (final action in actions)
         action.kind == ButtonKind.page && moved.containsKey(action.target)
-            ? ButtonAction(
-                action.kind,
-                moved[action.target]!,
-                action.name,
-                to: action.to,
-                ask: action.ask,
-              )
+            ? action.withTarget(moved[action.target]!)
             : action,
     ],
   );
@@ -282,7 +338,16 @@ class ButtonTarget {
 /// The two targets of [ButtonKind.sceneStep].
 const stepNext = 'next', stepPrevious = 'previous';
 
-/// The effects, scenes and snapshots of the mixer that is connected.
+/// The targets of [ButtonKind.recorder].
+const recorderRecord = 'record',
+    recorderPlay = 'play',
+    recorderStop = 'stop',
+    recorderMarker = 'marker',
+    recorderPrevious = 'previous',
+    recorderNext = 'next';
+
+/// The effects, scenes and snapshots of the mixer that is connected, and the
+/// recorder.
 abstract interface class ButtonTargets {
   Listenable get changes;
   List<ButtonTarget> get targets;

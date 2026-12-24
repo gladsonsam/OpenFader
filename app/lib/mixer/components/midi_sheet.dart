@@ -279,6 +279,19 @@ class _MidiSheetState extends State<_MidiSheet> {
     );
   }
 
+  /// Those that have a key first, then the ones the faders show now.
+  List<ButtonAction> get _levels {
+    final set = midi.levels;
+    return [
+      ...set,
+      for (final action in buttonLevels(controller))
+        if (!set.any(
+          (other) => other.sameControl(action) && other.level == action.level,
+        ))
+          action,
+    ];
+  }
+
   List<Widget> _buttons() => [
     for (final (label, actions) in buttonChoices(controller))
       ConsoleGroup(
@@ -291,6 +304,19 @@ class _MidiSheetState extends State<_MidiSheet> {
                 action.kind == ButtonKind.muteGroup && action.name.length < 3
                     ? 'Group ${action.name}'
                     : action.name,
+              ),
+          ]),
+        ],
+      ),
+    if (_levels case final levels when levels.isNotEmpty)
+      ConsoleGroup(
+        title: 'Levels',
+        children: [
+          _grid([
+            for (final action in levels)
+              (
+                MidiTarget.action(action),
+                '${action.name} ${buttonLevelText(action)}',
               ),
           ]),
         ],
