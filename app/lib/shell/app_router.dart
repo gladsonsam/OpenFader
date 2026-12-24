@@ -659,6 +659,26 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     }
   }
 
+  /// The list of mixers still says that the last one did not answer, and
+  /// nothing else was chosen, opened or touched. Cancel and every other choice
+  /// take that message away or aim at something else.
+  bool get _startWaits {
+    final addr = _coldReconnectAddr, prefs = PrefsService.instance;
+    return addr != null &&
+        mounted &&
+        _showStart &&
+        _lastView == null &&
+        _tab != AppTab.settings &&
+        _conn.connectError != null &&
+        _conn.lastProbe == addr &&
+        prefs.lastMixerAddr == addr &&
+        prefs.reconnectLast &&
+        prefs.reconnectArmed &&
+        !_serverConnecting &&
+        !_pointers.any &&
+        ModalRoute.of(context)?.isCurrent != false;
+  }
+
   /// The connection that was left for the list of mixers. Opening it again
   /// asks for the role.
   int? _leftRun;
@@ -1565,12 +1585,20 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       final lifecycle = WidgetsBinding.instance.lifecycleState;
       _conn.look(
         enabled:
-            (_lastView != null && _viewFailed || _conn.recoveryStopped) &&
+            (_lastView != null && _viewFailed ||
+                _conn.recoveryStopped ||
+                _startWaits) &&
             (lifecycle == null ||
                 lifecycle == AppLifecycleState.resumed ||
                 lifecycle == AppLifecycleState.inactive),
-        found: () =>
-            _conn.recoveryStopped ? _conn.checkConnection() : _retryView(),
+        found: () {
+          if (_conn.recoveryStopped) return _conn.checkConnection();
+          if (_lastView != null) return _retryView();
+          // Something else may have been touched since it was asked.
+          if (_startWaits) {
+            _conn.probe(_conn.lastProbe!, mixerType: _conn.lastMixerType);
+          }
+        },
       );
       _lookForHost();
       if (widget.api is HostTransport) {
