@@ -1,13 +1,12 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import '../../core/channel_name.dart' show ChannelNameTarget;
 import '../../core/mix_copy.dart';
 import '../../core/local_group.dart' show LocalGroupMenu;
 import '../../core/monitor_group.dart';
-import '../../core/plain_key.dart';
 import '../../core/send_tap_batch.dart';
 import '../../ui/console.dart';
+import '../../widgets/group_channels.dart';
 import 'package:material_ui/material_ui.dart';
 import '../controller.dart';
 import 'gain_faders.dart';
@@ -622,8 +621,7 @@ class _GroupMembership extends StatefulWidget {
 }
 
 class _GroupMembershipState extends State<_GroupMembership> {
-  String? selected, status;
-  bool pending = false;
+  String? selected;
   @override
   Widget build(BuildContext context) {
     final store = widget.controller.store;
@@ -633,10 +631,10 @@ class _GroupMembershipState extends State<_GroupMembership> {
           final targets = [
             for (final strip in store.assignmentStrips)
               if (store.captureNameTarget(strip.ch) case final target?)
-                (strip.name, target)
+                target
           ];
           final choices = <String, String>{};
-          for (final (_, target) in targets) {
+          for (final target in targets) {
             for (final choice
                 in store.assignmentsForChannel(target, includeUnknown: true)) {
               if (RegExp(r'^dca[0-9]+_assign$').hasMatch(choice.id) ||
@@ -655,9 +653,7 @@ class _GroupMembershipState extends State<_GroupMembership> {
           final id = choices.containsKey(selected)
               ? selected
               : choices.keys.firstOrNull;
-          return PopScope(
-              canPop: !pending,
-              child: ConsoleDialog(
+          return ConsoleDialog(
                 title: 'Group members',
                 scrollable: false,
                 content: SizedBox(
@@ -677,81 +673,28 @@ class _GroupMembershipState extends State<_GroupMembership> {
                               for (final entry in choices.entries)
                                 (entry.key, entry.value)
                             ],
-                            onChanged: pending
-                                ? null
-                                : (value) => setState(() {
-                                      selected = value;
-                                      status = null;
-                                    })),
+                            onChanged: (value) =>
+                                setState(() => selected = value)),
                         const SizedBox(height: AppDesign.spaceSm),
                         Flexible(
                             child: SingleChildScrollView(
-                                child: Column(children: [
-                          for (final (name, target) in targets)
-                            if (store
-                                .assignmentsForChannel(target,
-                                    includeUnknown: true)
-                                .any((c) => c.id == id))
-                              _member(store, name, target, id),
-                        ]))),
+                                key: ValueKey(id),
+                                child: GroupChannels(
+                                    store: store,
+                                    id: id,
+                                    title: null,
+                                    strips: GroupChannels.of(store, id,
+                                        widget.controller.namedStrips)))),
                       ],
-                      const SizedBox(height: AppDesign.spaceSm),
-                      ConsoleStatusLine(status),
                     ])),
                 actions: [
                   ConsoleButton(
                       label: 'Close',
                       variant: ConsoleButtonVariant.quiet,
                       size: ConsoleButtonSize.regular,
-                      onPressed: pending ? null : () => Navigator.pop(context))
+                      onPressed: () => Navigator.pop(context))
                 ],
-              ));
+              );
         });
-  }
-
-  Widget _member(
-      MixerStore store, String name, ChannelNameTarget target, String id) {
-    final p = ConsolePalette.of(context);
-    final label = name.isEmpty
-        ? plainKey(target.key)
-        : name;
-    final current = store.assignmentForChannel(target, id);
-    final error = pending ? null : store.assignmentEditError(target, id);
-    final fixed = error != null;
-    // A tap on a row without a switch says why.
-    return ConsoleReasonTap(
-        reason: error ?? (current == null ? 'Not read yet' : null),
-        child: ConsolePreferenceRow(
-        label: label,
-        // Dimmed until the mixer has told whether it is in the group.
-        foreground: current == null ? p.mutedText : null,
-        trailing: SizedBox(
-            height: AppDesign.touchTarget,
-            child: current == null || fixed
-                ? current == true
-                    ? Icon(Icons.check,
-                        size: AppDesign.iconSize,
-                        color: p.accent,
-                        semanticLabel: 'In this group')
-                    : null
-                : ConsoleToggle(
-                    label: label,
-                    value: current,
-                    onChanged: pending
-                        ? null
-                        : (value) async {
-                            setState(() {
-                              pending = true;
-                              status = null;
-                            });
-                            final result = await store.assignChannel(
-                                target, id, value,
-                                expected: current);
-                            if (!mounted) return;
-                            setState(() {
-                              pending = false;
-                              status = result.error;
-                            });
-                          }))));
   }
 }
