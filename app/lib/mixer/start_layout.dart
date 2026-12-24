@@ -16,7 +16,8 @@ enum StartLayout {
   LayoutFile get file => switch (this) {
     // What every mixer has before it is edited.
     frontOfHouse => const LayoutFile(MixerSetup()),
-    // Levels first, and the mixes above the pages. The pan row is where the
+    // Levels first, the mixes above the pages, and what talks to the stage and
+    // copies a mix in the toolbar, on a phone too. The pan row is where the
     // main strip has its mix picker. All strips have the same rows, so their
     // faders line up.
     monitors => _monitors,
@@ -34,6 +35,12 @@ enum StartLayout {
         surfaces: {
           scope: SurfaceLayout(
             sections: RailSection.order(const [RailSection.outputs]),
+            toolbar: const [
+              BarItem.talkback,
+              BarItem.mixTools,
+              ...SurfaceLayout.defaultToolbar,
+            ],
+            barsChosen: true,
           ),
         },
       ).share(scope),
