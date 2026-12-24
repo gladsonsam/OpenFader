@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import '../../core/steady_clock.dart';
 import '../../core/timings.dart';
 import '../../palette.dart';
 
@@ -91,14 +92,14 @@ class _MeterSignal extends ChangeNotifier {
     peak: 0,
     clipped: false,
   );
-  DateTime _peakAt = DateTime.now();
-  DateTime _tick = DateTime.now();
+  DateTime _peakAt = steadyNow();
+  DateTime _tick = steadyNow();
   _MeterSignal(this.source) {
     source.addListener(_update);
     _update();
   }
   void _update() {
-    final now = DateTime.now();
+    final now = steadyNow();
     if (!source.value.isFinite) {
       peak = 0;
       _tick = now;
