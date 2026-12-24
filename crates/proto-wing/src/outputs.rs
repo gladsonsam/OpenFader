@@ -2,6 +2,7 @@
 //! node write sets together (WING Remote Protocols, `/io/out`).
 use crate::{
     mapping::{Mapping, WireKind},
+    routing::settled,
     WingDriver,
 };
 use anyhow::{ensure, Context};
@@ -296,7 +297,10 @@ impl WingDriver {
                     vec![OscType::String(node.clone())],
                 )
                 .await?;
-            actual = self.read_output(id).await?.source;
+            actual = settled(source, || async {
+                Ok(self.read_output(id).await?.source)
+            })
+            .await?;
             if actual == source {
                 break;
             }
