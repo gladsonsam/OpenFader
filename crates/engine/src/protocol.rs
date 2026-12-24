@@ -843,6 +843,10 @@ pub enum Cmd {
     /// `"spectrum":false`: the client shows no analyzer now. It gets no
     /// `spectrum` or `audio_spectrum` until it sends `"spectrum":true`.
     /// Without it a client gets them.
+    /// `"meters":false`: the client shows no levels now. It gets none until
+    /// it sends `"meters":true`, unlike with `quiet` the mixer goes on as
+    /// before. The analyzer has its own word, see above. Without it a client
+    /// gets them.
     Hello {
         binary_meters: Option<bool>,
         #[serde(default)]
@@ -863,6 +867,8 @@ pub enum Cmd {
         quiet: Option<bool>,
         #[serde(default)]
         spectrum: Option<bool>,
+        #[serde(default)]
+        meters: Option<bool>,
     },
     /// Provider-backed complete-block capture or guarded input recall step.
     InputProcessor {

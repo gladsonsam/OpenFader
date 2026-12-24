@@ -316,7 +316,7 @@ impl Engine {
     /// True while any connected client negotiated meter taps.
     pub(super) fn any_taps_client(&self) -> bool {
         let clients = self.clients.read().unwrap();
-        clients.values().any(|e| e.taps && !e.quiet)
+        clients.values().any(|e| e.taps && !e.quiet && e.meters)
     }
 
     /// Changes when a client joins or wants meters again. It needs every
