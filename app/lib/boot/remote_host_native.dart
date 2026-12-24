@@ -422,6 +422,10 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
     if (!RegExp(r'^[a-z]+(?:/[a-z]+)*$').hasMatch(path)) {
       throw ArgumentError.value(path);
     }
+    if (removed.value) {
+      // The computer refuses this device until it joins again.
+      throw StateError('The computer is not connected.');
+    }
     final token = _credential, endpoint = this.endpoint;
     return _exchange(
         _requestClient(endpoint), endpoint, '/api/recorder/v1/$path',
