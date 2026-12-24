@@ -15,6 +15,7 @@ import '../../core/parameter_marks.dart';
 import '../../core/steps.dart';
 import '../../design.dart';
 import '../density.dart';
+import '../text/console_fit_text.dart';
 import '../text/console_row_name.dart';
 import '../text/console_shrink.dart';
 import '../text/console_text.dart';
@@ -368,24 +369,85 @@ class _ConsoleSliderState extends State<ConsoleSlider> {
           );
           final cut = shown.lastIndexOf(' ');
           final unit = cut > 0 && !shown.contains(RegExp(r'\d'), cut);
-          final label = !widget.showValue || width < AppDesign.touchTarget * 2.5
+          final size = widget.large
+              ? AppDesign.dialogTitle
+              : AppDesign.controlLabel;
+          final scaler = MediaQuery.textScalerOf(context);
+          double wide(String text) => consoleTextWidth(
+            context,
+            text,
+            AppDesign.type(size, weight: FontWeight.w600),
+          );
+          final ends = _ConsoleSliderPainter.endsOf(height);
+          // Beside the cap, wherever it is. One that cannot move is at an end.
+          final free =
+              (usable ? width / 2 - ends : width - ends * 2) -
+              AppDesign.spaceMd -
+              AppDesign.spaceXs;
+          // The same for every number, so that nothing jumps in a drag.
+          final number = usable ? wide('-00.0') : 0.0;
+          final label = !widget.showValue
               ? ''
               // The unit is left out of a short bar.
-              : unit && width < AppDesign.touchTarget * 4.5
+              : unit &&
+                    (width < AppDesign.touchTarget * 4.5 || wide(shown) > free)
               ? shown.substring(0, cut)
               : shown;
+          final needs = label.isEmpty ? 0.0 : math.max(number, wide(label));
+          final fitted = label.isEmpty || needs <= free
+              ? size
+              : size * free / needs;
+          // Too small to read there, so it stands over a lower bar.
+          final above = label.isNotEmpty && fitted < AppDesign.caption;
+          final line = scaler.scale(AppDesign.caption) * AppDesign.textHeight;
+          final low = !above || !box.hasBoundedHeight
+              ? height
+              : math.max(
+                  box.maxHeight / 2,
+                  math.min(height, box.maxHeight - line),
+                );
           return draggable(
-            width - _ConsoleSliderPainter.endsOf(height) * 2,
+            width - _ConsoleSliderPainter.endsOf(low) * 2,
             ExcludeSemantics(
               child: Stack(
                 fit: StackFit.passthrough,
                 alignment: Alignment.center,
                 children: [
                   if (box.hasBoundedHeight) const SizedBox.expand(),
-                  Center(
+                  if (above)
+                    Positioned(
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      height: box.hasBoundedHeight
+                          ? box.maxHeight - low
+                          : line,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.bottomRight,
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          style: AppDesign.type(
+                            AppDesign.caption,
+                            color: lit ? palette.text : palette.mutedText,
+                            weight: FontWeight.w600,
+                          ).copyWith(height: AppDesign.textHeight),
+                        ),
+                      ),
+                    ),
+                  Padding(
+                    padding: EdgeInsets.only(
+                      top: !above
+                          ? 0
+                          : box.hasBoundedHeight
+                          ? box.maxHeight - low
+                          : line,
+                    ),
+                    child: Center(
                     heightFactor: box.hasBoundedHeight ? null : 1,
                     child: CustomPaint(
-                      size: Size(width, height),
+                      size: Size(width, low),
                       painter: _ConsoleSliderPainter(
                         palette: palette,
                         n: position(v),
@@ -397,14 +459,12 @@ class _ConsoleSliderState extends State<ConsoleSlider> {
                             ? null
                             : position(0),
                         pan: widget.pan,
-                        text: label,
-                        textSize: widget.large
-                            ? AppDesign.dialogTitle
-                            : AppDesign.controlLabel,
-                        scaler: MediaQuery.textScalerOf(context),
+                        text: above ? '' : label,
+                        textSize: fitted,
+                        scaler: scaler,
                       ),
                     ),
-                  ),
+                  )),
                   if (label.isNotEmpty && type != null)
                     Positioned(
                       top: 0,
