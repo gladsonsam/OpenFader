@@ -31,6 +31,9 @@ class MixerProcessingCell extends StatelessWidget {
   final bool showPhantom;
   final bool showGainValue;
   final bool roomy;
+
+  /// The height of this part on the strips beside the main one.
+  final double? besideHeight;
   final ValueChanged<ChannelTab> onOpen;
   const MixerProcessingCell({
     super.key,
@@ -40,6 +43,7 @@ class MixerProcessingCell extends StatelessWidget {
     required this.showPhantom,
     this.showGainValue = false,
     required this.roomy,
+    this.besideHeight,
     required this.onOpen,
   });
 
@@ -90,6 +94,7 @@ class MixerProcessingCell extends StatelessWidget {
             phantom: phantom,
             phantomLabelSize: phantomLabelSize,
             showGainValue: showGainValue,
+            besideHeight: besideHeight,
             demo: controller.demo,
             onOpen: onOpen,
             releaseGain: gainContext != null,
@@ -140,6 +145,9 @@ class MixerProcessingRack extends StatefulWidget {
   final Set<StripPreview> previews;
   bool get showGain => previews.contains(StripPreview.gain);
   final bool showGainValue;
+
+  /// See [MixerProcessingCell.besideHeight].
+  final double? besideHeight;
   final List<double>? gainRange;
   final num? gain;
 
@@ -157,6 +165,7 @@ class MixerProcessingRack extends StatefulWidget {
     required this.controller,
     required this.previews,
     this.showGainValue = false,
+    this.besideHeight,
     this.gainRange,
     this.gain,
     this.waiting = false,
@@ -226,7 +235,7 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
                 StripPreview.comp => available(ChannelTab.comp),
               });
       if (!StripPreview.values.any(shows)) return const SizedBox.shrink();
-      Widget reduction(ChannelTab tab) {
+      Widget reduction(ChannelTab tab, {bool scale = false}) {
         final gate = tab == ChannelTab.gate;
         final measured = channel.params[gate ? 'gate_gr' : 'comp_gr'];
         final fixture =
@@ -243,7 +252,9 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
           padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceSm),
           child: Center(
             child: SizedBox(
-              height: AppDesign.spaceMd,
+              height:
+                  AppDesign.spaceMd +
+                  (scale ? _DynamicsPainter.scaleHeight : 0),
               width: double.infinity,
               // It moves all the time. Alone, it leaves the strip as it is.
               child: RepaintBoundary(
@@ -253,6 +264,7 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
                     fraction,
                     reduction: fixture == null ? channel.reduction : null,
                     gate: gate,
+                    scale: scale,
                   ),
                 ),
               ),
@@ -362,11 +374,32 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
           : withEq
           ? AppDesign.spaceXl + (widget.showGainValue ? AppDesign.spaceMd : 0)
           : AppDesign.touchTarget;
+      double under(int meters) =>
+          meters == 0 ? 0 : AppDesign.spaceLg * meters + AppDesign.spaceSm;
+      final beside = widget.besideHeight;
       final dynamicsHeight = dynamics.isEmpty
           ? 0.0
           : withEq
-          ? AppDesign.spaceLg * dynamics.length + AppDesign.spaceSm
+          ? math.max(
+              under(dynamics.length),
+              // The EQ of the main strip ends where the ones beside it end.
+              beside == null
+                  ? 0.0
+                  : box.maxHeight -
+                        beside +
+                        under(
+                          widget.previews
+                              .intersection({
+                                StripPreview.gate,
+                                StripPreview.comp,
+                              })
+                              .length,
+                        ),
+            )
           : box.maxHeight - gainHeight;
+      final scale =
+          dynamicsHeight / math.max(1, dynamics.length) >=
+          AppDesign.touchTarget;
       return Container(
         clipBehavior: Clip.antiAlias,
         decoration: rowSurface(context),
@@ -404,7 +437,7 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
                       for (final tab in dynamics)
                         Expanded(
                           child: available(tab)
-                              ? reduction(tab)
+                              ? reduction(tab, scale: scale)
                               : const SizedBox.shrink(),
                         ),
                     ],
@@ -771,22 +804,60 @@ class _DynamicsPainter extends CustomPainter {
   final double fallback;
   final ValueListenable<MeterReduction?>? reduction;
   final bool gate;
+
+  /// Marks the decibels under the bar, where there is room.
+  final bool scale;
   _DynamicsPainter(
     this.palette,
     this.fallback, {
     this.reduction,
     this.gate = false,
+    this.scale = false,
   }) : super(repaint: reduction);
   double get value {
     final measurement = reduction?.value;
     if (measurement == null) return fallback;
-    return (gate ? measurement.gate : measurement.comp).abs() / 30;
+    return (gate ? measurement.gate : measurement.comp).abs() / _most;
+  }
+
+  static const _most = 30;
+  static const scaleHeight =
+      AppDesign.spaceSm + AppDesign.spaceXs + _compactPhantomLabelSize;
+
+  void _scale(Canvas c, Size s, double top) {
+    for (var db = 0; db <= _most; db += 10) {
+      final x = (s.width - 1) * (1 - db / _most) + .5;
+      c.drawLine(
+        Offset(x, top + AppDesign.spaceXs),
+        Offset(x, top + AppDesign.spaceSm),
+        Paint()..color = palette.scaleTick,
+      );
+      final label = TextPainter(
+        text: TextSpan(
+          text: '$db',
+          style: AppDesign.type(
+            _compactPhantomLabelSize,
+            color: palette.mutedText,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      label.paint(
+        c,
+        Offset(
+          (x - label.width / 2).clamp(0, math.max(0, s.width - label.width)),
+          top + AppDesign.spaceSm + AppDesign.spaceXs / 2,
+        ),
+      );
+      label.dispose();
+    }
   }
 
   @override
   void paint(Canvas c, Size s) {
-    final trackHeight = s.height;
-    final track = Offset.zero & s;
+    final trackHeight = scale ? s.height - scaleHeight : s.height;
+    final track = Offset.zero & Size(s.width, trackHeight);
+    if (scale) _scale(c, s, trackHeight);
     mixerBox(
       c,
       track,
@@ -817,6 +888,7 @@ class _DynamicsPainter extends CustomPainter {
       old.palette != palette ||
       old.fallback != fallback ||
       old.reduction != reduction ||
+      old.scale != scale ||
       old.gate != gate;
 }
 

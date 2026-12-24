@@ -532,6 +532,10 @@ class _MixerStripState extends State<MixerStrip> {
                   previews: previews,
                   showPhantom: layout.showPhantom,
                   showGainValue: layout.showGainValue,
+                  besideHeight: isMaster
+                      ? heights[StripElement.processing]! +
+                            (stretches ? start : 0)
+                      : null,
                   roomy: roomy,
                   onOpen: _openProcessing,
                 ),

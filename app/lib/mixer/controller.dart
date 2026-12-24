@@ -1739,9 +1739,16 @@ class MixerController extends ChangeNotifier {
   bool hasProcessor(MixerChannel channel, ChannelTab tab) {
     if (channel.master && canOpenMasterProcessing) {
       final surface = outputSurfaceFor(tab);
-      return store.outputProcessingControls.any(
+      if (store.outputProcessingControls.any(
         (c) => c.target == store.masterProcessingTarget && c.surface == surface,
-      );
+      )) {
+        return true;
+      }
+      // Some mixers have the compressor of the output on its strip.
+      final strip = masterIdentityChannel;
+      return tab == ChannelTab.comp &&
+          strip != null &&
+          store.stripHasProcessor(strip, tab);
     }
     final index = channel.master ? masterIdentityChannel : channel.channel;
     return index != null && store.stripHasProcessor(index, tab);
