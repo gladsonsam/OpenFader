@@ -910,6 +910,7 @@ class _ControlTileState extends State<_ControlTile> {
                   child: RotatedBox(
                     quarterTurns: 3,
                     child: Slider(
+                      allowedInteraction: SliderInteraction.slideOnly,
                       min: logarithmic ? 0 : control.min!,
                       max: logarithmic ? 1 : control.max!,
                       value: position(value.clamp(control.min!, control.max!)),
@@ -957,6 +958,14 @@ class _ControlTileState extends State<_ControlTile> {
           setState(() => _draft = engineering(v));
         },
         onChangeEnd: finish,
+        // Nothing was sent yet.
+        onChangeCancel: () {
+          if (_dragControl == null) return;
+          setState(() {
+            _draft = null;
+            _dragControl = null;
+          });
+        },
       ),
     );
   }

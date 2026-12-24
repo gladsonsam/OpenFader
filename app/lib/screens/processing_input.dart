@@ -1655,6 +1655,8 @@ class _InputPreampControl extends StatelessWidget {
           ? (v) => focusPreamp(increment?.snap(v) ?? v)
           : commit,
       onChangeEnd: release ? commit : null,
+      // Nothing was sent yet, and the bar shows the value again.
+      onChangeCancel: release ? focusPreamp : null,
       trailing: trailing,
     );
   }
