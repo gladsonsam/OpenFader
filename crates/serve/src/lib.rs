@@ -667,6 +667,10 @@ async fn handle_socket(
                     if !rx.dispatch().await {
                         break;
                     }
+                    // An older app comes back at once, with the mixer as it is.
+                    if active.is_some() && engine.must_attach_again(&id) {
+                        break;
+                    }
                     let mut outbox = outbox.lock().await;
                     outbox.binary = engine.client_binary_meters(&id);
                     outbox.taps_binary = engine.client_taps(&id);
@@ -819,7 +823,7 @@ async fn handle_socket(
             _ = &mut sender => {},
         }
         // Who was sent away recalls nothing any more. Who only lost the
-        // connection gets the whole scene.
+        // connection gets the whole scene, unless the rights go meanwhile.
         if !*active.borrow() {
             engine.stop_recalls(&id);
         }
@@ -827,11 +831,35 @@ async fn handle_socket(
         pump.abort();
         sender.abort();
         if let Some(session) = remote {
-            session.host.access.unbind_actor(&session.id, &id);
+            let rights = session.host.access.unbind_actor(&session.id, &id);
+            match rights {
+                Some(rights) => {
+                    tokio::spawn(end_recalls_with(rights, Arc::clone(&engine), id.clone()));
+                }
+                None => engine.stop_recalls(&id),
+            }
         }
         engine.detach_client(&id).await;
     } else {
         let _ = tokio::join!(inbound, pump, sender);
+    }
+}
+
+/// End what a client that is gone recalled as soon as its rights are limited or
+/// it is removed.
+async fn end_recalls_with(
+    mut rights: tokio::sync::watch::Receiver<()>,
+    engine: Arc<openfader_engine::Engine>,
+    client: String,
+) {
+    while engine.recall_runs(&client) {
+        // Only an end of the rights comes here, as nothing is ever sent.
+        if tokio::time::timeout(Duration::from_secs(1), rights.changed())
+            .await
+            .is_ok()
+        {
+            engine.stop_recalls(&client);
+        }
     }
 }
 
@@ -1558,10 +1586,9 @@ async fn remote_admin(
             let hosts: Vec<String> = match addr {
                 None => vec![],
                 Some(addr) if addr.ip().is_unspecified() => {
-                    openfader_transport::discovery::local_ipv4_interfaces()
+                    openfader_transport::discovery::shared_addresses()
                         .into_iter()
-                        .filter(|i| !i.ip.is_loopback())
-                        .map(|i| i.ip.to_string())
+                        .map(|ip| ip.to_string())
                         .collect()
                 }
                 Some(addr) => vec![addr.ip().to_string()],
@@ -2081,6 +2108,16 @@ pub async fn run_with_full(
     }
     let restoring = (waits && opts.app_port.is_none() && opts.web_port.is_none())
         .then(|| tokio::spawn(web_host::keep_restoring(state.clone())));
+    let saving = tokio::spawn({
+        let remote = Arc::clone(&remote);
+        async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(60)).await;
+                let remote = Arc::clone(&remote);
+                let _ = tokio::task::spawn_blocking(move || remote.access.save_again()).await;
+            }
+        }
+    });
     let app = app.with_state(state.clone());
 
     eprintln!("openfader-serve: listening on http://{local} (ws://{local}/ws)");
@@ -2089,6 +2126,7 @@ pub async fn run_with_full(
         restoring.abort();
         let _ = restoring.await;
     }
+    saving.abort();
     state.engine.save_prepared();
     remote.access.close();
     stop_listener(remote.web_listener.lock().await.take()).await;

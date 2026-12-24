@@ -72,7 +72,7 @@ final class MixDraftStorage {
         }
         await prefs.setString(_key, raw);
       }
-      if (await _raw(prefs) != raw) throw StateError('Draft save unconfirmed');
+      if (await _raw(prefs) != raw) throw StateError('The draft was not saved. Try again.');
       _previous = raw;
     });
   }

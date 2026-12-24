@@ -1,4 +1,6 @@
 // Engine-owned local library protocol. This state outlives desk/RTA sessions.
+import 'plain_error.dart';
+
 enum LocalLibraryMode { memory, device }
 
 enum LocalLibraryHealth { ready, error, uncertain }
@@ -133,7 +135,8 @@ class LocalRecallResult {
   /// Levels that somebody moved while they were on their way.
   final int kept;
 
-  /// Strips whose level or mute is not the saved one after the recall.
+  /// Strips whose level or mute is not the saved one after the recall. When it
+  /// ended half way, the ones that it was to open and that are muted.
   final List<int> missed;
 
   /// The mixer did not answer when they were read back.
@@ -178,7 +181,8 @@ class LocalRecallResult {
     }
     return switch (frame['status']) {
       'partial' when revision == target.revision =>
-        LocalRecallResult._(LocalRecallStatus.partial, 0, message),
+        LocalRecallResult._(LocalRecallStatus.partial, 0, message, const [], 0,
+            missed.cast<int>()),
       'refused' => LocalRecallResult.refused(message),
       _ => null,
     };
@@ -246,7 +250,7 @@ class LocalLibraryAction {
         order[from].trim().isEmpty ||
         order[to].trim().isEmpty ||
         order[from] == order[to]) {
-      throw ArgumentError('Invalid scene move');
+      throw ArgumentError('This scene cannot be moved there.');
     }
     return LocalLibraryAction._('move_named',
         show: show,
@@ -344,21 +348,21 @@ class LocalLibraryCompletion {
     final value = result;
     if (value == null) {
       return dispatched
-          ? '$interruption The operation may have taken effect; its result is unconfirmed.'
+          ? '$interruption The change may have been saved.'
           : interruption!;
     }
-    final detail = value.error == null ? '' : ' ${value.error}';
+    final detail = value.error == null ? '' : ' ${plainError(value.error)}';
     return switch (value.status) {
       LocalLibraryResultStatus.committed => value.mode ==
               LocalLibraryMode.device
           ? 'Change saved on this device.'
-          : 'Change accepted in local memory only; it will not survive engine restart.',
+          : 'Change kept in memory only. It is lost when the app restarts.',
       LocalLibraryResultStatus.rejected
           when value.error?.startsWith('Could not save') == true =>
-        '${value.error}.',
-      LocalLibraryResultStatus.rejected => 'Library change rejected.$detail',
+        '${plainError(value.error).replaceFirst(RegExp(r'\.$'), '')}.',
+      LocalLibraryResultStatus.rejected => 'The library change was not accepted.$detail',
       LocalLibraryResultStatus.uncertain =>
-        'Library change uncertain; it may have taken effect.$detail',
+        'The library change may have been saved.$detail',
     };
   }
 }

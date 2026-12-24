@@ -15,6 +15,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
+import '../core/inner_words.dart';
 import '../core/plain_error.dart';
 import '../core/prepared_show.dart';
 import '../core/access_limits.dart';
@@ -34,6 +35,7 @@ import '../core/routing_access.dart';
 import '../core/scene_file.dart';
 import '../core/setup_action.dart';
 import '../core/stored_lan.dart';
+import '../core/steady_clock.dart';
 import '../settings/mixer_scopes.dart';
 import '../settings/prefs.dart';
 import '../settings/monitor_presets.dart';
@@ -44,6 +46,7 @@ import '../core/mixer_provider_policy.dart';
 import '../core/output_processing.dart';
 import '../core/output_meters.dart';
 import '../core/output_presets.dart';
+import '../core/preset_list.dart';
 import '../core/fx_preset_store.dart';
 import '../core/fx_presets.dart';
 import '../settings/fx_presets.dart';
@@ -368,7 +371,7 @@ class AppStore extends _AppStoreContext
   }
 
   @override
-  double _nowMs() => DateTime.now().microsecondsSinceEpoch / 1000.0;
+  double _nowMs() => steadyNow().microsecondsSinceEpoch / 1000.0;
 
   @override
   void dispose() {
@@ -384,7 +387,7 @@ class AppStore extends _AppStoreContext
       'Connection closed; the destination setting may have changed.',
     );
     _libraryDisposed = true;
-    _interruptAllLibrary('The engine was closed.');
+    _interruptAllLibrary('The connection was closed.');
     _stopNativeLibrary();
     _interruptRouteStep();
     _interruptInputLink();
@@ -401,7 +404,7 @@ class AppStore extends _AppStoreContext
     closeStoredLan();
     closeSetup();
     closeMixerName();
-    _interruptForgetSavedMixers('The engine was closed.');
+    _interruptForgetSavedMixers('The connection was closed.');
     _libraryRequests.clear();
     _libraryRecalls.clear();
     _presetDisposed = true;

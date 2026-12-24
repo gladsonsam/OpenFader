@@ -227,6 +227,7 @@ class _NameEditorState extends State<_NameEditor> {
   ProcessorPreset? _preset;
   bool _renamingPreset = false, _libraryLoaded = false;
   List<ProcessorPreset> _library = const [];
+  String? _otherPresets;
   GlobalKey<ChannelPresetPanelState>? _panel;
 
   /// How high the rows of the first page are. The pages behind them are as high
@@ -623,7 +624,8 @@ class _NameEditorState extends State<_NameEditor> {
     final presets = await _presetStore.loadProcessorPresets(_presetTarget!);
     if (mounted) {
       setState(() {
-        _library = presets;
+        _library = presets.fit;
+        _otherPresets = presets.others;
         _libraryLoaded = true;
       });
     }
@@ -1316,9 +1318,9 @@ class _NameEditorState extends State<_NameEditor> {
             }),
         ])
       else if (_libraryLoaded)
-        const Padding(
+        Padding(
             padding: AppDesign.panelPadding,
-            child: Text('No user presets saved.')),
+            child: Text(_otherPresets ?? 'No user presets saved.')),
     ]);
   }
 

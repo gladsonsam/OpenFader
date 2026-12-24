@@ -14,7 +14,15 @@ import 'native_library_store.dart';
 class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary implements ScenesStore {
   ShellScenesStore(super.app) {
     app.addListener(_settle);
+    app.onRecallEnded = (scene, muted) {
+      // The own recall tells about itself.
+      if (_recallNotice?.pending == true) return;
+      _tell('The recall of $scene stopped${_muted(muted)} · Check levels and routing.');
+    };
   }
+
+  String _muted(List<int> strips) =>
+      strips.isEmpty ? '' : ' · Still muted: ${_names(strips)}';
 
   String? _show;
   bool _busy = false;
@@ -105,6 +113,17 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
     };
   }
 
+  @override
+  String? get libraryProblem {
+    final library = engine.localLibrary;
+    if (library?.status != LocalLibraryHealth.error) return null;
+    final error = library?.error ?? '';
+    // An older engine names the file instead.
+    return error.isEmpty || error.startsWith('local library')
+        ? 'The file with shows could not be read'
+        : error;
+  }
+
   /// A lasting limit. What passes is in [heldReason], as a line here would
   /// move the rows under it.
   @override
@@ -116,7 +135,7 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
     if (app.blockedAccess.isNotEmpty) return 'View only · Access limits';
     final library = engine.localLibrary;
     if (library?.status == LocalLibraryHealth.error) {
-      return 'Read only · Library unavailable';
+      return 'Read only';
     }
     return library?.mode == LocalLibraryMode.memory
         ? 'Not saved after the app closes.'
@@ -246,7 +265,7 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
         expectedRevision: revision, owner: this);
     if (!isDisposed && run == _runId) {
       _finish(result.committed && result.result?.mode == LocalLibraryMode.memory
-          ? 'Saved for this session only.'
+          ? 'Kept until the app closes.'
           : result.message, warning: !result.committed);
     }
   }
@@ -300,7 +319,8 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
           LocalRecallStatus.success =>
             '$target · Recall sent$missed$kept$locks$skipped',
           LocalRecallStatus.refused => 'Not recalled · ${result.message}',
-          LocalRecallStatus.partial => 'Partial recall · Check levels and routing.',
+          LocalRecallStatus.partial =>
+            'Partial recall${_muted(result.missed)} · Check levels and routing.',
           LocalRecallStatus.unconfirmed => 'Recall unconfirmed · Check the mixer.',
         }, warning: result.status != LocalRecallStatus.success ||
             result.overrides > 0 || result.skipped.isNotEmpty ||
@@ -426,6 +446,7 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
     _noticeEnd?.cancel();
     app.cancelLocalLibraryOperations(this, 'The scenes screen was closed.');
     app.removeListener(_settle);
+    app.onRecallEnded = null;
     super.dispose();
   }
 
@@ -484,7 +505,7 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
   String? get fullRecallUnavailable {
     if (!canRecall) return 'Restricted';
     if (engine.localLibrary?.guardedRecall != true) return 'Update computer';
-    if (engine.syncEpoch == null || engine.driver.isEmpty) return 'Waiting for sync';
+    if (engine.syncEpoch == null || engine.driver.isEmpty) return 'The mixer is still being read';
     return null;
   }
 
@@ -553,7 +574,7 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
     if (!_canRun || name.trim().isEmpty) return;
     final slot = _freeSlot();
     if (slot == null) {
-      _tell('OpenFader snapshot library full (001–999). Delete a snapshot '
+      _tell('All 999 snapshots are used. Delete a snapshot '
           'before saving; nothing was overwritten.');
       return;
     }

@@ -79,7 +79,7 @@ class _MixerNameDialogState extends State<_MixerNameDialog> {
     } on MixerNameException catch (e) {
       _error = e.message;
     } catch (_) {
-      _error = 'Rename unconfirmed. Check the mixer before retrying.';
+      _error = 'The mixer did not confirm the new name. Check the mixer.';
     }
     if (mounted) setState(() => _busy = _writing = false);
   }

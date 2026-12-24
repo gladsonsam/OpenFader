@@ -101,6 +101,9 @@ abstract class ScenesStore extends ChangeNotifier
   /// [showLibraryActions], they stay while they cannot be used for a moment.
   bool get showRecall => canRecall;
 
+  /// Why the saved shows and snapshots cannot be read at all.
+  String? get libraryProblem => null;
+
   /// Why nothing can be changed or recalled for the moment.
   String? get heldReason => null;
   bool get canBrowseShows => online && !busy && shows.isNotEmpty;

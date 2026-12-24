@@ -168,7 +168,7 @@ extension _InputPresetGuards on _AppStorePresets {
                 recall.pair?.shared.contains(field) != true) ||
             !ps.valuesEqual(waiting.value, value)) {
           recall.stop(
-            'Processor changed during recall. No further settings were sent; result uncertain.',
+            'The processor changed during the recall. Check the mixer.',
           );
         }
       }

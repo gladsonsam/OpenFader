@@ -113,7 +113,7 @@ class _DestinationControlEditorState extends State<DestinationControlEditor> {
                 if (control.authority == 'accepted') ...[
                   const SizedBox(height: 8),
                   const Text(
-                    'The displayed value is accepted but not independently confirmed.',
+                    'The mixer accepted this value but did not confirm it.',
                   ),
                 ],
                 if (!quick && !control.pairedTapChoices)

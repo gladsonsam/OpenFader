@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart' show Listenable, listEquals;
 
+import 'plain_error.dart';
 import 'plain_key.dart';
 import 'send_receipt.dart';
 
@@ -166,7 +167,7 @@ class MonitorGroupCapture {
     Future<void>? expired,
   }) {
     const invalid = MonitorGroupException(
-      'Incomplete group capture. Read again.',
+      'The group was not read completely. Try again.',
     );
     final capture = result['capture'];
     if (capture is! Map) throw invalid;
@@ -261,7 +262,10 @@ class MonitorGroupCapture {
       group,
       List.unmodifiable(members),
       List.unmodifiable(levels),
-      result['message'] is String ? result['message'] as String : null,
+      switch (result['message']) {
+        final String said => plainMessage(said),
+        _ => null,
+      },
       expired,
     );
   }
@@ -270,7 +274,7 @@ class MonitorGroupCapture {
   /// which send changed or whether an off member stayed off.
   void verify(double offset, Map<String, dynamic> result) {
     if (result['status'] == 'rejected' && result['message'] is String) {
-      throw MonitorGroupException(result['message'] as String);
+      throw MonitorGroupException(plainMessage(result['message'] as String));
     }
     final progress = result['progress'];
     final complete = result['status'] == 'verified';

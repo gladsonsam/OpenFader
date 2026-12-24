@@ -292,7 +292,7 @@ class _ReviewState extends State<_Review> with WidgetsBindingObserver {
     final status = switch (row.outcome) {
       LayerOutcome.uncertain => 'Check mixer',
       LayerOutcome.unchanged => 'Unchanged',
-      LayerOutcome.verified => 'Verified',
+      LayerOutcome.verified => 'Confirmed',
       LayerOutcome.untouched =>
         stopped
             ? 'Not run'
@@ -444,7 +444,7 @@ class _ReviewState extends State<_Review> with WidgetsBindingObserver {
         widget.scene != null && handle == null ? 'Reading scene…' : 'Reading $label…',
       LayerStage.ready => singleLevel ? '${widget.main} fader' : 'Review $label',
       LayerStage.running => 'Checking · $count',
-      LayerStage.verified => 'Verified · $count',
+      LayerStage.verified => 'Confirmed · $count',
       LayerStage.stopped => rows.isEmpty ? 'Unavailable' : 'Stopped · $count',
     };
     return PopScope(

@@ -55,7 +55,7 @@ mixin _AppStoreLibrary on _AppStoreContext {
 
   Future<LocalLibraryStatus> queryLocalLibrary() {
     if (_libraryDisposed) {
-      return Future.error(StateError('The engine was closed.'));
+      return Future.error(StateError('The connection was closed.'));
     }
     final query = _LibraryQuery(engine.session, _nowMs() + 10000);
     _libraryQueries.add(query);
@@ -208,6 +208,10 @@ mixin _AppStoreLibrary on _AppStoreContext {
       request.epoch == engine.syncEpoch &&
       request.access == controlAccessEpoch;
 
+  /// A recall of another device ended half way, because the device is gone or
+  /// lost its rights. These strips are left muted.
+  void Function(String scene, List<int> muted)? onRecallEnded;
+
   bool canStopLocalRecall(Object owner) => _libraryRecalls.any((r) =>
       identical(owner, r.owner) && !r.done.isCompleted && !r.stopSent);
 
@@ -259,7 +263,19 @@ mixin _AppStoreLibrary on _AppStoreContext {
     final request = _libraryRecalls
         .where((r) => r.id == frame['request_id'] && r.sent)
         .firstOrNull;
-    if (request == null) return;
+    if (request == null) {
+      final scene = frame['scene'], missed = frame['missed'] ?? const [];
+      if (frame['status'] == 'partial' &&
+          frame['driver'] == engine.driver &&
+          frame['epoch'] == engine.syncEpoch &&
+          scene is Map &&
+          scene['name'] is String &&
+          missed is List) {
+        onRecallEnded?.call(
+            scene['name'] as String, missed.whereType<int>().toList());
+      }
+      return;
+    }
     _checkLibraryRecall(request, _nowMs());
     final result = LocalRecallResult.fromJson(frame,
         request.id, request.driver, request.epoch, request.target);
@@ -318,7 +334,7 @@ mixin _AppStoreLibrary on _AppStoreContext {
         (!reset && status.status != LocalLibraryHealth.ready)) {
       // No dispatch occurred, so this is a definite local refusal.
       return Future.value(const LocalLibraryCompletion.notDispatched(
-          'Library action was not dispatched: refresh the library and review its current state.'));
+          'Nothing was changed. Refresh the list and try again.'));
     }
     final id = 'library-$_libraryClientNonce-${++_libraryId}';
     final request = _LibraryRequest(id, action, expectedRevision, status.mode,
@@ -339,7 +355,7 @@ mixin _AppStoreLibrary on _AppStoreContext {
         request.done.complete(error is StateError
             ? LocalLibraryCompletion.notDispatched(plainError(error))
             : LocalLibraryCompletion.interrupted(
-                'Library transport failed. ${plainError(error)}'));
+                'The library did not answer. ${plainError(error)}'));
       }
       if (!_libraryDisposed) notifyListeners();
     }));
@@ -364,7 +380,7 @@ mixin _AppStoreLibrary on _AppStoreContext {
         (result.status == LocalLibraryResultStatus.committed &&
             result.revision <= request.revision)) {
       _interruptLibrary(request,
-          'The engine returned an invalid or mismatched library result.');
+          'The library gave an answer that could not be read.');
       return;
     }
     _checkLibraryRequest(request, _nowMs());
@@ -468,7 +484,7 @@ mixin _AppStoreLibrary on _AppStoreContext {
       return Future.error(StateError('Saved mixers are managed on the computer.'));
     }
     if (_libraryDisposed) {
-      return Future.error(StateError('The engine was closed.'));
+      return Future.error(StateError('The connection was closed.'));
     }
     final id = 'forget-saved-mixers-$_libraryClientNonce-${++_libraryId}';
     final request =
@@ -481,7 +497,7 @@ mixin _AppStoreLibrary on _AppStoreContext {
     }, onError: (Object error) {
       _checkForgetSavedMixers(request, _nowMs());
       _failForgetSavedMixers(request,
-          'Remembered-address clearing transport failed. ${plainError(error)} Addresses may have been cleared; the result is unconfirmed.');
+          'Clearing the addresses did not finish. ${plainError(error)} Some may have been cleared.');
     }));
     return request.done.future;
   }
@@ -498,17 +514,17 @@ mixin _AppStoreLibrary on _AppStoreContext {
   void _interruptForgetSavedMixers(String message) {
     for (final request in _forgetSavedMixersRequests.values.toList()) {
       _failForgetSavedMixers(request,
-          '$message Remembered addresses may have been cleared; the result is unconfirmed.');
+          '$message Some addresses may have been cleared.');
     }
   }
 
   void _checkForgetSavedMixers(_ForgetSavedMixersRequest request, double now) {
     if (_libraryDisposed || request.session != engine.session) {
       _failForgetSavedMixers(request,
-          'Connection changed while clearing remembered addresses. Addresses may have been cleared; the result is unconfirmed.');
+          'The connection changed while the addresses were cleared. Some may have been cleared.');
     } else if (now >= request.deadline) {
       _failForgetSavedMixers(request,
-          'Remembered-address clearing timed out. Addresses may have been cleared; the result is unconfirmed.');
+          'There was no answer in time. Some addresses may have been cleared.');
     }
   }
 
@@ -527,7 +543,7 @@ mixin _AppStoreLibrary on _AppStoreContext {
         !frame.containsKey('error') ||
         (error != null && error is! String)) {
       _failForgetSavedMixers(request,
-          'The engine returned an invalid remembered-address clearing result. Addresses may have been cleared; the result is unconfirmed.');
+          'The answer could not be read. Some addresses may have been cleared.');
       return;
     }
     _checkForgetSavedMixers(request, _nowMs());
@@ -558,7 +574,7 @@ mixin _AppStoreLibrary on _AppStoreContext {
         if (completion.result == null ||
             _libraryRequests.containsKey(request.id)) {
           throw StateError(
-              'An earlier library write is still unconfirmed. Reset stopped before deleting app data.');
+              'An earlier library change is not confirmed yet. Reset stopped before deleting app data.');
         }
       }
       for (final request in _libraryRecalls.toList()) {
@@ -570,11 +586,11 @@ mixin _AppStoreLibrary on _AppStoreContext {
         }
       }
       if (_libraryDisposed || generation != _libraryGeneration) {
-        throw StateError('Engine attachment changed during reset.');
+        throw StateError('The connection changed during the reset.');
       }
       final status = await queryLocalLibrary();
       if (_libraryDisposed || generation != _libraryGeneration) {
-        throw StateError('Engine attachment changed during reset.');
+        throw StateError('The connection changed during the reset.');
       }
       final completion = await _submitLibraryMutation(
           const LocalLibraryAction.reset(),
@@ -584,7 +600,7 @@ mixin _AppStoreLibrary on _AppStoreContext {
       libraryCleared = true;
       if (_libraryDisposed || generation != _libraryGeneration) {
         throw StateError(
-            'Engine attachment changed after clearing the library.');
+            'The connection changed after the library was cleared.');
       }
       await clearAppData();
     } catch (error) {

@@ -24,7 +24,7 @@ class _LanRequest {
 
   LanException get interrupted => LanException(
     write
-        ? 'Write unconfirmed. Check the mixer before retrying.'
+        ? 'The mixer did not confirm that change. Check the mixer.'
         : 'Could not read stored LAN settings.',
   );
 }
@@ -124,7 +124,7 @@ mixin _AppStoreLan on _AppStoreContext {
       },
     );
     const uncertain = LanException(
-      'Write unconfirmed. Check the mixer before retrying.',
+      'The mixer did not confirm that change. Check the mixer.',
     );
     if (_lanScope != scope) throw uncertain;
     if (result['status'] == 'rejected' || result['status'] == 'unsupported') {

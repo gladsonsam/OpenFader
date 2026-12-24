@@ -104,6 +104,7 @@ class ShellDebugStore extends ShellStoreAdapter implements DebugStore {
   // Debug observes the shell drain because it must not own another poller.
 
   void captureFrame() {
+    app.readMeters();
     _tick++;
     notifyListeners();
   }

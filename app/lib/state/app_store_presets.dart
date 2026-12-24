@@ -247,7 +247,7 @@ mixin _AppStorePresets on _AppStoreContext {
       _inputCatalogue = catalogue;
       _inputCatalogueRevision++;
       for (final recall in _presetRecalls.values) {
-        recall.stop('Processor capabilities changed. Reopen presets.');
+        recall.stop('The processor changed. Reopen presets.');
       }
     }
   }
@@ -330,10 +330,10 @@ mixin _AppStorePresets on _AppStoreContext {
     }
     // Catalogue revisions advance on every changed capabilities frame.
     if (_presetDomains[target] != _inputCatalogueRevision) {
-      return 'Processor capabilities changed. Reopen presets.';
+      return 'The processor changed. Reopen presets.';
     }
     if (!engine.inputProcessorGuard || !_guardedProcessorApplies(target.channel, target.kind.name)) {
-      return 'Guarded processor recall and paste are unavailable for this target.';
+      return 'This channel cannot recall or paste a processor now.';
     }
     if (engine.syncEpoch == null) {
       return 'Waiting for mixer connection state. Reopen presets after the connection finishes.';
@@ -359,7 +359,7 @@ mixin _AppStorePresets on _AppStoreContext {
       if (!engine.valueKnown(target.channel, field) ||
           !ps.confirmedKnown(_maps, target.channel, field) ||
           _presetVerifiedFields[target.channel]?.contains(field) != true) {
-        return 'Waiting for verified mixer readback of ${_presetSettingLabel(field)}. '
+        return 'The mixer has not sent ${_presetSettingLabel(field)}. '
             'Open channel processing, then reopen presets.';
       }
     }
@@ -445,18 +445,18 @@ mixin _AppStorePresets on _AppStoreContext {
     }
     final metadata = _presetPresentation(target, field, saved: saved);
     if (metadata?['available'] == false || metadata?['hidden'] == true) {
-      return 'Waiting for the mixer’s supported ${_presetSettingLabel(field)} options.';
+      return 'Wait until the mixer has sent the ${_presetSettingLabel(field)} options.';
     }
     final kind = metadata?['kind'];
     if (kind == 'bool') {
       return value is bool
           ? null
-          : 'The saved setting ${_presetSettingLabel(field)} has an invalid value.';
+          : 'The saved setting ${_presetSettingLabel(field)} has a value that cannot be used.';
     }
     if ((kind != 'float' && kind != 'enum') ||
         value is! num ||
         !value.isFinite) {
-      return 'The saved setting ${_presetSettingLabel(field)} has an invalid type.';
+      return 'The saved setting ${_presetSettingLabel(field)} has a value that cannot be read.';
     }
     var native = value.toDouble();
     final grid = parameterPresentation(metadata, (_) => null);
@@ -479,7 +479,7 @@ mixin _AppStorePresets on _AppStoreContext {
       if (steps.isNotEmpty) {
         final index = parameterStepIndex(steps, native);
         if (index < 0) {
-          return 'The saved ${_presetSettingLabel(field)} is not a supported step.';
+          return 'The saved ${_presetSettingLabel(field)} is not a step the mixer offers.';
         }
         native = steps[index].value;
       }
@@ -497,11 +497,11 @@ mixin _AppStorePresets on _AppStoreContext {
                 field.endsWith('_type') ||
                 field.endsWith('_mode')) &&
             value != value.roundToDouble())) {
-      return 'The saved setting ${_presetSettingLabel(field)} is outside the mixer’s supported range.';
+      return 'The saved setting ${_presetSettingLabel(field)} is outside the range of the mixer.';
     }
     final choices = parameterChoices(metadata);
     if (choices.isNotEmpty && !choices.any((choice) => choice.value == value)) {
-      return 'The saved setting ${_presetSettingLabel(field)} is not an option on this target.';
+      return 'The saved setting ${_presetSettingLabel(field)} is not an option for this channel.';
     }
     if (!mixerProviderPolicy(target.driver)
         .validRawPreset(field, value.toDouble())) {
@@ -517,7 +517,7 @@ mixin _AppStorePresets on _AppStoreContext {
       preset.kind == target.kind;
 
   @override
-  Future<List<ProcessorPreset>> loadProcessorPresets(
+  Future<PresetList<ProcessorPreset>> loadProcessorPresets(
       ProcessorPresetTarget target) async {
     final error = presetTargetError(target);
     if (error != null) throw StateError(error);
@@ -552,10 +552,15 @@ mixin _AppStorePresets on _AppStoreContext {
         ),
       );
     }
-    return List<ProcessorPreset>.unmodifiable([
-      ...factory,
-      ...presets.where((preset) => _presetCompatible(target, preset)),
-    ]);
+    final own = presetsThatFit(
+      presets.where((preset) => preset.kind == target.kind),
+      fits: (preset) => _presetCompatible(target, preset),
+      sameMixer: (preset) => preset.driver == target.driver,
+    );
+    return (
+      fit: List<ProcessorPreset>.unmodifiable([...factory, ...own.fit]),
+      others: own.others,
+    );
   }
 
   @override
@@ -619,7 +624,7 @@ mixin _AppStorePresets on _AppStoreContext {
       (_inputClipboard == null || !_presetCompatible(target, _inputClipboard!)
           ? 'Copy a compatible input processor first.'
           : _inputClipboardDomain != _inputFieldDomain(target)
-              ? 'The copied processor has different field domains. Copy it again.'
+              ? 'The copied processor does not fit this channel. Copy it again.'
               : null);
 
   @override
@@ -652,7 +657,7 @@ mixin _AppStorePresets on _AppStoreContext {
 
   Future<ProcessorPreset> _findProcessorPreset(
       ProcessorPresetTarget target, String id) async {
-    final presets = await loadProcessorPresets(target);
+    final presets = (await loadProcessorPresets(target)).fit;
     for (final preset in presets) {
       if (preset.id == id) return preset;
     }
@@ -745,7 +750,7 @@ mixin _AppStorePresets on _AppStoreContext {
         if (!waiting.done.isCompleted && now >= waiting.deadline) {
           recall.stop(
               'The mixer did not confirm ${_presetSettingLabel(waiting.field)}. '
-              'That setting may have changed; its result is uncertain.');
+              'That setting may have changed. Check the mixer.');
         }
       }
     }
@@ -776,7 +781,7 @@ mixin _AppStorePresets on _AppStoreContext {
       if (message is String || snapshot is! Map<String, dynamic>) {
         recall.stop(message is String
             ? plainMessage(message)
-            : 'No verified processor result arrived; result uncertain.');
+            : 'The mixer did not confirm the processor. Check the mixer.');
       } else {
         try {
           _validateInputSnapshot(recall.target, snapshot,

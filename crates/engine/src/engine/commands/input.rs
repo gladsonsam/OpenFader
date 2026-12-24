@@ -1050,6 +1050,14 @@ impl Engine {
                     }
                 }
                 check_grant()?;
+                // A solo that is pressed meanwhile is not cleared.
+                let soloed: Vec<u16> = {
+                    let cache = self.param_cache.read().unwrap();
+                    let on = cache
+                        .iter()
+                        .filter(|(_, map)| map.get("solo") == Some(&json!(true)));
+                    on.map(|(ch, _)| *ch).collect()
+                };
                 drv.clear_solo().await?;
                 let cleared: Vec<u16> = {
                     let mut sync = self.sync_state.lock().unwrap();
@@ -1059,7 +1067,7 @@ impl Engine {
                         if inputs_only && usize::from(*ch) >= count {
                             continue;
                         }
-                        if map.get("solo") == Some(&json!(true)) {
+                        if soloed.contains(ch) && map.get("solo") == Some(&json!(true)) {
                             cleared.push(*ch);
                             map.remove("solo");
                             // Attach must not replay superseded Solo(true).

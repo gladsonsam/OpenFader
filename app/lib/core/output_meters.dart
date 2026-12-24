@@ -1,5 +1,14 @@
 import 'package:flutter/foundation.dart';
 
+import 'steady_clock.dart';
+
+/// A measured value that knows whether an open page draws it.
+class MeterNote<T> extends ValueNotifier<T> {
+  MeterNote(super.value);
+
+  bool get shown => hasListeners;
+}
+
 /// Positive reduction in dB. An absent sample is distinct from a live zero.
 typedef MeterReduction = ({double gate, double comp});
 
@@ -83,7 +92,7 @@ class OutputMeterSample {
   final OutputMeterVm meter;
   final DateTime sampledAt;
   const OutputMeterSample(this.meter, this.sampledAt);
-  bool get isFresh => isFreshAt(DateTime.now());
+  bool get isFresh => isFreshAt(steadyNow());
   bool isFreshAt(DateTime now) => now.difference(sampledAt) < maxAge;
 }
 
@@ -159,7 +168,7 @@ class OutputMeterTelemetry {
     }
     samples.clear();
     if (age >= OutputMeterSample.maxAge.inMilliseconds) return;
-    final sampledAt = DateTime.now().subtract(Duration(milliseconds: age));
+    final sampledAt = steadyNow().subtract(Duration(milliseconds: age));
     for (final frame in frames) {
       if (frame is! Map || frame['target'] is! String) continue;
       final target = frame['target'] as String;

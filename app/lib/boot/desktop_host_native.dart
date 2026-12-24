@@ -57,7 +57,7 @@ class DesktopHost with HostMailbox implements HostTransport, LocalSceneFileEngin
   @override
   Future<String> surfaceMidi(String request) async {
     final local = _midi ??= await FfiEngine.create();
-    if (local == null) throw StateError('Native MIDI unavailable.');
+    if (local == null) throw StateError('MIDI is not available here.');
     return local.surfaceMidi(request);
   }
 
@@ -170,7 +170,7 @@ class DesktopHost with HostMailbox implements HostTransport, LocalSceneFileEngin
     final state = await host.recorderRequest('state');
     if (state['input_mode'] != 'live' || state['soundcheck_pending'] == true) {
       throw StateError(
-        'Return the local recorder to live mode before quitting.',
+        'Return the mixer to its live inputs before quitting.',
       );
     }
     if (state['transport'] == 'recording') {
@@ -203,14 +203,14 @@ class DesktopHost with HostMailbox implements HostTransport, LocalSceneFileEngin
       await Future<void>.delayed(const Duration(milliseconds: 500));
       host = await _discover();
       if (host != null) return host;
-      throw StateError('The main window has not started the mixer engine yet.');
+      throw StateError('The main window is still starting. Try again in a moment.');
     }
     final executable =
         Platform.environment['OPENFADER_SERVE_PATH'] ??
         (Platform.isMacOS || Platform.isLinux
             ? '${File(Platform.resolvedExecutable).parent.path}/openfader-serve'
             : '${File(Platform.resolvedExecutable).parent.path}\\openfader-serve.exe');
-    final process = await Process.start(executable, [
+    await Process.start(executable, [
       '--desktop-host',
     ], mode: ProcessStartMode.detached);
     // A competing launch can win the host lock. Discovery, not child exit,
@@ -222,7 +222,7 @@ class DesktopHost with HostMailbox implements HostTransport, LocalSceneFileEngin
       await Future<void>.delayed(const Duration(milliseconds: 20));
     }
     throw StateError(
-      'Could not find a secure recorder (launch PID ${process.pid}).',
+      'A part of OpenFader did not start. Try again, or restart this computer.',
     );
   }
 
@@ -366,7 +366,7 @@ class DesktopHost with HostMailbox implements HostTransport, LocalSceneFileEngin
         }
         await Future<void>.delayed(const Duration(milliseconds: 100));
       }
-      throw StateError('The recorder did not finish shutting down.');
+      throw StateError('The recorder is still closing. Try again in a moment.');
     } catch (_) {
       _stopping = false;
       rethrow;
@@ -374,7 +374,7 @@ class DesktopHost with HostMailbox implements HostTransport, LocalSceneFileEngin
   }
 
   Future<void> _connect() {
-    if (_stopping) throw StateError('OpenFader is shutting down.');
+    if (_stopping) throw StateError('OpenFader is closing.');
     return _connecting ??= _open().whenComplete(() => _connecting = null);
   }
 
@@ -423,7 +423,7 @@ class DesktopHost with HostMailbox implements HostTransport, LocalSceneFileEngin
   Future<void> cmd(String clientId, String json) async {
     final socket = _socket;
     if (_stopping || socket == null || socket.readyState != WebSocket.open) {
-      throw StateError('Recorder disconnected. No command sent.');
+      throw StateError('OpenFader lost its mixer engine. Nothing was changed.');
     }
     checkHostCommand(json);
     socket.add(json);

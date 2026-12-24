@@ -53,7 +53,7 @@ fn preset_row(member: Member, route: String, saved: Option<&Send>) -> anyhow::Re
             send.key == member.key
                 && send.route == route
                 && send.level_members == member.level_scope()
-                && send.tap == before.tap
+                && send.tap_is(before)
                 && send.subgroup == before.subgroup
                 && send.pan.is_some() == before.pan.is_some(),
             "Routing, tap or link changed on {}",

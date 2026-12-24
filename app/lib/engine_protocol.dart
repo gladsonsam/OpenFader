@@ -146,6 +146,10 @@ class Cmds {
   /// otherwise.
   static String spectrum(bool on) => '{"cmd":"hello","spectrum":$on}';
 
+  /// Whether this device shows levels now. The host sends it none otherwise,
+  /// and an analyzer goes on. An older host does not know it and sends all.
+  static String meters(bool on) => '{"cmd":"hello","meters":$on}';
+
   /// Ask for all outputs again. The host sends only changes otherwise.
   static String wholeDestinations() =>
       '{"cmd":"hello","destination_changes":true}';
@@ -214,14 +218,14 @@ class Cmds {
         (throw ArgumentError.value(
           target.value,
           'expected',
-          'Destination value is outside its wire domain',
+          'That value is not available.',
         )),
     'value':
         target.wireValue(value) ??
         (throw ArgumentError.value(
           value,
           'value',
-          'Destination value is outside its wire domain',
+          'That value is not available.',
         )),
   });
   static String paramGuarded(

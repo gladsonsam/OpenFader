@@ -89,7 +89,7 @@ mixin HostMailbox implements SessionEngineApi {
       if (_late) throw StateError('The computer does not answer.');
     } else if (!_lossTold) {
       _lossTold = true;
-      throw StateError('Computer disconnected.');
+      throw StateError('The connection to the computer was lost.');
     }
   }
 
@@ -196,8 +196,8 @@ mixin HostMailbox implements SessionEngineApi {
     }
     throw StateError(
       late
-          ? 'The computer does not answer. No command sent.'
-          : 'Loading access. No command sent.',
+          ? 'The computer does not answer. Nothing was changed.'
+          : 'Still connecting. Nothing was changed.',
     );
   }
 }

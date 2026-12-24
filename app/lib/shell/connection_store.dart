@@ -627,7 +627,7 @@ class ShellConnectionStore extends ShellStoreAdapter
 
   @override
   String get deskInfo => [
-    engine.model,
+    engine.shownModel,
     engine.firmware.isEmpty ? '' : 'FW ${engine.firmware}',
     engine.sampleRate == 0
         ? ''
@@ -651,16 +651,26 @@ class ShellConnectionStore extends ShellStoreAdapter
     _ => null,
   };
 
+  /// iOS does not tell the app that Local Network was refused.
+  @override
+  bool get networkSettingsHelp =>
+      discoveryPermissionHint != null ||
+      !kIsWeb &&
+          defaultTargetPlatform == TargetPlatform.iOS &&
+          !_scanning &&
+          !probing &&
+          (connectError != null || _lastScan != 'never' && devices.isEmpty);
+
   @override
   bool get searchRefused => _scanAccess == ScanAccess.denied;
 
   @override
   Future<void> openDiscoverySettings() async {
-    if (_returningFromSettings || discoveryPermissionHint == null) return;
+    if (_returningFromSettings || !networkSettingsHelp) return;
     _returningFromSettings = true;
     if (!await WifiNet.openPermissionSettings() && !isDisposed) {
       _returningFromSettings = false;
-      _operationError = 'Could not open Android settings. Check OpenFader permissions.';
+      _operationError = 'The settings did not open. Allow OpenFader there to use the network.';
       notifyListeners();
     }
   }

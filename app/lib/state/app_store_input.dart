@@ -260,11 +260,11 @@ mixin _AppStoreInput on _AppStoreContext {
     final reason = !engine.connected
         ? 'Not connected'
         : engine.routingCaps['supported'] != true
-            ? 'Input routing is not supported by this provider'
+            ? 'This mixer does not offer input routing'
             : route == null
-                ? 'Waiting for verified source readback'
+                ? 'Wait until the mixer has been read'
                 : groups.isEmpty || (routeGroup == null && !cleared)
-                    ? 'No source choices are advertised'
+                    ? 'This mixer lists no sources'
                     : !allowed
                         ? 'Limited on this device'
                         : null;

@@ -213,6 +213,34 @@ impl Engine {
         Ok(source.is_some_and(|source| sources.contains(&source)))
     }
 
+    /// The strips that a recall was to open and that are muted now that it has
+    /// ended early. One that somebody muted meanwhile is not among them.
+    pub(in crate::engine) async fn left_muted(
+        &self,
+        scene: &StoredScene,
+        protected: &Protected,
+        access: &SceneRecallAccess<'_>,
+    ) -> Vec<u16> {
+        // Another mixer, or one that is gone, says nothing about this.
+        if !self.session_live(&access.driver, access.generation) {
+            return Vec::new();
+        }
+        let topo = self.driver_topology(&access.driver);
+        let wanted: Vec<Wanted> = scene
+            .strips
+            .iter()
+            .filter(|saved| !saved.mute)
+            .map(|saved| {
+                let key = saved.key.as_deref();
+                key.and_then(|key| openfader_core::strip_index_for_key(&topo, key))
+                    .map_or(saved.strip, |index| index as u16)
+            })
+            .filter(|strip| !protected.has(*strip))
+            .map(|strip| (strip, None, Some(false)))
+            .collect();
+        self.missed_levels(&access.driver, &wanted).await.0
+    }
+
     /// Read the levels and mutes of these strips back. Returns the strips that
     /// are known not to be where the recall wanted them, and whether the mixer
     /// did not answer for some.

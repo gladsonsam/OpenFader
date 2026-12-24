@@ -108,12 +108,21 @@ impl RemoteAccess {
         true
     }
 
-    pub(crate) fn unbind_actor(&self, id: &str, actor: &str) {
+    /// The connection is gone. What it leaves behind may go on until the result
+    /// changes. `None` when it has lost its rights already.
+    pub(crate) fn unbind_actor(
+        &self,
+        id: &str,
+        actor: &str,
+    ) -> Option<tokio::sync::watch::Receiver<()>> {
         let mut state = self.state.lock().unwrap();
-        let client = state.clients.get_mut(id);
-        if client.is_some_and(|client| client.actors.remove(actor)) {
-            self.note_seen(&mut state, id);
+        let client = state.clients.get_mut(id)?;
+        if !client.actors.remove(actor) {
+            return None;
         }
+        let rights = client.rights.subscribe();
+        self.note_seen(&mut state, id);
+        Some(rights)
     }
 
     pub(crate) fn recorder_permit(&self, token: &str) -> Option<RecorderPermit> {
@@ -284,6 +293,7 @@ impl RemoteAccess {
             .expect("authenticated under this lock");
         if !grant.is_full() {
             client.recorder_grant = std::sync::Arc::new(());
+            client.rights = tokio::sync::watch::channel(()).0;
         }
         client
             .actors

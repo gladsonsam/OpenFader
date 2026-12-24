@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart'
 
 import 'channel_views.dart' show FaderQuantization;
 import 'fader_law.dart';
+import 'plain_error.dart';
 
 part 'mix_draft_rebase.dart';
 
@@ -97,6 +98,11 @@ class MixDraftState {
       if (row.changed || !noInput.contains(row.key)) (index, row),
   ];
 }
+
+String? _reason(Object? value) => switch (_text(value)) {
+  final said? => plainMessage(said),
+  _ => null,
+};
 
 String? _text(Object? value, {bool empty = false}) =>
     value is String &&
@@ -250,7 +256,7 @@ class MixDraft {
 
   String get sourceLabel {
     final when = DateTime.fromMillisecondsSinceEpoch(capturedAt);
-    return '${grid.model} · ${when.toString().substring(0, 16)}';
+    return '${grid.driver == 'sim' ? 'Offline' : grid.model} · ${when.toString().substring(0, 16)}';
   }
 
   static List<MixDraftInput> unavailable(Map result, MixDraftGrid grid) {
@@ -267,7 +273,7 @@ class MixDraft {
     for (var i = 0; i < rows.length; i++) {
       final row = rows[i], key = grid.keys[i];
       if (row is! Map || row['key'] != key || row.length != 2) return const [];
-      final reason = _text(row['blocked']);
+      final reason = _reason(row['blocked']);
       if (reason == null) return const [];
       blocked.add(MixDraftInput._(key, '', '', reason, null, null, null, null));
     }
@@ -294,7 +300,7 @@ class MixDraft {
       final row = rows[i], key = grid.keys[i];
       if (row is! Map || row['key'] != key) return null;
       if (row.containsKey('blocked')) {
-        final blocked = _text(row['blocked']);
+        final blocked = _reason(row['blocked']);
         if (blocked == null || row.length != 2) return null;
         inputs.add(
           MixDraftInput._(key, '', '', blocked, null, null, null, null),
@@ -464,7 +470,7 @@ class MixDraftReview {
         return null;
       }
       final blocked = status == MixDraftDifferenceStatus.blocked;
-      final reason = _text(raw['reason']);
+      final reason = _reason(raw['reason']);
       if (blocked
           ? (id != null || reason == null || raw['live'] != null)
           : live == null) {
@@ -578,7 +584,7 @@ class MixDraftProgress {
       if (receipt == MixDraftReceiptStatus.verified) verified++;
       if (receipt == MixDraftReceiptStatus.unconfirmed) uncertainRows++;
       receipts.add(
-        MixDraftReceipt._(key, field, receipt, _text(row['reason'])),
+        MixDraftReceipt._(key, field, receipt, _reason(row['reason'])),
       );
     }
     if (!setEquals(expected, seen) ||

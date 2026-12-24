@@ -446,7 +446,7 @@ mixin _AppStoreMixCopy on _AppStoreContext {
     for (final key in preview.menu.live ? const <String>[] : preview.to) {
       final ch = engine.strips.firstWhere((s) => s.key == key).ch;
       if (_maps.pending.containsKey(ps.pendingKey(ch, 'mute'))) {
-        throw const MixCopyException('Destination mute pending. Read again.');
+        throw const MixCopyException('Destination mute pending. Review again.');
       }
       if (preview.needsMute &&
           (engine.clientPolicy?.allowMain == false ||
@@ -461,7 +461,7 @@ mixin _AppStoreMixCopy on _AppStoreContext {
           for (final key in preview.to) ?leaf.of(preview.menu.fields[key]!),
         };
         if (fields.any((id) => ps.isPending(_maps, ch, id))) {
-          throw const MixCopyException('Send edit pending. Read again.');
+          throw const MixCopyException('Send edit pending. Review again.');
         }
         if (leaf == MixCopyLeaf.tap &&
             !fields.every((id) => _accessParamAllowed(ch, id))) {
@@ -569,7 +569,7 @@ mixin _AppStoreMixCopy on _AppStoreContext {
     if (preview.changes > 0) {
       final id = result['preview_id'];
       if (id is! String || id.isEmpty || id.length > 128) {
-        throw const MixCopyException('Missing mix confirmation.');
+        throw const MixCopyException('The mixer did not confirm the mix. Check the mixer.');
       }
       if (deadline <= _nowMs()) throw const MixCopyException('Review expired.');
       _copyToken = id;
@@ -602,7 +602,7 @@ mixin _AppStoreMixCopy on _AppStoreContext {
       throw MixCopyException(
         result['message'] is String
             ? plainMessage(result['message'] as String)
-            : 'Review changed. Read again.',
+            : 'The review changed. Review again.',
       );
     }
     final unconfirmed = preview.menu.live

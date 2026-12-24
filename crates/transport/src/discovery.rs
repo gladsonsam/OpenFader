@@ -386,6 +386,54 @@ pub fn local_ipv4_interfaces() -> Vec<LocalIfaceV4> {
     out
 }
 
+/// The addresses at which other devices can reach this one, the best first.
+/// The network with the way out comes before other networks, and a VPN or a
+/// network that gave no address comes last. Networks that are down are left
+/// out.
+pub fn shared_addresses() -> Vec<Ipv4Addr> {
+    let Ok(ifaces) = if_addrs::get_if_addrs() else {
+        return Vec::new();
+    };
+    let way_out = way_out();
+    let mut found = Vec::new();
+    for iface in ifaces {
+        let if_addrs::IfAddr::V4(v4) = &iface.addr else {
+            continue;
+        };
+        if v4.ip.is_loopback() || iface.oper_status == if_addrs::IfOperStatus::Down {
+            continue;
+        }
+        let rank = if v4.ip.is_link_local() {
+            3
+        } else if iface.is_p2p || prefix_len(v4.netmask) >= 31 {
+            2
+        } else if Some(v4.ip) == way_out {
+            0
+        } else {
+            1
+        };
+        let kind = match v4.ip.octets() {
+            [192, 168, ..] => 0,
+            [10, ..] => 1,
+            _ => 2,
+        };
+        found.push((rank, kind, v4.ip));
+    }
+    found.sort_unstable();
+    found.dedup();
+    found.into_iter().map(|(_, _, ip)| ip).collect()
+}
+
+/// The own address on the way to other networks. Nothing is sent for it.
+fn way_out() -> Option<Ipv4Addr> {
+    let socket = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    socket.connect((Ipv4Addr::new(192, 0, 2, 1), 9)).ok()?;
+    match socket.local_addr().ok()?.ip() {
+        std::net::IpAddr::V4(ip) => Some(ip),
+        std::net::IpAddr::V6(_) => None,
+    }
+}
+
 /// Bounded fallback for providers without a verified broadcast protocol.
 /// Search at most four directly attached /24s (or the actual narrower
 /// subnet), excluding loopback, point-to-point/VPN and this host. At most

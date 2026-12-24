@@ -1,5 +1,6 @@
 //! One reviewed full recall. A delayed command cannot select a replacement
-//! scene by number or name. Completion is unicast to the requesting client.
+//! scene by number or name. Completion is unicast to the requesting client. The
+//! others hear of a recall that ended because its client may not go on.
 
 use super::*;
 use crate::protocol::{LayerScene, LocalRecallCommand, LocalRecallStatus};
@@ -221,6 +222,19 @@ impl Engine {
         }
     }
 
+    /// Tell the others about a recall that ended half way when the client that
+    /// asked for it is gone or may not recall any more. Nobody else would look
+    /// at the channels that it left muted.
+    fn tell_others(&self, writer: &str, policy_revision: u64, result: &Event) {
+        let half = matches!(
+            result,
+            Event::LocalLibraryRecallResult { status: LocalRecallStatus::Partial, .. }
+        );
+        if half && self.client_policy_revision(writer) != Some(policy_revision) {
+            self.broadcast_except(result.clone(), writer);
+        }
+    }
+
     /// Follow the levels of a recall to their places and report the result.
     /// Nothing waits for this: it holds no lock and is not a command.
     async fn follow_glide(job: Glided) {
@@ -294,6 +308,9 @@ impl Engine {
             _ => Recalled::default(),
         };
         let event = Self::recall_result(req, revision, (status, done, message), kept);
+        if !glide.replaced() {
+            engine.tell_others(&writer, policy_revision, &event);
+        }
         engine.unicast(&writer, event);
     }
 
@@ -321,6 +338,7 @@ impl Engine {
         let mut revision = self.lib_revision.load(Ordering::Acquire);
         let mut glide = None;
         let mut started = scene_loads::now();
+        let mut left_muted = Vec::new();
         let result: Result<Recalled> = async {
             self.policy_of(writer).allow_recall()?;
             let fade_ms = req.fade_ms.unwrap_or(DEFAULT_FADE_MS);
@@ -385,6 +403,7 @@ impl Engine {
                 }
                 self.note_write(writer);
                 if applied.is_err() {
+                    left_muted = self.left_muted(&scene, &protected, &access).await;
                     self.repair_interrupted_fade(&req, &strips, out);
                     if !scene.routing.is_empty() {
                         self.routing_dirty.store(true, Ordering::Release);
@@ -444,9 +463,15 @@ impl Engine {
                 } else {
                     LocalRecallStatus::Refused
                 };
-                (status, Recalled::default(), Some(error.to_string()))
+                let done = Recalled {
+                    missed: left_muted,
+                    ..Recalled::default()
+                };
+                (status, done, Some(error.to_string()))
             }
         };
-        Some(Self::recall_result(req, revision, result, None))
+        let event = Self::recall_result(req, revision, result, None);
+        self.tell_others(writer, policy_revision, &event);
+        Some(event)
     }
 }

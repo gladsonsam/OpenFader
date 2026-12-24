@@ -273,7 +273,7 @@ mixin _AppStoreAssignments on _AppStoreContext {
         onError: (Object error) {
           if (identical(_assignmentEdit, edit)) {
             _interruptAssignmentEdit(
-              'Could not send assignment. ${plainError(error)} The result is uncertain.',
+              'Could not send assignment. ${plainError(error)} Check the mixer.',
             );
           }
         },
@@ -315,7 +315,7 @@ mixin _AppStoreAssignments on _AppStoreContext {
     if (event['type'] == 'error' && (ch == null || ch == edit.target.channel)) {
       _interruptAssignmentEdit(
         '${plainError(event['message'])} '
-        'The assignment result is uncertain.',
+        'The assignment may have changed. Check the mixer.',
       );
       return;
     }

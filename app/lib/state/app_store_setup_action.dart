@@ -143,7 +143,10 @@ mixin _AppStoreSetupAction on _AppStoreContext {
     });
     final message = result['message'];
     return switch (result['status']) {
-      'confirmed' => message is String && message.isNotEmpty ? message : 'Done.',
+      'confirmed' =>
+        message is String && message.isNotEmpty && !hasInnerWords(message)
+            ? message
+            : 'Done.',
       'sent' =>
         message is String && message.isNotEmpty
             ? plainMessage(message)

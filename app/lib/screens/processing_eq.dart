@@ -599,11 +599,11 @@ class _EqTabState extends State<_EqTab> {
               label: 'Band ${band.band}',
               on: band.on,
               onTap: () => widget.store.setEqBandOn(band.band, !band.on)),
-        if (alone && shape != null)
+        if (alone && !_sideways && shape != null)
           SizedBox(width: AppDesign.touchTarget * 3.25, child: shape),
       ]),
-      // Beside the others there is no room for both on a line.
-      if (!alone && shapes)
+      // Beside the others or the graph there is no room for both on a line.
+      if (alone ? _sideways && shape != null : shapes)
         SizedBox(height: AppDesign.controlHeight, child: shape),
       ..._tiles(band, color),
     ];

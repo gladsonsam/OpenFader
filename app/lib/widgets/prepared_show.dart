@@ -461,7 +461,9 @@ class _TransferPanelState extends State<_TransferPanel> {
                     ? 'Reading the prepared shows'
                     : 'The prepared shows could not be read'
               : shows.isEmpty
-              ? 'Nothing is prepared for this mixer yet'
+              ? transfer.others > 0
+                    ? '${transfer.others} for another mixer'
+                    : 'Nothing is prepared for this mixer yet'
               : 'Shows what differs before anything is sent',
           children: [
             if (shows == null)

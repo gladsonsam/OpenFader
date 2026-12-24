@@ -1,7 +1,8 @@
 //! Who asked for the recalls that run. A recall mutes and opens channels, so
 //! one that ends half way is worse than either scene. When the device that
 //! asked for it is gone, the recall goes on with the rights that the device had
-//! at that moment. A stop, or a right that is taken away, still ends it.
+//! at that moment. A stop, or a right that is taken away, still ends it, also
+//! when the device is gone by then.
 use super::*;
 
 #[derive(Default)]
@@ -64,6 +65,11 @@ impl RecallOrders {
         orders.get(writer).is_some_and(|order| order.stopped)
     }
 
+    fn runs(&self, writer: &str) -> bool {
+        let orders = self.0.lock().unwrap();
+        orders.get(writer).is_some_and(|order| !order.stopped)
+    }
+
     /// The rights of a device that is gone and whose recall goes on.
     pub(in crate::engine) fn kept(&self, writer: &str) -> Option<(Policy, u64)> {
         let orders = self.0.lock().unwrap();
@@ -77,6 +83,11 @@ impl Engine {
     /// needs no call: its recall goes on.
     pub fn stop_recalls(&self, writer: &str) {
         self.recall_orders.stop(writer);
+    }
+
+    /// Whether something that this client recalled still goes on.
+    pub fn recall_runs(&self, writer: &str) -> bool {
+        self.recall_orders.runs(writer)
     }
 
     /// The revision of the rights that a recall of this client runs with.

@@ -8,6 +8,7 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../core/remote_access.dart' show remoteClientCode;
 import '../engine_protocol.dart';
+import '../core/plain_error.dart' show accessOff;
 import 'host_transport.dart';
 
 class RemoteServer {
@@ -25,7 +26,7 @@ class RemoteServer {
 class _SignInRequired implements Exception {
   const _SignInRequired();
   @override
-  String toString() => 'Sign-in changed or expired. Reload this tab to sign in.';
+  String toString() => 'This sign-in has ended. Reload this page to sign in.';
 }
 
 /// Same-origin browser transport. The server owns the HttpOnly session cookie;
@@ -76,7 +77,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
     final endpoint = parseAddress(address);
     final challenge = await _request(endpoint, '/web/connect');
     if (challenge['password_required'] is! bool) {
-      throw const FormatException('Invalid connection response');
+      throw const HostRequestException('No OpenFader answered at that address.');
     }
     return RemoteServer(endpoint, challenge['password_required'] as bool,
         challenge['client_id'] as String?);
@@ -91,7 +92,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
         body: {'password': ?password, 'device': ?name});
     final id = response['client_id'];
     if (id is! String || id.isEmpty) {
-      throw const FormatException('Invalid authentication response');
+      throw const HostRequestException('No OpenFader answered at that address.');
     }
     return RemoteHost._(server.endpoint, id);
   }
@@ -118,11 +119,11 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
     final endpoint = endpoints.first;
     final response = await _request(endpoint, '/web/join',
         body: {'secret': secret, 'device': name},
-        refused: StateError('Code has ended. Scan a new one.'));
+        refused: StateError('This code has ended. Scan a new one.'));
     if (response case {'client_id': final String id} when id.isNotEmpty) {
       return RemoteHost._(endpoint, id);
     }
-    throw const FormatException('Invalid authentication response');
+    throw const HostRequestException('No OpenFader answered at that address.');
   }
 
   static Future<Map<String, dynamic>> _request(Uri endpoint, String path,
@@ -145,19 +146,22 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
       throw const _SignInRequired();
     }
     if (expectedClient != null && response.statusCode == 403) {
-      throw StateError('Access denied.');
+      throw StateError('This device may not do that.');
     }
     if (response.statusCode == 401 || response.statusCode == 403) {
-      throw StateError('Password incorrect, or session expired.');
+      throw StateError('Wrong password, or access is turned off on that computer.');
     }
     if (response.statusCode == 429) {
       throw StateError('Too many attempts. Wait a moment before trying again.');
     }
+    if (response.statusCode == 503) {
+      throw StateError(accessOff);
+    }
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw StateError('The computer returned HTTP ${response.statusCode}.');
+      throw StateError('The computer could not answer. Try again.');
     }
     final decoded = jsonDecode(response.body);
-    if (decoded is! Map) throw const FormatException('Invalid response');
+    if (decoded is! Map) throw const HostRequestException('No OpenFader answered at that address.');
     return Map<String, dynamic>.from(decoded);
   }
 
@@ -165,7 +169,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
       {Map<String, dynamic>? body,
       Duration timeout = const Duration(seconds: 4)}) async {
     if (_signInRequired) throw const _SignInRequired();
-    if (_disposed) throw StateError('Computer disconnected');
+    if (_disposed) throw StateError('The computer is not connected.');
     try {
       final result = await _request(endpoint, path,
           body: body, expectedClient: clientId, timeout: timeout);
@@ -190,7 +194,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
       _connecting ??= openPaced(_open).whenComplete(() => _connecting = null);
 
   Future<void> _open() async {
-    if (_disposed) throw StateError('Computer disconnected');
+    if (_disposed) throw StateError('The computer is not connected.');
     if (_socket != null) return;
     // Fetch exposes an expired session reliably; browser WebSocket failures
     // deliberately hide the HTTP authentication response.
@@ -207,7 +211,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
       socket.stream.listen((_) {}, onError: (Object _) {});
       unawaited(socket.sink.close().then<void>((_) {}, onError: (Object _) {}));
       throw StateError(
-          'Computer unavailable or session expired. Reload this page to sign in again.');
+          'The computer does not answer. If it is on, reload this page.');
     }
     if (_disposed || _signInRequired) {
       await socket.sink.close();
@@ -265,7 +269,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
     if (_signInRequired) throw const _SignInRequired();
     final socket = _socket;
     if (_disposed || socket == null || socket.closeCode != null) {
-      throw StateError('Computer disconnected. No command sent.');
+      throw StateError('The computer is not connected. Nothing was changed.');
     }
     checkHostCommand(json);
     socket.sink.add(json);

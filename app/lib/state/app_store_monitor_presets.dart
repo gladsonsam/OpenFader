@@ -57,18 +57,20 @@ mixin _AppStoreMonitorPresets
   }
 
   @override
-  Future<List<SavedMonitorPreset>> monitorPresets(MixCopyMenu menu) async {
+  Future<PresetList<SavedMonitorPreset>> monitorPresets(MixCopyMenu menu) async {
     _requirePresetMix(menu);
     final items = await _localPreset(_presets.load);
     _requirePresetMix(menu);
     return _matching(menu, items);
   }
 
-  List<SavedMonitorPreset> _matching(
+  PresetList<SavedMonitorPreset> _matching(
     MixCopyMenu menu,
     List<SavedMonitorPreset> records,
-  ) => List.unmodifiable(
-    records.reversed.where((item) => _fitsMix(menu, item.preset)),
+  ) => presetsThatFit(
+    records.reversed,
+    fits: (item) => _fitsMix(menu, item.preset),
+    sameMixer: (item) => item.preset.layout == menu.presetLayout,
   );
 
   bool _samePresetList(
@@ -77,7 +79,7 @@ mixin _AppStoreMonitorPresets
     List<SavedMonitorPreset> all,
   ) {
     if (!_monitorForeground || !monitorPresetsCurrent(menu)) return false;
-    final current = _matching(menu, all);
+    final current = _matching(menu, all).fit;
     return current.length == displayed.length &&
         current.indexed.every((entry) => entry.$2.matches(displayed[entry.$1]));
   }
@@ -161,7 +163,7 @@ mixin _AppStoreMonitorPresets
   }
 
   Future<void> _requireSaved(MixCopyMenu menu, SavedMonitorPreset item) async {
-    final current = (await monitorPresets(menu))
+    final current = (await monitorPresets(menu)).fit
         .where((entry) => entry.id == item.id)
         .singleOrNull;
     if (!item.matches(current)) {
@@ -188,7 +190,7 @@ mixin _AppStoreMonitorPresets
             : 'Could not read this mix.',
       );
     }
-    const invalid = MixCopyException('Incomplete mix. Read again.');
+    const invalid = MixCopyException('The mix was not read completely. Try again.');
     final target = result['destination'];
     if (target is! Map ||
         target['key'] != menu.source ||

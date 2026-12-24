@@ -234,13 +234,26 @@ class _EqValueTileState extends State<_EqValueTile> {
             n: widget.enabled ? scale.toUnit(v) : 0,
             zero: widget.bipolar ? scale.toUnit(0) : null));
     if (widget.inline) {
-      return Row(spacing: AppDesign.spaceMd, children: [
-        SizedBox(width: AppDesign.touchTarget * 1.75, child: name),
-        Expanded(child: track),
-        SizedBox(
-            width: AppDesign.touchTarget * 1.5,
-            child: Align(alignment: Alignment.centerRight, child: value)),
-      ]);
+      return LayoutBuilder(builder: (context, box) {
+        // On a small phone the bar has a line of its own.
+        if (box.maxWidth < AppDesign.touchTarget * 6) {
+          return Column(children: [
+            Expanded(
+                child: Row(spacing: AppDesign.spaceSm, children: [
+              Expanded(child: name),
+              Flexible(child: value),
+            ])),
+            SizedBox(height: AppDesign.spaceLg, child: track),
+          ]);
+        }
+        return Row(spacing: AppDesign.spaceMd, children: [
+          SizedBox(width: AppDesign.touchTarget * 1.75, child: name),
+          Expanded(child: track),
+          SizedBox(
+              width: AppDesign.touchTarget * 1.5,
+              child: Align(alignment: Alignment.centerRight, child: value)),
+        ]);
+      });
     }
     return Column(children: [
       const SizedBox(height: AppDesign.spaceSm),

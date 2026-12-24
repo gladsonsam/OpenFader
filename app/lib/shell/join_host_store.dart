@@ -6,7 +6,9 @@ import '../boot/desktop_host.dart';
 import '../boot/host_transport.dart' show HostRequestException;
 import '../core/join_host.dart';
 import '../core/join_link.dart';
+import '../core/plain_error.dart';
 import '../core/remote_access.dart';
+import '../core/steady_clock.dart';
 
 /// A device that looks on until the owner decides what it may do.
 typedef WaitingDevice = ({String id, String? name, bool connected});
@@ -112,14 +114,19 @@ class ShellJoinHostStore extends ChangeNotifier implements JoinHostStore {
   @override
   String? get webReason => _status['web_assets_available'] == true
       ? null
-      : _status['web_reason'] as String? ?? 'Browser app unavailable';
+      : _reason('web_reason') ?? 'The browser app is not available here.';
+
+  String? _reason(String key) => switch (_status[key]) {
+    final String said => plainMessage(said),
+    _ => null,
+  };
 
   @override
   String? get appProblem =>
-      appAccess ? null : _status['app_reason'] as String?;
+      appAccess ? null : _reason('app_reason');
   @override
   String? get webProblem =>
-      webAddress != null ? null : _status['web_reason'] as String?;
+      webAddress != null ? null : _reason('web_reason');
 
   @override
   bool get complete {
@@ -244,7 +251,7 @@ class ShellJoinHostStore extends ChangeNotifier implements JoinHostStore {
 
   /// From the shell loop.
   void tick() {
-    final age = DateTime.now().difference(_polled);
+    final age = steadyNow().difference(_polled);
     if (_open) {
       if (age >= const Duration(seconds: 1)) unawaited(_poll());
     } else if (age >= const Duration(seconds: 3) && _closedAt != _now) {
@@ -256,7 +263,7 @@ class ShellJoinHostStore extends ChangeNotifier implements JoinHostStore {
   Future<void> _look() async {
     if (_polling || _disposed) return;
     _polling = true;
-    _polled = DateTime.now();
+    _polled = steadyNow();
     final before = waiting, asked = _now;
     try {
       _seen(await _host.remoteAdminRequest('status'));
@@ -295,7 +302,7 @@ class ShellJoinHostStore extends ChangeNotifier implements JoinHostStore {
   Future<void> _poll() async {
     if (!_open || _polling || _disposed) return;
     _polling = true;
-    _polled = DateTime.now();
+    _polled = steadyNow();
     final turn = _turn;
     try {
       final status = await _host.remoteAdminRequest('status');
@@ -333,14 +340,14 @@ class ShellJoinHostStore extends ChangeNotifier implements JoinHostStore {
   }
 
   bool get _old =>
-      DateTime.now().difference(since!) >=
+      steadyNow().difference(since!) >=
       lifetime - const Duration(seconds: 5);
 
   /// A code that was used is gone. The next one is made at once.
   void _count(Object? paired) {
     if (paired is! int) return;
     if (_paired case final before? when paired > before) {
-      joinedAt = DateTime.now();
+      joinedAt = steadyNow();
       _drop();
     }
     _paired = paired;
@@ -378,16 +385,16 @@ class ShellJoinHostStore extends ChangeNotifier implements JoinHostStore {
     }) {
       final addresses = hosts.whereType<String>();
       if (addresses.isEmpty && webAddress == null) {
-        throw const HostRequestException('This computer is not on a network.');
+        throw const HostRequestException('This computer is not on a network. Connect it to Wi-Fi or a cable.');
       }
       // One can be used between the last answer and this one.
       if (answer['paired'] case final int paired
           when paired > (_paired ?? paired)) {
-        joinedAt = DateTime.now();
+        joinedAt = steadyNow();
         _paired = paired;
       }
       lifetime = Duration(seconds: seconds);
-      since = DateTime.now();
+      since = steadyNow();
       _secret = secret;
       _forApp = appAccess;
       link = addresses.isEmpty
@@ -401,12 +408,12 @@ class ShellJoinHostStore extends ChangeNotifier implements JoinHostStore {
             );
       error = null;
     } else {
-      throw const HostRequestException('No code could be made.');
+      throw const HostRequestException('No code could be made. Trying again.');
     }
   }
 
   static String _plain(Object error) => error is HostRequestException
-      ? error.message
+      ? plainError(error.message)
       : 'This computer did not answer. Trying again.';
 
   void _notify() {

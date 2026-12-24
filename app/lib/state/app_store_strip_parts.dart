@@ -171,5 +171,5 @@ extension StripParts on AppStore {
 
   /// Gain the automix gives a channel now, in dB. Null without a fresh value.
   ValueListenable<double?> stripAutomixGain(int ch) => _stripAutomixGains
-      .putIfAbsent(ch, () => ValueNotifier(engine.freshAutomixGain(ch)));
+      .putIfAbsent(ch, () => MeterNote(engine.freshAutomixGain(ch)));
 }

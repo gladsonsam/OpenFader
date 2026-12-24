@@ -97,6 +97,15 @@ fn switch_of(on: &str) -> Option<bool> {
     }
 }
 
+/// A reply holds the text, the position and the value. A change that the mixer
+/// reports holds the value alone.
+fn switch_in(args: &[OscType]) -> Option<bool> {
+    match args {
+        [OscType::Int(on @ 0..=1)] | [_, _, OscType::Int(on @ 0..=1)] => Some(*on == 1),
+        _ => None,
+    }
+}
+
 pub(crate) struct InsertRack {
     session: Arc<OscSession>,
     /// By the address of the switch.
@@ -112,18 +121,17 @@ impl InsertRack {
         }
     }
 
-    async fn value(&self, path: &str) -> anyhow::Result<OscType> {
+    async fn value(&self, path: &str) -> anyhow::Result<Vec<OscType>> {
         let message = self
             .session
             .query_with_args_timeout(path, vec![], QUERY_TIMEOUT, crate::shared_reads::is_value)
             .await?;
-        let value = message.args.into_iter().next();
-        value.with_context(|| format!("WING: empty reply for {path}"))
+        Ok(message.args)
     }
 
     async fn word(&self, path: &str) -> anyhow::Result<String> {
-        match self.value(path).await? {
-            OscType::String(word) => Ok(word),
+        match self.value(path).await?.as_slice() {
+            [OscType::String(word), ..] => Ok(word.clone()),
             other => anyhow::bail!("WING: expected a name for {path}, got {other:?}"),
         }
     }
@@ -141,10 +149,8 @@ impl Rack for InsertRack {
         };
         let (on, effect, mode) =
             futures::try_join!(self.value(&place.on), self.word(&place.effect), mode)?;
-        let on = match on {
-            OscType::Int(on @ 0..=1) => on == 1,
-            other => anyhow::bail!("WING: expected a switch, got {other:?}"),
-        };
+        let on = switch_in(&on)
+            .with_context(|| format!("WING: expected a switch, got {on:?}"))?;
         let slot = slot_of(&effect, mode.as_deref()).context("WING: unknown insert effect")?;
         Ok(Insert { slot, on })
     }
@@ -173,10 +179,12 @@ impl WingDriver {
             }
         }
         move |at, msg| match (known.get(msg.addr.as_str()), msg.args.as_slice()) {
-            (Some((index, true)), [OscType::Int(on @ 0..=1)]) => {
-                inserts.note(*index, None, Some(*on == 1), at);
+            (Some((index, true)), args) => {
+                if let Some(on) = switch_in(args) {
+                    inserts.note(*index, None, Some(on), at);
+                }
             }
-            (Some((index, false)), [OscType::String(effect)]) => {
+            (Some((index, false)), [OscType::String(effect), ..]) => {
                 if let Some(slot) = slot_of(effect, None) {
                     inserts.note(*index, Some(slot), None, at);
                 }

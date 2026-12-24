@@ -99,7 +99,7 @@ class SendTapReview {
     Map result,
     Future<void> expired,
   ) {
-    const invalid = SendTapException('Incomplete tap review.');
+    const invalid = SendTapException('The review could not be read. Review again.');
     final plan = result['plan'];
     if (plan is! Map ||
         plan['tap'] is! int ||

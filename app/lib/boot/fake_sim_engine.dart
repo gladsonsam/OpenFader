@@ -390,7 +390,7 @@ class FakeSimEngine implements EngineApi {
             'label': 'Console controls',
             'items': [],
             'unavailable_reason':
-                'The offline simulator has no native console controls.',
+                'Not available without a mixer.',
           },
         });
         return;
@@ -401,7 +401,7 @@ class FakeSimEngine implements EngineApi {
           'epoch': _processorEpoch,
           'request_id': c['request_id'],
           'status': 'rejected',
-          'message': 'The offline simulator has no native console controls.',
+          'message': 'Not available without a mixer.',
         });
         return;
       case 'hello':
@@ -410,6 +410,7 @@ class FakeSimEngine implements EngineApi {
           'type': 'hello',
           'binary_meters': c['binary_meters'] == true,
           'taps': c['taps'] == true,
+          'version': 'offline',
           if (c['strip_params'] == true) 'strip_params': true,
         }));
         return;
@@ -553,7 +554,7 @@ class FakeSimEngine implements EngineApi {
           'request_id': c['request_id'],
           'result': {
             'ok': false,
-            'message': 'Scene files require the local Rust engine.',
+            'message': 'Scene files are not available here.',
           },
         }));
         return;
@@ -597,7 +598,7 @@ class FakeSimEngine implements EngineApi {
           'operation': (c['action'] as Map?)?['op'],
           'result': {
             'status': 'rejected',
-            'message': 'Provider libraries unavailable in the fallback engine. Use the Rust simulator.',
+            'message': 'Not available without a mixer.',
             'inventory': null,
           },
         });
@@ -613,7 +614,7 @@ class FakeSimEngine implements EngineApi {
           'revision': 0,
           'guarded_recall': false,
           'error':
-              'Local scenes/shows are unsupported in the offline fallback. No durable library is available.',
+              'Scenes cannot be saved here.',
         });
         return;
       case 'local_library_recall':
@@ -626,7 +627,7 @@ class FakeSimEngine implements EngineApi {
           'revision': 0,
           'status': 'refused',
           'overrode_locks': [],
-          'message': 'Local recall unavailable in the fallback engine.',
+          'message': 'Scenes cannot be recalled here.',
         }));
         return;
       case 'local_library_mutate':
@@ -641,7 +642,7 @@ class FakeSimEngine implements EngineApi {
             'revision': 0,
             'status': 'rejected',
             'mode': 'memory',
-            'error': 'Local scenes/shows and library reset are unsupported in the offline fallback. Nothing was changed.',
+            'error': 'Scenes cannot be saved here. Nothing was changed.',
           });
         }
         return;

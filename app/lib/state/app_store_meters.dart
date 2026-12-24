@@ -4,11 +4,13 @@ part of 'app_store.dart';
 // This contract exposes only state and hooks needed by other responsibilities.
 // Private access stays inside the AppStore library; screens use store contracts.
 abstract interface class _AppStoreMetersContract {
-  _SpectrumNote<List<double>> get _spectrum;
-  _SpectrumNote<AudioSpectrumFrame?> get _audioSpectrum;
+  MeterNote<List<double>> get _spectrum;
+  MeterNote<AudioSpectrumFrame?> get _audioSpectrum;
   void _clearAudioSpectrumPeaks();
   void _syncMeters(double nowMs);
   void _emptyMeters();
+  void _restMeters();
+  bool get _metersShown;
   void _syncSpectrum();
   void _syncSelectedChannelMeters();
   ValueNotifier<double> get _masterMeter;
@@ -17,7 +19,7 @@ abstract interface class _AppStoreMetersContract {
   void _forgetSpectrumTarget();
   bool _spectrumCommandAllowed(Map command);
   void _releaseSpectrumAccess();
-  Map<String, ValueNotifier<double>> get _busMeters;
+  Map<String, MeterNote<double>> get _busMeters;
   ValueNotifier<double> get _levelDb;
   ValueNotifier<double> get levelDb;
 }
@@ -30,13 +32,6 @@ void _setMeterLevel(ValueNotifier<double> notifier, double value) {
   notifier.value = value;
 }
 
-class _SpectrumNote<T> extends ValueNotifier<T> {
-  _SpectrumNote(super.value);
-
-  /// Whether an open page draws it.
-  bool get shown => hasListeners;
-}
-
 typedef _SpectrumReceipt = ({
   int request, int access, int epoch, int target,
   List<int> sources, bool? priority, String position,
@@ -44,16 +39,16 @@ typedef _SpectrumReceipt = ({
 
 mixin _AppStoreMeters on _AppStoreContext {
   // --- meter notifiers (stable, updated in place) ---
-  final List<ValueNotifier<double>> _meters = [];
+  final List<MeterNote<double>> _meters = [];
   @override
-  final ValueNotifier<double> _masterMeter = ValueNotifier(double.nan);
+  final MeterNote<double> _masterMeter = MeterNote(double.nan);
   final Map<int, BridgeTap> _taps = {};
   @override
-  final Map<String, ValueNotifier<double>> _busMeters = {};
+  final Map<String, MeterNote<double>> _busMeters = {};
   final Map<int, double> _peakAtMs = {};
 
-  final Map<String, ValueNotifier<OutputMeterVm>> _outputMeters = {};
-  final _reductions = <int, ValueNotifier<MeterReduction?>>{};
+  final Map<String, MeterNote<OutputMeterVm>> _outputMeters = {};
+  final _reductions = <int, MeterNote<MeterReduction?>>{};
 
   MeterReduction? _reduction(int ch) {
     if (!engine.connected) return null;
@@ -63,25 +58,25 @@ mixin _AppStoreMeters on _AppStoreContext {
   }
 
   ValueListenable<MeterReduction?> reductionOf(int ch) =>
-      _reductions.putIfAbsent(ch, () => ValueNotifier(_reduction(ch)));
+      _reductions.putIfAbsent(ch, () => MeterNote(_reduction(ch)));
 
   @override
   Listenable get reductionChanges => reductionOf(_channel);
 
   @override
   ValueListenable<OutputMeterVm> outputMeterFor(String target) => _outputMeters
-      .putIfAbsent(target, () => ValueNotifier(engine.outputMeter(target)));
+      .putIfAbsent(target, () => MeterNote(engine.outputMeter(target)));
 
-  final _automixGain = ValueNotifier<double?>(null);
-  final _stripAutomixGains = <int, ValueNotifier<double?>>{};
-  final _dynamicsMeters = ValueNotifier<ChannelDynamicsMetersVm?>(null);
+  final _automixGain = MeterNote<double?>(null);
+  final _stripAutomixGains = <int, MeterNote<double?>>{};
+  final _dynamicsMeters = MeterNote<ChannelDynamicsMetersVm?>(null);
   @override
-  final ValueNotifier<double> _levelDb = ValueNotifier(double.nan);
+  final MeterNote<double> _levelDb = MeterNote(double.nan);
   @override
-  final _SpectrumNote<List<double>> _spectrum = _SpectrumNote(const []);
+  final MeterNote<List<double>> _spectrum = MeterNote(const []);
   List<double>? _lastSyntheticBins;
   @override
-  final _SpectrumNote<AudioSpectrumFrame?> _audioSpectrum = _SpectrumNote(null);
+  final MeterNote<AudioSpectrumFrame?> _audioSpectrum = MeterNote(null);
   final ValueNotifier<AudioSpectrumPeaks> _audioSpectrumPeaks = ValueNotifier(
     const AudioSpectrumPeaks.empty(),
   );
@@ -94,7 +89,7 @@ mixin _AppStoreMeters on _AppStoreContext {
       entry.value.value = _reduction(entry.key);
     }
     while (_meters.length < engine.strips.length) {
-      _meters.add(ValueNotifier(double.nan));
+      _meters.add(MeterNote(double.nan));
     }
     while (_meters.length > engine.strips.length) {
       _meters.removeLast().dispose();
@@ -160,6 +155,50 @@ mixin _AppStoreMeters on _AppStoreContext {
     }
     for (final tap in _taps.values) {
       tap.db.value = double.negativeInfinity;
+    }
+  }
+
+  /// Whether an open page draws a level.
+  @override
+  bool get _metersShown =>
+      _meters.any((note) => note.shown) ||
+      _taps.values.any((tap) => tap.shown) ||
+      _masterMeter.shown ||
+      _busMeters.values.any((note) => note.shown) ||
+      _outputMeters.values.any((note) => note.shown) ||
+      _reductions.values.any((note) => note.shown) ||
+      _levelDb.shown ||
+      _dynamicsMeters.shown ||
+      _automixGain.shown ||
+      _stripAutomixGains.values.any((note) => note.shown);
+
+  /// No page draws the levels and none come. The next page starts with silence
+  /// where there is a level, not with the last one.
+  @override
+  void _restMeters() {
+    for (final level in [..._meters, _masterMeter, ..._busMeters.values]) {
+      if (!level.value.isNaN) level.value = 0;
+    }
+    for (final tap in _taps.values) {
+      if (!tap.db.value.isNaN) tap.db.value = double.negativeInfinity;
+      _setMeterLevel(tap.peakDb, double.nan);
+      tap.clip.value = false;
+    }
+    _peakAtMs.clear();
+    for (final output in _outputMeters.values) {
+      final OutputMeterVm(:levels, :inferred) = output.value;
+      output.value = OutputMeterVm(
+        levels: List.filled(levels.length, 0),
+        inferred: inferred,
+      );
+    }
+    for (final reduction in _reductions.values) {
+      reduction.value = null;
+    }
+    if (!_levelDb.value.isNaN) _levelDb.value = -90;
+    _dynamicsMeters.value = null;
+    for (final gain in [_automixGain, ..._stripAutomixGains.values]) {
+      gain.value = null;
     }
   }
 
@@ -252,7 +291,7 @@ mixin _AppStoreMeters on _AppStoreContext {
     final i = engine.strips.indexWhere((s) => s.ch == ch);
     if (i < 0) return _masterMeter;
     while (_meters.length <= i) {
-      _meters.add(ValueNotifier(double.nan));
+      _meters.add(MeterNote(double.nan));
     }
     return _meters[i];
   }
@@ -641,7 +680,7 @@ mixin _AppStoreMeters on _AppStoreContext {
     }
     _spectrumRequest = null;
     final message = event['message'];
-    _spectrumNotice = message is String && message.isNotEmpty ? message : null;
+    _spectrumNotice = message is String && message.isNotEmpty ? plainMessage(message) : null;
     final result = event['selection'];
     if (result is Map && _spectrumNotice == null) {
       final epoch = result['epoch'];

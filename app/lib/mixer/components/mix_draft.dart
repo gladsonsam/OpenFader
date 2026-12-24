@@ -682,12 +682,12 @@ class _DraftViewState extends State<_DraftView> {
     if (progress != null) {
       final verified = progress.verified;
       final status = switch (progress.status) {
-        MixDraftApplyStatus.applied => '$verified verified',
-        MixDraftApplyStatus.partial => '$verified verified · partial',
-        MixDraftApplyStatus.cancelled => 'Stopped · $verified verified',
+        MixDraftApplyStatus.applied => '$verified confirmed',
+        MixDraftApplyStatus.partial => '$verified confirmed · partial',
+        MixDraftApplyStatus.cancelled => 'Stopped · $verified confirmed',
         MixDraftApplyStatus.expired => 'Review expired',
         MixDraftApplyStatus.rejected => 'Changes blocked',
-        MixDraftApplyStatus.unconfirmed => 'Unconfirmed · $verified verified',
+        MixDraftApplyStatus.unconfirmed => 'Unconfirmed · $verified confirmed',
       };
       return ListView(
         padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
@@ -718,7 +718,7 @@ class _DraftViewState extends State<_DraftView> {
                     ),
                   ),
                   if (row.status == MixDraftReceiptStatus.verified)
-                    Icon(Icons.check, color: p.accent, semanticLabel: 'Verified')
+                    Icon(Icons.check, color: p.accent, semanticLabel: 'Confirmed')
                   else
                     Flexible(
                       child: Text(

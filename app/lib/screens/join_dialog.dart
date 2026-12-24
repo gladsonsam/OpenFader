@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../core/join_link.dart';
+import '../core/plain_error.dart';
 import '../ui/console.dart';
 
 /// Asks before anything is sent. [leaving] is the connection that ends with
@@ -17,6 +18,13 @@ Future<T?> showJoinDialog<T extends Object>(
   barrierDismissible: false,
   builder: (_) => _JoinDialog<T>(link, leaving, name, onJoin, onDrop),
 );
+
+/// Why joining failed, and what to do about it.
+String joinProblem(Object error) =>
+    error is! StateError && noAnswer(error)
+    ? 'The computer did not answer. Use the same Wi-Fi, and allow OpenFader '
+          'in its firewall.'
+    : plainError(error, fallback: 'Joining did not work. Try again.');
 
 class _JoinDialog<T extends Object> extends StatefulWidget {
   final JoinLink link;
@@ -72,9 +80,7 @@ class _JoinDialogState<T extends Object> extends State<_JoinDialog<T>> {
         _joining = false;
         _failed = true;
         _refused = error is StateError;
-        _error = error is StateError
-            ? error.message
-            : 'No answer. Check the network.';
+        _error = joinProblem(error);
       });
     }
   }
@@ -87,6 +93,7 @@ class _JoinDialogState<T extends Object> extends State<_JoinDialog<T>> {
       IconData icon,
       String text, {
       bool strong = false,
+      int lines = 2,
       Color? tone,
     }) => Row(
       spacing: AppDesign.spaceMd,
@@ -100,7 +107,7 @@ class _JoinDialogState<T extends Object> extends State<_JoinDialog<T>> {
           child: ConsoleText(
             text,
             role: strong ? ConsoleTextRole.sectionTitle : ConsoleTextRole.body,
-            maxLines: 2,
+            maxLines: lines,
             overflow: TextOverflow.ellipsis,
           ),
         ),
@@ -154,6 +161,7 @@ class _JoinDialogState<T extends Object> extends State<_JoinDialog<T>> {
                   child: line(
                     Icons.error_outline,
                     error,
+                    lines: 5,
                     tone: p.onErrorContainer,
                   ),
                 ),

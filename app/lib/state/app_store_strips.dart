@@ -452,7 +452,7 @@ mixin _AppStoreStrips on _AppStoreContext {
         muted: muted,
         active: _busId == id,
         kind: MixKind.of(_presetFamily(strip.ch)?['kind']),
-        meter: _busMeters.putIfAbsent(id, () => ValueNotifier(double.nan)),
+        meter: _busMeters.putIfAbsent(id, () => MeterNote(double.nan)),
       );
     }
   }
@@ -1887,7 +1887,7 @@ mixin _AppStoreStrips on _AppStoreContext {
             active: _masterRowActive('bus$b'),
             meter: _busMeters.putIfAbsent(
               'bus$b',
-              () => ValueNotifier(double.nan),
+              () => MeterNote(double.nan),
             ),
             role: MixerBusRole.aux,
             kind: MixKind.bus,
@@ -1908,7 +1908,7 @@ mixin _AppStoreStrips on _AppStoreContext {
               kind: MixKind.group,
               meter: _busMeters.putIfAbsent(
                 'subgroup$group',
-                () => ValueNotifier(double.nan),
+                () => MeterNote(double.nan),
               ),
             ),
       ..._soloBusRows,

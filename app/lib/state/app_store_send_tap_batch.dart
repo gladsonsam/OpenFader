@@ -320,7 +320,7 @@ mixin _AppStoreSendTaps on _AppStoreContext, _AppStoreMixCopy, _AppStoreStrips {
   /// Nothing was sent. Without a mute the reason of the engine says it all.
   SendTapException _refusedTaps(SendTapMenu menu, Map result) {
     final reason = menu.live ? result['message'] : null;
-    return SendTapException.reread(reason is String ? reason : 'Review changed.');
+    return SendTapException.reread(reason is String ? plainMessage(reason) : 'Review changed.');
   }
 
   @override

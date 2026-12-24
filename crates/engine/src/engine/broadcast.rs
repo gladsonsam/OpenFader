@@ -145,7 +145,12 @@ impl Engine {
     pub(super) fn push_to(entry: &ClientEntry, frame: SharedEvent) {
         if let Some(key) = rt_slot_key(&frame) {
             let analyzer = matches!(key, RtSlot::Spectrum(_) | RtSlot::Audio(_));
-            if entry.quiet || analyzer && !entry.spectrum {
+            let shown = if analyzer {
+                entry.spectrum
+            } else {
+                entry.meters
+            };
+            if entry.quiet || !shown {
                 return;
             }
             let mut rt = entry.rt.lock().unwrap();
