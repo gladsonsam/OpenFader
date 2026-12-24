@@ -1671,7 +1671,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       if (mounted && !_showStart) {
         unawaited(_mixer.midi.tick());
       }
-      _conn.tickRecovery();
+      _conn.tick();
       _followHeld();
       if (mounted) BrowserPlace.instance?.show(_place);
       _openOffline();
@@ -1685,14 +1685,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       final lifecycle = WidgetsBinding.instance.lifecycleState;
       _conn.look(
         enabled:
-            (_lastView != null && _viewFailed ||
-                _conn.recoveryStopped ||
-                _startWaits) &&
+            (_lastView != null && _viewFailed || _startWaits) &&
             (lifecycle == null ||
                 lifecycle == AppLifecycleState.resumed ||
                 lifecycle == AppLifecycleState.inactive),
         found: () {
-          if (_conn.recoveryStopped) return _conn.checkConnection();
           if (_lastView != null) return _retryView();
           // Something else may have been touched since it was asked.
           if (_startWaits) {

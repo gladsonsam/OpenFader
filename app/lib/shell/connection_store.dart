@@ -1,4 +1,5 @@
-// Shell-owned connection discovery, intent and recovery adapter.
+// Shell-owned connection discovery and intent. The engine makes a lost
+// connection again; this brings the open view back.
 import 'dart:async';
 import 'dart:io';
 
@@ -7,7 +8,6 @@ import 'package:flutter/foundation.dart';
 import '../core/plain_error.dart';
 import '../core/timings.dart';
 import '../core/wifi_net.dart';
-import '../connection/recovery.dart';
 import '../settings/last_views.dart';
 import '../settings/prefs.dart';
 import '../settings/recents.dart';
@@ -19,7 +19,7 @@ import 'last_view.dart';
 import 'store_adapter.dart';
 
 typedef _ConnectionView = ({
-  RecoveryTarget target,
+  ({String driver, String host}) target,
   String name,
   String model,
   String bank,
@@ -34,18 +34,15 @@ class ShellConnectionStore extends ShellStoreAdapter
     app.addListener(_settle);
     app.addListener(_progress);
     engine.onLoadProgress = _onLoadProgress;
-    _recovery = ConnectionRecovery(_recover)..addListener(_recoveryChanged);
   }
 
-  late final ConnectionRecovery _recovery;
-
-  // Only view identifiers survive an automatic redial. Wait for the new
+  // Only view identifiers survive a new connection. Wait for the new
   // catalogue and row before exposing faders, including on a slow fill.
   _ConnectionView? _view;
 
   /// [from] has the mix that goes on: this app, or the view from before.
-  static _ConnectionView _viewOf(AppStore from, RecoveryTarget target) => (
-    target: target,
+  static _ConnectionView _viewOf(AppStore from) => (
+    target: (driver: from.engine.driver, host: from.engine.linkIp),
     name: from.engine.linkName,
     model: from.engine.model,
     bank: from.bank,
@@ -59,9 +56,23 @@ class ShellConnectionStore extends ShellStoreAdapter
   bool _viewUnavailable = false;
   bool get viewUnavailable => _viewUnavailable;
   bool get waitingForView => _view != null || _viewUnavailable || _refilling;
-  bool get recovering => _recovery.active ||
-      (_view != null || _refilling) && engine.connected ||
-      engine.linkState == 'reconnecting' && !_recovery.exhausted;
+
+  /// The mixer is away and the engine looks for it, or it is just back.
+  bool get recovering =>
+      _lost ||
+      engine.linkState == 'reconnecting' ||
+      (_view != null || _refilling) && engine.connected;
+
+  /// A lost connection is not back yet. A new session has no state for a moment.
+  bool _lost = false;
+
+  void _watchLink() {
+    if (engine.linkState == 'reconnecting') {
+      _lost = true;
+    } else if (engine.linkState.isNotEmpty || engine.noMixer) {
+      _lost = false;
+    }
+  }
 
   void acceptCurrentView() {
     if (!_viewUnavailable) return;
@@ -71,27 +82,35 @@ class ShellConnectionStore extends ShellStoreAdapter
 
   void _forgetView() {
     _view = null;
-    _viewFromHost = false;
+    _viewAgain = false;
     _viewUnavailable = false;
     _fillWait
       ..stop()
       ..reset();
   }
 
-  /// What was open over the last connection to a host.
-  ({_ConnectionView view, int host})? _seen;
+  /// What was open over the last connection, and which one that was: that to the
+  /// host, if there is one, and that of the engine to the mixer.
+  ({_ConnectionView view, (int?, int?) session})? _seen;
 
-  /// A new connection to the host starts with the first bank and the main mix.
-  /// The ones that were open come back.
-  void _followHost() {
-    final host = app.hostConnection;
-    if (host == null) return;
-    if (_seen case final seen? when seen.host != host) {
+  /// A new connection starts with the first bank and the main mix. The ones that
+  /// were open come back.
+  void _followSession() {
+    if (_probing) return;
+    final session = (app.hostConnection, engine.syncEpoch);
+    if (_seen case final seen? when seen.session != session) {
       _seen = null;
-      _view ??= seen.view;
-      _viewFromHost = _view == seen.view;
+      if (_view == null) {
+        _view = seen.view;
+        _viewAgain = true;
+        if (app.hostConnection == null &&
+            canonicalHost(_lastProbe) == seen.view.target.host) {
+          unawaited(_readNames(_lastProbe));
+        }
+      }
     }
     if (_view != null ||
+        engine.syncEpoch == null ||
         !engine.connected ||
         !engine.capsReady ||
         engine.noMixer ||
@@ -99,25 +118,22 @@ class ShellConnectionStore extends ShellStoreAdapter
         engine.model.isEmpty) {
       return;
     }
-    _seen = (
-      view: _viewOf(app, (driver: engine.driver, host: engine.linkIp)),
-      host: host,
-    );
+    _seen = (view: _viewOf(app), session: session);
   }
 
-  /// [_view] waits for the host. What this device may do does not matter then,
-  /// and another mixer there starts with its own first page.
-  bool _viewFromHost = false;
+  /// [_view] was open here before. What this device may do does not matter then,
+  /// and another mixer starts with its own first page.
+  bool _viewAgain = false;
 
   void _restoreView() {
     final view = _view;
     if (view == null) return;
     // The new connection to the same mixer is still on its way.
     if (_probing) return;
-    if (!_viewFromHost && !_maySwitch ||
+    if (!_viewAgain && !_maySwitch ||
         engine.linkState == 'offline' ||
         engine.linkState == 'disconnected' ||
-        _viewFromHost && engine.noMixer) {
+        _viewAgain && engine.noMixer) {
       _forgetView();
       notifyListeners();
       return;
@@ -135,8 +151,14 @@ class ShellConnectionStore extends ShellStoreAdapter
         view.target.host == engine.linkIp &&
         engine.linkName == view.name &&
         engine.model == view.model;
-    if (_viewFromHost && !sameDesk && engine.capsReady &&
-        engine.linkName.isNotEmpty && engine.model.isNotEmpty) {
+    // Before its name is read, the link has the model in its place.
+    if (_viewAgain && !sameDesk && engine.capsReady &&
+        engine.model.isNotEmpty &&
+        engine.linkName.isNotEmpty &&
+        (engine.linkName != engine.model ||
+            engine.model != view.model ||
+            engine.driver != view.target.driver ||
+            engine.linkIp != view.target.host)) {
       _forgetView();
       notifyListeners();
       return;
@@ -195,25 +217,18 @@ class ShellConnectionStore extends ShellStoreAdapter
     }
   }
 
-  /// The attempts of [_recovery] are used up. The shell looks for the mixer from
-  /// then on and calls [checkConnection] when it is back.
-  bool get recoveryStopped => _recovery.exhausted;
-
   /// Finds out now whether the mixer still answers: the app shows again, or the
-  /// network is another one. If it does not, a new connection starts at once.
+  /// network is another one. If it does not, the engine connects again.
   void checkConnection() {
     if (engine.noMixer || !_maySwitch) return;
-    _recovery.hurry();
-    if (engine.connected || engine.linkState == 'reconnecting') requestInfo();
+    if (engine.connected || recovering) unawaited(_askMixer());
   }
 
-  /// Coming back to the app asks for the connection, whatever the preference is.
-  bool get _mayRecover =>
-      _maySwitch &&
-      (PrefsService.instance.reconnectLast || _recovery.hurried);
-
-  void _recoveryChanged() {
-    if (!isDisposed) notifyListeners();
+  Future<void> _askMixer() async {
+    final run = _connectionRun, host = engine.linkIp;
+    // A new session needs the way to the mixer first.
+    if (host.isNotEmpty) await WifiNet.prepareConnection(host);
+    if (!isDisposed && run == _connectionRun) requestInfo();
   }
 
   bool get _maySwitch => engine.clientPolicy?.allowsSharedChanges != false;
@@ -233,60 +248,18 @@ class ShellConnectionStore extends ShellStoreAdapter
     return true;
   }
 
-  void tickRecovery() {
+  /// The shell calls this on its poll.
+  void tick() {
     if (!_waitingForRights) {
       final search = _searchWhenReady;
       _searchWhenReady = null;
       search?.call();
     }
-    _followHost();
+    _watchLink();
+    _followSession();
     _restoreView();
     _watchRefill();
     _watchProgress();
-    _recovery.tick(
-      enabled: _mayRecover,
-      busy: _probing,
-      connected: engine.connected,
-      state: engine.linkState,
-      // Nothing is lost while there is no mixer.
-      driver: engine.noMixer ? 'sim' : engine.driver,
-      host: engine.linkIp,
-    );
-  }
-
-  Future<bool> _recover(RecoveryTarget target) async {
-    final run = _connectionRun;
-    final ready = await WifiNet.prepareConnection(target.host);
-    if (isDisposed ||
-        !_mayRecover ||
-        run != _connectionRun ||
-        _probing ||
-        engine.driver != target.driver ||
-        engine.linkIp.isNotEmpty && engine.linkIp != target.host) {
-      return false;
-    }
-    // The engine can recover, or the operator can leave, while the OS
-    // prepares the network. Neither case calls for a new handshake.
-    if (engine.connected) return engine.linkIp == target.host;
-    if (engine.linkState == 'offline' || engine.linkState == 'disconnected') {
-      return false;
-    }
-    if (!ready) {
-      throw StateError(
-        'Could not prepare the network route to ${target.host}.',
-      );
-    }
-    if (engine.linkIp == target.host && engine.capsReady) {
-      _view ??= _viewOf(app, target);
-    }
-    app.clearErrors();
-    unawaited(_readNames(_lastProbe));
-    await app.sendCommand(Cmds.connect(target.driver, target.host));
-    return !isDisposed &&
-        run == _connectionRun &&
-        engine.connected &&
-        engine.driver == target.driver &&
-        engine.linkIp == target.host;
   }
 
   bool _scanning = false;
@@ -435,7 +408,6 @@ class ShellConnectionStore extends ShellStoreAdapter
   void dispose() {
     _connectionRun++;
     _forgetView();
-    _recovery.dispose();
     app.removeListener(_settle);
     app.removeListener(_progress);
     engine.onLoadProgress = null;
@@ -472,6 +444,7 @@ class ShellConnectionStore extends ShellStoreAdapter
   }
 
   void _settle() {
+    _watchLink();
     _watchRefill();
     _saveReported();
     if (!_maySwitch && (_scanning || _probing)) {
@@ -527,9 +500,10 @@ class ShellConnectionStore extends ShellStoreAdapter
   @override
   String get title {
     if (_probing) return 'Connecting, ${_lastMixerType.label}';
-    if (_recovery.active) return 'Reconnecting, ${engine.linkName}';
-    if (engine.linkState == 'reconnecting') {
-      return 'Connection lost, ${engine.linkName}';
+    if (recovering && !engine.connected) {
+      return ['Reconnecting', engine.linkName]
+          .where((s) => s.isNotEmpty)
+          .join(', ');
     }
     if (_isSim && engine.connected) {
       return engine.prepared ? engine.linkName : 'Working offline';
@@ -544,8 +518,7 @@ class ShellConnectionStore extends ShellStoreAdapter
   @override
   String get sub {
     if (_probing) return _connectionProgress;
-    if (_recovery.status.isNotEmpty) return _recovery.status;
-    if (!isConnected) return '';
+    if (!isConnected) return recovering ? engine.linkIp : '';
     if (_isSim) return 'Nothing is sent to a mixer.';
     return [
       'Connected',
@@ -830,7 +803,7 @@ class ShellConnectionStore extends ShellStoreAdapter
     final engine = keepMix?.engine;
     final view = engine == null || !engine.capsReady
         ? null
-        : _viewOf(keepMix!, (driver: engine.driver, host: engine.linkIp));
+        : _viewOf(keepMix!);
     _cancelConnection();
     _view = view;
     _lastProbe = addr.trim();
@@ -839,7 +812,7 @@ class ShellConnectionStore extends ShellStoreAdapter
     unawaited(_probeLoop(_lastProbe));
   }
 
-  // Explicit Retry preserves the selected type; automatic recovery uses the active provider key.
+  // Explicit Retry preserves the selected type.
 
   @override
   Future<void> retryProbe() {
@@ -987,7 +960,8 @@ class ShellConnectionStore extends ShellStoreAdapter
     _scanAccess = null;
     _connectionRun++;
     _forgetView();
-    _recovery.cancel();
+    _seen = null;
+    _lost = false;
     _connectError = null;
     _opening = false;
     _probing = false;
