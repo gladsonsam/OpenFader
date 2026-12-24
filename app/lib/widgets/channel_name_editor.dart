@@ -1197,7 +1197,7 @@ class _NameEditorState extends State<_NameEditor> {
                                               mainAxisAlignment:
                                                   MainAxisAlignment.center,
                                               children: [
-                                                Text(choice.label,
+                                                Flexible(child: Text(choice.label,
                                                     maxLines: 3,
                                                     overflow:
                                                         TextOverflow.ellipsis,
@@ -1209,7 +1209,7 @@ class _NameEditorState extends State<_NameEditor> {
                                                                 ? p.text
                                                                 : p.mutedText,
                                                         weight:
-                                                            FontWeight.w600)),
+                                                            FontWeight.w600))),
                                                 const SizedBox(
                                                     height: AppDesign.spaceXs),
                                                 indicator,

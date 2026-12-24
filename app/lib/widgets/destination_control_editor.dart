@@ -136,7 +136,10 @@ class _DestinationControlEditorState extends State<DestinationControlEditor> {
                           : 'Enter a value within this range.',
                     ),
                     onChanged: (text) => setState(() {
-                      _selected = double.tryParse(text) ?? double.nan;
+                      _selected = double.tryParse(
+                            text.trim().replaceAll(',', '.').replaceAll('−', '-'),
+                          ) ??
+                          double.nan;
                     }),
                   ),
                 if (control.pairedTapChoices)

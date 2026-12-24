@@ -181,18 +181,18 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
       if (item.kind == ConsoleControlKind.text) {
         next = draft;
       } else {
+        final typed = draft.trim().replaceAll(',', '.').replaceAll('−', '-');
         final parsed = item.kind == ConsoleControlKind.integer
-            ? int.tryParse(draft.trim())
-            : double.tryParse(draft.trim());
+            ? int.tryParse(typed)
+            : double.tryParse(typed);
         if (parsed == null ||
             !parsed.isFinite ||
             parsed < item.min! ||
             parsed > item.max!) {
           if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text('Enter a value from ${item.min} to ${item.max}.'),
-              ),
+            showConsoleFeedback(
+              context,
+              'Enter a value from ${item.min} to ${item.max}.',
             );
           }
           return;

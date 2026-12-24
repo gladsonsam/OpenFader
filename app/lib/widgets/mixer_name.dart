@@ -105,12 +105,15 @@ class _MixerNameDialogState extends State<_MixerNameDialog> {
         canPop: !_writing,
         child: ConsoleDialog(
           title: 'Rename mixer',
-          content: SizedBox(
+          content: Container(
             width: 340,
-            // As high as the field with its line below.
-            height: MediaQuery.textScalerOf(context).scale(AppDesign.body) * 6,
+            // As high as the field with its line below. Two lines make more.
+            constraints: BoxConstraints(
+              minHeight:
+                  MediaQuery.textScalerOf(context).scale(AppDesign.body) * 6,
+            ),
             child: _busy
-                ? const Center(child: ConsoleBusyBar(busy: true))
+                ? const Center(heightFactor: 1, child: ConsoleBusyBar(busy: true))
                 : target == null || !current && !conflict
                 ? Text(
                     _error ??
