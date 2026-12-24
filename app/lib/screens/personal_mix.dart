@@ -34,6 +34,7 @@ class MixerEntry extends StatelessWidget {
     required this.onSettings,
     required this.onEngineer,
     required this.onMonitors,
+    required this.onBroadcast,
     required this.onSkip,
     required this.freshLayout,
     required this.onMonitor,
@@ -42,7 +43,7 @@ class MixerEntry extends StatelessWidget {
 
   final PersonalMixStore store;
   final VoidCallback onSettings;
-  final VoidCallback onEngineer, onMonitors;
+  final VoidCallback onEngineer, onMonitors, onBroadcast;
 
   /// To the mixer as it is, to choose another time.
   final VoidCallback onSkip;
@@ -91,7 +92,8 @@ class MixerEntry extends StatelessWidget {
     );
 
     // All choices in view on a phone on its side.
-    final sideways = AppDesign.landscapePhone(MediaQuery.sizeOf(context));
+    final size = MediaQuery.sizeOf(context);
+    final sideways = AppDesign.landscapePhone(size);
     final roles = [
       ConsoleNavigationTile(
         label: 'Front of house',
@@ -108,6 +110,14 @@ class MixerEntry extends StatelessWidget {
           outlined: true,
           onTap: onMonitors,
         ),
+      if (freshLayout)
+        ConsoleNavigationTile(
+          label: 'Broadcast',
+          detail: 'Mix a stream or recording',
+          leading: symbol(Icons.videocam_outlined, palette.meter),
+          outlined: true,
+          onTap: onBroadcast,
+        ),
       if (!store.none)
         Builder(
           builder: (anchor) => ConsoleNavigationTile(
@@ -123,6 +133,11 @@ class MixerEntry extends StatelessWidget {
           ),
         ),
     ];
+
+    // In two rows where the words would have no room beside each other.
+    final across = size.width >= roles.length * AppDesign.touchTarget * 4.5
+        ? roles.length
+        : (roles.length / 2).ceil();
 
     return Column(
       children: [
@@ -148,14 +163,21 @@ class MixerEntry extends StatelessWidget {
                     ),
                     const SizedBox(height: AppDesign.spaceXl),
                     if (sideways)
-                      IntrinsicHeight(
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          spacing: AppDesign.spaceMd,
-                          children: [
-                            for (final role in roles) Expanded(child: role),
-                          ],
-                        ),
+                      Column(
+                        spacing: AppDesign.spaceMd,
+                        children: [
+                          for (var at = 0; at < roles.length; at += across)
+                            IntrinsicHeight(
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                spacing: AppDesign.spaceMd,
+                                children: [
+                                  for (final role in roles.skip(at).take(across))
+                                    Expanded(child: role),
+                                ],
+                              ),
+                            ),
+                        ],
                       )
                     else
                       Column(
