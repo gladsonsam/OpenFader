@@ -283,7 +283,9 @@ impl Dl32sDriver {
         } else if key == "colour" {
             Ok(ParamValue::Float(decode_colour(raw)))
         } else if field.encoding.is_float() {
-            Ok(ParamValue::Float(f32::from_bits(raw)))
+            let value = f32::from_bits(raw);
+            anyhow::ensure!(value.is_finite(), "{key}: the mixer reports no number");
+            Ok(ParamValue::Float(value))
         } else if field.encoding == addrs::Encoding::Bool {
             Ok(ParamValue::Bool(raw != 0))
         } else {

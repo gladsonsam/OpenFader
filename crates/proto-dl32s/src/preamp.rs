@@ -72,6 +72,9 @@ pub(super) fn routed_preamp_updates(session: &MackieSession, push: &PushEvent) -
             let Some(raw) = session.cached_verified(addr) else {
                 continue;
             };
+            if key == "gain" && !f32::from_bits(raw).is_finite() {
+                continue;
+            }
             out.push(ParamUpdate {
                 strip: StripId(strip),
                 param: key.to_string(),
