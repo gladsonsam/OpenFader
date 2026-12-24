@@ -1779,11 +1779,10 @@ class _RecorderPageState extends State<RecorderPage> {
             !AppDesign.landscapePhone(size);
         final note = store.transferNote;
         _tellCopy(
-          note != null
-              ? note
-              : roomy
-              ? 'Exported $name to ${path.dirname(destination)}'
-              : 'Exported $name',
+          note ??
+              (roomy
+                  ? 'Exported $name to ${path.dirname(destination)}'
+                  : 'Exported $name'),
           problem: note != null,
         );
       } else {
