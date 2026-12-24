@@ -1423,8 +1423,8 @@ class _NameEditorState extends State<_NameEditor> {
   String get _title => switch (_page) {
         _ChannelPage.overview => _identityLabel(widget.target),
         _ChannelPage.color => 'Color',
-        _ChannelPage.icon => widget.target.name?.trim().isNotEmpty == true
-            ? widget.target.name! : _identityLabel(widget.target),
+        _ChannelPage.icon => widget.target.givenName.isNotEmpty
+            ? widget.target.givenName : _identityLabel(widget.target),
         _ChannelPage.assign => 'Quick Assign',
         _ChannelPage.more => 'More',
         _ChannelPage.presets => 'Presets',

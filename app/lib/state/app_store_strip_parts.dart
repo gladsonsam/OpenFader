@@ -27,7 +27,7 @@ extension StripParts on AppStore {
 
   String _stripSendName(String key, _MixSend route) {
     final strip = engine.strips.where((s) => s.key == key).firstOrNull;
-    final name = strip?.name.trim() ?? '';
+    final name = strip == null ? '' : engine.givenName(strip);
     return name.isEmpty ? route.label : name;
   }
 

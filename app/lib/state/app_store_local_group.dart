@@ -226,7 +226,7 @@ mixin _AppStoreLocalGroups
       final names = <String, String>{}, labels = <String, String>{};
       for (final strip in engine.strips) {
         if (!approved.contains(strip.key)) continue;
-        names[strip.key] = strip.name.trim();
+        names[strip.key] = engine.givenName(strip);
         labels[strip.key] = _mixStripLabel(strip.key);
       }
       if (linked.isNotEmpty) _localPairToken = token as String;

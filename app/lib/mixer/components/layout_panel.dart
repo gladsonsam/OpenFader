@@ -993,13 +993,16 @@ class _ChannelTile extends StatelessWidget {
     this.label,
   });
 
+  bool get _drawn => icon != null || channel.spacer || channel.showsArtwork;
+
   @override
   Widget build(BuildContext context) => _Tile(
     label: label ?? channel.name,
     height: _tallTile,
     on: on,
     selected: selected,
-    caption: channel.name,
+    // Without a name of its own, the picture says all.
+    caption: !channel.named && !_drawn ? null : channel.name,
     foot: mixerTapeColor(ConsolePalette.of(context), channel),
     onTap: onTap,
     child: icon != null || channel.spacer
@@ -1010,7 +1013,10 @@ class _ChannelTile extends StatelessWidget {
             child: ChannelIconArtwork(channel.icon),
           )
         : Text(
-            channel.number,
+            channel.showsNumber ? channel.number : channel.name,
+            maxLines: 2,
+            textAlign: TextAlign.center,
+            overflow: TextOverflow.ellipsis,
             style: AppDesign.type(
               AppDesign.controlLabel,
               weight: FontWeight.w600,

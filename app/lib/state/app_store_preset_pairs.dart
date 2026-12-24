@@ -149,8 +149,8 @@ extension _InputPresetPairs on _AppStorePresets {
     }
     if (fields.isEmpty) return null;
     final coupled = shared.where((f) => processing || processorPresetField(kind, f));
-    final peerLabel = plainKey(other.key);
-    final selectedLabel = plainKey(selected.key);
+    final peerLabel = engine.placeOf(other);
+    final selectedLabel = engine.placeOf(selected);
     final cue = coupled.isEmpty
         ? null
         : coupled.every((f) => f.startsWith('hpf_'))

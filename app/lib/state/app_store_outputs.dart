@@ -76,13 +76,11 @@ mixin _AppStoreOutputs on _AppStoreContext {
       names.putIfAbsent(control.target, () {
         final label = control.destinationName;
         if (control.targetName?.isNotEmpty == true) return label;
-        final name = engine.strips
+        final strip = engine.strips
             .where((strip) => strip.key == control.target)
-            .firstOrNull?.name.trim();
-        return name == null || name.isEmpty ||
-                name.toUpperCase() == label.toUpperCase()
-            ? label
-            : '$label · $name';
+            .firstOrNull;
+        final name = strip == null ? '' : engine.givenName(strip);
+        return name.isEmpty ? label : '$label · $name';
       });
     }
     return Map.unmodifiable(names);

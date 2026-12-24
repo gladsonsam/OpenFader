@@ -43,7 +43,7 @@ class _GroupProcessors implements ProcessorGroupStore {
     for (final key in keys) {
       final strip = engine.strips.where((s) => s.key == key).singleOrNull;
       if (strip == null ||
-          strip.name.trim() != menu.names[key] ||
+          engine.givenName(strip) != menu.names[key] ||
           !host._stripParamApplies(strip.ch, field) ||
           !host._accessParamAllowed(strip.ch, field) ||
           host._inputScope(strip.ch, field)?.members.singleOrNull != strip.ch ||

@@ -372,9 +372,10 @@ mixin _AppStoreStrips on _AppStoreContext {
     );
   }
 
-  /// Until a name is read, a strip carries one made from its number.
+  /// The name a person gave it. Until it is read, a strip carries one made
+  /// from its number.
   String _readName(Strip strip) =>
-      identityPending(strip.ch, 'name') ? '' : strip.name.trim();
+      identityPending(strip.ch, 'name') ? '' : engine.givenName(strip);
 
   KnownNames? _knownNames;
 
@@ -408,7 +409,7 @@ mixin _AppStoreStrips on _AppStoreContext {
 
   /// Only where [_busDisplayName] has nothing better than the number.
   String? _rememberedBusName(int index) {
-    if (_busDisplayName(index) != 'BUS ${index + 1}') return null;
+    if (_busDisplayName(index) != _busPlace(index)) return null;
     final key = 'bus/${(index + 1).toString().padLeft(2, '0')}';
     final strip = engine.strips.where((s) => s.key == key).firstOrNull;
     return strip == null ? null : rememberedName(strip);
@@ -1701,6 +1702,8 @@ mixin _AppStoreStrips on _AppStoreContext {
   @override
   bool get showMasterSolo => _busId != 'main' || _targetSolo(-1) != null;
 
+  String _busPlace(int index) => 'Bus ${index + 1}';
+
   String _busDisplayName(int index) {
     final key = 'bus/${(index + 1).toString().padLeft(2, '0')}';
     final strip = engine.strips.where((s) => s.key == key).firstOrNull;
@@ -1709,11 +1712,15 @@ mixin _AppStoreStrips on _AppStoreContext {
     // Providers without bus strips expose the desk name on destination controls.
     for (final control in engine.destinationControls) {
       final reported = control.targetName?.trim();
-      if (control.target == key && reported != null && reported.isNotEmpty) {
+      if (control.target == key &&
+          reported != null &&
+          reported.isNotEmpty &&
+          !sameStripName(reported, _busPlace(index)) &&
+          (strip == null || engine.givenName(strip, reported).isNotEmpty)) {
         return reported;
       }
     }
-    return 'BUS ${index + 1}';
+    return _busPlace(index);
   }
 
   @override
@@ -1744,7 +1751,7 @@ mixin _AppStoreStrips on _AppStoreContext {
     }
     if (_busId.startsWith('solo:')) return _targetSolo(-1)?.targetLabel ?? 'SOLO';
     final group = _selectedSubgroup;
-    if (group != null) return 'SUBGROUP ${group + 1}';
+    if (group != null) return 'Subgroup ${group + 1}';
     if (_busId == 'main') return _mainMixName(_primaryMainTarget);
     final bus = int.tryParse(_busId.replaceFirst('bus', ''));
     return bus == null ? 'Unavailable' : _busDisplayName(bus);
@@ -1913,7 +1920,7 @@ mixin _AppStoreStrips on _AppStoreContext {
           if (_masterRowVisible('subgroup$group'))
             MixerBusRow(
               id: 'subgroup$group',
-              name: _masterRowLabel('subgroup$group', 'SUBGROUP ${group + 1}'),
+              name: _masterRowLabel('subgroup$group', 'Subgroup ${group + 1}'),
               sub: _masterRowStatus(
                 'subgroup$group',
                 engine.subgroupMuted[group],

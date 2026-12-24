@@ -121,7 +121,7 @@ extension LinkedMembers on MixerController {
       for (final member in [pair.$1, pair.$2])
         (
           number: _singleNumber(member),
-          name: member.name,
+          name: store.engine.givenName(member),
           active: member.key == channel.key,
           select: () {
             if (_disposed || scope != _memberScope) return;

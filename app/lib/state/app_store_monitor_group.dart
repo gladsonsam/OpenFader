@@ -81,7 +81,7 @@ mixin _AppStoreMonitorGroups
       final strip = engine.strips.where((s) => s.key == key).firstOrNull;
       if (strip == null || !isMixerStripVisible(strip)) continue;
       identities[key] = _mixStripLabel(key);
-      names[key] = strip.name.trim();
+      names[key] = engine.givenName(strip);
       byChannel[strip.ch] = key;
     }
     if (names.isEmpty) return null;

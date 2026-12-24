@@ -298,7 +298,7 @@ class _RowState extends State<_Row> {
                 horizontal: AppDesign.spaceMd,
               ),
               child: ConsoleText(
-                widget.strip.name,
+                widget.strip.named ? widget.strip.name : '',
                 role: ConsoleTextRole.sectionTitle,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
@@ -332,7 +332,9 @@ class _RowState extends State<_Row> {
               ),
               decoration: InputDecoration(
                 isDense: true,
-                hintText: widget.strip.name,
+                hintText: widget.strip.named
+                    ? widget.strip.name
+                    : 'Default name',
                 semanticCounterText: 'Name of $number',
               ),
             ),

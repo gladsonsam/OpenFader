@@ -105,8 +105,8 @@ mixin _AppStoreSendTaps on _AppStoreContext, _AppStoreMixCopy, _AppStoreStrips {
         return null;
       }
       members.add(source.key);
-      final name = source.name.trim();
-      if (name.isNotEmpty && name != _mixStripLabel(source.key)) {
+      final name = engine.givenName(source);
+      if (name.isNotEmpty) {
         names.add(name);
       }
     }

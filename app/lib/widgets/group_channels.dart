@@ -75,14 +75,11 @@ class GroupChannels extends StatelessWidget {
         : queue.running
         ? null
         : store.assignmentEditError(target, id);
-    final name = strip.name.trim();
     // The reason comes on a tap.
     return ConsoleReasonTap(
       reason: reason,
       child: ConsoleCheckRow(
-        label: name.isEmpty || name == strip.number
-            ? strip.number
-            : '${strip.number}  $name',
+        label: strip.named ? '${strip.number}  ${strip.name}' : strip.name,
         checked: member ?? false,
         onTap: target == null || reason != null
             ? null

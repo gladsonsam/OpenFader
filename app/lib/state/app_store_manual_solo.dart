@@ -112,9 +112,9 @@ extension _ManualSolo on _AppStoreContext {
           .map((key) {
             final strip = engine.strips.where((s) => s.key == key).singleOrNull;
             final identity = strip == null ? null : captureNameTarget(strip.ch);
-            final name = identity?.name?.trim() ?? '';
+            final name = identity?.givenName ?? '';
             final number = identity?.label ?? plainKey(key);
-            return name.isEmpty || name.toUpperCase() == number.toUpperCase()
+            return name.isEmpty
                 ? number
                 : '$number · $name';
           })

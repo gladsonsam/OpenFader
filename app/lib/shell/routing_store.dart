@@ -256,7 +256,7 @@ class ShellRoutingStore extends ShellStoreAdapter implements RoutingStore {
   String _stripName(Map d) =>
       engine.strips
           .where((s) => s.key == d['key'] && s.ch == d['strip'])
-          .map((s) => s.name)
+          .map(engine.givenName)
           .where((n) => n.isNotEmpty)
           .firstOrNull ??
       d['label'] as String;

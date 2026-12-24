@@ -107,6 +107,9 @@ class ControlGroupSpill extends MixerSpill {
 class MixerChannel {
   final String key, name, number;
 
+  /// Somebody gave it this name. Otherwise it says which strip it is.
+  final bool named;
+
   /// What the mixer called this strip last time, until it sends the name.
   /// Only to look at, dimmed: [name] is what is known now.
   final String? rememberedName;
@@ -137,6 +140,7 @@ class MixerChannel {
   const MixerChannel({
     required this.key,
     required this.name,
+    this.named = true,
     this.rememberedName,
     required this.number,
     required this.channel,
@@ -160,6 +164,14 @@ class MixerChannel {
     this.unavailable,
   });
   String get shownName => rememberedName ?? name;
+
+  /// Number and name in one line, without saying the same twice.
+  String get title => named && name.isNotEmpty && name != number
+      ? '$number  $name'
+      // Of a pair, the name only tells one of the two.
+      : name.isEmpty || number.contains('–')
+      ? number
+      : name;
   String get levelLabel => '${fmtDb(fader)} dB';
 
   /// An empty place between strips.
@@ -173,6 +185,7 @@ class MixerChannel {
         .replaceAllMapped(RegExp(r'([a-z])0+(?=\d)'), (m) => m[1]!);
     final label = plain(number);
     if (int.tryParse(label) != null) return true;
+    if (!named && rememberedName == null) return false;
     final shown = plain(shownName);
     return shown != label && shown != plain(key);
   }
@@ -342,11 +355,12 @@ class MixerController extends ChangeNotifier {
   String? get spillName => switch (_spill) {
     MonitorSpill(:final group) => group.name,
     ControlGroupSpill(:final key) =>
-      store.engine.strips
+      switch (store.engine.strips
           .where((strip) => strip.key == key)
-          .firstOrNull
-          ?.shownName ??
-          plainKey(key),
+          .firstOrNull) {
+        final strip? => store.engine.stripName(strip),
+        null => plainKey(key),
+      },
     null => null,
   };
   ({String? key, MixerReadoutFocus focus, String bank, String layer})?
@@ -1283,25 +1297,13 @@ class MixerController extends ChangeNotifier {
       return strip.ch >= first && strip.ch < first + count;
     }).firstOrNull;
     if (family == null) return '${strip.ch + 1}';
-    final label = '${family['label'] ?? 'Strip'}'.trim();
-    // A label such as "Ch 33-48" names a family and the numbers in it.
-    final range = RegExp(r'\s*(\d+)\s*[-–]\s*\d+$').firstMatch(label);
     final index =
-        strip.ch -
-        (family['first'] as num).toInt() +
-        (int.tryParse(range?.group(1) ?? '') ?? 1);
+        strip.ch - (family['first'] as num).toInt() + firstStripNumber(family);
     if (family['kind'] == 'in') return '$index';
-    final single = family['count'] == 1;
-    final prefix = '${family['name_prefix'] ?? ''}'.trim();
+    // Short beside a name. Without one, the name tells which FX strip it is.
     return switch (family['key']) {
-      'aux' => single ? 'AUX' : 'AUX $index',
-      'fxret' => 'FX $index',
-      'fxsnd' => 'FX $index',
-      'bus' => 'BUS $index',
-      'dca' => 'DCA $index',
-      _ when single => label,
-      _ when range != null => '${label.substring(0, range.start)} $index',
-      _ => '${prefix.isEmpty ? label : prefix} $index',
+      'fxret' || 'fxsnd' => 'FX $index',
+      _ => store.engine.placeOf(strip),
     };
   }
 
@@ -1322,6 +1324,9 @@ class MixerController extends ChangeNotifier {
         channel: strip.ch,
         number: _singleNumber(strip),
         name: _channel(strip).name,
+        named:
+            !store.identityPending(strip.ch, 'name') &&
+            store.engine.givenName(strip).isNotEmpty,
       ));
     }
     return [
@@ -1342,7 +1347,8 @@ class MixerController extends ChangeNotifier {
         nameOverride ??
         (store.identityPending(s.ch, 'name')
             ? _stripNumber(s)
-            : s.shownName),
+            : store.engine.stripName(s)),
+    named: nameOverride != null || store.engine.givenName(s).isNotEmpty,
     rememberedName: nameOverride == null ? store.rememberedName(s) : null,
     number: _stripNumber(s),
     channel: s.ch,

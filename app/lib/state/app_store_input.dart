@@ -460,7 +460,7 @@ mixin _AppStoreInput on _AppStoreContext {
         gainMatch: read.choices,
         consumers: List.unmodifiable([
           for (final ch in (state['consumers'] as List).cast<int>())
-            plainKey(strips[ch]!.key),
+            engine.placeOf(strips[ch]!),
         ]),
         linked: state['preamp_link'] != null,
         editable: editable,

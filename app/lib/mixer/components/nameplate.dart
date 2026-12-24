@@ -288,7 +288,7 @@ class MixerNameplate extends StatelessWidget {
             final numberWidth = numbered
                 ? consoleTextWidth(context, channel.number, numberStyle)
                 : 0.0;
-            // A label such as "BUS 1" would lie over the icon. It stands
+            // A label such as "Bus 1" would lie over the icon. It stands
             // beside a chosen icon, and in place of the general one.
             final labelled = numbered &&
                 showArtwork &&

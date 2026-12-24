@@ -15,13 +15,21 @@ class ChannelNameTarget {
 
   /// Actual parameter value; null means it was not available at capture.
   final String? name;
+
+  /// The name only says which strip it is.
+  final bool factoryName;
   final String? iconScope;
+
+  /// Empty where nobody gave it one.
+  String get givenName => factoryName ? '' : name?.trim() ?? '';
   const ChannelNameTarget(this.session, this.channel, this.key, this.name,
-      {this.accessEpoch, this.label, this.compactLabel, this.iconScope});
+      {this.accessEpoch, this.label, this.compactLabel, this.iconScope,
+      this.factoryName = false});
 }
 
-/// A strip in a list of names, with its number in its family.
-typedef NamedStrip = ({int channel, String number, String name});
+/// A strip in a list of names, with its number in its family. Without a name
+/// of its own, [name] says which strip it is, such as "Bus 4".
+typedef NamedStrip = ({int channel, String number, String name, bool named});
 typedef NamedStrips = ({String title, List<NamedStrip> strips});
 
 class ChannelColorChoice {
