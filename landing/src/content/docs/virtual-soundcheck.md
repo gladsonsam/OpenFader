@@ -52,6 +52,8 @@ If the mixer disconnects, or someone changes the patching at the desk during an 
 
 Recording stays blocked until one of these is done.
 
+If the recorder computer stops in the middle of a soundcheck, the playback goes silent but the mixer stays on the playback channels. Start OpenFader on that computer again, connect it to the mixer, and open **Recorder**. Only that computer knows how the inputs were.
+
 ## Quitting during a soundcheck
 
 OpenFader asks before quitting. **Stop and quit** stops playback and returns the mixer to its live inputs first. For a manual soundcheck, tap **Stop playback**, put the live inputs back on the mixer yourself, then tap **Live inputs restored**.
