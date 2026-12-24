@@ -66,7 +66,7 @@ To change a button, tap it in **Buttons**. **Steps** and **Name** are there for 
 
 A group fader moves several channels together and keeps the balance between them. OpenFader does this itself, so it works on every supported mixer and does not use up a DCA.
 
-1. In **Edit mixer**, open **Add** and choose **Group**.
+1. While you edit a page of your own, choose **Group** under **What to add**.
 2. Tap the channels that belong together.
 3. Tap **Add group**.
 

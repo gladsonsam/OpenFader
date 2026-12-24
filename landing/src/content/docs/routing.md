@@ -43,7 +43,8 @@ Some outputs have extra settings under the destination, such as **Tap position**
 
 | You see | It means |
 | --- | --- |
-| **Routing controls are unavailable for this driver.** | Your mixer has no routing OpenFader can control. |
+| **No routing for this mixer** | Your mixer has no routing OpenFader can control. |
+| **Not available** | The mixer gives a reason under it. |
 | **Not now. Check locks and access limits.** | The destination is locked, limited by an access limit, or not confirmed by the mixer yet. |
 | **Routing changed. Select again.** | Someone changed the patch while the window was open. |
 | **Mixer disconnected** | Reconnect, then try again. |
