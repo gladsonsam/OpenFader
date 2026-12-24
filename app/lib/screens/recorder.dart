@@ -2799,7 +2799,7 @@ class _RecorderPageState extends State<RecorderPage> {
       final addMarker =
           keepsMarkers &&
               previewId != null &&
-              (recording || take?['complete'] == true)
+              (recording || playbackView && take?['complete'] == true)
           ? ([double? at]) => _addMarker(previewId, at ?? place?.toDouble())
           : null;
       final playReason = !store.connected
