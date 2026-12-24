@@ -127,6 +127,8 @@ impl Default for Levels {
 #[derive(Default)]
 struct Fader {
     hand: Hand,
+    /// Where the mixer had it when the recall began.
+    start: Option<f32>,
     leaving: usize,
 }
 
@@ -191,6 +193,18 @@ impl Levels {
         }
     }
 
+    /// The level of a strip as the mixer had it when the recall began. A report
+    /// that only caught up with this is no hand.
+    pub(super) fn starts(&self, strip: u16, value: f32) {
+        let mut faders = self.faders.lock().unwrap();
+        let fader = faders.entry(strip).or_default();
+        fader.start = Some(value);
+        let caught_up = |taken: &Taken| taken.seen.is_some_and(|seen| same(seen, value));
+        if fader.hand.taken.as_ref().is_some_and(caught_up) {
+            fader.hand.taken = None;
+        }
+    }
+
     /// The mixer reported this level of a strip. A linked `partner` moves with
     /// it, and `peers` are strips whose steps it may repeat.
     fn reported(&self, strip: u16, partner: Option<u16>, peers: &[u16], value: f32) {
@@ -201,6 +215,13 @@ impl Levels {
                 .is_some_and(|fader| fader.hand.sent(value))
         };
         if own(&strip) || peers.iter().any(own) {
+            return;
+        }
+        let still = faders.get(&strip).is_some_and(|fader| {
+            let untouched = fader.hand.taken.is_none() && fader.hand.sent.is_empty();
+            untouched && fader.start.is_some_and(|start| same(start, value))
+        });
+        if still {
             return;
         }
         for strip in [Some(strip), partner].into_iter().flatten() {
