@@ -387,7 +387,7 @@ class _ConsoleSliderState extends State<ConsoleSlider> {
                 else
                   Column(
                     children: [
-                      const SizedBox(height: AppDesign.spaceMd),
+                      const SizedBox(height: AppDesign.spaceSm),
                       Row(
                         spacing: AppDesign.spaceSm,
                         children: [
@@ -395,6 +395,8 @@ class _ConsoleSliderState extends State<ConsoleSlider> {
                           value,
                         ],
                       ),
+                      // The cap comes under the value at the end of the bar.
+                      const SizedBox(height: AppDesign.spaceXs),
                       Expanded(child: SizedBox.expand(child: bar)),
                     ],
                   ),
