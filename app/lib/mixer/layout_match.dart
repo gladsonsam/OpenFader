@@ -375,10 +375,10 @@ class _Fitter {
         return on(_strip(step.target));
       case ButtonKind.level:
         final strip = _strip(step.target);
-        final from = step.mix;
-        final mix = from == null ? null : _mix(from);
-        if (strip == null || from != null && mix == null) return null;
-        return strip == step.target && mix == from
+        final send = step.mix;
+        final mix = send == null ? null : _mix(send);
+        if (strip == null || send != null && mix == null) return null;
+        return strip == step.target && mix == send
             ? step
             : ButtonAction(
                 step.kind,
