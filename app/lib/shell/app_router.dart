@@ -286,9 +286,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
-    final seen = appInSight(WidgetsBinding.instance.lifecycleState);
-    widget.store.monitorVisibilityChanged(seen);
-    widget.store.gainVisibilityChanged(seen);
+    _workGoesOn(AppWindow.goesOn(WidgetsBinding.instance.lifecycleState));
     final host = widget.api;
     _recorder = ShellRecorderStore(
       host: host is HostTransport ? host : null,
@@ -582,6 +580,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         // Stop UI polling before requesting shutdown: the desktop transport
         // otherwise reconnects automatically when its WebSocket closes.
         _desktopQuitting = true;
+        _workGoesOn(false);
         _shellLoop?.cancel();
         _pageWindows?.closeAll();
         if (!await _recorder.quitHost()) {
@@ -591,6 +590,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         }
       } else {
         _desktopQuitting = true;
+        _workGoesOn(false);
         _shellLoop?.cancel();
         // A remote host belongs to another computer and must remain running.
         if (api is RemoteHost) {
@@ -603,6 +603,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       return true;
     } catch (error) {
       _desktopQuitting = false;
+      _workGoesOn(true);
       _restartLoop();
       if (mounted) {
         await showConsoleDialog<void>(
@@ -1514,6 +1515,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     if (event.state == ViewFocusState.unfocused) _settings.cancelTalkback();
   }
 
+  /// Otherwise a running mix copy, mix draft or gain change stops.
+  void _workGoesOn(bool on) {
+    widget.store.monitorVisibilityChanged(on);
+    widget.store.gainVisibilityChanged(on);
+  }
+
   // A phone in a pocket sleeps, and the system may close the sockets. Coming
   // back means to go on mixing, so the mixer is asked at once whether it is
   // still there. A connection that lives goes on, and one that does not is made
@@ -1521,12 +1528,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // This applies to remote and desktop writers too, before resume probing. A
-    // window that only lost the focus is still seen, and a change of several
-    // steps must not stop half way because of a click somewhere else.
-    final seen = appInSight(state);
-    widget.store.monitorVisibilityChanged(seen);
-    widget.store.gainVisibilityChanged(seen);
-    if (!seen) _scenes.closeReviews();
+    // change of several steps must not stop half way because of a click
+    // somewhere else.
+    _workGoesOn(AppWindow.goesOn(state));
+    if (!appInSight(state)) _scenes.closeReviews();
     if (state != AppLifecycleState.resumed) {
       // A window that only lost the focus keeps a latched talkback.
       state == AppLifecycleState.inactive
@@ -1537,6 +1542,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     if (state == AppLifecycleState.hidden ||
         state == AppLifecycleState.paused) {
       _pointers.release();
+      widget.store.cancelGainFaders();
       widget.store.sendWaitingEdits();
       widget.store.savePrepared();
     }
