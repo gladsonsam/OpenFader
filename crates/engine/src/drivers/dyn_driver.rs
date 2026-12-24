@@ -1754,6 +1754,10 @@ pub trait DynDriver: Send + Sync {
     async fn log_scene_writes(&self, _on: bool) -> anyhow::Result<()> {
         Ok(())
     }
+    /// Whether another client changed this setting after the recall wrote it.
+    async fn scene_setting_taken(&self, _strip: StripId, _param: &str) -> bool {
+        false
+    }
     /// Read the remembered writes back and send lost ones again.
     async fn confirm_scene_writes(
         &self,

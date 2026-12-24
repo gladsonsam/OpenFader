@@ -1377,6 +1377,10 @@ impl Engine {
                                 sharers.lock().unwrap().insert(r);
                                 continue;
                             }
+                            // An earlier attempt set it, and somebody changed it since.
+                            if attempt.repeatable && drv.scene_setting_taken(StripId(r), id).await {
+                                continue;
+                            }
                             let value = s.params.get(id).expect("key just listed");
                             let send_witness = send_witnesses.get(id).cloned().flatten();
                             same_output(&send_witness)?;
@@ -1513,6 +1517,8 @@ impl Engine {
                         if s.params.contains_key("name")
                             || s.name.is_empty()
                             || scope.is_some_and(|sc| !sc.allows_param("name"))
+                            || (attempt.repeatable
+                                && drv.scene_setting_taken(StripId(r), "name").await)
                         {
                             continue;
                         }

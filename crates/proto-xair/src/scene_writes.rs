@@ -96,6 +96,37 @@ impl XAirDriver {
         anyhow::bail!("{address}: the mixer did not confirm the mute group")
     }
 
+    /// Whether another client changed this setting after the recall wrote it.
+    /// A recall that starts again leaves it as they left it.
+    pub async fn scene_setting_taken(&self, strip: StripId, param: &str) -> bool {
+        let Ok((_, root)) = strip_root(strip.0) else {
+            return false;
+        };
+        let address = match param {
+            "name" => strip_config_name(&root),
+            "color" => look::strip_color(&root),
+            "icon" => look::strip_icon(&root),
+            "pan" => format!("{root}/mix/pan"),
+            "lr_assign" => mix::mix_lr(&root),
+            _ => match input_processors::address(strip, &root, param) {
+                Ok(address) => address,
+                Err(_) => return false,
+            },
+        };
+        if !confirmable(&address) {
+            return false;
+        }
+        let Some(session) = self.session().await.ok().and_then(|s| s.clone()) else {
+            return false;
+        };
+        let Some(theirs) = session.reported_since_write(&address) else {
+            return false;
+        };
+        let written = session.logged_writes();
+        let ours = written.iter().find(|(path, _)| *path == address);
+        ours.is_some_and(|(_, args)| !same_args(&theirs, args))
+    }
+
     /// Read back every plain write of the recall and send the lost ones
     /// again. A value the mixer keeps refusing is its own choice, such as a
     /// name it shortens. A setting that another client changed after our
