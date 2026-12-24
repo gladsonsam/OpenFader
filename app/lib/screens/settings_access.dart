@@ -125,33 +125,46 @@ class _AccessLimitsDetailState extends State<AccessLimitsDetail> {
             padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceLg),
             child: ConsoleText(summary),
           ),
-        ConsoleSections(
-          children: [
-            ConsoleLinkRow(
-              label: locked ? 'Unlock' : 'Lock',
-              value: locked ? 'Locked' : 'Unlocked',
-              onPressed: _saving ? null : (_) => _lock(),
-            ),
+        ConsoleForm(
+          rows: [
+            ConsoleFormRow('Passcode', [
+              ConsoleFormKey(
+                locked
+                    ? 'Unlock'
+                    : store.accessHasPasscode
+                    ? 'Lock'
+                    : 'Set passcode',
+                trailing: locked ? Icons.lock_open : Icons.lock_outline,
+                onPressed: (_) => _lock(),
+              ),
+            ]),
+            for (final (label, mixes) in const [
+              ('Blocked', false),
+              ('Blocked mixes', true),
+            ])
+              if (options.any((o) => o.key.startsWith('target:') == mixes))
+                ConsoleFormRow(label, [
+                  for (final option in options)
+                    if (option.key.startsWith('target:') == mixes)
+                      Semantics(
+                        hint: option.coverage,
+                        child: ConsoleFormKey(
+                          option.label,
+                          semanticLabel: 'Block ${option.label}',
+                          on: blocked.contains(option.key),
+                          tone: ConsoleKeyTone.danger,
+                          unavailableReason: locked ? 'Unlock first' : null,
+                          onPressed: (_) => _run(
+                            () => store.setAccessBlocked(
+                              option.key,
+                              !blocked.contains(option.key),
+                            ),
+                          ),
+                        ),
+                      ),
+                ]),
           ],
         ),
-        if (options.isNotEmpty)
-          ConsoleSections(
-            children: [
-              for (final option in options)
-                Semantics(
-                  hint: option.coverage,
-                  child: ConsoleSwitchLine(
-                    label: option.label,
-                    value: blocked.contains(option.key),
-                    onChanged: _saving || locked
-                        ? null
-                        : (value) => _run(
-                            () => store.setAccessBlocked(option.key, value),
-                          ),
-                  ),
-                ),
-            ],
-          ),
         ConsoleFeedback(message: _error),
       ],
     );

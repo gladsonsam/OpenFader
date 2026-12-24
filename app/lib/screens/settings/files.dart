@@ -4,200 +4,236 @@ part of '../settings.dart';
 class _FilesDetail extends StatelessWidget {
   final SettingsStore store;
   final void Function(String) toast;
-  final _OpenPage onOpen;
-  const _FilesDetail({
-    required this.store,
-    required this.toast,
-    required this.onOpen,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    // A browser keeps no files of its own.
-    final files = store.mixes.unavailableReason == null;
-    return ConsoleSections(
-      children: [
-        if (files) ...[
-          _Row(
-            'Export backup',
-            arrow: Icons.download_outlined,
-            onTap: (_) async {
-              await store.exportBackup();
-              toast('Backup exported');
-            },
-          ),
-          _Row(
-            'Import backup',
-            arrow: Icons.upload_outlined,
-            onTap: (_) async {
-              final file = await store.pickBackup();
-              if (file == null || !context.mounted) return;
-              if (file.parts.isEmpty) return toast('This backup is empty');
-              final meeting = await store.meetPrepared(file);
-              if (!context.mounted) return;
-              final chosen = await showConsoleDialog<_BackupChoice>(
-                context,
-                builder: (_) =>
-                    _BackupParts(store: store, file: file, meeting: meeting),
-              );
-              if (chosen == null) return;
-              await store.addBackup(
-                file,
-                chosen.parts,
-                replacing: chosen.replacing,
-              );
-              toast('${_listed(chosen.parts)} added');
-            },
-          ),
-          _Row(
-            'Local mixes',
-            value: '${store.mixes.mixes.length}',
-            onTap: (_) => onOpen(SettingsSection.mixes),
-          ),
-        ],
-        _Row(
-          'Saved mixers',
-          value: '${store.recents.items.length}',
-          onTap: (_) => onOpen(SettingsSection.saved),
-        ),
-        _Row('App data', onTap: (_) => onOpen(SettingsSection.data)),
-      ],
-    );
-  }
-}
-
-class _MixesDetail extends StatelessWidget {
-  final SettingsStore store;
-  final void Function(String) toast;
   final _SettingsConfirm confirm;
   final VoidCallback onOpenMixer;
-
-  const _MixesDetail({
+  const _FilesDetail({
     required this.store,
     required this.toast,
     required this.confirm,
     required this.onOpenMixer,
   });
 
+  static String _bytes(int b) =>
+      b < 1024 ? '$b B' : '${(b / 1024).toStringAsFixed(1)} KB';
+
   @override
   Widget build(BuildContext context) {
-    final mixes = store.mixes.mixes;
-    return _Column([
-      ConsoleSections(
-        children: [
-          _Row(
-            'Import mix',
-            arrow: Icons.upload_outlined,
+    // A browser keeps no files of its own.
+    final files = store.mixes.unavailableReason == null;
+    final saved = store.recents.items;
+    return _Form([
+      if (files) ...[
+        ConsoleFormRow('Backup', [
+          _Key(
+            'Export backup',
+            label: 'Export',
             onTap: (_) async {
-              try {
-                final err = await store.importMix();
-                if (err == null) {
-                  toast('Mix imported');
-                } else if (err != 'cancelled') {
-                  toast(err);
-                }
-              } catch (error) {
-                toast(plainError(error));
-              }
+              await store.exportBackup();
+              toast('Backup exported');
             },
           ),
-          _Row('Open offline mixer', onTap: (_) => onOpenMixer()),
-          _SwitchRow(
+          _Key('Import backup', label: 'Import', onTap: (_) => _add(context)),
+          _toggle(
             'Back up automatically',
-            value: store.prefs.autoBackup,
-            onChanged: (v) async {
-              await store.prefs.setAutoBackup(v);
-              if (v) {
-                await store.mixes.snapshotBackup();
-                await store.prefs.setBackupCreatedAt(
-                  DateTime.now().toIso8601String(),
-                );
-              }
-            },
+            'Automatic',
+            store.prefs.autoBackup,
+            _automatic,
           ),
-          _Readout(
-            'Last mix backup',
-            store.prefs.backupCreatedAt.isEmpty
-                ? 'Not created'
-                : 'On this device',
+        ]),
+        ConsoleFormRow('Local mixes', [
+          for (final mix in store.mixes.mixes)
+            _Key(
+              'Mix ${mix.name}',
+              label: mix.mixerModel,
+              value: mix.name,
+              trailing: Icons.more_horiz,
+              onTap: (key) => _mix(context, key, mix),
+            ),
+          _Key('Import mix', label: 'Import', onTap: (_) => _importMix()),
+          _Key(
+            'Open offline mixer',
+            label: 'Work offline',
+            onTap: (_) => onOpenMixer(),
           ),
-        ],
-      ),
-      if (mixes.isEmpty)
-        const _Line('No mixes saved yet')
-      else
-        ConsoleSections(
-          children: [
-            for (final mix in mixes)
-              _ItemRow(
-                name: mix.name,
-                detail: mix.mixerModel,
-                keys: [
-                  _IconBtnInline(
-                    label: 'Export ${mix.name}',
-                    icon: Icons.download_outlined,
-                    onTap: () async {
-                      await store.exportMix(mix);
-                      toast('Mix exported');
-                    },
-                  ),
-                  _IconBtnInline(
-                    label: 'Delete ${mix.name}',
-                    onTap: () => confirm(
-                      title: 'Delete ${mix.name}?',
-                      body: 'This local mix will be removed from this device. Your connected mixer will not change.',
-                      action: 'Delete mix',
-                      onConfirm: () async {
-                        await store.deleteMix(mix);
-                        toast('Mix deleted');
-                      },
-                    ),
-                  ),
-                ],
+        ]),
+      ],
+      if (saved.isNotEmpty)
+        ConsoleFormRow('Saved mixers', [
+          for (final mixer in saved)
+            _Key(
+              'Forget ${mixer.title}',
+              label: mixer.detail,
+              value: mixer.title,
+              trailing: Icons.close,
+              onTap: (_) => confirm(
+                title: 'Forget ${mixer.title}?',
+                body:
+                    'Remove this saved address from this device. Your mixes will stay.',
+                action: 'Forget mixer',
+                onConfirm: () async {
+                  await store.recents.forget(mixer.addr);
+                  toast('Mixer forgotten');
+                },
               ),
-          ],
+            ),
+        ]),
+      ConsoleFormRow('App data', [
+        if (files)
+          FutureBuilder<int>(
+            future: store.appStorageBytes(),
+            builder: (context, size) => _action(
+              'Clear cache',
+              value: size.hasData ? _bytes(size.data!) : '–',
+              title: 'Clear cache?',
+              body: 'Temporary app files will be removed. Local mixes, scenes/shows, saved mixers and preferences will stay.',
+              confirmLabel: 'Clear cache',
+              run: store.clearCache,
+              done: 'Cache cleared',
+            ),
+          ),
+        if (saved.isNotEmpty)
+          _action(
+            'Forget saved mixers',
+            label: 'Forget mixers',
+            title: 'Forget saved mixers?',
+            body:
+                '${saved.length} saved mixer(s) will be removed from this device. Your mixes will stay.',
+            confirmLabel: 'Forget mixers',
+            run: store.forgetMixers,
+            done: 'Saved mixers forgotten',
+          ),
+        _action(
+          'Reset preferences',
+          title: 'Reset preferences?',
+          body: 'Display, control, meter and connection preferences will return to their defaults. Pages, saved layouts, mixes and mixer addresses will stay.',
+          confirmLabel: 'Reset preferences',
+          run: store.resetPrefs,
+          done: 'Preferences reset',
         ),
+      ]),
+      ConsoleFormRow('Delete', [
+        _action(
+          'Delete layouts',
+          label: 'Layouts',
+          danger: true,
+          title: 'Delete all layouts?',
+          body: 'Every page, setup, saved layout and strip setting will be removed for every mixer. You can go back to it on Mixer page.',
+          confirmLabel: 'Delete layouts',
+          run: store.deleteLayouts,
+          done: 'Layouts deleted',
+        ),
+        if (files)
+          _action(
+            'Delete local mixes',
+            label: 'Local mixes',
+            danger: true,
+            title: 'Delete local mixes?',
+            body:
+                '${store.mixes.mixes.length} local mix(es) and local backups will be removed. Scenes/shows and processor presets will stay. Export a backup first if you want to keep them.',
+            confirmLabel: 'Delete mixes',
+            run: store.deleteMixes,
+            done: 'Local mixes deleted',
+          ),
+        _action(
+          'Reset all app data',
+          label: 'All app data',
+          danger: true,
+          title: 'Reset all app data?',
+          body: 'Scenes, shows, local mixes, processor presets, saved mixers and preferences will be removed. So will every page, setup and saved layout, and their backups. Access limits and their passcode will stay. A connected mixer will not change.',
+          confirmLabel: 'Reset app data',
+          run: store.fullReset,
+          done: 'App data reset',
+        ),
+      ]),
     ]);
   }
-}
 
-class _SavedMixers extends StatelessWidget {
-  final SettingsStore store;
-  final void Function(String) toast;
-  final _SettingsConfirm confirm;
-  const _SavedMixers({
-    required this.store,
-    required this.toast,
-    required this.confirm,
-  });
+  /// Asks before it does something that cannot be undone.
+  Widget _action(
+    String name, {
+    String? label,
+    String? value,
+    bool danger = false,
+    required String title,
+    required String body,
+    required String confirmLabel,
+    required Future<void> Function() run,
+    required String done,
+  }) => _Key(
+    name,
+    label: label,
+    value: value,
+    danger: danger,
+    onTap: (_) => confirm(
+      title: title,
+      body: body,
+      action: confirmLabel,
+      onConfirm: () async {
+        await run();
+        toast(done);
+      },
+    ),
+  );
 
-  @override
-  Widget build(BuildContext context) {
-    final saved = store.recents.items;
-    if (saved.isEmpty) return const _Line('No saved mixers');
-    return ConsoleSections(
-      children: [
-        for (final mixer in saved)
-          _ItemRow(
-            name: mixer.title,
-            detail: mixer.detail,
-            keys: [
-              _IconBtnInline(
-                label: 'Forget ${mixer.title}',
-                onTap: () => confirm(
-                  title: 'Forget ${mixer.title}?',
-                  body: 'Remove this saved address from this device. Your mixes will stay.',
-                  action: 'Forget mixer',
-                  onConfirm: () async {
-                    await store.recents.forget(mixer.addr);
-                    toast('Mixer forgotten');
-                  },
-                ),
-              ),
-            ],
-          ),
-      ],
+  Future<void> _add(BuildContext context) async {
+    final file = await store.pickBackup();
+    if (file == null || !context.mounted) return;
+    if (file.parts.isEmpty) return toast('This backup is empty');
+    final meeting = await store.meetPrepared(file);
+    if (!context.mounted) return;
+    final chosen = await showConsoleDialog<_BackupChoice>(
+      context,
+      builder: (_) => _BackupParts(store: store, file: file, meeting: meeting),
     );
+    if (chosen == null) return;
+    await store.addBackup(file, chosen.parts, replacing: chosen.replacing);
+    toast('${_listed(chosen.parts)} added');
+  }
+
+  Future<void> _automatic(bool on) async {
+    await store.prefs.setAutoBackup(on);
+    if (on) {
+      await store.mixes.snapshotBackup();
+      await store.prefs.setBackupCreatedAt(DateTime.now().toIso8601String());
+    }
+  }
+
+  Future<void> _importMix() async {
+    final error = await store.importMix();
+    if (error == null) {
+      toast('Mix imported');
+    } else if (error != 'cancelled') {
+      toast(error);
+    }
+  }
+
+  Future<void> _mix(
+    BuildContext context,
+    BuildContext anchor,
+    LocalMix mix,
+  ) async {
+    final action = await showAnchoredMenu<Future<void> Function()>(anchor, [
+      PopupMenuItem(
+        value: () async {
+          await store.exportMix(mix);
+          toast('Mix exported');
+        },
+        child: const Text('Export'),
+      ),
+      PopupMenuItem(
+        value: () => confirm(
+          title: 'Delete ${mix.name}?',
+          body: 'This local mix will be removed from this device. Your connected mixer will not change.',
+          action: 'Delete mix',
+          onConfirm: () async {
+            await store.deleteMix(mix);
+            toast('Mix deleted');
+          },
+        ),
+        child: const Text('Delete'),
+      ),
+    ]);
+    await action?.call();
   }
 }
 

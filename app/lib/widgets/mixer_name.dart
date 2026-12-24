@@ -5,43 +5,13 @@ import 'package:material_ui/material_ui.dart';
 import '../core/mixer_name.dart';
 import '../ui/console.dart';
 
-class MixerIdentityRow extends StatelessWidget {
-  final MixerNameStore store;
-
-  /// What it was called, while it is away.
-  final ({String name, String model, bool renames})? kept;
-  const MixerIdentityRow({super.key, required this.store, this.kept});
-
-  @override
-  Widget build(BuildContext context) {
-    final kept = this.kept;
-    final name = kept?.name ?? store.currentMixerName;
-    final model = kept?.model ?? store.currentMixerModel;
-    final offered = kept?.renames ?? store.mixerNameOffered;
-    final reason = offered && kept == null ? store.mixerNameUnavailable : null;
-    return ConsolePreferenceRow(
-      label: name.isEmpty ? 'Mixer name' : name,
-      description: reason ?? (model.isEmpty || model == name ? null : model),
-      endAir: offered ? AppDesign.keyAir : 0,
-      inset: AppDesign.spaceLg,
-      minHeight: ConsoleLinkRow.heightOf(context),
-      trailing: !offered ? const SizedBox.shrink() : ConsoleIconButton(
-        label: 'Rename mixer',
-        onPressed: reason != null || kept != null
-            ? null
-            : () => showConsoleDialog<void>(context,
-                barrierDismissible: false,
-                builder: (_) => _MixerNameDialog(store),
-              ),
-        child: Icon(
-          Icons.edit_outlined,
-          size: AppDesign.iconSize,
-          color: ConsolePalette.of(context).mutedText,
-        ),
-      ),
+/// Renames the mixer that is open.
+Future<void> showMixerName(BuildContext context, MixerNameStore store) =>
+    showConsoleDialog<void>(
+      context,
+      barrierDismissible: false,
+      builder: (_) => _MixerNameDialog(store),
     );
-  }
-}
 
 class _MixerNameDialog extends StatefulWidget {
   final MixerNameStore store;

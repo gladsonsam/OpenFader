@@ -15,197 +15,113 @@ class _Column extends StatelessWidget {
   );
 }
 
-/// One line on the page, where a wrong choice loses something or there is
-/// nothing to show.
-class _Line extends StatelessWidget {
-  final String text;
-  const _Line(this.text);
+/// The rows of a page. Search can show each of them and each key.
+class _Form extends StatelessWidget {
+  final List<ConsoleFormRow> rows;
+  const _Form(this.rows);
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceLg),
-    child: ConsoleText(text, tone: ConsoleTextTone.muted),
+  Widget build(BuildContext context) => ConsoleForm(
+    rows: rows,
+    frame: (row, child) => _Findable(label: row.label, child: child),
   );
 }
 
-/// A large row that opens something or does something, with what is set now.
-class _Row extends StatelessWidget {
-  final String label, value;
-  final String? semanticLabel;
-  final IconData arrow;
-  final Widget? end;
-  final bool danger;
+/// A key that opens or does something.
+class _Key extends StatelessWidget {
+  /// For search and screen readers, which do not know the row.
+  final String name;
 
-  /// Why it cannot be used now. The row stays, dimmed, and tells it on a tap.
+  /// On the key, where the row already says the rest.
+  final String? label;
+  final String? value;
+  final bool? on;
+  final bool choice, danger;
+  final Color? swatch;
+  final IconData? trailing;
+
+  /// Why it cannot be used now. A tap tells it.
   final String? unavailableReason;
-  final FutureOr<void> Function(BuildContext row) onTap;
-  const _Row(
-    this.label, {
-    this.value = '',
-    this.semanticLabel,
-    this.arrow = Icons.chevron_right,
-    this.end,
+  final FutureOr<void> Function(BuildContext key) onTap;
+  const _Key(
+    this.name, {
+    this.label,
+    this.value,
+    this.on,
+    this.choice = false,
     this.danger = false,
+    this.swatch,
+    this.trailing,
     this.unavailableReason,
     required this.onTap,
   });
 
   @override
-  Widget build(BuildContext context) {
-    final reason = unavailableReason;
-    return _Findable(
-      label: label,
-      child: Semantics(
-        hint: reason,
-        child: ConsoleReasonTap(
-          reason: reason,
-          child: ConsoleLinkRow(
-            label: label,
-            value: value,
-            semanticLabel: semanticLabel,
-            arrow: arrow,
-            danger: danger,
-            end: end,
-            onPressed: reason != null
-                ? null
-                : (row) => _runSettingsAction(context, () => onTap(row)),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// A row with a switch. A tap anywhere on it turns it.
-class _SwitchRow extends StatelessWidget {
-  final String label;
-  final String? semanticLabel;
-  final bool value;
-
-  /// Why it cannot be turned now.
-  final String? unavailableReason;
-  final FutureOr<void> Function(bool) onChanged;
-  const _SwitchRow(
-    this.label, {
-    this.semanticLabel,
-    this.unavailableReason,
-    required this.value,
-    required this.onChanged,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final reason = unavailableReason;
-    void turn(bool on) => _runSettingsAction(context, () => onChanged(on));
-    return _Findable(
-      label: label,
-      child: Semantics(
-        hint: reason,
-        child: ConsoleReasonTap(
-          reason: reason,
-          child: ConsoleSwitchLine(
-            label: label,
-            semanticLabel: semanticLabel,
-            value: value,
-            onChanged: reason == null ? turn : null,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// A row with a few choices, which open beside it.
-class _ChoiceRow extends StatelessWidget {
-  final String label;
-  final String? semanticLabel;
-  final String value;
-  final List<(String, String)> options;
-  final Future<void> Function(String) onChanged;
-  const _ChoiceRow(
-    this.label, {
-    this.semanticLabel,
-    required this.value,
-    required this.options,
-    required this.onChanged,
-  });
-
-  @override
-  Widget build(BuildContext context) => _Row(
-    label,
-    semanticLabel: semanticLabel,
-    value: [
-      for (final (option, name) in options)
-        if (option == value) name,
-    ].join(),
-    onTap: (row) async {
-      final chosen = await showAnchoredMenu<String>(row, [
-        for (final (option, name) in options)
-          CheckedPopupMenuItem(
-            value: option,
-            checked: option == value,
-            height: AppDesign.controlHeight,
-            child: Text(name),
-          ),
-      ]);
-      if (chosen != null && chosen != value) await onChanged(chosen);
-    },
-  );
-}
-
-/// A row that only says something.
-class _Readout extends StatelessWidget {
-  final String label, value;
-  const _Readout(this.label, this.value);
-
-  @override
   Widget build(BuildContext context) => _Findable(
-    label: label,
-    child: SizedBox(
-      height: ConsoleLinkRow.heightOf(context),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceLg),
-        child: Row(
-          spacing: AppDesign.spaceMd,
-          children: [
-            Expanded(
-              child: ConsoleText(
-                label,
-                role: ConsoleTextRole.rowLabel,
-                weight: FontWeight.w500,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-            Flexible(
-              child: ConsoleText(
-                value,
-                role: ConsoleTextRole.controlLabel,
-                tone: ConsoleTextTone.muted,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-          ],
-        ),
-      ),
+    label: name,
+    child: ConsoleFormKey(
+      label ?? name,
+      semanticLabel: name,
+      value: value,
+      on: on,
+      choice: choice,
+      danger: danger,
+      swatch: swatch,
+      trailing: trailing,
+      unavailableReason: unavailableReason,
+      onPressed: (key) => _runSettingsAction(context, () => onTap(key)),
     ),
   );
 }
 
-/// A saved thing: its name, what it is, and keys for it at the end.
-class _ItemRow extends StatelessWidget {
-  final String name, detail;
-  final List<Widget> keys;
-  const _ItemRow({required this.name, this.detail = '', required this.keys});
+/// A key that is lit while its setting is on.
+_Key _toggle(
+  String name,
+  String label,
+  bool value,
+  Future<void> Function(bool) onChanged,
+) => _Key(
+  name,
+  label: label,
+  on: value,
+  onTap: (_) => onChanged(!value),
+);
+
+/// One key for each of a few [options]. The one in use has an outline.
+List<Widget> _choices<T>(
+  String name,
+  T value,
+  List<(T, String)> options,
+  Future<void> Function(T) onChanged,
+) => [
+  for (final (option, label) in options)
+    _Key(
+      '$name, $label',
+      label: label,
+      on: option == value,
+      choice: true,
+      onTap: (_) async {
+        if (option != value) await onChanged(option);
+      },
+    ),
+];
+
+/// Something to read among the keys.
+class _Value extends StatelessWidget {
+  final String text;
+  const _Value(this.text);
 
   @override
-  Widget build(BuildContext context) => ConsolePreferenceRow(
-    label: name,
-    description: detail.isEmpty ? null : detail,
-    minHeight: ConsoleLinkRow.heightOf(context),
-    inset: AppDesign.spaceLg,
-    endAir: AppDesign.keyAir,
-    trailing: Row(mainAxisSize: MainAxisSize.min, children: keys),
+  Widget build(BuildContext context) => SizedBox(
+    height: ConsoleSectionRow.heightOf(context),
+    child: Align(
+      alignment: Alignment.centerLeft,
+      child: ConsoleText(
+        text,
+        weight: FontWeight.w600,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+    ),
   );
 }

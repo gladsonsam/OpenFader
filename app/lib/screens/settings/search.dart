@@ -4,18 +4,14 @@ part of '../settings.dart';
 class SettingsPlace {
   SettingsSection? _page;
   SettingsSection _section = SettingsSection.mixer;
-
-  /// Of [SettingsSection.setup].
-  String _group = '';
   final _scrolls = PageStorageBucket();
 }
 
-/// A setting that search finds. [row] is the label of its row, or the name of
-/// its page. [words] are other names for it.
+/// A setting that search finds. [row] is the name of its row or key, or of its
+/// page. [words] are other names for it.
 /// A [link] leads out of Settings.
 typedef _Found = ({
   SettingsSection section,
-  String group,
   String row,
   String words,
 
@@ -26,23 +22,26 @@ typedef _Found = ({
 
 /// Keep the names here the same as on the pages.
 const _settingsRows = <(SettingsSection, List<(String, String)>)>[
-  (SettingsSection.mixer, [('Stored LAN settings', 'network ip address')]),
+  (
+    SettingsSection.mixer,
+    [
+      ('Mixer name', 'rename'),
+      ('Stored LAN settings', 'network ip address'),
+    ],
+  ),
   (
     SettingsSection.access,
     [('Access limits', 'lock passcode restrict password children')],
   ),
   (
     SettingsSection.layout,
-    [('Edit mixer', 'layout strips pages bars buttons meters customize')],
-  ),
-  (SettingsSection.setups, [('Setups', 'layout name person venue')]),
-  (
-    SettingsSection.layoutFiles,
     [
-      ('Save to a file', 'layout export'),
-      ('Share', 'layout send'),
-      ('Open a file', 'layout import load'),
+      ('Edit mixer', 'layout strips pages bars buttons meters customize'),
+      ('Setups', 'layout name person venue'),
       ('Starting layouts', 'front of house monitors template reset default'),
+      ('Save to a file', 'layout export'),
+      ('Open a file', 'layout import load'),
+      ('Share', 'layout send'),
       ('Go back to previous layout', 'undo restore'),
       ('Earlier layouts', 'backup history restore'),
     ],
@@ -50,48 +49,20 @@ const _settingsRows = <(SettingsSection, List<(String, String)>)>[
   (
     SettingsSection.look,
     [
-      ('Interface size', 'text zoom scale larger smaller'),
-      ('Keep screen awake', 'sleep display'),
-    ],
-  ),
-  (
-    SettingsSection.theme,
-    [
       ('Appearance', 'dark light theme mode night'),
       ('High contrast', 'black white readable sunlight'),
       ('Accent color', 'theme colour'),
-    ],
-  ),
-  (
-    SettingsSection.meters,
-    [
+      ('Interface size', 'text zoom scale larger smaller'),
+      ('Keep screen awake', 'sleep display'),
+      ('Hold clip indicators', 'meter red'),
       ('Refresh rate', 'meter speed battery'),
       ('Peak hold', 'meter'),
-      ('Hold clip indicators', 'meter red'),
-    ],
-  ),
-  (
-    SettingsSection.names,
-    [
-      ('Touching a channel name', 'gesture rename mute solo'),
-      ('Tap', 'channel name'),
-      ('Double tap', 'channel name'),
-      ('Hold', 'channel name'),
-    ],
-  ),
-  (
-    SettingsSection.faders,
-    [
       ('Larger fader touch targets', 'big buttons size'),
       ('Select on fader touch', 'channel'),
       ('Follow last solo', 'pfl'),
       ('Same channel on devices', 'follow select sync'),
       ('Exclusive solo', 'pfl one'),
-    ],
-  ),
-  (
-    SettingsSection.startup,
-    [
+      ('Channel names', 'touching gesture tap double hold rename mute solo'),
       ('Start on', 'open startup screen'),
       ('Find mixers automatically', 'discover search network'),
       ('Reconnect to the last mixer', 'automatic connect'),
@@ -104,23 +75,12 @@ const _settingsRows = <(SettingsSection, List<(String, String)>)>[
     [
       ('Export backup', 'save file copy shows scenes layouts presets mixes'),
       ('Import backup', 'restore add file open'),
-    ],
-  ),
-  (
-    SettingsSection.mixes,
-    [
+      ('Back up automatically', 'backup mixes'),
       ('Local mixes', 'export saved offline'),
       ('Import mix', 'add file open'),
       ('Open offline mixer', 'work'),
-      ('Back up automatically', 'backup mixes'),
-    ],
-  ),
-  (SettingsSection.saved, [('Saved mixers', 'recent forget address')]),
-  (
-    SettingsSection.data,
-    [
-      ('App storage', 'size space'),
-      ('Clear cache', 'storage free space'),
+      ('Saved mixers', 'recent forget address'),
+      ('Clear cache', 'app storage size free space'),
       ('Forget saved mixers', 'delete recent'),
       ('Reset preferences', 'default settings'),
       ('Delete layouts', 'reset remove'),
@@ -134,6 +94,9 @@ const _settingsRows = <(SettingsSection, List<(String, String)>)>[
       ('Report a bug', 'support problem issue'),
       ('Request a feature', 'support idea'),
       ('Export diagnostics', 'log support'),
+      ('Source code', 'project'),
+      ('Contributors', 'project'),
+      ('Licences & credits', 'license project'),
     ],
   ),
   (
@@ -141,39 +104,15 @@ const _settingsRows = <(SettingsSection, List<(String, String)>)>[
     [('Connection help', 'reconnect appear problem')],
   ),
   (SettingsSection.keyboard, [('Keyboard', 'keys shortcuts')]),
-  (
-    SettingsSection.about,
-    [
-      ('Source code', 'project'),
-      ('Contributors', 'project'),
-      ('Licences & credits', 'license project'),
-    ],
-  ),
 ];
 
-/// What the mixer itself can set: the row, other names for it, and the group
-/// that has the row, or none where it is on the page of the mixer.
-List<(String, String, String)> _mixerRows(SettingsStore store) => [
-  for (final MapEntry(key: title, value: group) in _setupGroups(store).entries)
-    if (group.alone)
-      (
-        group.actions.firstOrNull?.label ?? title,
-        '$title ${group.controls.firstOrNull?.targetLabel ?? ''}',
-        '',
-      )
-    else ...[
-      (
-        title,
-        {
-          for (final control in group.controls) ...[
-            control.label,
-            control.targetLabel,
-          ],
-        }.join(' '),
-        title,
-      ),
-      for (final action in group.actions) (action.label, title, title),
-    ],
+/// What the mixer itself can set, and other names for it.
+List<(String, String)> _mixerRows(SettingsStore store) => [
+  for (final MapEntry(key: title, value: group)
+      in _setupGroups(store).entries) ...[
+    if (group.controls.isNotEmpty) (title, group.words),
+    for (final action in group.actions) (action.label, title),
+  ],
 ];
 
 /// Settings with every word of [query] in them. Names come before other words.
@@ -190,13 +129,17 @@ List<_Found> _findSettings(
   const withFiles = {
     'Export backup',
     'Import backup',
-    'App storage',
+    'Back up automatically',
+    'Local mixes',
+    'Import mix',
+    'Open offline mixer',
     'Clear cache',
     'Delete local mixes',
     'Export diagnostics',
   };
   const ofLayout = {
     'Save to a file',
+    'Setups',
     'Share',
     'Open a file',
     'Starting layouts',
@@ -208,11 +151,9 @@ List<_Found> _findSettings(
     SettingsSection section,
     String row, {
     String words = '',
-    String group = '',
     bool ofMixer = false,
   }) => (
     section: section,
-    group: group,
     row: row,
     words: words,
     ofMixer: ofMixer,
@@ -222,7 +163,6 @@ List<_Found> _findSettings(
     for (final link in links)
       (
         section: SettingsSection.help,
-        group: '',
         row: link.label,
         words: '${link.words} ${link.place ?? ''}',
         ofMixer: false,
@@ -240,6 +180,8 @@ List<_Found> _findSettings(
                 store.layouts.hasPrevious) &&
             (row != 'Earlier layouts' || store.layouts.backups.isNotEmpty) &&
             (row != 'Stored LAN settings' || store.storedLan.lanOffered) &&
+            (row != 'Saved mixers' && row != 'Forget saved mixers' ||
+                store.recents.items.isNotEmpty) &&
             (row != 'Exclusive solo' || store.exclusiveSoloScope != null))
           own(
             section,
@@ -249,14 +191,8 @@ List<_Found> _findSettings(
           ),
       // What this mixer itself can set.
       if (section == SettingsSection.mixer && store.mixerConnected)
-        for (final (row, words, group) in _mixerRows(store))
-          own(
-            group.isEmpty ? section : SettingsSection.setup,
-            row,
-            words: words,
-            group: group,
-            ofMixer: true,
-          ),
+        for (final (row, words) in _mixerRows(store))
+          own(section, row, words: words, ofMixer: true),
     ],
   ];
   bool named(_Found found) =>
@@ -279,7 +215,7 @@ List<_Found> _findSettings(
 /// Where [found] is, under its name in the results.
 String _pathOf(_Found found) => [
   found.section.parent?.label,
-  if (found.group.isNotEmpty) found.group else found.section.label,
+  found.section.label,
 ].nonNulls.where((name) => name != found.row).join(', ');
 
 class _SettingsSearchField extends StatelessWidget {

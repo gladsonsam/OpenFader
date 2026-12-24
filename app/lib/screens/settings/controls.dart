@@ -19,28 +19,6 @@ class _IconBtn extends StatelessWidget {
   );
 }
 
-class _IconBtnInline extends StatelessWidget {
-  final String label;
-  final FutureOr<void> Function() onTap;
-  final IconData icon;
-  const _IconBtnInline({
-    required this.label,
-    required this.onTap,
-    this.icon = Icons.close,
-  });
-
-  @override
-  Widget build(BuildContext context) => ConsoleIconButton(
-    label: label,
-    onPressed: () => _runSettingsAction(context, onTap),
-    child: Icon(
-      icon,
-      size: icon == Icons.close ? AppDesign.removeIconSize : AppDesign.iconSize,
-      color: ConsolePalette.of(context).mutedText,
-    ),
-  );
-}
-
 // Awaitable wrapper so gesture and semantics taps can call async actions.
 Future<void> _runSettingsAction(
   BuildContext context,

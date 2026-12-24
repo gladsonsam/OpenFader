@@ -1,208 +1,36 @@
 part of '../settings.dart';
 
-class _ThemeDetail extends StatelessWidget {
-  final PrefsService prefs;
-  const _ThemeDetail({required this.prefs});
-
-  @override
-  Widget build(BuildContext context) => ConsoleSections(
-    children: [
-      _LookRow(prefs),
-      _SwitchRow(
-        'High contrast',
-        value: prefs.highContrast,
-        onChanged: prefs.setHighContrast,
-      ),
-      _AccentRow(prefs),
-    ],
-  );
-}
-
-/// Dark or light, each shown as the mixer in small.
-class _LookRow extends StatelessWidget {
-  final PrefsService prefs;
-  const _LookRow(this.prefs);
-
-  Widget _picture(BuildContext context, Brightness brightness) {
-    final palette = ConsolePalette.of(context)
-        .copyWith(brightness: brightness, contrast: prefs.highContrast);
-    return Theme(
-      data: Theme.of(context).copyWith(extensions: [palette]),
-      child: ColoredBox(
-        color: palette.background,
-        child: Padding(
-          padding: const EdgeInsets.all(AppDesign.spaceXs),
-          child: PagePicture(palette.tapes, main: palette.accentFill),
-        ),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return _Findable(
-      label: 'Appearance',
-      child: Padding(
-        padding: const EdgeInsets.all(AppDesign.spaceLg),
-        child: Row(
-          spacing: AppDesign.spaceSm,
-          children: [
-            for (final (value, label) in const [
-              ('dark', 'Dark'),
-              ('light', 'Light'),
-            ])
-              Flexible(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(
-                    maxWidth: AppDesign.touchTarget * 4,
-                  ),
-                  child: _Swatch(
-                    label: label,
-                    selected: prefs.appearance == value,
-                    onTap: () => prefs.setAppearance(value),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        SizedBox(
-                          height: AppDesign.touchTarget * 1.5,
-                          width: double.infinity,
-                          child: _picture(
-                            context,
-                            value == 'light'
-                                ? Brightness.light
-                                : Brightness.dark,
-                          ),
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.all(AppDesign.spaceXs),
-                          child: ConsoleText(
-                            label,
-                            weight: FontWeight.w600,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 /// The accents to choose from and one of your own.
-class _AccentRow extends StatelessWidget {
-  final PrefsService prefs;
-  const _AccentRow(this.prefs);
-
-  @override
-  Widget build(BuildContext context) {
-    final p = ConsolePalette.of(context);
-    final own = ConsolePalette.isAccentCode(prefs.accent);
-    Widget dot(ConsolePalette look, {bool on = false, IconData? icon}) =>
-        SizedBox.square(
-          dimension: AppDesign.touchTarget,
-          child: Padding(
-            padding: const EdgeInsets.all(AppDesign.spaceXs),
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: icon == Icons.add ? p.chip : look.accentFill,
-                borderRadius: AppDesign.radius,
-              ),
-              child: icon == null && !on
-                  ? null
-                  : Icon(
-                      icon ?? Icons.check,
-                      size: AppDesign.iconSize,
-                      color: icon == Icons.add
-                          ? p.text
-                          : p.inkOn(look.accentFill),
-                    ),
-            ),
-          ),
-        );
-    return _Findable(
-      label: 'Accent color',
-      child: ConsolePreferenceRow(
-        label: 'Accent color',
-        inset: AppDesign.spaceLg,
-        minHeight: ConsoleLinkRow.heightOf(context),
-        trailing: Wrap(
-          children: [
-            for (final (value, label) in const [
-              ('lime', 'Lime'),
-              ('ocean', 'Ocean'),
-              ('violet', 'Violet'),
-            ])
-              _Swatch(
-                label: label,
-                selected: prefs.accent == value,
-                onTap: () => prefs.setAccent(value),
-                child: dot(
-                  p.copyWith(accentName: value),
-                  on: prefs.accent == value,
-                ),
-              ),
-            Builder(
-              builder: (anchor) => _Swatch(
-                label: 'Your own color',
-                selected: own,
-                onTap: () => showAnchoredPopover<void>(
-                  label: 'Your own color',
-                  anchor,
-                  (_) => _AccentPicker(prefs),
-                ),
-                child: dot(p, icon: own ? Icons.edit_outlined : Icons.add),
-              ),
-            ),
-          ],
-        ),
+List<Widget> _accents(BuildContext context, PrefsService prefs) {
+  final p = ConsolePalette.of(context);
+  final own = ConsolePalette.isAccentCode(prefs.accent);
+  return [
+    for (final (value, label) in const [
+      ('lime', 'Lime'),
+      ('ocean', 'Ocean'),
+      ('violet', 'Violet'),
+    ])
+      _Key(
+        'Accent color, $label',
+        label: label,
+        swatch: p.copyWith(accentName: value).accentFill,
+        on: prefs.accent == value,
+        choice: true,
+        onTap: (_) => prefs.setAccent(value),
       ),
-    );
-  }
-}
-
-/// Something to tap that shows what it sets.
-class _Swatch extends StatelessWidget {
-  final String label;
-  final bool selected;
-  final FutureOr<void> Function() onTap;
-  final Widget child;
-  const _Swatch({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-    required this.child,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final p = ConsolePalette.of(context);
-    void tap() => _runSettingsAction(context, onTap);
-    return Semantics(
-      button: true,
-      excludeSemantics: true,
-      selected: selected,
-      label: label,
-      onTap: tap,
-      child: Material(
-        color: Colors.transparent,
-        clipBehavior: Clip.antiAlias,
-        shape: RoundedRectangleBorder(
-          borderRadius: AppDesign.radius,
-          side: BorderSide(
-            color: selected ? p.text : Colors.transparent,
-            width: 2,
-          ),
-        ),
-        child: InkWell(onTap: tap, child: child),
+    _Key(
+      'Your own color',
+      label: 'Your own',
+      swatch: own ? p.accentFill : p.mutedText,
+      on: own,
+      choice: true,
+      onTap: (key) => showAnchoredPopover<void>(
+        label: 'Your own color',
+        key,
+        (_) => _AccentPicker(prefs),
       ),
-    );
-  }
+    ),
+  ];
 }
 
 /// Two bars to drag: the color and how strong it is. The keys above show it.

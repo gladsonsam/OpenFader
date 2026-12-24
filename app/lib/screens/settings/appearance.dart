@@ -1,241 +1,206 @@
 part of '../settings.dart';
 
 /// How the app looks and answers on this device.
-class _LookDetail extends StatelessWidget {
+class _LookDetail extends StatefulWidget {
   final SettingsStore store;
+  final DesktopIntegration? desktop;
 
   /// Only what does something in a mix of one's own.
   final bool ownMix;
-  final _OpenPage onOpen;
   const _LookDetail({
     required this.store,
+    required this.desktop,
     required this.ownMix,
-    required this.onOpen,
   });
 
   @override
+  State<_LookDetail> createState() => _LookDetailState();
+}
+
+class _LookDetailState extends State<_LookDetail> {
+  /// The computer keeps these, not the preferences.
+  Future<void> _ofDesktop(Future<void> change) async {
+    await change;
+    if (mounted) setState(() {});
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final store = widget.store;
     final prefs = store.prefs;
-    Widget page(SettingsSection section, [String value = '']) =>
-        _Row(section.label, value: value, onTap: (_) => onOpen(section));
-    return ConsoleSections(
-      children: [
-        page(
-          SettingsSection.theme,
-          prefs.appearance == 'light' ? 'Light' : 'Dark',
+    final own = widget.ownMix;
+    final soloScope = own ? null : store.exclusiveSoloScope;
+    return _Form([
+      ConsoleFormRow('Appearance', [
+        ..._choices('Appearance', prefs.appearance, const [
+          ('dark', 'Dark'),
+          ('light', 'Light'),
+        ], prefs.setAppearance),
+        _toggle(
+          'High contrast',
+          'High contrast',
+          prefs.highContrast,
+          prefs.setHighContrast,
         ),
-        _ChoiceRow(
-          'Interface size',
-          value: prefs.interfaceSize,
-          options: const [
-            ('comfortable', 'Comfortable'),
-            ('compact', 'Compact'),
-            ('large', 'Large'),
-            ('larger', 'Larger'),
-            ('largest', 'Largest'),
-          ],
-          onChanged: prefs.setInterfaceSize,
-        ),
-        _SwitchRow(
+      ]),
+      ConsoleFormRow('Accent color', _accents(context, prefs)),
+      ConsoleFormRow(
+        'Interface size',
+        _choices('Interface size', prefs.interfaceSize, const [
+          ('compact', 'Compact'),
+          ('comfortable', 'Comfortable'),
+          ('large', 'Large'),
+          ('larger', 'Larger'),
+          ('largest', 'Largest'),
+        ], prefs.setInterfaceSize),
+      ),
+      ConsoleFormRow('Screen', [
+        _toggle(
           'Keep screen awake',
-          value: prefs.keepAwake,
-          onChanged: prefs.setKeepAwake,
+          'Keep awake',
+          prefs.keepAwake,
+          prefs.setKeepAwake,
         ),
-        if (ownMix) ...[
-          _RefreshRate(prefs),
-          _LargeTargets(prefs),
-        ] else ...[
-          page(SettingsSection.meters),
-          page(SettingsSection.faders),
-          page(SettingsSection.names),
-          page(SettingsSection.startup),
-        ],
-      ],
-    );
-  }
-}
-
-class _RefreshRate extends StatelessWidget {
-  final PrefsService prefs;
-  const _RefreshRate(this.prefs);
-
-  @override
-  Widget build(BuildContext context) => _ChoiceRow(
-    'Refresh rate',
-    value: '${prefs.meterRate}',
-    options: const [('30', '30 fps'), ('60', '60 fps')],
-    onChanged: (v) => prefs.setMeterRate(int.parse(v)),
-  );
-}
-
-class _LargeTargets extends StatelessWidget {
-  final PrefsService prefs;
-  const _LargeTargets(this.prefs);
-
-  @override
-  Widget build(BuildContext context) => _SwitchRow(
-    'Larger fader touch targets',
-    value: prefs.largeTargets,
-    onChanged: prefs.setLargeTargets,
-  );
-}
-
-class _MetersDetail extends StatelessWidget {
-  final PrefsService prefs;
-  const _MetersDetail({required this.prefs});
-
-  @override
-  Widget build(BuildContext context) => ConsoleSections(
-    children: [
-      _RefreshRate(prefs),
-      _ChoiceRow(
-        'Peak hold',
-        value: '${prefs.peakHold}',
-        options: const [
-          ('1', '1 second'),
-          ('3', '3 seconds'),
-          ('5', '5 seconds'),
-        ],
-        onChanged: (v) => prefs.setPeakHold(int.parse(v)),
+        if (!own)
+          _toggle(
+            'Hold clip indicators',
+            'Hold clip lights',
+            prefs.holdClips,
+            prefs.setHoldClips,
+          ),
+      ]),
+      ConsoleFormRow(
+        'Refresh rate',
+        _choices('Refresh rate', prefs.meterRate, const [
+          (30, '30 fps'),
+          (60, '60 fps'),
+        ], prefs.setMeterRate),
       ),
-      _SwitchRow(
-        'Hold clip indicators',
-        value: prefs.holdClips,
-        onChanged: prefs.setHoldClips,
-      ),
-    ],
-  );
-}
-
-/// What a tap, a double tap and a hold on the name of a channel do.
-class _NamesDetail extends StatelessWidget {
-  final PrefsService prefs;
-  const _NamesDetail({required this.prefs});
-
-  @override
-  Widget build(BuildContext context) => ConsoleSections(
-    children: [
-      for (final (label, value, unused, set) in [
-        ('Tap', prefs.nameGestures.tap, NameAction.none, prefs.setNameTap),
-        (
-          'Double tap',
-          prefs.nameGestures.doubleTap,
-          NameAction.select,
-          prefs.setNameDoubleTap,
+      if (!own)
+        ConsoleFormRow(
+          'Peak hold',
+          _choices('Peak hold', prefs.peakHold, const [
+            (1, '1 second'),
+            (3, '3 seconds'),
+            (5, '5 seconds'),
+          ], prefs.setPeakHold),
         ),
-        ('Hold', prefs.nameGestures.hold, NameAction.select, prefs.setNameHold),
-      ])
-        _ChoiceRow(
-          label,
-          semanticLabel: '$label on a channel name',
-          value: value.name,
-          options: [
-            for (final action in NameAction.values)
-              if (action != unused) (action.name, action.label),
-          ],
-          onChanged: set,
+      ConsoleFormRow('Faders', [
+        _toggle(
+          'Larger fader touch targets',
+          'Large targets',
+          prefs.largeTargets,
+          prefs.setLargeTargets,
         ),
-    ],
-  );
-}
-
-class _FadersDetail extends StatelessWidget {
-  final SettingsStore store;
-  const _FadersDetail({required this.store});
-
-  @override
-  Widget build(BuildContext context) {
-    final prefs = store.prefs;
-    final soloScope = store.exclusiveSoloScope;
-    return ConsoleSections(
-      children: [
-        _LargeTargets(prefs),
-        _SwitchRow(
-          'Select on fader touch',
-          value: prefs.selectOnFaderTouch,
-          onChanged: prefs.setSelectOnFaderTouch,
-        ),
-        _SwitchRow(
-          'Follow last solo',
-          value: prefs.followLastSolo,
-          onChanged: prefs.setFollowLastSolo,
-        ),
-        _SwitchRow(
-          'Same channel on devices',
-          value: prefs.followSelection,
-          onChanged: prefs.setFollowSelection,
-        ),
+        if (!own)
+          _toggle(
+            'Select on fader touch',
+            'Select on touch',
+            prefs.selectOnFaderTouch,
+            prefs.setSelectOnFaderTouch,
+          ),
+      ]),
+      if (!own) ...[
+        ConsoleFormRow('Selected channel', [
+          _toggle(
+            'Follow last solo',
+            'Follow solo',
+            prefs.followLastSolo,
+            prefs.setFollowLastSolo,
+          ),
+          _toggle(
+            'Same channel on devices',
+            'Same on devices',
+            prefs.followSelection,
+            prefs.setFollowSelection,
+          ),
+        ]),
         if (soloScope != null)
-          _SwitchRow(
-            'Exclusive solo',
-            value: prefs.exclusiveSolo(soloScope),
-            onChanged: (v) async {
-              if (store.exclusiveSoloScope != soloScope) {
-                throw StateError('Mixer changed. Reopen this setting.');
-              }
-              await prefs.setExclusiveSolo(soloScope, v);
-            },
-          ),
-      ],
-    );
-  }
-}
-
-/// What the app does when it starts, and when its window closes.
-class _StartupDetail extends StatefulWidget {
-  final PrefsService prefs;
-  final DesktopIntegration? desktop;
-  const _StartupDetail({required this.prefs, this.desktop});
-
-  @override
-  State<_StartupDetail> createState() => _StartupDetailState();
-}
-
-class _StartupDetailState extends State<_StartupDetail> {
-  @override
-  Widget build(BuildContext context) {
-    final prefs = widget.prefs;
-    return ConsoleSections(
-      children: [
-        _ChoiceRow(
-          'Start on',
-          value: prefs.startupDest,
-          options: const [
-            ('connections', 'Connections'),
-            ('last', 'Last mixer'),
-          ],
-          onChanged: prefs.setStartupDest,
-        ),
-        _SwitchRow(
-          'Find mixers automatically',
-          value: prefs.autoFind,
-          onChanged: prefs.setAutoFind,
-        ),
-        _SwitchRow(
-          'Reconnect to the last mixer',
-          value: prefs.reconnectLast,
-          onChanged: prefs.setReconnectLast,
-        ),
-        if (widget.desktop case final desktop?) ...[
-          _SwitchRow(
-            'Close to tray',
-            value: desktop.closeToTray,
-            onChanged: (value) async {
-              await desktop.setCloseToTray(value);
-              if (mounted) setState(() {});
-            },
-          ),
-          if (desktop.startupSupported)
-            _SwitchRow(
-              'Start at sign-in in the tray',
-              value: desktop.startAtSignIn,
-              onChanged: (value) async {
-                await desktop.setStartAtSignIn(value);
-                if (mounted) setState(() {});
+          ConsoleFormRow('Solo', [
+            _toggle(
+              'Exclusive solo',
+              'One at a time',
+              prefs.exclusiveSolo(soloScope),
+              (on) async {
+                if (store.exclusiveSoloScope != soloScope) {
+                  throw StateError('Mixer changed. Reopen this setting.');
+                }
+                await prefs.setExclusiveSolo(soloScope, on);
               },
             ),
-        ],
+          ]),
+        ConsoleFormRow('Channel names', _names(prefs)),
+        ConsoleFormRow(
+          'Start on',
+          _choices('Start on', prefs.startupDest, const [
+            ('connections', 'Connections'),
+            ('last', 'Last mixer'),
+          ], prefs.setStartupDest),
+        ),
+        ConsoleFormRow('When it starts', [
+          _toggle(
+            'Find mixers automatically',
+            'Find mixers',
+            prefs.autoFind,
+            prefs.setAutoFind,
+          ),
+          _toggle(
+            'Reconnect to the last mixer',
+            'Reconnect',
+            prefs.reconnectLast,
+            prefs.setReconnectLast,
+          ),
+        ]),
+        if (widget.desktop case final desktop?)
+          ConsoleFormRow('Tray', [
+            _toggle(
+              'Close to tray',
+              'Close to tray',
+              desktop.closeToTray,
+              (on) => _ofDesktop(desktop.setCloseToTray(on)),
+            ),
+            if (desktop.startupSupported)
+              _toggle(
+                'Start at sign-in in the tray',
+                'Start at sign-in',
+                desktop.startAtSignIn,
+                (on) => _ofDesktop(desktop.setStartAtSignIn(on)),
+              ),
+          ]),
       ],
-    );
+    ]);
   }
+
+  /// What a tap, a double tap and a hold on the name of a channel do.
+  List<Widget> _names(PrefsService prefs) => [
+    for (final (label, value, unused, set) in [
+      ('Tap', prefs.nameGestures.tap, NameAction.none, prefs.setNameTap),
+      (
+        'Double tap',
+        prefs.nameGestures.doubleTap,
+        NameAction.select,
+        prefs.setNameDoubleTap,
+      ),
+      ('Hold', prefs.nameGestures.hold, NameAction.select, prefs.setNameHold),
+    ])
+      _Key(
+        '$label on a channel name',
+        label: label,
+        value: value.label,
+        trailing: Icons.arrow_drop_down,
+        onTap: (key) async {
+          final chosen = await showAnchoredMenu<NameAction>(key, [
+            for (final action in NameAction.values)
+              if (action != unused)
+                CheckedPopupMenuItem(
+                  value: action,
+                  checked: action == value,
+                  height: AppDesign.controlHeight,
+                  child: Text(action.label),
+                ),
+          ]);
+          if (chosen != null && chosen != value) await set(chosen.name);
+        },
+      ),
+  ];
 }

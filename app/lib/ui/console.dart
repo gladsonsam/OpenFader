@@ -52,5 +52,6 @@ export 'layout/console_progress_card.dart';
 export 'layout/console_status.dart';
 export 'layout/console_status_line.dart';
 export 'layout/console_page.dart';
+export 'layout/console_form.dart';
 export 'layout/console_processor.dart';
 export 'overlays/console_more.dart';
