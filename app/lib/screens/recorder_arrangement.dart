@@ -51,8 +51,15 @@ class RecorderArrangement extends StatefulWidget {
 }
 
 class _RecorderArrangementState extends State<RecorderArrangement> {
-  static const _maxZoom = 256.0;
-  double _zoom = 1;
+  /// The shortest part that fills the view, whatever the length of the take.
+  static const _leastSeconds = 1.0;
+  double _zoom = 1, _maxZoom = 1;
+
+  /// Where the view goes together with a new [_zoom], when both are laid out.
+  double? _nextOffset;
+
+  /// The length that [_zoom] belongs to. It grows while a take is recorded.
+  double? _zoomFrames;
   bool _trackpadNavigation = false;
   Offset _trackpadFocus = Offset.zero;
   bool _followRecording = true;
@@ -206,14 +213,10 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
       _seekTo = to;
       _seekTake = widget.store.state['selected_take_id'];
     });
-    _scrollAfterLayout((position) {
-      final x =
-          to / frames * (position.maxScrollExtent + position.viewportDimension);
-      final inside =
-          x >= position.pixels &&
-          x <= position.pixels + position.viewportDimension;
-      return inside ? position.pixels : x - position.viewportDimension / 2;
-    });
+    if (_horizontal.hasClients) {
+      final x = to / frames * _view * _zoom;
+      if (x < _offset || x > _offset + _view) _place(_zoom, x - _view / 2);
+    }
     _sendSeek();
   }
 
@@ -281,18 +284,64 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
   double _pinchSpan = 1;
   double _pinchZoom = 1;
   double _pinchAnchor = 0;
-  int _gestureRevision = 0;
+
+  double get _view => _horizontal.position.viewportDimension;
+  double get _offset => _nextOffset ?? _horizontal.offset;
+
+  /// Shows the tracks at [zoom] from [offset] on, both in the same frame.
+  void _place(double zoom, double offset) {
+    final next = zoom.clamp(1.0, _maxZoom);
+    final to = offset.clamp(0.0, _view * (next - 1));
+    if (next == _zoom && _nextOffset == null) {
+      if (to != _horizontal.offset) _horizontal.jumpTo(to);
+      return;
+    }
+    // A view that still glides stops here.
+    if (_horizontal.position.isScrollingNotifier.value) {
+      _horizontal.jumpTo(_horizontal.offset);
+    }
+    setState(() {
+      _zoom = next;
+      _nextOffset = to;
+    });
+  }
+
+  /// Before the tracks are laid out in [view] pixels.
+  void _takePlace(double view) {
+    final next = _nextOffset;
+    _nextOffset = null;
+    if (next == null || !_horizontal.hasClients) return;
+    final position = _horizontal.position;
+    final end = math.max(view, view * _zoom) - view;
+    if (view == position.viewportDimension && end == position.maxScrollExtent) {
+      // Nothing gets another size, so nothing would be drawn again.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_horizontal.hasClients || _nextOffset != null) return;
+        _horizontal.jumpTo(
+          next.clamp(0.0, _horizontal.position.maxScrollExtent),
+        );
+      });
+    } else {
+      position.correctPixels(next.clamp(0.0, end));
+    }
+  }
+
+  /// Two fingers at [x] in the view. What is under them stays there.
+  void _startNavigation(double x) {
+    _pinchZoom = _zoom;
+    _pinchAnchor = (_offset + x) / (_view * _zoom);
+  }
+
+  void _navigate(double scale, double x) {
+    final zoom = (_pinchZoom * scale).clamp(1.0, _maxZoom);
+    _place(zoom, _pinchAnchor * _view * zoom - x);
+  }
 
   void _startPinch() {
     if (_touches.length != 2 || !_horizontal.hasClients) return;
     final points = _touches.values.toList();
-    final focus = (points[0] + points[1]) / 2;
-    final position = _horizontal.position;
     _pinchSpan = math.max(1, (points[0] - points[1]).distance);
-    _pinchZoom = _zoom;
-    _pinchAnchor =
-        (position.pixels + focus.dx) /
-        (position.maxScrollExtent + position.viewportDimension);
+    _startNavigation((points[0].dx + points[1].dx) / 2);
     setState(() {
       _touchNavigation = true;
       _followRecording = false;
@@ -303,31 +352,10 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
   void _movePinch() {
     if (!_touchNavigation || _touches.length != 2) return;
     final points = _touches.values.toList();
-    final focus = (points[0] + points[1]) / 2;
-    final next = (_pinchZoom * (points[0] - points[1]).distance / _pinchSpan)
-        .clamp(1.0, _maxZoom);
-    setState(() {
-      _zoom = next;
-      _followRecording = false;
-    });
-    _scrollAfterLayout(
-      (position) =>
-          _pinchAnchor *
-              (position.maxScrollExtent + position.viewportDimension) -
-          focus.dx,
+    _navigate(
+      (points[0] - points[1]).distance / _pinchSpan,
+      (points[0].dx + points[1].dx) / 2,
     );
-  }
-
-  /// Scrolls once the new zoom has laid out, unless a newer gesture started.
-  void _scrollAfterLayout(double Function(ScrollPosition position) target) {
-    final revision = ++_gestureRevision;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_horizontal.hasClients || revision != _gestureRevision) {
-        return;
-      }
-      final position = _horizontal.position;
-      _horizontal.jumpTo(target(position).clamp(0.0, position.maxScrollExtent));
-    });
   }
 
   /// What was dragged over becomes the marked part. Less than a finger is
@@ -401,7 +429,8 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
       _touchNavigation = false;
       _trackpadNavigation = false;
       _zoom = 1;
-      _gestureRevision++;
+      _zoomFrames = null;
+      _nextOffset = null;
     }
   }
 
@@ -409,29 +438,13 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     if (mounted) setState(() {});
   }
 
+  /// Keeps what is at [focusX] in the view, or in the middle of it.
   void _setZoom(double value, {double? focusX}) {
     final next = value.clamp(1.0, _maxZoom);
-    if (next == _zoom) return;
-    final focus =
-        focusX ??
-        (_horizontal.hasClients
-            ? _horizontal.position.viewportDimension / 2
-            : 0);
-    final anchor = _horizontal.hasClients
-        ? (_horizontal.offset + focus) /
-              (_horizontal.position.maxScrollExtent +
-                  _horizontal.position.viewportDimension)
-        : 0.0;
-    setState(() {
-      _zoom = next;
-      _followRecording = false;
-    });
-    _scrollAfterLayout(
-      (position) => next == 1
-          ? 0.0
-          : anchor * (position.maxScrollExtent + position.viewportDimension) -
-                focus,
-    );
+    if (next == _zoom || !_horizontal.hasClients) return;
+    final focus = focusX ?? _view / 2;
+    _followRecording = false;
+    _place(next, (_offset + focus) * next / _zoom - focus);
   }
 
   /// Hears the wheel over [child]. Only [overTimes] a zoom keeps the time under
@@ -490,12 +503,8 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
 
   void _trackpadStart(PointerPanZoomStartEvent event) {
     if (!_horizontal.hasClients) return;
-    final position = _horizontal.position;
     _trackpadFocus = event.localPosition;
-    _pinchZoom = _zoom;
-    _pinchAnchor =
-        (position.pixels + _trackpadFocus.dx) /
-        (position.maxScrollExtent + position.viewportDimension);
+    _startNavigation(_trackpadFocus.dx);
     setState(() {
       _trackpadNavigation = true;
       _followRecording = false;
@@ -503,16 +512,9 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
   }
 
   void _trackpadUpdate(PointerPanZoomUpdateEvent event) {
-    if (!_trackpadNavigation) return;
-    setState(() => _zoom = (_pinchZoom * event.scale).clamp(1.0, _maxZoom));
+    if (!_trackpadNavigation || !_horizontal.hasClients) return;
     _scrollBy(_vertical, -event.panDelta.dy);
-    _scrollAfterLayout(
-      (position) =>
-          _pinchAnchor *
-              (position.maxScrollExtent + position.viewportDimension) -
-          _trackpadFocus.dx -
-          event.pan.dx,
-    );
+    _navigate(event.scale, _trackpadFocus.dx + event.pan.dx);
   }
 
   @override
@@ -661,6 +663,13 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     });
   }
 
+  /// The frames that [_peaks] go over.
+  (num, num)? get _peaksRange {
+    final from = _peaks.firstOrNull?['start_frame'];
+    final to = _peaks.lastOrNull?['end_frame'];
+    return from is num && to is num && to > from ? (from, to) : null;
+  }
+
   double get _waveformGain =>
       widget.enlargeWaveforms ? math.pow(10, 24 / 20).toDouble() : 1;
 
@@ -806,6 +815,14 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                 (active ? (s['recorded_frames'] as num?)?.toDouble() : null) ??
                 rate * 30,
           );
+    _maxZoom = math.max(1, frames / rate / _leastSeconds);
+    if (recording || take != null) {
+      // The tracks keep their scale and place when the timeline gets longer.
+      if (_zoom > 1) {
+        _zoom = (_zoom * frames / (_zoomFrames ?? frames)).clamp(1.0, _maxZoom);
+      }
+      _zoomFrames = frames;
+    }
     final position =
         (s['transport'] == 'recording'
                 ? s['recorded_frames']
@@ -825,6 +842,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
         final labelWidth = RecorderArrangement.labelWidth(
           arrangementConstraints.maxWidth,
         );
+        _takePlace(math.max(1, arrangementConstraints.maxWidth - labelWidth));
         // A phone on its side has room for one line.
         final short =
             arrangementConstraints.maxHeight < AppDesign.touchTarget * 4;
@@ -949,6 +967,20 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                         recording ? null : take?['id'] as String?,
                         (take?['duration_frames'] as num?)?.toInt() ?? 0,
                         rate,
+                      );
+                      final from = widget.loopStartFrame;
+                      final to = widget.loopEndFrame;
+                      final loop = from == null || to == null
+                          ? null
+                          : (from / frames, to / frames);
+                      Widget inView(CustomPainter painter) => Positioned(
+                        left: scrollOffset,
+                        width: viewport,
+                        top: 0,
+                        bottom: 0,
+                        child: RepaintBoundary(
+                          child: CustomPaint(painter: painter),
+                        ),
                       );
                       return Stack(
                         children: [
@@ -1091,74 +1123,76 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                                               // Each in a layer of its own:
                                               // the waveforms cost most and
                                               // change least.
+                                              // Only what is in view is
+                                              // drawn: a long take is many
+                                              // screens wide.
                                               Stack(
-                                                fit: StackFit.expand,
+                                                clipBehavior: Clip.none,
                                                 children: [
-                                                  RepaintBoundary(
-                                                    child: CustomPaint(
-                                                      painter: _LanesPainter(
-                                                        palette: p,
-                                                        laneHeight: laneHeight,
-                                                        colors: colors,
-                                                        clip: recording
-                                                            ? recordedFrames /
-                                                                  frames
-                                                            : take == null
-                                                            ? 0
-                                                            : 1,
-                                                      ),
+                                                  inView(
+                                                    _LanesPainter(
+                                                      palette: p,
+                                                      laneHeight: laneHeight,
+                                                      colors: colors,
+                                                      start: -scrollOffset,
+                                                      end:
+                                                          (recording
+                                                                  ? recordedFrames /
+                                                                        frames
+                                                                  : take == null
+                                                                  ? 0
+                                                                  : 1) *
+                                                              width -
+                                                          scrollOffset,
+                                                      view: viewport,
                                                     ),
                                                   ),
-                                                  RepaintBoundary(
-                                                    child: CustomPaint(
-                                                      painter: _TimelinePainter(
-                                                        palette: p,
-                                                        laneHeight: laneHeight,
-                                                        frames: frames,
-                                                        rate: rate,
-                                                        visibleStart:
-                                                            scrollOffset /
-                                                            width,
-                                                        visibleEnd:
-                                                            (scrollOffset +
-                                                                viewport) /
-                                                            width,
-                                                        laneCount: laneCount,
-                                                        marking: _marking,
-                                                        loopStart:
-                                                            (widget.loopStartFrame ==
-                                                                null
-                                                            ? null
-                                                            : widget.loopStartFrame! /
-                                                                  frames),
-                                                        loopEnd:
-                                                            (widget.loopEndFrame ==
-                                                                null
-                                                            ? null
-                                                            : widget.loopEndFrame! /
-                                                                  frames),
-                                                      ),
+                                                  inView(
+                                                    _TimelinePainter(
+                                                      palette: p,
+                                                      laneHeight: laneHeight,
+                                                      laneCount: laneCount,
+                                                      seconds: frames / rate,
+                                                      width: width,
+                                                      offset: scrollOffset,
+                                                      marking: _marking,
+                                                      loop: loop,
                                                     ),
                                                   ),
-                                                  RepaintBoundary(
-                                                    child: CustomPaint(
-                                                      painter: _WavesPainter(
-                                                        palette: p,
-                                                        waveformGain:
-                                                            _waveformGain,
-                                                        laneHeight: laneHeight,
-                                                        frames: frames,
-                                                        peaks: _peaks,
-                                                        colors: colors,
+                                                  if (_peaksRange case (
+                                                    final from,
+                                                    final to,
+                                                  ))
+                                                    Positioned(
+                                                      left:
+                                                          from / frames * width,
+                                                      width:
+                                                          (to - from) /
+                                                          frames *
+                                                          width,
+                                                      top: 0,
+                                                      bottom: 0,
+                                                      child: RepaintBoundary(
+                                                        child: CustomPaint(
+                                                          painter: _WavesPainter(
+                                                            palette: p,
+                                                            waveformGain:
+                                                                _waveformGain,
+                                                            laneHeight:
+                                                                laneHeight,
+                                                            start: from,
+                                                            end: to,
+                                                            peaks: _peaks,
+                                                            colors: colors,
+                                                          ),
+                                                        ),
                                                       ),
                                                     ),
-                                                  ),
-                                                  RepaintBoundary(
-                                                    child: CustomPaint(
-                                                      painter: _PositionPainter(
-                                                        p,
-                                                        current / frames,
-                                                      ),
+                                                  inView(
+                                                    _PositionPainter(
+                                                      p,
+                                                      current / frames * width -
+                                                          scrollOffset,
                                                     ),
                                                   ),
                                                 ],
@@ -1280,13 +1314,20 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                                 child: IgnorePointer(
                                   child: ClipRect(
                                     child: CustomPaint(
-                                      painter: _StickyRulerPainter(
-                                        p,
-                                        frames,
-                                        rate,
-                                        current,
-                                        width,
-                                        scrollOffset,
+                                      painter: _RulerPainter(
+                                        times: _TimelinePainter(
+                                          palette: p,
+                                          seconds: frames / rate,
+                                          width: width,
+                                          offset: scrollOffset,
+                                          marking: _marking,
+                                          loop: loop,
+                                        ),
+                                        position: _PositionPainter(
+                                          p,
+                                          current / frames * width -
+                                              scrollOffset,
+                                        ),
                                       ),
                                     ),
                                   ),
@@ -1416,60 +1457,45 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
   }
 }
 
-class _StickyRulerPainter extends CustomPainter {
-  final ConsolePalette palette;
-  final double frames, rate, position, timelineWidth, offset;
-  const _StickyRulerPainter(
-    this.palette,
-    this.frames,
-    this.rate,
-    this.position,
-    this.timelineWidth,
-    this.offset,
-  );
+/// The times over the tracks. They stay when the tracks scroll up and down.
+class _RulerPainter extends CustomPainter {
+  _RulerPainter({required this.times, required this.position})
+    : super(repaint: times.marking);
+  final _TimelinePainter times;
+  final _PositionPainter position;
+
   @override
   void paint(Canvas canvas, Size size) {
-    canvas.save();
-    canvas.translate(-offset, 0);
-    final ruler = Size(timelineWidth, _RecorderArrangementState.rulerHeight);
-    canvas.drawRect(Offset.zero & ruler, Paint()..color = palette.well);
-    _TimelinePainter(
-      palette: palette,
-      laneHeight: 0,
-      frames: frames,
-      rate: rate,
-      visibleStart: offset / timelineWidth,
-      visibleEnd: (offset + size.width) / timelineWidth,
-      laneCount: 0,
-    ).paint(canvas, ruler);
-    _PositionPainter(palette, position / frames).paint(canvas, ruler);
-    canvas.restore();
+    canvas.drawRect(Offset.zero & size, Paint()..color = times.palette.well);
+    times.paint(canvas, size);
+    position.paint(canvas, size);
   }
 
   @override
-  bool shouldRepaint(covariant _StickyRulerPainter oldDelegate) =>
-      palette != oldDelegate.palette ||
-      frames != oldDelegate.frames ||
-      rate != oldDelegate.rate ||
-      position != oldDelegate.position ||
-      timelineWidth != oldDelegate.timelineWidth ||
-      offset != oldDelegate.offset;
+  bool shouldRepaint(covariant _RulerPainter old) =>
+      times.shouldRepaint(old.times) || position.shouldRepaint(old.position);
 }
 
 /// The lanes and the length of the take on them.
 class _LanesPainter extends CustomPainter {
-  const _LanesPainter({
+  /// An end that is not in [view] is kept just outside of it, so that a scroll
+  /// in the middle of the take draws nothing again.
+  _LanesPainter({
     required this.palette,
     required this.laneHeight,
     required this.colors,
-    required this.clip,
-  });
+    required double start,
+    required double end,
+    required double view,
+  }) : start = math.max(start, -_beside),
+       end = math.min(end, view + _beside);
+  static const _beside = AppDesign.spaceLg;
   final ConsolePalette palette;
   final double laneHeight;
   final List<Color> colors;
 
-  /// Part of the width that is recorded.
-  final double clip;
+  /// Of what is recorded.
+  final double start, end;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -1483,10 +1509,9 @@ class _LanesPainter extends CustomPainter {
               ? palette.arrangementLane
               : palette.arrangementLaneAlt,
       );
-      if (clip > 0) {
-        final clipWidth = (clip * size.width).clamp(0.0, size.width);
+      if (end - start > 4) {
         final rect = RRect.fromRectAndRadius(
-          Rect.fromLTWH(2, y + 3, math.max(0, clipWidth - 4), laneHeight - 6),
+          Rect.fromLTRB(start + 2, y + 3, end - 2, y + laneHeight - 3),
           const Radius.circular(AppDesign.spaceXs),
         );
         canvas.drawRRect(
@@ -1507,19 +1532,22 @@ class _LanesPainter extends CustomPainter {
   bool shouldRepaint(covariant _LanesPainter old) =>
       old.palette != palette ||
       old.laneHeight != laneHeight ||
-      old.clip != clip ||
+      old.start != start ||
+      old.end != end ||
       !listEquals(old.colors, colors);
 }
 
-/// Where the take plays or records, from 0 to 1.
+/// Where the take plays or records.
 class _PositionPainter extends CustomPainter {
-  const _PositionPainter(this.palette, this.position);
+  const _PositionPainter(this.palette, this.x);
   final ConsolePalette palette;
-  final double position;
+
+  /// In the view.
+  final double x;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final x = position * size.width;
+    if (x < -7 || x > size.width + 7) return;
     final triangle = Path()
       ..moveTo(x - 7, 0)
       ..lineTo(x + 7, 0)
@@ -1537,63 +1565,64 @@ class _PositionPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _PositionPainter old) =>
-      old.palette != palette || old.position != position;
+      old.palette != palette || old.x != x;
 }
 
 /// The times and the loop.
 class _TimelinePainter extends CustomPainter {
   const _TimelinePainter({
     required this.palette,
-    required this.laneHeight,
-    required this.frames,
-    required this.rate,
-    required this.visibleStart,
-    required this.visibleEnd,
-    required this.laneCount,
-    this.loopStart,
-    this.loopEnd,
-    this.marking,
+    required this.seconds,
+    required this.width,
+    required this.offset,
+    required this.marking,
+    required this.loop,
+    this.laneHeight = 0,
+    this.laneCount = 0,
   }) : super(repaint: marking);
   final ConsolePalette palette;
   final double laneHeight;
+
+  /// None for the ruler, which has the times in words.
   final int laneCount;
-  final double frames, rate, visibleStart, visibleEnd;
-  final double? loopStart, loopEnd;
+
+  /// Of the whole timeline, and where the view of it starts.
+  final double seconds, width, offset;
+
+  /// As shares of the timeline.
+  final (double, double)? loop;
 
   /// The part being marked, shown in place of the other one.
-  final ValueNotifier<(double, double)?>? marking;
+  final ValueNotifier<(double, double)?> marking;
+
   @override
   void paint(Canvas canvas, Size size) {
-    final (from, to) = marking?.value ?? (loopStart, loopEnd);
-    if (from != null && to != null) {
-      canvas.drawRect(
-        Rect.fromLTRB(
-          math.min(from, to) * size.width,
-          _RecorderArrangementState.rulerHeight - 12,
-          math.max(from, to) * size.width,
-          _RecorderArrangementState.rulerHeight,
-        ),
-        Paint()..color = palette.accent,
+    final ruler = laneCount == 0;
+    if (marking.value ?? loop case (final from, final to)) {
+      final part = Rect.fromLTRB(
+        (math.min(from, to) * width - offset).clamp(0.0, size.width),
+        0,
+        (math.max(from, to) * width - offset).clamp(0.0, size.width),
+        size.height,
       );
-      canvas.drawRect(
-        Rect.fromLTRB(
-          math.min(from, to) * size.width,
-          0,
-          math.max(from, to) * size.width,
-          size.height,
-        ),
-        Paint()..color = palette.selectionFill,
-      );
+      if (ruler) {
+        canvas.drawRect(
+          Rect.fromLTRB(part.left, size.height - 12, part.right, size.height),
+          Paint()..color = palette.accent,
+        );
+      }
+      canvas.drawRect(part, Paint()..color = palette.selectionFill);
     }
     final grid = Paint()
       ..color = palette.line
       ..strokeWidth = 1;
-    for (var i = 0; i <= laneCount; i++) {
-      final y = _RecorderArrangementState.rulerHeight + i * laneHeight;
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
+    if (!ruler) {
+      for (var i = 0; i <= laneCount; i++) {
+        final y = _RecorderArrangementState.rulerHeight + i * laneHeight;
+        canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
+      }
     }
-    final duration = frames / rate;
-    final desiredStep = duration / size.width * 120;
+    final desiredStep = seconds / width * 120;
     final magnitude = math.pow(10, (math.log(desiredStep) / math.ln10).floor());
     final normalized = desiredStep / magnitude;
     final step =
@@ -1605,21 +1634,25 @@ class _TimelinePainter extends CustomPainter {
             : normalized <= 5
             ? 5
             : 10);
-    final firstTick = (visibleStart * duration / step).floor();
-    final lastTick = (visibleEnd * duration / step).ceil();
+    final digits = step < 1
+        ? math.max(1, -(math.log(step) / math.ln10 + 1e-9).floor())
+        : 0;
+    final scale = math.pow(10, digits).toInt();
+    final firstTick = (offset / width * seconds / step).floor();
+    final lastTick = ((offset + size.width) / width * seconds / step).ceil();
     for (var i = firstTick; i <= lastTick; i++) {
-      final seconds = i * step;
-      final x = seconds / duration * size.width;
+      final x = i * step / seconds * width - offset;
       canvas.drawLine(Offset(x, 0), Offset(x, size.height), grid);
-      final digits = step < 1
-          ? math.max(1, -(math.log(step) / math.ln10).floor())
-          : 0;
-      final secondsLabel = (seconds % 60)
-          .toStringAsFixed(digits)
-          .padLeft(digits == 0 ? 2 : digits + 3, '0');
+      if (!ruler) continue;
+      // Rounded once, or 59.99 would become 0:60.
+      final units = (i * step * scale).round();
+      final fraction = digits == 0
+          ? ''
+          : '.${'${units % scale}'.padLeft(digits, '0')}';
+      final whole = units ~/ scale;
       final text = TextPainter(
         text: TextSpan(
-          text: '${seconds ~/ 60}:$secondsLabel',
+          text: '${whole ~/ 60}:${'${whole % 60}'.padLeft(2, '0')}$fraction',
           style: AppDesign.type(AppDesign.body, color: palette.recorderMuted),
         ),
         textDirection: TextDirection.ltr,
@@ -1633,12 +1666,10 @@ class _TimelinePainter extends CustomPainter {
       old.laneHeight != laneHeight ||
       old.laneCount != laneCount ||
       old.palette != palette ||
-      old.frames != frames ||
-      old.rate != rate ||
-      old.visibleStart != visibleStart ||
-      old.visibleEnd != visibleEnd ||
-      old.loopStart != loopStart ||
-      old.loopEnd != loopEnd;
+      old.seconds != seconds ||
+      old.width != width ||
+      old.offset != offset ||
+      old.loop != loop;
 }
 
 /// One line from top to bottom for each step of [values], around [middle].
@@ -1669,13 +1700,17 @@ class _WavesPainter extends CustomPainter {
   const _WavesPainter({
     required this.palette,
     required this.laneHeight,
-    required this.frames,
+    required this.start,
+    required this.end,
     required this.peaks,
     required this.colors,
     required this.waveformGain,
   });
   final ConsolePalette palette;
-  final double laneHeight, frames, waveformGain;
+  final double laneHeight, waveformGain;
+
+  /// The frames that the layer goes over.
+  final num start, end;
   final List<Color> colors;
   final List<Map<String, dynamic>> peaks;
 
@@ -1685,11 +1720,12 @@ class _WavesPainter extends CustomPainter {
       ..color = palette.meter
       ..strokeWidth = 1;
     final amp = laneHeight / 2 - AppDesign.spaceSm;
+    final pixels = size.width / (end - start);
     for (final chunk in peaks) {
       final channels = chunk['channels'];
-      final start = chunk['start_frame'];
-      final end = chunk['end_frame'];
-      if (channels is! List || start is! num || end is! num) {
+      final from = chunk['start_frame'];
+      final to = chunk['end_frame'];
+      if (channels is! List || from is! num || to is! num) {
         continue;
       }
       for (
@@ -1704,8 +1740,8 @@ class _WavesPainter extends CustomPainter {
           PointMode.lines,
           _waveLines(
             values,
-            left: start / frames * size.width,
-            step: (end - start) / (values.length / 2) / frames * size.width,
+            left: (from - start) * pixels,
+            step: (to - from) / (values.length / 2) * pixels,
             middle:
                 _RecorderArrangementState.rulerHeight +
                 channel * laneHeight +
@@ -1728,7 +1764,8 @@ class _WavesPainter extends CustomPainter {
       old.peaks != peaks ||
       old.waveformGain != waveformGain ||
       old.palette != palette ||
-      old.frames != frames;
+      old.start != start ||
+      old.end != end;
 }
 
 class _OverviewPainter extends CustomPainter {
@@ -1800,10 +1837,11 @@ class _OverviewViewPainter extends CustomPainter {
 
   @override
   void paint(Canvas c, Size size) {
+    final width = math.max(viewport * size.width, AppDesign.spaceXs);
     final rect = Rect.fromLTWH(
-      offset * size.width,
+      math.min(offset * size.width, size.width - width),
       0,
-      viewport * size.width,
+      width,
       size.height,
     );
     c.drawRect(rect, Paint()..color = p.selectionFill);
