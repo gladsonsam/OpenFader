@@ -27,7 +27,7 @@ use std::{
     io,
     path::PathBuf,
     sync::{
-        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering},
         Arc, Mutex, MutexGuard,
     },
     thread::{self, JoinHandle},
@@ -210,6 +210,8 @@ struct Shared {
     /// Of the interface itself, as its driver tells.
     input_delay: AtomicU32,
     output_delay: AtomicU32,
+    /// Thread of the input callback, 0 before the first frame.
+    input_thread: AtomicUsize,
     misses: AtomicU64,
     gaps: AtomicU64,
     slots: [Slot; MAX_CHANNELS],
@@ -640,6 +642,13 @@ pub(crate) struct InsertTap {
     ring: rtrb::Producer<Frame>,
     shared: Arc<Shared>,
     rate: u32,
+    known: bool,
+}
+
+/// A number no other living thread has, never 0. Neither locks nor allocates.
+fn this_thread() -> usize {
+    thread_local!(static HERE: u8 = const { 0 });
+    HERE.with(|here| std::ptr::from_ref(here).addr())
 }
 
 fn frames_of(time: Duration, rate: u32) -> u32 {
@@ -648,6 +657,10 @@ fn frames_of(time: Duration, rate: u32) -> u32 {
 
 impl InsertTap {
     pub(crate) fn push(&mut self, samples: &[i32]) {
+        if !std::mem::replace(&mut self.known, true) {
+            let thread = &self.shared.input_thread;
+            thread.store(this_thread(), Ordering::Release);
+        }
         let mut frame = [0; MAX_CHANNELS];
         let n = samples.len().min(MAX_CHANNELS);
         frame[..n].copy_from_slice(&samples[..n]);
@@ -704,6 +717,8 @@ pub(crate) struct Engine {
     rate: usize,
     /// Both callbacks come one after the other on one thread.
     together: bool,
+    /// Whether that is so was looked at.
+    compared: bool,
     raised: bool,
     /// The new block, `LARGEST` frames for each input.
     planes: Vec<f32>,
@@ -819,6 +834,15 @@ impl Engine {
             }
             self.clock.waiting = true;
             self.interrupt();
+        }
+        if !self.compared {
+            // Before the first frame, so nothing was heard yet.
+            let input = self.shared.input_thread.load(Ordering::Acquire);
+            self.compared = input != 0;
+            if input == this_thread() {
+                self.together = true;
+                self.clock.cushion = 0;
+            }
         }
         let ready = self.input.slots();
         let clock = &mut self.clock;
@@ -1242,8 +1266,8 @@ pub(crate) struct InsertSetup {
     pub(crate) inputs: usize,
     pub(crate) outputs: usize,
     pub(crate) rate: u32,
-    /// Both callbacks come in turn on one thread. Else the output stays a
-    /// block behind, against jitter.
+    /// Both callbacks are known to come in turn on one thread. Else the engine
+    /// looks; on two threads the output stays a block behind, against jitter.
     pub(crate) together: bool,
     pub(crate) switch: InsertSwitch,
     pub(crate) input_failed: Arc<AtomicBool>,
@@ -1291,6 +1315,7 @@ impl LiveInserts {
             delay: AtomicU32::new(0),
             input_delay: AtomicU32::new(0),
             output_delay: AtomicU32::new(0),
+            input_thread: AtomicUsize::new(0),
             misses: AtomicU64::new(0),
             gaps: AtomicU64::new(0),
             slots: std::array::from_fn(slot),
@@ -1310,6 +1335,7 @@ impl LiveInserts {
             outputs,
             rate: rate as usize,
             together,
+            compared: together,
             raised: false,
             planes: vec![1.0; inputs * LARGEST],
             chains: std::array::from_fn(|_| None),
@@ -1332,6 +1358,7 @@ impl LiveInserts {
             ring: tap,
             shared: shared.clone(),
             rate,
+            known: false,
         };
         let control = Arc::new(Mutex::new(Control {
             shared,

@@ -1359,8 +1359,7 @@ impl RecorderService {
             inputs: session.channels,
             outputs: usize::from(outputs),
             rate,
-            // One driver, or one thread of the system for the whole device.
-            together: cfg!(any(windows, target_os = "macos")),
+            together: cfg!(windows),
             switch,
             input_failed: session.signal.failed.clone(),
             output_failed: output_failed.clone(),
