@@ -62,6 +62,12 @@ missing, for example in the container. `POST /plugins/command` takes
 in `src/plugins/mod.rs`. Remote devices get `available: false` with a `reason`,
 and every command is refused for them.
 
+Nothing is loaded before somebody opens a rack or plays something: `scope` is
+null until then, and `scope` as a command opens one. A take is refused while
+live inserts run. `racks` names the channels with plugins in every saved rack.
+`folders` lists where plugins are looked for; `set_folders` replaces those that
+the user added. `copy_chain` puts the plugins of a chain on other channels.
+
 `inserts` in the recorder state describes the live inserts: an input, through
 its plugins, to an output of the same interface. These are actions of
 `POST /command`, with inputs and outputs counted from zero:
@@ -81,7 +87,8 @@ hold the input without plugins.
 
 The files are in `plugins/` in the data folder. They are not part of the takes.
 An `export_take` with `format: "native"` also holds the plugins of the take and
-their settings.
+their settings. `note` in the answer names plugins whose settings could not be
+saved now.
 
 ## Desktop lifecycle contract
 
