@@ -131,6 +131,7 @@ class LayoutEdit {
   /// Without a tab a narrow window starts with only the strips.
   void begin([EditTab? open]) {
     if (_active || _mixer._disposed) return;
+    _spot = null;
     _atPiece = null;
     _mixer.endSpill();
     _mixer.endGain();
