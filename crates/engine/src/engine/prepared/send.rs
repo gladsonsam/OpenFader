@@ -640,8 +640,11 @@ impl Engine {
                 .collect()
         };
         let preamp = drv.guarded_preamp_writes() && id == "gain" && !expected.is_empty();
-        let linked = scope.as_ref().is_some_and(|(_, link, _)| link.is_some());
-        let send = drv.guarded_send_writes() && (linked || !row.into.is_empty());
+        // A destination can have neither a strip nor a link.
+        let known = scope
+            .as_ref()
+            .is_some_and(|(_, link, family)| link.is_some() || family != "assignment");
+        let send = drv.guarded_send_writes() && (known || !row.into.is_empty());
         if routed || preamp || send || bus {
             drv.recall_param_guarded_checked(target, id, value.clone(), &expected, &check)
                 .await

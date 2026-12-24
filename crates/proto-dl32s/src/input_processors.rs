@@ -5,14 +5,17 @@ use openfader_core::{
     input_processors::{member, segmented_domain, writable},
     ParamValue, StripId,
 };
-use openfader_transport::mackie::{MackieSession, REQUEST_TIMEOUT, VALUE_TYPE_PARAM};
+use openfader_transport::mackie::{
+    MackieSession, REQUEST_TIMEOUT, VALUE_TYPE_MUTE_GROUP, VALUE_TYPE_PARAM,
+};
 use serde_json::{json, Value};
 use std::sync::atomic::Ordering;
 
 pub(super) struct Refresh {
     generation: u64,
     tx: tokio::sync::watch::Sender<()>,
-    pending: std::sync::Arc<std::sync::Mutex<std::collections::BTreeSet<u32>>>,
+    /// Value bank and address of each word to read back.
+    pending: std::sync::Arc<std::sync::Mutex<std::collections::BTreeSet<(u8, u32)>>>,
 }
 
 fn processor_ids(table: &ChannelBlock, processor: &str) -> Vec<&'static str> {
@@ -43,6 +46,19 @@ fn native_addresses(table: &ChannelBlock, channel: u32, ids: &[&str]) -> anyhow:
 fn processor_addresses(strip: StripId, processor: &str) -> anyhow::Result<Vec<u32>> {
     let (table, channel) = crate::strips::resolve(strip)?;
     native_addresses(table, channel, &processor_ids(table, processor))
+}
+
+/// One setting on the strip and on the strip it can be linked to.
+fn pair_addresses(strip: StripId, native: &str) -> anyhow::Result<Vec<u32>> {
+    let (table, channel) = crate::strips::resolve(strip)?;
+    if table.field("stereo_link").is_err() {
+        return Ok(vec![table.address(channel, native)?]);
+    }
+    let left = channel - (channel - 1) % 2;
+    [left, left + 1]
+        .into_iter()
+        .map(|member| table.address(member, native))
+        .collect()
 }
 
 fn capture(
@@ -245,8 +261,8 @@ impl Dl32sDriver {
 }
 
 impl Dl32sDriver {
-    /// One worker per live session, one read-only request after a quiet DSP
-    /// burst. A continuous drag postpones the bulk read instead of flooding
+    /// One worker per live session, one read-only request after a quiet
+    /// burst of edits. A continuous drag postpones the bulk read instead of flooding
     /// the desk. No-op writes also need proof: ACK never clears pending words.
     pub(super) fn start_input_refresh(&self, generation: u64) {
         let (tx, mut rx) = tokio::sync::watch::channel(());
@@ -286,32 +302,55 @@ impl Dl32sDriver {
                 let Some(session) = guard.as_ref().filter(|s| s.is_alive()) else {
                     return;
                 };
-                let addresses = std::mem::take(&mut *pending.lock().unwrap())
-                    .into_iter()
-                    .collect::<Vec<_>>();
-                if let Err(error) = crate::native_refresh::parameters(session, &addresses).await {
-                    // No replay/retry and no fabricated evidence. UI continues
-                    // to report waiting for verified readback if this fails.
-                    openfader_core::diagnostic!("dl32s: input DSP readback request failed (edits remain unverified): {error:#}");
+                let words = std::mem::take(&mut *pending.lock().unwrap());
+                let bank = |wanted: u8| {
+                    words
+                        .iter()
+                        .filter(|(bank, _)| *bank == wanted)
+                        .map(|(_, address)| *address)
+                        .collect::<Vec<_>>()
+                };
+                let read = async {
+                    crate::native_refresh::parameters(session, &bank(VALUE_TYPE_PARAM)).await?;
+                    crate::native_refresh::globals(session, &bank(VALUE_TYPE_MUTE_GROUP)).await
+                };
+                if let Err(error) = read.await {
+                    // No write is repeated and no value is assumed. The words
+                    // stay unconfirmed and are read with the next edit.
+                    openfader_core::diagnostic!("dl32s: readback request failed (edits remain unverified): {error:#}");
+                    pending.lock().unwrap().extend(words);
                 }
             }
         });
     }
 
+    /// Read back a strip setting: with its whole processor, or else with the
+    /// same setting of the strip it can be linked to.
     pub(super) fn schedule_input_refresh(&self, strip: StripId, native: &str) {
         let id = crate::input::canonical_for_table_key(native).unwrap_or(native);
-        let Some(processor) = ["eq", "gate", "compressor"]
+        let processor = ["eq", "gate", "compressor"]
             .into_iter()
-            .find(|p| member(p, id))
-        else {
-            return;
+            .find(|p| member(p, id));
+        let addresses = match processor {
+            Some(processor) => processor_addresses(strip, processor),
+            None => pair_addresses(strip, native),
         };
-        let Ok(addresses) = processor_addresses(strip, processor) else {
-            return;
-        };
+        if let Ok(addresses) = addresses {
+            self.schedule_readback(VALUE_TYPE_PARAM, addresses);
+        }
+    }
+
+    /// Ask for these words once the edits pause. The mixer never reports a
+    /// change to the client that made it. Also after a write without an
+    /// answer, which may have arrived.
+    pub(super) fn schedule_readback(&self, bank: u8, addresses: impl IntoIterator<Item = u32>) {
         if let Some(refresh) = self.input_refresh.lock().unwrap().as_ref() {
             if refresh.generation == self.generation.load(Ordering::Acquire) {
-                refresh.pending.lock().unwrap().extend(addresses);
+                refresh
+                    .pending
+                    .lock()
+                    .unwrap()
+                    .extend(addresses.into_iter().map(|address| (bank, address)));
                 refresh.tx.send_replace(());
             }
         }

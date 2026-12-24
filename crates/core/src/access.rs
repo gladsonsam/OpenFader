@@ -29,7 +29,10 @@ pub fn send_field(field: &str) -> Option<(&str, u16, &str)> {
         .find(|&prefix| head.starts_with(prefix))?;
     let number = head[family.len()..].parse().ok()?;
     let recognized = match family {
-        "send" => matches!(leaf, "level" | "pan" | "tap" | "grpon" | "on" | "pre"),
+        "send" => matches!(
+            leaf,
+            "level" | "mute" | "pan" | "tap" | "grpon" | "on" | "pre"
+        ),
         "aux" | "fx" => matches!(leaf, "level" | "mute" | "pan"),
         _ => false,
     };

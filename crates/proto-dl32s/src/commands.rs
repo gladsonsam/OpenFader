@@ -156,9 +156,11 @@ impl Dl32sDriver {
                 })
         };
         anyhow::ensure!(valid(), "Output master context changed");
-        session
+        let sent = session
             .write_int_guarded(address, raw, VALUE_TYPE_PARAM, &valid)
-            .await?;
+            .await;
+        self.schedule_readback(VALUE_TYPE_PARAM, [address]);
+        sent?;
         anyhow::ensure!(
             context()
                 && session.is_alive()

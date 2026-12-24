@@ -12,7 +12,7 @@ pub enum OutputRelationshipState {
     Unknown,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, Serialize, Deserialize)]
 pub struct OutputRelationship {
     pub id: String,
     pub label: String,
@@ -22,10 +22,29 @@ pub struct OutputRelationship {
     /// Exact opaque control-family ID to authoritative member key.
     /// Empty for unlinked/unknown; linked values must belong to members.
     pub canonical: BTreeMap<String, String>,
+    /// Send settings that have no value of their own now, with the reason. The
+    /// mixer may still hold an old value for them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub unavailable_sends: BTreeMap<String, String>,
     pub generation: u64,
     pub revision: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unavailable_reason: Option<String>,
+}
+
+/// `unavailable_sends` is left out: it cannot change without a new revision, and
+/// an app that does not know the field returns a relationship without it.
+impl PartialEq for OutputRelationship {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.label == other.label
+            && self.members == other.members
+            && self.state == other.state
+            && self.canonical == other.canonical
+            && self.generation == other.generation
+            && self.revision == other.revision
+            && self.unavailable_reason == other.unavailable_reason
+    }
 }
 
 impl OutputRelationship {

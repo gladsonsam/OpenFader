@@ -1,7 +1,9 @@
 //! Group membership, assignment labels, solo and stereo-link policy.
 use crate::{addrs, input::decode_push_value, Dl32sDriver};
 use openfader_core::{ParamValue, StripId};
-use openfader_transport::mackie::{MUTE_GROUP_COUNT, VALUE_TYPE_PARAM};
+use openfader_transport::mackie::{
+    MUTE_GROUP_BASE_ADDRESS, MUTE_GROUP_COUNT, VALUE_TYPE_MUTE_GROUP, VALUE_TYPE_PARAM,
+};
 
 // Type-2 input Solo: CH7=29 and CH8=30 independently verified against
 // the desk, 2026-10-25. The contiguous input bank starts at CH1=23.
@@ -69,10 +71,20 @@ impl Dl32sDriver {
 
     /// Mute/unmute a mute group master (fixed protocol address, no table needed).
     pub async fn set_mute_group(&self, group_1_based: u32, muted: bool) -> anyhow::Result<()> {
-        self.session()
+        anyhow::ensure!(
+            (1..=MUTE_GROUP_COUNT).contains(&group_1_based),
+            "dl32s: mute group {group_1_based} out of range"
+        );
+        let sent = self
+            .session()
             .await?
             .set_mute_group(group_1_based, muted)
-            .await
+            .await;
+        self.schedule_readback(
+            VALUE_TYPE_MUTE_GROUP,
+            [MUTE_GROUP_BASE_ADDRESS + group_1_based],
+        );
+        sent
     }
 
     /// Mute-group master state for DISPLAY continuity (attach/snapshot/health):
@@ -267,7 +279,9 @@ impl Dl32sDriver {
             writes.push((balance, 0.0f32.to_bits()));
             writes.push((right_link, u32::from(channel == right)));
             writes.push((left_link, 1));
-            // Validate the entire capture before the first mutation.
+            // Validate the entire capture before the first mutation. Read the
+            // settings back in any case, also when a write fails half way.
+            self.schedule_readback(VALUE_TYPE_PARAM, writes.iter().map(|(address, _)| *address));
             if name != old_name {
                 session
                     .set_channel_name(crate::strips::name_slot(peer_strip)?, &name)
@@ -287,6 +301,7 @@ impl Dl32sDriver {
                 changes.extend(decode_push_value(address, raw));
             }
         } else if !linked && (current != 0 || direction != 0) {
+            self.schedule_readback(VALUE_TYPE_PARAM, [left_link, right_link]);
             session.write_int(left_link, 0, VALUE_TYPE_PARAM).await?;
             session.write_int(right_link, 0, VALUE_TYPE_PARAM).await?;
         }

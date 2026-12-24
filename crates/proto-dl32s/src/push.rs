@@ -1,6 +1,6 @@
 use crate::addrs::INPUT_COUNT;
 use crate::assignments::INPUT_SOLO_FIRST_ADDRESS;
-use crate::input::{canonical_for_table_key, decode_colour};
+use crate::input::{canonical_for_table_key, decode_colour, send_id_for_table_key};
 use crate::{addrs, DL32S_CAPABILITIES};
 use openfader_core::{ParamUpdate, ParamValue, StripId};
 use openfader_transport::mackie::{
@@ -70,6 +70,11 @@ pub(super) fn decode_push_value(addr: u32, raw: u32) -> Vec<(StripId, String, Pa
             if let Some((slot, leaf)) = send_slot_for_table_key(key) {
                 let val = if leaf == "pan" { f * 100.0 } else { f };
                 push(format!("send{slot}_{leaf}"), ParamValue::Float(val));
+            }
+            if key.ends_with("_mute") && raw <= 1 {
+                if let Some(id) = send_id_for_table_key(key) {
+                    push(id, ParamValue::Bool(raw != 0));
+                }
             }
             if !DL32S_CAPABILITIES.contains(&key) {
                 return out;

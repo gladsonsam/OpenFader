@@ -108,6 +108,22 @@ pub(super) fn affects_preamp_binding(push: &PushEvent) -> bool {
 }
 
 impl Dl32sDriver {
+    /// Whether a setting has a value of its own on this strip now. An unknown
+    /// input source is an error, never a missing preamp.
+    pub async fn capture_applicable(&self, strip: StripId, param: &str) -> anyhow::Result<bool> {
+        if matches!(param, "gain" | "phantom") {
+            let (table, channel) = crate::strips::resolve(strip)?;
+            let route = preamp_route(&*self.session().await?, table, channel)?;
+            anyhow::ensure!(route[2] <= 1, "preamp source selection is unavailable");
+            return Ok(routed_preamp(route).is_ok());
+        }
+        let id = crate::input::send_id_for_table_key(param).unwrap_or_else(|| param.to_string());
+        Ok(!self
+            .native_output_relationships()
+            .iter()
+            .any(|pair| pair.unavailable_sends.contains_key(&id)))
+    }
+
     /// Display continuity for the routed physical preamp, including pending writes.
     pub async fn preamp_display(&self, strip: StripId, key: &str) -> anyhow::Result<ParamValue> {
         anyhow::ensure!(
