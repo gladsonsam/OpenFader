@@ -166,6 +166,13 @@ class LayoutEdit {
       if (_active) target(kind: StripKind.main);
       return;
     }
+    if (row == StripElement.buttons) {
+      final button = buttonsAt((
+        sidebar: false,
+        strip: channel.key,
+      )).firstOrNull;
+      if (button != null) return beginAtButton(button.id);
+    }
     begin();
     if (!_active) return;
     _spot = (channel: channel.key, row: row, key: null, button: null);
