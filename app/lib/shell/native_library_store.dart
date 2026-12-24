@@ -143,7 +143,7 @@ mixin ShellNativeLibrary on ShellStoreAdapter {
       final index = result['file_index'];
       if (index is Map && index['slots'] is List) {
         result['message'] =
-            '${result['message']} ${(index['slots'] as List).length} stored snapshots; current edits unverified.';
+            '${result['message']} ${(index['slots'] as List).length} snapshots in the show.';
       }
     }
     if (isDisposed || run != _nativeRun) return _interrupted;
@@ -444,7 +444,7 @@ mixin ShellNativeLibrary on ShellStoreAdapter {
       if (isDisposed) return;
       _nativeLastConfirmed = false;
       _nativeNotice = 'Import failed';
-      _nativeStatus = 'Native file import failed. ${plainError(error)}';
+      _nativeStatus = 'The file could not be opened. ${plainError(error)}';
       notifyListeners();
     }
   }
@@ -475,7 +475,7 @@ mixin ShellNativeLibrary on ShellStoreAdapter {
     _nativeReview = null;
     _nativeNotice = 'Cancelled · refresh';
     _nativeStatus =
-        'Cancelled waiting. The mixer may already have changed. Inspect again.';
+        'Stopped waiting. The mixer may already have changed. Refresh the list.';
     if (!isDisposed) notifyListeners();
   }
 

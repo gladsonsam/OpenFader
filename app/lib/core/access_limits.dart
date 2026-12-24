@@ -3,13 +3,13 @@
 enum AccessFamily {
   inputRouting(
     'Input routing',
-    'Advertised input patches, source selection and source mode controls',
+    'Input patches, source selection and source mode controls',
   ),
   outputRouting(
     'Output patching',
-    'Advertised physical outputs and USB send patches',
+    'Physical outputs and USB send patches',
   ),
-  micPreamps('Mic preamps', 'Advertised routed input gain and 48V controls'),
+  micPreamps('Mic preamps', 'Routed input gain and 48V controls'),
   inputDsp(
     'Input processing',
     'Input EQ, filters, gate and compressor edits and recalls',
@@ -21,7 +21,7 @@ enum AccessFamily {
   ),
   channelSolo('Channel solo', 'Strip solo, clear solo and key listen'),
   pan('Pan', 'Strip pan and send pan'),
-  channelId('Channel ID', 'Channel names, colors and icons'),
+  channelId('Names and icons', 'Channel names, colors and icons'),
   fx(
     'Effects',
     'FX sends and global parameters; returns remain independent',

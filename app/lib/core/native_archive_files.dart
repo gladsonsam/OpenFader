@@ -48,12 +48,12 @@ class NativeArchiveFiles {
     final file = files.firstOrNull;
     if (file == null) return null;
     if ((file.lengthSync() ?? 0) > maxBytes) {
-      throw StateError('Native file exceeds 32 MiB.');
+      throw StateError('The file is too large.');
     }
     final builder = BytesBuilder(copy: false);
     await for (final chunk in file.readAsByteStream()) {
       if (builder.length + chunk.length > maxBytes) {
-        throw StateError('Native file exceeds 32 MiB.');
+        throw StateError('The file is too large.');
       }
       builder.add(chunk);
     }
@@ -68,7 +68,7 @@ class NativeArchiveFiles {
   ) async {
     if (raw.length > maxBytes ||
         raw.any((b) => b is! int || b < 0 || b > 255)) {
-      throw StateError('Invalid native archive bytes.');
+      throw StateError('The file could not be read.');
     }
     final bytes = Uint8List.fromList(raw.cast<int>());
     final stamp = DateTime.now().microsecondsSinceEpoch;
@@ -76,7 +76,7 @@ class NativeArchiveFiles {
     final documents = await getApplicationDocumentsDirectory();
     final directory = Directory('${documents.path}/native_archives');
     await directory.create(recursive: true);
-    if (!valid()) throw StateError('Native file context changed.');
+    if (!valid()) throw StateError('The connection changed. Open the file again.');
     final temporary = File('${directory.path}/show-$stamp.zip.partial');
     final target = File('${directory.path}/show-$stamp.zip');
     var created = false;
@@ -86,14 +86,14 @@ class NativeArchiveFiles {
       await temporary.writeAsBytes(bytes, flush: true);
       final readback = await temporary.readAsBytes();
       if (readback.length != bytes.length) {
-        throw StateError('Native file readback length mismatch.');
+        throw StateError('The file could not be saved correctly. Try again.');
       }
       for (var i = 0; i < bytes.length; i++) {
         if (readback[i] != bytes[i]) {
-          throw StateError('Native file readback mismatch.');
+          throw StateError('The file could not be saved correctly. Try again.');
         }
       }
-      if (!valid()) throw StateError('Native file context changed.');
+      if (!valid()) throw StateError('The connection changed. Open the file again.');
       return NativeFile._of(await temporary.rename(target.path));
     } finally {
       if (created && await temporary.exists()) await temporary.delete();

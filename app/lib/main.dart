@@ -256,7 +256,7 @@ class _BootGateState extends State<BootGate> {
     widget.desktop?.attach(this, () async {
       if (_boot.running) {
         throw StateError(
-          'OpenFader is still starting. Wait for startup to finish before quitting.',
+          'OpenFader is still starting. Quit again in a moment.',
         );
       }
       final api = _boot.api;

@@ -6,6 +6,7 @@ import '../boot/desktop_host.dart';
 import '../boot/host_transport.dart' show HostRequestException;
 import '../core/join_host.dart';
 import '../core/join_link.dart';
+import '../core/plain_error.dart';
 import '../core/remote_access.dart';
 import '../core/steady_clock.dart';
 
@@ -113,14 +114,19 @@ class ShellJoinHostStore extends ChangeNotifier implements JoinHostStore {
   @override
   String? get webReason => _status['web_assets_available'] == true
       ? null
-      : _status['web_reason'] as String? ?? 'Browser app unavailable';
+      : _reason('web_reason') ?? 'The browser app is not available here.';
+
+  String? _reason(String key) => switch (_status[key]) {
+    final String said => plainMessage(said),
+    _ => null,
+  };
 
   @override
   String? get appProblem =>
-      appAccess ? null : _status['app_reason'] as String?;
+      appAccess ? null : _reason('app_reason');
   @override
   String? get webProblem =>
-      webAddress != null ? null : _status['web_reason'] as String?;
+      webAddress != null ? null : _reason('web_reason');
 
   @override
   bool get complete {
@@ -379,7 +385,7 @@ class ShellJoinHostStore extends ChangeNotifier implements JoinHostStore {
     }) {
       final addresses = hosts.whereType<String>();
       if (addresses.isEmpty && webAddress == null) {
-        throw const HostRequestException('This computer is not on a network.');
+        throw const HostRequestException('This computer is not on a network. Connect it to Wi-Fi or a cable.');
       }
       // One can be used between the last answer and this one.
       if (answer['paired'] case final int paired
@@ -402,12 +408,12 @@ class ShellJoinHostStore extends ChangeNotifier implements JoinHostStore {
             );
       error = null;
     } else {
-      throw const HostRequestException('No code could be made.');
+      throw const HostRequestException('No code could be made. Trying again.');
     }
   }
 
   static String _plain(Object error) => error is HostRequestException
-      ? error.message
+      ? plainError(error.message)
       : 'This computer did not answer. Trying again.';
 
   void _notify() {

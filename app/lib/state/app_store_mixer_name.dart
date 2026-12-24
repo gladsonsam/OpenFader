@@ -27,7 +27,7 @@ class _MixerNameRequest {
 
   MixerNameException get interrupted => MixerNameException(
     operation == 'rename'
-        ? 'Rename unconfirmed. Check the mixer before retrying.'
+        ? 'The mixer did not confirm the new name. Check the mixer.'
         : 'Could not verify the mixer name.',
   );
 }
@@ -42,8 +42,6 @@ mixin _AppStoreMixerName on _AppStoreContext {
 
   @override
   String get currentMixerName => engine.linkName;
-  @override
-  String get currentMixerModel => engine.model;
 
   @override
   bool get mixerNameOffered => engine.offers('mixer_name');
@@ -116,7 +114,7 @@ mixin _AppStoreMixerName on _AppStoreContext {
   @override
   Future<void> renameMixer(MixerNameTarget target, String name) async {
     if (!mixerNameIsCurrent(target) || name == target.name) {
-      throw const MixerNameException('Mixer name changed. Read again.');
+      throw const MixerNameException('The mixer name changed. Open this again.');
     }
     final error = target.validate(name);
     if (error != null) throw MixerNameException(error);

@@ -218,14 +218,14 @@ class Cmds {
         (throw ArgumentError.value(
           target.value,
           'expected',
-          'Destination value is outside its wire domain',
+          'That value is not available.',
         )),
     'value':
         target.wireValue(value) ??
         (throw ArgumentError.value(
           value,
           'value',
-          'Destination value is outside its wire domain',
+          'That value is not available.',
         )),
   });
   static String paramGuarded(

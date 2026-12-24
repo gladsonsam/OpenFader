@@ -117,7 +117,7 @@ mixin _AppStoreFxPresets on _AppStoreContext {
         selectors.single.authority != 'verified' ||
         selectors.single.revision == null ||
         selectors.single.generation == null) {
-      return 'Waiting for verified FX algorithm and bank readback.';
+      return 'Wait until the mixer has been read.';
     }
     return null;
   }
@@ -142,7 +142,7 @@ mixin _AppStoreFxPresets on _AppStoreContext {
               r.revision == null ||
               r.generation == null,
         )) {
-      return 'Complete verified FX values are unavailable for presets.';
+      return 'The mixer has not sent all FX values. Wait until it has been read.';
     }
     return null;
   }
@@ -157,7 +157,7 @@ mixin _AppStoreFxPresets on _AppStoreContext {
           : fxPresetCaptureError(target);
     }
     if (!engine.fxResetTargets.contains(target.target)) {
-      return 'Verified reset values are unavailable for this FX algorithm.';
+      return 'This effect has no reset values.';
     }
     return null;
   }
@@ -295,7 +295,7 @@ mixin _AppStoreFxPresets on _AppStoreContext {
   Future<String?> pasteFxPreset(FxPresetTarget target) async {
     final preset = _fxClipboard;
     if (preset == null || preset.driver != target.driver) {
-      return 'Copy FX from this provider first.';
+      return 'Copy the FX from this mixer first.';
     }
     return recallFxPreset(target, preset);
   }
@@ -304,7 +304,7 @@ mixin _AppStoreFxPresets on _AppStoreContext {
   Future<String?> recallFxPreset(FxPresetTarget target, FxPreset preset) async {
     final error = fxPresetTargetError(target);
     if (error != null) return error;
-    if (preset.driver != target.driver) return 'FX preset provider differs.';
+    if (preset.driver != target.driver) return 'This FX preset is for another mixer.';
     // Revalidate primitives locally; exact field set/domains are provider-owned.
     try {
       FxPresetValues.fromJson(preset.values.toJson());
@@ -332,7 +332,7 @@ mixin _AppStoreFxPresets on _AppStoreContext {
       await _command(_clientId, command(id));
       final result = await done.future.timeout(
         const Duration(seconds: 15),
-        onTimeout: () => 'No complete FX readback received; result uncertain.',
+        onTimeout: () => 'The mixer did not send all FX values. Check the mixer.',
       );
       if (_presetDisposed ||
           target.driver != engine.driver ||
@@ -341,7 +341,7 @@ mixin _AppStoreFxPresets on _AppStoreContext {
           !engine.connected ||
           !accessFamilyAllowed(AccessFamily.fx) ||
           !accessTargetAllowed(target.target)) {
-        return 'FX connection or access changed; result uncertain.';
+        return 'The connection or your access changed. Check the mixer.';
       }
       return result;
     } catch (e) {
@@ -361,8 +361,10 @@ mixin _AppStoreFxPresets on _AppStoreContext {
     done.complete(
       event['accepted'] == true
           ? null
-          : event['message'] as String? ??
-                'FX readback unavailable; result uncertain.',
+          : switch (event['message']) {
+              final String said => plainMessage(said),
+              _ => 'The mixer did not send the FX values. Check the mixer.',
+            },
     );
   }
 

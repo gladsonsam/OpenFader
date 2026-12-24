@@ -351,7 +351,10 @@ mixin _AppStorePrepared on _AppStoreContext {
       total: result['total'] as int,
       missing: missing,
       untried: untried,
-      message: result['message'] as String?,
+      message: switch (result['message']) {
+        final String said => plainMessage(said),
+        _ => null,
+      },
       overrode: (result['overrode_locks'] as List? ?? const []).length,
       undone: undone,
       canUndo: canUndo,
@@ -403,7 +406,7 @@ mixin _AppStorePrepared on _AppStoreContext {
     return (
       what,
       reason is String && reason.isNotEmpty
-          ? reason
+          ? plainMessage(reason)
           : 'The mixer kept its own value',
     );
   }
@@ -535,7 +538,7 @@ mixin _AppStorePrepared on _AppStoreContext {
       final before = _pendingPrepared.values.first;
       await before.done.future.then<void>((_) {}, onError: (Object _) {});
     }
-    if (_preparedClosed) throw StateError('The engine was closed.');
+    if (_preparedClosed) throw StateError('The connection was closed.');
     final id =
         'prepare-${DateTime.now().microsecondsSinceEpoch}-${++_preparedSequence}';
     // A whole mixer can take a while, which nobody here can foresee.
@@ -580,7 +583,7 @@ mixin _AppStorePrepared on _AppStoreContext {
       return;
     }
     final reason = result is Map ? result['message'] : null;
-    _failPrepared(id, reason is String ? reason : _preparedOdd);
+    _failPrepared(id, reason is String ? plainMessage(reason) : _preparedOdd);
   }
 
   @override
@@ -612,6 +615,6 @@ mixin _AppStorePrepared on _AppStoreContext {
 
   void _closePrepared() {
     _preparedClosed = true;
-    _interruptPrepared('The engine was closed.');
+    _interruptPrepared('The connection was closed.');
   }
 }

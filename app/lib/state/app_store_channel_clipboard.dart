@@ -133,7 +133,7 @@ extension _ChannelClipboard on _AppStorePresets {
     }
     final anchor = target.blocks.first;
     final fields = _channelProcessingFields(anchor);
-    if (fields.isEmpty) return 'No channel processing fields were advertised.';
+    if (fields.isEmpty) return 'This mixer sends no channel processing settings.';
     final reviewed = _processingPairs[anchor];
     if (target.blocks.any((block) => _presetPairs[block] != null)) {
       if (reviewed == null ||
@@ -180,7 +180,7 @@ extension _ChannelClipboard on _AppStorePresets {
       if (copy.driver != anchor.driver ||
           copy.family != anchor.family ||
           copy.domain != _channelProcessingDomain(target)) {
-        return 'Copy and destination must have the same provider, channel family and complete field domains.';
+        return 'This copy does not fit this channel. Copy it again.';
       }
     }
     return null;
@@ -259,7 +259,7 @@ extension _ChannelClipboard on _AppStorePresets {
           engine.parameterMetadata[entry.key]?['kind'] != 'bool' ||
           entry.value is! bool) {
         throw StateError(
-          'Unsupported channel processing setting ${entry.key}.',
+          'This copy holds a setting this channel does not have.',
         );
       }
     }
@@ -381,7 +381,7 @@ extension _ChannelClipboard on _AppStorePresets {
     try {
       if (plan == null) {
         throw StateError(
-            'This proposal expired or was already used. Review a fresh proposal.');
+            'This review is out of date or was used already. Open it again.');
       }
       final target = plan.target;
       final copy = plan.copy;

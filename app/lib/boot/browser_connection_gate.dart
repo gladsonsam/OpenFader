@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../core/plain_error.dart';
 import '../settings/prefs.dart';
 import '../ui/console.dart';
 import 'launch_screen.dart';
@@ -23,7 +24,10 @@ class BrowserConnectionGate extends StatefulWidget {
 class _BrowserConnectionGateState extends State<BrowserConnectionGate> {
   final _password = TextEditingController();
   final _name = TextEditingController(text: PrefsService.instance.joinName);
-  String? get _secret => widget.joinSecret;
+
+  /// A code that was turned down does not work a second time.
+  bool _refused = false;
+  String? get _secret => _refused ? null : widget.joinSecret;
   RemoteServer? _server;
   RemoteHost? _host;
   bool _pending = true;
@@ -34,6 +38,13 @@ class _BrowserConnectionGateState extends State<BrowserConnectionGate> {
     super.initState();
     _inspect();
   }
+
+  static String _problem(Object error) => error is! StateError && noAnswer(error)
+      ? _silent
+      : plainError(error, fallback: _silent);
+  static const _silent =
+      'The computer does not answer. Check that OpenFader is open there, and '
+      'that this device uses the same Wi-Fi.';
 
   Future<void> _inspect() async {
     setState(() {
@@ -63,7 +74,7 @@ class _BrowserConnectionGateState extends State<BrowserConnectionGate> {
       if (mounted) {
         setState(() {
           _pending = false;
-          _error = error.toString();
+          _error = _problem(error);
         });
       }
     }
@@ -93,9 +104,8 @@ class _BrowserConnectionGateState extends State<BrowserConnectionGate> {
       if (!mounted) return;
       setState(() {
         _pending = false;
-        _error = error is StateError
-            ? error.message
-            : 'No answer. Check the network.';
+        _refused = error is StateError;
+        _error = _problem(error);
       });
     }
   }
@@ -121,7 +131,7 @@ class _BrowserConnectionGateState extends State<BrowserConnectionGate> {
       if (mounted) {
         setState(() {
           _pending = false;
-          _error = error.toString();
+          _error = _problem(error);
         });
       }
     }
@@ -181,10 +191,10 @@ class _BrowserConnectionGateState extends State<BrowserConnectionGate> {
                                           onChanged: (_) => setState(() {}),
                                           onSubmitted: (_) => _join(),
                                         )
-                                      else
-                                        Text(_server?.passwordRequired == true
-                                            ? 'Enter the password of this computer.'
-                                            : 'The computer does not answer.'),
+                                      else if (_server?.passwordRequired ==
+                                          true)
+                                        const Text(
+                                            'Enter the password of that computer.'),
                                       if (!joining &&
                                           _server?.passwordRequired ==
                                               true) ...[
@@ -227,16 +237,14 @@ class _BrowserConnectionGateState extends State<BrowserConnectionGate> {
                                             variant:
                                                 ConsoleButtonVariant.primary,
                                             size: ConsoleButtonSize.regular,
-                                            onPressed:
-                                                _server?.passwordRequired ==
-                                                        true
-                                                    ? _connect
-                                                    : _inspect,
-                                            label:
-                                                _server?.passwordRequired ==
-                                                        true
-                                                    ? 'Connect'
-                                                    : 'Try again'),
+                                            onPressed: _server == null
+                                                ? _inspect
+                                                : _connect,
+                                            label: _server?.passwordRequired ==
+                                                        true ||
+                                                    _refused
+                                                ? 'Connect'
+                                                : 'Try again'),
                                     ]))))))));
   }
 }

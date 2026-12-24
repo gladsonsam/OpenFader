@@ -415,7 +415,7 @@ class _PhysicalLadderState extends State<_PhysicalLadder> {
     hint: !_status.available
         ? '${widget.port.label} unavailable'
         : _status.inferred
-        ? '${widget.port.label} · Socket mapping unverified'
+        ? '${widget.port.label} · Socket not confirmed'
         : widget.port.label,
     child: Row(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -595,7 +595,7 @@ class _Ladder extends StatelessWidget {
           ladder.sub,
         ].where((part) => part.isNotEmpty).join(', ')
             .replaceAll('—', 'unavailable')
-            .replaceAll('?', 'unverified'),
+            .replaceAll('?', 'not confirmed'),
         value: clip ? 'Clipped' : null,
         excludeSemantics: true,
         child: child,

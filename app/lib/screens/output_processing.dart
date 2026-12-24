@@ -490,6 +490,9 @@ class _OutputProcessingPageState extends State<OutputProcessingPage> {
     final listen = surface == 'output_comp' && target != null
         ? store.keyListenFor(target, gate: false)
         : null;
+    // Beside the graph the first row has no room for both.
+    final reductionBelow =
+        listen != null && AppDesign.landscapePhone(MediaQuery.sizeOf(context));
     final band = bands.containsKey(_band) ? _band : bands.keys.firstOrNull;
     Widget tile(DestinationControlVm control,
             {bool vertical = false, String? name, bool head = false}) =>
@@ -507,8 +510,10 @@ class _OutputProcessingPageState extends State<OutputProcessingPage> {
       head: power == null ? null : tile(power, name: title, head: true),
       end: surface == 'output_comp' && target != null
           ? Row(mainAxisSize: MainAxisSize.min, children: [
-              OutputReduction(meter: store.outputMeterFor(target)),
-              const SizedBox(width: AppDesign.spaceSm),
+              if (!reductionBelow) ...[
+                OutputReduction(meter: store.outputMeterFor(target)),
+                const SizedBox(width: AppDesign.spaceSm),
+              ],
               if (listen != null)
                 KeyListenButton(store: store, control: listen),
             ])
@@ -518,6 +523,26 @@ class _OutputProcessingPageState extends State<OutputProcessingPage> {
           ? OutputProcessingGraph(controls: controls, surface: surface)
           : null,
       panels: [
+        if (reductionBelow && target != null)
+          ConsoleSections(children: [
+            Container(
+              height: ConsoleSectionRow.heightOf(context),
+              padding:
+                  const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
+              child: Row(children: [
+                const Expanded(
+                  child: ExcludeSemantics(
+                    child: ConsoleText('Reduction',
+                        role: ConsoleTextRole.body,
+                        tone: ConsoleTextTone.muted,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis),
+                  ),
+                ),
+                OutputReduction(meter: store.outputMeterFor(target)),
+              ]),
+            ),
+          ]),
         if (bands.isNotEmpty) ...[
           ConsoleKeys(
             fill: true,

@@ -193,7 +193,7 @@ final class _MusicianTargets {
       return 'Main faders locked';
     }
     if (!supports(tile)) {
-      return tile.mix == 'main' ? 'Check Main' : 'Read send again';
+      return tile.mix == 'main' ? 'Check Main' : 'Send not read yet';
     }
     if (store._musicianBus(tile.mix) == null) return 'Check mix access or lock';
     if (resolve(tile) != null) return null;
@@ -854,7 +854,7 @@ final class _TargetGesture implements MusicianTargetGesture {
     }
     final message = result['message'];
     if (result['status'] != 'rejected' || message is! String) return;
-    final reason = message.split('. ').first.trim();
+    final reason = plainMessage(message).split('. ').first.trim();
     if (reason.isNotEmpty &&
         reason.length <= 60 &&
         !reason.contains(RegExp(r'[/\x00-\x1f]'))) {

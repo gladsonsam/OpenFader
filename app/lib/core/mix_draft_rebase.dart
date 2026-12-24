@@ -45,7 +45,7 @@ extension MixDraftDocument on MixDraft {
   };
 
   Map<String, Object> detachedDocument() {
-    if (!grid.transferable) throw StateError('Source proof unavailable');
+    if (!grid.transferable) throw StateError('This draft has no confirmed source.');
     return {
       ..._format(),
       'law': grid._law.id,
@@ -104,7 +104,7 @@ extension MixDraftDocument on MixDraft {
     for (var i = 0; i < items.length; i++) {
       final row = items[i] as Map, key = keys[i];
       if (row.containsKey('blocked')) {
-        final reason = _text(row['blocked']);
+        final reason = _reason(row['blocked']);
         if (reason == null || row.length != 2) return null;
         rows.add(MixDraftInput._(key, '', '', reason, null, null, null, null));
         continue;
@@ -213,7 +213,7 @@ class MixDraftRebase {
       final status = _enum(MixDraftDifferenceStatus.values, value['status']);
       final original = (row.originalTick!, row.originalMuted!);
       final desired = (row.tick!, row.muted!);
-      final reason = _text(value['reason']);
+      final reason = _reason(value['reason']);
       String? label;
       if (status == null) return null;
       if (status == MixDraftDifferenceStatus.blocked) {

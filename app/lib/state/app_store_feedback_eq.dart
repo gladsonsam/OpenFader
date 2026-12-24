@@ -236,7 +236,7 @@ mixin _AppStoreFeedbackEq on _AppStoreContext {
             ? FeedbackEqPhase.lost
             : FeedbackEqPhase.verify,
         message: detached
-            ? 'Session ended. Check the original mixer.'
+            ? 'The connection ended. Check the mixer.'
             : 'Check the signal, access and connection.',
       );
       return;
@@ -388,7 +388,7 @@ mixin _AppStoreFeedbackEq on _AppStoreContext {
       // Never call an absent receipt a successful restore.
       _feedback.value = view.update(
         FeedbackEqPhase.lost,
-        message: 'No active receipt. Check the original mixer.',
+        message: 'There was no answer about that change. Check the mixer.',
       );
       return;
     }
@@ -447,7 +447,7 @@ mixin _AppStoreFeedbackEq on _AppStoreContext {
       _feedback.value = view.update(
         stale ? FeedbackEqPhase.stale : FeedbackEqPhase.uncertain,
         message: stale
-            ? 'EQ or session changed. Restore blocked.'
+            ? 'The EQ or connection changed. Restore stopped.'
             : 'Change unconfirmed. Check the original mixer.',
       );
       return;

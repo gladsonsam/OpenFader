@@ -680,7 +680,7 @@ mixin _AppStoreMeters on _AppStoreContext {
     }
     _spectrumRequest = null;
     final message = event['message'];
-    _spectrumNotice = message is String && message.isNotEmpty ? message : null;
+    _spectrumNotice = message is String && message.isNotEmpty ? plainMessage(message) : null;
     final result = event['selection'];
     if (result is Map && _spectrumNotice == null) {
       final epoch = result['epoch'];

@@ -85,7 +85,7 @@ class _GainDialogState extends State<_GainDialog> {
                     Icons.check,
                     size: 16,
                     color: palette.success,
-                    semanticLabel: 'Verified',
+                    semanticLabel: 'Confirmed',
                   ),
                 ],
               ],
@@ -109,7 +109,7 @@ class _GainDialogState extends State<_GainDialog> {
     final loading = phase == GainPhase.reading;
     final progress = plan == null
         ? null
-        : '${view!.confirmed}/${plan.total} verified';
+        : '${view!.confirmed}/${plan.total} confirmed';
     final message = switch (phase) {
       GainPhase.reading => 'Checking signal path…',
       GainPhase.preview || GainPhase.confirmed => null,
@@ -129,7 +129,7 @@ class _GainDialogState extends State<_GainDialog> {
       child: ConsoleDialog(
         maxWidth: 360,
         title: phase == GainPhase.confirmed
-            ? 'Levels verified'
+            ? 'Levels confirmed'
             : 'Gain compensation',
         content: Column(
           mainAxisSize: MainAxisSize.min,

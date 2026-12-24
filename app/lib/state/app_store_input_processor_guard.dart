@@ -12,7 +12,7 @@ extension _InputProcessorGuard on _AppStorePresets {
     if (changed != null) throw StateError(changed);
     final epoch = engine.syncEpoch;
     if (epoch == null) {
-      throw StateError('Waiting for the mixer connection epoch.');
+      throw StateError('Wait until the mixer has connected.');
     }
     final waiting =
         _PresetExpectation(field ?? '', value ?? false, _nowMs() + 15000)
@@ -35,7 +35,7 @@ extension _InputProcessorGuard on _AppStorePresets {
         }))).catchError((Object error) {
       if (identical(recall.waiting, waiting)) {
         recall.stop(
-            'Could not send processor command. ${plainError(error)} Result uncertain.');
+            'Could not send processor command. ${plainError(error)} Check the mixer.');
       }
     }));
     final error = await waiting.done.future;
@@ -43,7 +43,7 @@ extension _InputProcessorGuard on _AppStorePresets {
     final stale = _presetRecallError(recall);
     if (stale != null || engine.syncEpoch != epoch) {
       throw StateError(
-          stale ?? 'Connection changed during processor readback.');
+          stale ?? 'The connection changed. Open this again.');
     }
     recall.waiting = null;
     return waiting.snapshot!;
@@ -68,7 +68,7 @@ extension _InputProcessorGuard on _AppStorePresets {
             (r) => r is! Map || r['id'] is! String || r['value'] == null) ||
         fields.any((f) => rows.where((r) => r['id'] == f).length != 1)) {
       throw StateError(
-          'The provider did not capture a complete compatible processor block.');
+          'The mixer did not send a complete copy of this processor.');
     }
   }
 }

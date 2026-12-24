@@ -10,7 +10,11 @@ import 'connection_box.dart';
 
 export '../core/mixer_type.dart';
 
-/// What to say where no mixer was found.
+String _open(String sentence) => sentence.endsWith('.')
+    ? sentence.substring(0, sentence.length - 1)
+    : sentence;
+
+/// What to say where no mixer was found, without the last full stop.
 (String, String) noMixers(ConnectionStore store) {
   if (store.scanning) return ('Searching', 'For mixers on this network');
   if (store.searchRefused) {
@@ -23,8 +27,8 @@ export '../core/mixer_type.dart';
     if (store.scanError case final error? when error.isNotEmpty) {
       final end = error.indexOf('. ');
       return end < 0
-          ? (error, 'Tap Discover to try again')
-          : (error.substring(0, end), error.substring(end + 2));
+          ? (_open(error), 'Tap Discover to try again')
+          : (error.substring(0, end), _open(error.substring(end + 2)));
     }
   }
   if (store.lastScan == 'never') {
@@ -33,7 +37,7 @@ export '../core/mixer_type.dart';
   return (
     'No mixer found',
     // The system does not tell the app that this was refused.
-    defaultTargetPlatform == TargetPlatform.iOS
+    !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS
         ? 'Turn it on, and allow Local Network in Settings'
         : 'Turn it on, and join the same Wi-Fi',
   );
@@ -127,6 +131,9 @@ abstract class ConnectionStore extends ChangeNotifier {
   void requestInfo();
   Future<void> scanIfAllowed();
   String? get discoveryPermissionHint;
+
+  /// The settings of the system can be why nothing is found.
+  bool get networkSettingsHelp;
 
   /// The system asked, and the answer was no. It may ask again.
   bool get searchRefused;
@@ -223,7 +230,7 @@ class ConnectionsDetail extends StatelessWidget {
                 ConsoleFormSection('Mixer', [_current()]),
                 ConsoleFormSection('Find a mixer', [
                   _discover(),
-                  if (store.discoveryPermissionHint != null)
+                  if (store.networkSettingsHelp)
                     ConsoleFormLine(
                       'Allow network access',
                       icon: Icons.settings_outlined,

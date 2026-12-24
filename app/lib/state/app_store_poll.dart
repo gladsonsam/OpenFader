@@ -333,7 +333,7 @@ mixin _AppStorePoll on _AppStoreContext {
     if (expired.isNotEmpty) {
       var refused = false;
       for (final MapEntry(:key, value: edit) in expired.entries) {
-        _finishNameEdit(key, 'The backend did not confirm the name change.');
+        _finishNameEdit(key, 'The mixer did not confirm the new name.');
         final split = ps.splitKey(key);
         if (split == null) continue;
         final Object? actual = switch (split.id) {
@@ -401,7 +401,7 @@ mixin _AppStorePoll on _AppStoreContext {
       _interruptFxEdits();
       _stopPresetRecalls('Could not read mixer confirmations. ${plainError(e)}');
       _interruptAssignmentEdit(
-          'Connection lost. The assignment result is uncertain.');
+          'The connection was lost. Check the mixer.');
       _failNameEdits(
           'Connection lost while waiting for the name confirmation. ${plainError(e)}');
       final lost = _loseHost();
@@ -669,7 +669,7 @@ mixin _AppStorePoll on _AppStoreContext {
           final reason = notSent?.message ?? plainError(e['message']);
           _stopPresetRecalls(
               'The mixer reported an error during recall. $reason '
-              'The last setting may have changed; its result is uncertain.');
+              'The last setting may have changed. Check the mixer.');
           final ch = (e['ch'] as num?)?.toInt();
           // Colours, icons and names are sent without an id of their own.
           final other = e['request_id'] != null;
@@ -721,7 +721,7 @@ mixin _AppStorePoll on _AppStoreContext {
         }
       } catch (error) {
         _stopPresetRecalls('Could not read mixer confirmation. ${plainError(error)}');
-        _noteTransportError('Invalid engine frame: $error');
+        _noteTransportError(plainError(error, fallback: 'An answer of the mixer could not be read.'));
       }
     }
     if (_online != engine.connected) {

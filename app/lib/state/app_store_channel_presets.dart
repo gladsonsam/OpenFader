@@ -50,7 +50,7 @@ class _ChannelPresetReview {
         }
       }
       if (expected.isNotEmpty) {
-        throw StateError('Incomplete processing readback.');
+        throw StateError('The mixer has not sent all settings. Try again.');
       }
     }
 
@@ -58,7 +58,7 @@ class _ChannelPresetReview {
         jsonEncode(after['domain']) != jsonEncode(before['domain']) ||
         jsonEncode(after['engine_context']) !=
             jsonEncode(before['engine_context'])) {
-      throw StateError('Processing scope changed.');
+      throw StateError('The channel settings changed. Open this again.');
     }
     compare(before, after, true);
     if (before['pair'] case final Map pair) {

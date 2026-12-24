@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart' show Listenable, listEquals;
 import 'channel_views.dart' show DynKind, ParameterGrid;
 import 'layer_action.dart';
 import 'monitor_group.dart';
+import 'plain_error.dart';
 import 'plain_key.dart';
 
 export 'monitor_group.dart' show MonitorGroup, MonitorGroupException;
@@ -104,9 +105,12 @@ class LocalGroupException extends MonitorGroupException {
         pending: pending is String ? pending : null,
       );
     }
-    final message = result['message'];
+    final message = switch (result['message']) {
+      final String said => plainMessage(said),
+      _ => null,
+    };
     return LocalGroupException(
-      message is String &&
+      message != null &&
               message.isNotEmpty &&
               message.length <= 54 &&
               !message.contains('/') &&
