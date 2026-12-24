@@ -287,6 +287,16 @@ class ShellPluginStore extends PluginStore {
   Future<void> setWindow(String slot, bool open) =>
       _change(open ? 'open_window' : 'close_window', {'slot': slot});
 
+  /// Also those that were opened since the last look.
+  Future<void> closeWindows() async {
+    if (!local || !_rack.available) return;
+    try {
+      await _change('close_windows');
+    } on PluginFailure {
+      // They stay open; the plugins do not answer.
+    }
+  }
+
   @override
   Future<List<PluginPreset>> presets({String? slot}) async => readAll(
     (await _post('presets', {'slot': ?slot}))['presets'],

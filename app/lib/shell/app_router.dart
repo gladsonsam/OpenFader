@@ -388,7 +388,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     }
     openedJoinLink.addListener(_takeJoinLink);
     WidgetsBinding.instance.addPostFrameCallback((_) => _takeJoinLink());
-    widget.desktop?.attach(this, _prepareDesktopQuit);
+    widget.desktop?.attach(
+      this,
+      _prepareDesktopQuit,
+      hidden: () => _plugins?.closeWindows(),
+    );
     widget.store.addListener(_updateDesktopStatus);
     _recorder.addListener(_updateDesktopStatus);
     _updateDesktopStatus();

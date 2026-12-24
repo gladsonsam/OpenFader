@@ -7,7 +7,11 @@ class DesktopIntegration {
     bool startInTray = false,
   }) async => null;
   final navigatorKey = GlobalKey<NavigatorState>();
-  void attach(Object owner, Future<bool> Function() prepareQuit) {}
+  void attach(
+    Object owner,
+    Future<bool> Function() prepareQuit, {
+    VoidCallback? hidden,
+  }) {}
   void detach(Object owner) {}
   void updateStatus(String status) {}
   void pointerDown(PointerDownEvent event) {}
