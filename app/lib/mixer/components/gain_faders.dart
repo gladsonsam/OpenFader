@@ -104,7 +104,10 @@ class _GainFaderCellState extends State<GainFaderCell> {
     super.dispose();
   }
 
+  /// The strip goes away, or shows another channel, under the finger. The
+  /// readout then no longer names a gain that the mixer never got.
   void _drop() {
+    if (_dragged != null) controller.dropGainInHand();
     _edit?.cancel();
     _edit = null;
     _dragged = null;
