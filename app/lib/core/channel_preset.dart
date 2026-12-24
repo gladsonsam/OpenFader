@@ -45,16 +45,36 @@ Object? _plain(Object? value) => switch (value) {
 };
 
 String _digest(Object? value) =>
-    sha256.convert(utf8.encode(jsonEncode(value))).toString();
+    sha256.convert(utf8.encode(jsonEncode(_plain(value)))).toString();
+
+/// The values that each list of choices of a setting offers, in their order.
+/// Their names can change without a word, the values cannot.
+List<List<num>> _choices(Map param) {
+  final all = <List<num>>[];
+  final lists = param['presentations'] ?? const [];
+  if (lists is! List) throw _invalid;
+  for (final list in lists) {
+    final choices = list is Map ? list['choices'] ?? const [] : null;
+    if (choices is! List) throw _invalid;
+    if (choices.isEmpty) continue;
+    all.add([
+      for (final choice in choices)
+        if (choice case {'value': final num value} when value.isFinite)
+          value
+        else
+          throw _invalid,
+    ]);
+  }
+  return all;
+}
 
 /// Read exactly one current, provider-segmented channel block. Coupling,
-/// endpoint and lock witnesses belong to a live review only. The compatibility
-/// fingerprint covers the actual fields, options, ranges and segment map.
+/// endpoint and lock witnesses belong to a live review only. The fingerprint
+/// covers what decides whether values fit: the settings, their kinds, ranges
+/// and choices, and the segment each belongs to. It has no names in it, so
+/// that another word never hides a saved preset.
 final class ChannelPresetScope {
   final String driver, family, domain;
-
-  /// The fingerprint that apps up to 0.1.6 stored.
-  final String _oldDomain;
   final Map<String, ChannelSegment> _fields;
   final Map<String, Object> values;
   final Set<ChannelSegment> segments;
@@ -64,7 +84,6 @@ final class ChannelPresetScope {
     this.driver,
     this.family,
     this.domain,
-    this._oldDomain,
     this._fields,
     Map<String, Object> values,
     this._limits,
@@ -108,7 +127,6 @@ final class ChannelPresetScope {
     }
     final groups = <String, ChannelSegment>{};
     final limits = <String, ({String kind, num? min, num? max})>{};
-    final native = <String, Map>{};
     for (final row in descriptors) {
       if (row is! Map || row['id'] is! String) throw _invalid;
       final id = row['id'] as String;
@@ -138,7 +156,6 @@ final class ChannelPresetScope {
         max: max is num ? max : null,
       );
       groups[id] = _segment(row['segment']);
-      native[id] = row;
     }
     final values = <String, Object>{};
     for (final row in rows) {
@@ -152,12 +169,19 @@ final class ChannelPresetScope {
       values[id] = row['value'] as Object;
     }
     final facts = [
-      for (final id in ids.toList()..sort()) [native[id], metadata[id]],
+      for (final id in ids.toList()..sort())
+        [
+          id,
+          groups[id]!.name,
+          limits[id]!.kind,
+          limits[id]!.min,
+          limits[id]!.max,
+          _choices(metadata[id]!),
+        ],
     ];
     final scope = ChannelPresetScope._(
       target.driver,
       target.family,
-      _digest(_plain(facts)),
       _digest(facts),
       groups,
       values,
@@ -186,7 +210,7 @@ final class ChannelPresetScope {
   bool fits(SavedChannelPreset saved) =>
       saved.driver == driver &&
       saved.family == family &&
-      (saved.domain == domain || saved.domain == _oldDomain) &&
+      saved.domain == domain &&
       segments.containsAll(saved.segments) &&
       _valid(saved.values) &&
       _fields.entries.every(
