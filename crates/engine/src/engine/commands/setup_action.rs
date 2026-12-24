@@ -119,7 +119,6 @@ impl Engine {
                     .all(|(k, v)| k.len() <= 64 && v.len() <= 256),
             "Invalid setup request"
         );
-        let drv = self.drv(&req.driver);
         let session = || {
             ensure!(
                 self.client_policy_revision(writer) == Some(revision)
@@ -134,6 +133,7 @@ impl Engine {
             Ok::<_, anyhow::Error>(())
         };
         session()?;
+        let drv = self.drv(&req.driver);
         let action = drv
             .setup_actions()
             .into_iter()
