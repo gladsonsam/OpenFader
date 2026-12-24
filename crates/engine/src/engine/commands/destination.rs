@@ -1012,6 +1012,9 @@ impl Engine {
                     );
                     self.note_writer_activity(writer);
                     self.request_destination_refresh();
+                    if driver.control_changes_strips(&target) {
+                        self.look_again.store(true, Ordering::Release);
+                    }
                     anyhow::ensure!(
                         policy_current(),
                         "Destination access changed during write; result uncertain."

@@ -63,13 +63,13 @@ pub(super) struct ChangeWatch {
 }
 
 impl ChangeWatch {
-    fn wants(&mut self, leaf: Leaf) {
+    fn wants(&mut self, leaf: Leaf, preamp: &HashSet<&str>) {
         if self.waiting.contains(&leaf) {
             return;
         }
-        // A scene can change thousands of settings. What every strip shows
-        // comes first.
-        if initial_load_priority(leaf.1) <= 2 {
+        // A scene can change thousands of settings. What every strip shows and
+        // the preamp behind it come first.
+        if initial_load_priority(leaf.1) <= 2 || preamp.contains(leaf.1) {
             self.waiting.push_front(leaf);
         } else {
             self.waiting.push_back(leaf);
@@ -111,6 +111,12 @@ impl Engine {
         let loading = self.hydrating.load(Ordering::Acquire) != 0;
         let driver = self.active_driver();
         let answering = drv.silent_for() < SILENT;
+        let preamp: HashSet<&str> = drv
+            .input_params()
+            .iter()
+            .flat_map(|id| drv.param_write_context(id).iter().chain([id]))
+            .copied()
+            .collect();
         let mut found = Vec::new();
         while let Some(done) = state.looking.try_join_next() {
             found.extend(done);
@@ -132,7 +138,7 @@ impl Engine {
                         for &(ch, known) in &list {
                             // The poller follows the solo switches all the time.
                             if ch == strip.0 && known != "solo" && id.is_none_or(|id| id == known) {
-                                state.wants((ch, known));
+                                state.wants((ch, known), &preamp);
                             }
                         }
                     }
@@ -170,7 +176,7 @@ impl Engine {
                 // The poller follows the solo switches all the time.
                 let leaf = list.iter().find(|(ch, known)| *ch == strip && *known == id);
                 if let Some(&leaf) = leaf.filter(|(_, id)| *id != "solo") {
-                    state.wants(leaf);
+                    state.wants(leaf, &preamp);
                 }
             }
         }
@@ -199,6 +205,9 @@ impl Engine {
         }
         let unseen = self.all_quiet();
         if std::mem::replace(&mut state.resting, unseen) && !unseen {
+            state.hurry = parts;
+        }
+        if self.look_again.swap(false, Ordering::AcqRel) {
             state.hurry = parts;
         }
         let round = if unseen {

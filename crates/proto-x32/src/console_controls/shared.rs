@@ -1,6 +1,7 @@
-//! Monitor, talkback, oscillator, USB recorder and automix groups of an X32
+//! Monitor, talkback, oscillator, USB recorder and automix groups of an X32, and
+//! how its DCAs mute
 //! (remote protocol v4.09-02, `/config/solo`, `/config/talk`, `/config/osc`,
-//! `/config/tape`, `/config/amixenable`, `/-stat/talk`, `/-stat/osc`, `/-stat/tape`).
+//! `/config/tape`, `/config/amixenable`, `/-prefs/dcamute`, `/-stat/talk`, `/-stat/osc`, `/-stat/tape`).
 use super::{
     codecs::{agrees, encode, mapping},
     specs::{control, ConsoleControl, ConsoleControlKind, NumberScale, CONTROLS},
@@ -23,6 +24,7 @@ const OSCILLATOR: (&str, &str) = ("oscillator", "Oscillator");
 
 const PLAYER: (&str, &str) = ("player", "USB recorder");
 const GROUPS: (&str, &str) = (AUTOMIX, "Automix");
+const MUTES: (&str, &str) = ("mutes", "Mutes");
 
 /// What the recorder does now. Writing it starts and stops the recorder.
 const TRANSPORT: &str = "/-stat/tape/state";
@@ -84,12 +86,25 @@ const SETTINGS: &[(&str, (&str, &str), &str, &str)] = &[
     ("monitor.mute", MONITOR, "mute", "Mute"),
     ("monitor.source", MONITOR, "source", "Source"),
     ("monitor.exclusive", MONITOR, "exclusive", "Exclusive solo"),
+    ("monitor.channel_mode", MONITOR, "channel_mode", "Channel solo"),
+    ("monitor.bus_mode", MONITOR, "bus_mode", "Bus solo"),
+    ("monitor.dca_mode", MONITOR, "dca_mode", "DCA solo"),
+    ("monitor.follow_selection", MONITOR, "follow_selection", "Solo follows select"),
+    ("monitor.follow_solo", MONITOR, "follow_solo", "Select follows solo"),
+    ("monitor.dim_pfl", MONITOR, "dim_pfl", "Dim on PFL"),
+    ("monitor.source_trim", MONITOR, "trim", "Source trim"),
+    ("monitor.delay", MONITOR, "delay_on", "Delay"),
+    ("monitor.delay_time", MONITOR, "delay_time", "Delay time"),
     ("talk.enable", TALK, "power", "Talkback"),
     ("talk.source", TALK, "source", "Source"),
     ("talk.a.on", TALK_A, "enable", "Talk"),
     ("talk.a.level", TALK_A, "level", "Level"),
+    ("talk.a.dim", TALK_A, "dim_monitor", "Dim monitor"),
+    ("talk.a.latch", TALK_A, "latch", "Latch on mixer"),
     ("talk.b.on", TALK_B, "enable", "Talk"),
     ("talk.b.level", TALK_B, "level", "Level"),
+    ("talk.b.dim", TALK_B, "dim_monitor", "Dim monitor"),
+    ("talk.b.latch", TALK_B, "latch", "Latch on mixer"),
     ("osc.on", OSCILLATOR, "enable", "Oscillator"),
     ("osc.level", OSCILLATOR, "level", "Level"),
     ("osc.type", OSCILLATOR, "waveform", "Waveform"),
@@ -100,6 +115,7 @@ const SETTINGS: &[(&str, (&str, &str), &str, &str)] = &[
     ("tape.autoplay", PLAYER, "folder", "Play folder"),
     ("automix.x", GROUPS, "enable_x", "Enable X"),
     ("automix.y", GROUPS, "enable_y", "Enable Y"),
+    ("settings.dca_mute", MUTES, "dca_mute", "DCAs as mute groups"),
 ];
 
 fn choices<'a>(labels: impl IntoIterator<Item = &'a str>) -> Vec<DestinationChoice> {
@@ -151,6 +167,9 @@ fn setting(row: &ConsoleControl, target: (&str, &str), id: &str, label: &str) ->
         "osc.on" => Some(SIGNAL),
         _ => None,
     };
+    if target == MUTES {
+        control.description = "Muting a DCA then mutes its channels like a mute group. This can change what is muted now.".into();
+    }
     // Nobody expects the sound to jump to another output.
     if row.id == "osc.destination" {
         setting.off_first = Some(OSCILLATOR_ON.into());
@@ -257,7 +276,7 @@ fn typed(row: &ConsoleControl, value: f32) -> ParamValue {
     }
 }
 
-const SETTINGS_ROOTS: [&str; 8] = [
+const SETTINGS_ROOTS: [&str; 9] = [
     "/config/solo/",
     "/config/talk/",
     "/config/osc/",
@@ -266,6 +285,7 @@ const SETTINGS_ROOTS: [&str; 8] = [
     "/config/tape/",
     "/-stat/tape/",
     "/config/amixenable/",
+    "/-prefs/dcamute",
 ];
 
 /// The value of a reported setting that is shown here.

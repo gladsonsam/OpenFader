@@ -2026,6 +2026,10 @@ pub trait DynDriver: Send + Sync {
     fn monitor_page(&self) -> openfader_core::shared_controls::MonitorPage {
         Default::default()
     }
+    /// Changing a control of this target changes settings of many strips.
+    fn control_changes_strips(&self, _target: &str) -> bool {
+        false
+    }
     fn console_controls_capability(
         &self,
     ) -> openfader_core::console_controls::ConsoleControlsCapability;
