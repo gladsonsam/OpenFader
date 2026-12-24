@@ -149,6 +149,7 @@ To set the gain of several channels, tap the name of the main strip, then **Gain
 
 **Tools**, **Monitor** has the monitor output of the mixer, with its talkback, oscillator and USB player. It shows only what the connected mixer has.
 
+- **Settings** of a part has the rest, such as **Dim on PFL**, whether a solo is heard before or after the fader, and how much talkback dims the sound.
 - The talk key is on while you hold it. **Talk key** sets whether it works by **Hold**, **Tap** or **Both**. It goes off when you leave the page or the app.
 - While an oscillator runs, a key in the top bar stops it from any page.
 - The player plays from the USB drive in the mixer. Where the mixer can record to the drive, it also has **Record**. It keeps going when you close the app.
