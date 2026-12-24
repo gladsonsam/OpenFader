@@ -312,6 +312,11 @@ class LayoutEdit {
   void _checkMixer() {
     if (!_mixer.store.mixerIdentified) return;
     if (_scope != null && _scope != _mixer.mixerScope) {
+      if (_active && changed) {
+        _mixer.store.showControlNotice(
+          'Another mixer is open. The layout changes were not saved.',
+        );
+      }
       _clear();
       _scope = null;
     }
@@ -808,7 +813,10 @@ class LayoutEdit {
   void colorPage(int? color) =>
       _putPage(page.copyWith(color: color, clearColor: color == null));
 
-  void renamePage(String name) => _putPage(page.copyWith(name: name));
+  void renamePage(String name) {
+    if (name == page.name) return;
+    _putPage(page.copyWith(name: _freeName(name)));
+  }
 
   String _freeName(String name) {
     final names = {for (final entry in _mixer.pages) entry.page.name};
