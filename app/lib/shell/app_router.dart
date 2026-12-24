@@ -3482,11 +3482,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         store: _recorder,
         nativeStore: _scenes,
         onMixer: () => _go(AppTab.mixer),
-        onFx: _mixerLacks().contains(BarItem.effects)
-            ? null
-            : () => _go(AppTab.fx),
-        onSettings: () => _go(AppTab.settings),
-        onTools: () => _go(AppTab.home),
         mixerName: _mixer.noMixer ? '' : _mixer.connectionDisplayName,
       ),
       AppTab.meters => U4MetersPage(

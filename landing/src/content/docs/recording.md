@@ -20,7 +20,7 @@ Up to 64 channels. Takes are saved as 24-bit WAV.
 ## Set up your audio interface
 
 1. Tap **Tools**, then **Recorder**.
-2. Under **Interface**, tap **Choose**. **More**, **Recording setup** opens the same page.
+2. Under **Interface**, tap **Choose**.
 3. Pick your interface. If it is missing, tap **Refresh**.
 
 OpenFader remembers the interface on the recorder computer.
@@ -39,13 +39,13 @@ To choose a name before you record, tap **More**, then **New take**.
 
 ### Track names
 
-Tracks take their names from the mixer when OpenFader can read which channel feeds which USB input. To change a name, open **Recording setup**, **Inputs**, and tap or hold an input. Tap **Save name** to keep it. **Use mixer name** and **Use automatic names** go back to the names from the mixer. Names in existing recordings stay as they were.
+Tracks take their names from the mixer when OpenFader can read which channel feeds which USB input. To change a name, tap **Change** beside the audio interface, open **Inputs**, and tap or hold an input. Tap **Save name** to keep it. **Use mixer name** and **Use automatic names** go back to the names from the mixer. Names in existing recordings stay as they were.
 
 Naming does not change the routing of the mixer.
 
 ### Listen to the inputs
 
-**Monitor** in **Recording setup** plays the inputs you choose through an output of the recorder computer.
+**Monitor** under **Interface** plays the inputs you choose through an output of the recorder computer.
 
 ## Play back and move around
 

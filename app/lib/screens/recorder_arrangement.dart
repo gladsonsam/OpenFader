@@ -23,7 +23,6 @@ class RecorderArrangement extends StatefulWidget {
     this.inputSampleRate,
     this.enlargeWaveforms = false,
     this.fitRequest = 0,
-    this.zoomRequest = 0,
     this.followRequest = 0,
     this.loopStartFrame,
     this.loopEndFrame,
@@ -34,7 +33,7 @@ class RecorderArrangement extends StatefulWidget {
   final Map<int, String> inputNames;
   final double? inputSampleRate;
   final bool enlargeWaveforms;
-  final int fitRequest, zoomRequest, followRequest;
+  final int fitRequest, followRequest;
   final int? loopStartFrame, loopEndFrame;
   final RecorderStore store;
   final String? previewTakeId;
@@ -350,9 +349,6 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     }
     if (oldWidget.fitRequest != widget.fitRequest) {
       _setZoom(1);
-    }
-    if (oldWidget.zoomRequest != widget.zoomRequest) {
-      _setZoom(_zoom * math.pow(2, widget.zoomRequest - oldWidget.zoomRequest));
     }
     if (oldWidget.followRequest != widget.followRequest) {
       _followRecording = true;

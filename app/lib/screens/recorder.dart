@@ -575,15 +575,9 @@ class RecorderPage extends StatefulWidget {
     required this.store,
     required this.nativeStore,
     required this.onMixer,
-    required this.onFx,
-    required this.onSettings,
-    required this.onTools,
     required this.mixerName,
   });
-  final VoidCallback onMixer, onSettings, onTools;
-
-  /// Opens the effects; null while the mixer has none for this device.
-  final VoidCallback? onFx;
+  final VoidCallback onMixer;
   final String mixerName;
   final RecorderStore store;
   final NativeLibraryStore nativeStore;
@@ -606,9 +600,25 @@ class _RecorderPageState extends State<RecorderPage> {
   String? _previewTakeId;
   bool _startingPlay = false;
   bool _enlargeWaveforms = false;
-  int _fitTimelineRequest = 0,
-      _zoomTimelineRequest = 0,
-      _followTimelineRequest = 0;
+  int _fitTimelineRequest = 0, _followTimelineRequest = 0;
+
+  RecorderTakeGain? _gainOf(Map<String, dynamic>? take) {
+    if (take == null || take['complete'] != true) return null;
+    final manifest = take['manifest'];
+    final s = store.state;
+    return RecorderTakeGain(
+      takeId: take['id'] as String,
+      db: manifest is Map ? manifest['audio_gain_db'] as num? ?? 0 : 0,
+      onAdjust:
+          store.connected &&
+              s['input_mode'] == 'live' &&
+              s['transport'] == 'stopped' &&
+              !store.pending &&
+              !_transferBusy
+          ? () => _adjustGain(take)
+          : null,
+    );
+  }
 
   /// Raises or lowers the selected take's playback and WAV export gain. The
   /// raw recording is unchanged; high gain can clip.
@@ -1932,20 +1942,7 @@ class _RecorderPageState extends State<RecorderPage> {
         enabled: _canPrepare,
         reason: 'Return to live inputs and stop first.',
       ),
-      _menuItem(
-        'setup',
-        'Recording setup',
-        enabled: !recording,
-        reason: 'Stop recording first.',
-      ),
       if (store.canShareMixer) _menuItem('web_access', 'Web access'),
-      if (recorderMonitorSupported(s0))
-        _menuItem(
-          'monitor',
-          'Input monitor',
-          enabled: store.connected,
-          reason: 'Reconnect the recorder computer first.',
-        ),
       if (recording || take != null || recorderChannelCount(s0) > 0) ...[
         const PopupMenuDivider(),
         _menuItem(
@@ -1953,15 +1950,13 @@ class _RecorderPageState extends State<RecorderPage> {
           recording || take == null ? 'Fit timeline' : 'Show whole take',
         ),
         if (recording) _menuItem('follow', 'Follow recording'),
-        _menuItem('zoom_in', 'Zoom in'),
-        _menuItem('zoom_out', 'Zoom out'),
         _menuItem(
           'waveforms',
           _enlargeWaveforms ? 'Normal waveforms' : 'Enlarge quiet waveforms',
         ),
-        const PopupMenuDivider(),
       ],
       if (take != null && !recording) ...[
+        const PopupMenuDivider(),
         if (complete) _menuItem('details', 'Take details'),
         if (prepared) ...[
           if (caps['seek'] == true)
@@ -2007,38 +2002,15 @@ class _RecorderPageState extends State<RecorderPage> {
         ),
       ],
       // A soundcheck has its own key for this.
-      if (recovery && !manualRestore)
+      if (recovery && !manualRestore) ...[
+        const PopupMenuDivider(),
         _menuItem('return', 'Return to live', enabled: enabled),
-      const PopupMenuDivider(),
-      if (widget.onFx != null) _menuItem('fx', 'Effects'),
-      _menuItem('settings', 'Settings'),
-      _menuItem('tools', 'Tools'),
+      ],
     ]);
     if (!mounted || action == null) return;
     switch (action) {
       case 'new':
         await _newTake();
-      case 'setup':
-        await showRecorderSetup(
-          context,
-          store,
-          takeGain: take?['complete'] == true
-              ? RecorderTakeGain(
-                  takeId: take!['id'] as String,
-                  db: take['manifest'] is Map
-                      ? (take['manifest'] as Map)['audio_gain_db'] as num? ?? 0
-                      : 0,
-                  onAdjust:
-                      store.connected &&
-                          s0['input_mode'] == 'live' &&
-                          s0['transport'] == 'stopped' &&
-                          !store.pending &&
-                          !_transferBusy
-                      ? () => _adjustGain(take)
-                      : null,
-                )
-              : null,
-        );
       case 'web_access':
         await showConsoleDialog<void>(
           context,
@@ -2050,14 +2022,8 @@ class _RecorderPageState extends State<RecorderPage> {
             ),
           ),
         );
-      case 'monitor':
-        await showRecorderSetup(context, store, tab: RecorderSetupTab.monitor);
       case 'fit':
         setState(() => _fitTimelineRequest++);
-      case 'zoom_in':
-        setState(() => _zoomTimelineRequest++);
-      case 'zoom_out':
-        setState(() => _zoomTimelineRequest--);
       case 'waveforms':
         setState(() => _enlargeWaveforms = !_enlargeWaveforms);
       case 'follow':
@@ -2088,12 +2054,6 @@ class _RecorderPageState extends State<RecorderPage> {
         }
       case 'return':
         await _returnLive();
-      case 'fx':
-        widget.onFx?.call();
-      case 'settings':
-        widget.onSettings();
-      case 'tools':
-        widget.onTools();
     }
   }
 
@@ -2287,6 +2247,7 @@ class _RecorderPageState extends State<RecorderPage> {
               context,
               store,
               tab: RecorderSetupTab.interface,
+              takeGain: _gainOf(take),
             )
           : null;
       final openMonitor = store.connected
@@ -2746,7 +2707,6 @@ class _RecorderPageState extends State<RecorderPage> {
                         : (device?['sample_rate'] as num?)?.toDouble(),
                     enlargeWaveforms: _enlargeWaveforms,
                     fitRequest: _fitTimelineRequest,
-                    zoomRequest: _zoomTimelineRequest,
                     followRequest: _followTimelineRequest,
                     loopStartFrame: playbackView && _loopTake == previewId
                         ? _loopStart
