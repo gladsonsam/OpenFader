@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../boot/boot_controller.dart';
 import '../boot/launch_screen.dart';
+import '../core/app_window.dart';
 import '../core/held_pointers.dart';
 import '../desktop/page_windows.dart';
 import '../mixer/components/bar_keys.dart';
@@ -151,8 +152,9 @@ class _PageWindowShellState extends State<PageWindowShell>
 
   void _foreground(AppLifecycleState? state) {
     final resumed = state == null || state == AppLifecycleState.resumed;
-    widget.store.monitorVisibilityChanged(resumed);
-    widget.store.gainVisibilityChanged(resumed);
+    final goesOn = state == null || AppWindow.goesOn(state);
+    widget.store.monitorVisibilityChanged(goesOn);
+    widget.store.gainVisibilityChanged(goesOn);
     if (!resumed) _scenes.suspendRecall();
     // A window that is only not in front still shows its meters.
     _rest(

@@ -1,11 +1,28 @@
 // The app as the phone's system sees it.
 library;
 
+import 'dart:ui' show AppLifecycleState;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 class AppWindow {
   static bool _fullScreen = false;
+
+  /// Whether work that was started, such as copying a mix, goes on. A window on
+  /// a computer does that behind others too, and minimised. A browser slows
+  /// down a page that is not shown, and a phone may end the app.
+  static bool goesOn(AppLifecycleState? state) {
+    final phone =
+        defaultTargetPlatform == TargetPlatform.android ||
+        defaultTargetPlatform == TargetPlatform.iOS;
+    return switch (state) {
+      AppLifecycleState.resumed => true,
+      AppLifecycleState.inactive => !phone,
+      AppLifecycleState.hidden => !phone && !kIsWeb,
+      _ => false,
+    };
+  }
 
   /// Hides the system bars. A swipe from the edge shows them for a moment.
   static void fullScreen(bool on) {
