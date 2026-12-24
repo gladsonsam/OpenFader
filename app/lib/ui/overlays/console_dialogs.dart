@@ -6,6 +6,7 @@ import '../../design.dart';
 import '../../palette.dart';
 import '../controls/console_button.dart';
 import '../controls/console_icon_button.dart';
+import '../controls/console_key.dart';
 import '../layout/console_more_below.dart';
 import '../layout/console_sections.dart';
 import '../layout/console_status_line.dart';
@@ -466,15 +467,17 @@ Future<T?> showConsoleSelection<T>(
           ),
         if (header != null)
           Padding(
-            padding: const EdgeInsets.only(bottom: AppDesign.spaceSm),
+            padding: const EdgeInsets.only(bottom: AppDesign.spaceLg),
             child: header,
           ),
-        for (final option in options)
+        for (final (index, option) in options.indexed) ...[
+          if (index > 0) const SizedBox(height: AppDesign.spaceSm),
           _SelectionRow<T>(
             option: option,
             selected: selected != null && option.value == selected,
             onTap: () => Navigator.pop(context, option.value),
           ),
+        ],
       ],
     ),
     actions: [consoleDialogCancel(context)],
@@ -496,6 +499,12 @@ class _SelectionRow<T> extends StatelessWidget {
     final tone = option.enabled
         ? ConsoleTextTone.normal
         : ConsoleTextTone.subtle;
+    final p = ConsolePalette.of(context);
+    final skin = !option.enabled
+        ? RubberKeySkin.off(p).disabled(p)
+        : selected
+        ? RubberKeySkin.outlined(p)
+        : RubberKeySkin.off(p);
     return Semantics(
       button: true,
       enabled: option.enabled,
@@ -506,51 +515,69 @@ class _SelectionRow<T> extends StatelessWidget {
       excludeSemantics: true,
       child: ConsolePressFeedback(
         enabled: option.enabled,
-        child: InkWell(
-          onTap: option.enabled ? onTap : null,
-          borderRadius: AppDesign.radius,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: AppDesign.touchTarget),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: AppDesign.spaceSm),
-              child: Row(
-                children: [
-                  if (option.icon != null) ...[
-                    Icon(
-                      option.icon,
-                      size: AppDesign.iconSize,
-                      color: consoleTextColor(context, tone),
-                    ),
-                    const SizedBox(width: AppDesign.spaceMd),
-                  ],
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        ConsoleText(
-                          option.label,
-                          role: ConsoleTextRole.controlLabel,
-                          tone: tone,
-                          weight: selected ? FontWeight.w600 : null,
-                        ),
-                        if (option.detail != null)
+        child: Material(
+          color: skin.fill,
+          shape: RoundedRectangleBorder(
+            borderRadius: AppDesign.actionCorners,
+            side: switch (skin.border) {
+              final border? => BorderSide(
+                color: border,
+                width: skin.borderWidth,
+              ),
+              null => BorderSide.none,
+            },
+          ),
+          child: InkWell(
+            onTap: option.enabled ? onTap : null,
+            borderRadius: AppDesign.actionCorners,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                minHeight: AppDesign.touchTarget,
+              ),
+              child: Padding(
+                padding: AppDesign.controlPadding,
+                child: Row(
+                  children: [
+                    if (option.icon != null) ...[
+                      Icon(
+                        option.icon,
+                        size: AppDesign.iconSize,
+                        color: consoleTextColor(context, tone),
+                      ),
+                      const SizedBox(width: AppDesign.spaceMd),
+                    ],
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
                           ConsoleText(
-                            option.detail!,
-                            role: ConsoleTextRole.body,
-                            tone: ConsoleTextTone.muted,
+                            option.label,
+                            role: ConsoleTextRole.controlLabel,
+                            tone: tone,
+                            weight: selected ? FontWeight.w600 : null,
                           ),
-                      ],
+                          if (option.detail != null)
+                            ConsoleText(
+                              option.detail!,
+                              role: ConsoleTextRole.body,
+                              tone: ConsoleTextTone.muted,
+                            ),
+                        ],
+                      ),
                     ),
-                  ),
-                  if (selected) ...[
-                    const SizedBox(width: AppDesign.spaceMd),
-                    Icon(
-                      Icons.check,
-                      size: AppDesign.iconSize,
-                      color: consoleTextColor(context, ConsoleTextTone.accent),
-                    ),
+                    if (selected) ...[
+                      const SizedBox(width: AppDesign.spaceMd),
+                      Icon(
+                        Icons.check,
+                        size: AppDesign.iconSize,
+                        color: consoleTextColor(
+                          context,
+                          ConsoleTextTone.accent,
+                        ),
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
           ),
