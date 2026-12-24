@@ -5,13 +5,13 @@ use crate::{
     host_loop::{with_pool, EventLoop},
     link::{self, ChainServer, LinkInfo, HUNG_AFTER},
     model::{Format, MAX_BLOCK, MAX_CHAIN_CHANNELS},
-    protocol::{ChainStatus, Event, Notice, Op, Reply, Request},
+    protocol::{Busy, ChainStatus, Event, Notice, Op, Reply, Request},
     shm,
     wake::Ringer,
 };
 use serde::Serialize;
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{BTreeMap, HashMap},
     fs::File,
     io::{self, BufRead, BufReader, Read, Write},
@@ -35,6 +35,8 @@ const QUIET: Duration = Duration::from_millis(100);
 const STUCK: Duration = Duration::from_secs(2);
 /// Time for the window system to answer at the start.
 const STARTING: Duration = Duration::from_secs(20);
+/// How often the parent hears that a plugin's dialog keeps it waiting.
+const STILL_BUSY: Duration = Duration::from_secs(1);
 const LONGEST_LINE: u64 = 4 << 20;
 
 /// The real stdin and stdout. Afterwards plugins find nothing at the one, and
@@ -58,9 +60,10 @@ pub fn take_stdio() -> io::Result<(File, File)> {
     }
     #[cfg(windows)]
     {
-        use std::os::windows::io::{AsHandle, IntoRawHandle};
-        use windows_sys::Win32::System::Console::{
-            SetStdHandle, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+        use std::os::windows::io::{AsHandle, AsRawHandle, IntoRawHandle};
+        use windows_sys::Win32::{
+            Foundation::{SetHandleInformation, HANDLE_FLAG_INHERIT},
+            System::Console::{SetStdHandle, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE},
         };
         extern "C" {
             fn _open(path: *const std::ffi::c_char, flags: i32, ...) -> i32;
@@ -73,6 +76,11 @@ pub fn take_stdio() -> io::Result<(File, File)> {
         // SAFETY: both handles stay open until the process ends. The runtime
         // calls get a valid path and descriptors.
         unsafe {
+            // A program that a plugin starts must not hold our pipes open:
+            // their end tells the other side that we are gone.
+            for original in [io::stdin().as_raw_handle(), io::stdout().as_raw_handle()] {
+                SetHandleInformation(original, HANDLE_FLAG_INHERIT, 0);
+            }
             SetStdHandle(STD_INPUT_HANDLE, read);
             SetStdHandle(STD_OUTPUT_HANDLE, write);
             for (flags, to) in [(0, 0), (1, 1)] {
@@ -368,6 +376,7 @@ pub fn run(loader: Loader) -> ! {
         }
     };
     drop(ready);
+    let Ok(copy) = output.try_clone() else { end(1) };
     let (sender, requests) = mpsc::channel();
     std::thread::spawn(move || {
         read_lines(input, |line| {
@@ -388,21 +397,29 @@ pub fn run(loader: Loader) -> ! {
     }));
     let requests = Rc::new(requests);
     let (inner_host, inner_requests) = (host.clone(), requests.clone());
+    let (busy, told) = (RefCell::new(Output(copy)), Cell::new(None::<Instant>));
     events.while_inner(move || {
-        // Not from within a call to a plugin.
-        if let Ok(mut host) = inner_host.try_borrow_mut() {
-            host.round(&inner_requests, true);
+        let waits = match inner_host.try_borrow_mut() {
+            Ok(mut host) => {
+                host.round(&inner_requests, true);
+                host.held.is_some()
+            }
+            // From within a call to a plugin, which shows a dialog while it
+            // loads, for example.
+            Err(_) => true,
+        };
+        if waits && told.get().is_none_or(|at| at.elapsed() >= STILL_BUSY) {
+            told.set(Some(Instant::now()));
+            busy.borrow_mut().line(&Busy { busy: true });
         }
     });
+    // Plugins open dialogs also without a window of ours.
+    events.set_windows(true);
     loop {
-        let (idle, windows) = {
+        let idle = {
             let chains = &host.borrow().chains;
-            let mut all = chains.values();
-            let idle = all.all(|entry| entry.chain.is_empty());
-            let mut all = chains.values();
-            (idle, all.any(|entry| entry.chain.has_open_window()))
+            chains.values().all(|entry| entry.chain.is_empty())
         };
-        events.set_windows(windows);
         events.wait(if idle { TICK * 50 } else { TICK });
         with_pool(|| host.borrow_mut().round(&requests, false));
     }
@@ -424,26 +441,32 @@ fn read_lines(input: File, mut each: impl FnMut(Vec<u8>)) {
     }
 }
 
-/// Whether this request can take a plugin or its window away.
-fn takes_away(request: &Option<Vec<u8>>) -> bool {
-    let Some(line) = request else {
-        return true;
-    };
-    serde_json::from_slice::<Request>(line).is_ok_and(|request| {
-        matches!(
-            request.op,
-            Op::SetChain { .. }
-                | Op::SetBypass { .. }
-                | Op::Reopen { .. }
-                | Op::LoadState { .. }
-                | Op::CloseWindow { .. }
-                | Op::Close
-                | Op::Quit
-        )
-    })
-}
-
 impl Host {
+    /// Whether this request can take a plugin or its window away.
+    fn takes_away(&self, request: &Option<Vec<u8>>) -> bool {
+        let Some(line) = request else {
+            return true;
+        };
+        serde_json::from_slice::<Request>(line).is_ok_and(|request| match request.op {
+            // Only a value for the audio thread, unless it starts a failed
+            // plugin again.
+            Op::SetBypass { slot, bypass } => {
+                let failed = |entry: &Entry| {
+                    let slots = entry.chain.status().slots;
+                    slots.iter().any(|s| s.slot == slot && s.error.is_some())
+                };
+                !bypass && self.chains.get(&request.chain).is_some_and(failed)
+            }
+            Op::SetChain { .. }
+            | Op::Reopen { .. }
+            | Op::LoadState { .. }
+            | Op::CloseWindow { .. }
+            | Op::Close
+            | Op::Quit => true,
+            _ => false,
+        })
+    }
+
     /// Do what was asked, then what is due. While `inner`, another event loop
     /// may be busy with a plugin, so nothing is taken away from under it.
     fn round(&mut self, requests: &mpsc::Receiver<Option<Vec<u8>>>, inner: bool) {
@@ -451,7 +474,7 @@ impl Host {
             if self.held.is_none() {
                 self.held = requests.try_recv().ok();
             }
-            if inner && self.held.as_ref().is_some_and(takes_away) {
+            if inner && self.held.as_ref().is_some_and(|held| self.takes_away(held)) {
                 break;
             }
             match self.held.take() {

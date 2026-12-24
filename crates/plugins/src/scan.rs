@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, Metadata},
-    io::Read,
+    io::{BufRead, BufReader, Read},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::mpsc,
@@ -22,7 +22,9 @@ const VERSION: u32 = 1;
 /// all others: a large plugin's first load after a start of the computer can
 /// take that much.
 const LIMIT: Duration = Duration::from_secs(10);
-const SECOND_LIMIT: Duration = Duration::from_secs(30);
+const SECOND_LIMIT: Duration = Duration::from_secs(60);
+/// Time for a person to answer a dialog of the plugin, such as a licence.
+const DIALOG_LIMIT: Duration = Duration::from_secs(300);
 const DEEPEST: usize = 8;
 const LONGEST_REPLY: u64 = 32 << 20;
 
@@ -296,18 +298,28 @@ fn scan_apart(
     std::thread::spawn(move || {
         let mut reply = Vec::new();
         if let Some(output) = output {
-            let _ = output.take(LONGEST_REPLY).read_to_end(&mut reply);
+            // Not up to the end: a program the plugin started may keep the
+            // pipe open.
+            let _ = BufReader::new(output.take(LONGEST_REPLY)).read_until(b'\n', &mut reply);
         }
         let _ = sender.send(reply);
     });
-    let deadline = Instant::now() + limit;
-    // The reply is complete when the pipe closes, which a crash does as well.
+    let start = Instant::now();
+    let mut deadline = start + limit;
+    // A crash closes the pipe, which ends the reply as well.
     let reply = loop {
         match replies.recv_timeout(Duration::from_millis(50)) {
             Ok(reply) => break reply,
             Err(_) if cancelled() => {
                 kill(&mut child);
                 return None;
+            }
+            Err(_)
+                if Instant::now() > deadline
+                    && start.elapsed() < DIALOG_LIMIT
+                    && crate::dialog::shown(child.id()) =>
+            {
+                deadline = Instant::now() + limit;
             }
             Err(_) if Instant::now() > deadline => {
                 kill(&mut child);
@@ -346,7 +358,7 @@ pub fn run(file: &Path) -> ! {
     use std::io::Write;
     host::crash_silently();
     // In case nobody is left to end us.
-    host::end_after(SECOND_LIMIT + LIMIT, 1);
+    host::end_after(DIALOG_LIMIT + SECOND_LIMIT + LIMIT, 1);
     let Ok((_, mut out)) = host::take_stdio() else {
         host::end(1)
     };
