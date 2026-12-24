@@ -406,6 +406,7 @@ impl crate::Dl32sDriver {
                 && self.generation.load(Ordering::Acquire) == generation
                 && guard(session, state, generation).is_ok()
         };
+        let unconfirmed = self.unconfirmed(VALUE_TYPE_PARAM, vec![pid]);
         session
             .write_int_guarded(pid, desired as u32, VALUE_TYPE_PARAM, &authorize)
             .await?;
@@ -427,6 +428,7 @@ impl crate::Dl32sDriver {
                     let mut next = state.clone();
                     next["rows"][pid.to_string()] = json!({"raw":raw,"revision":revision});
                     guard(session, &next, generation)?;
+                    unconfirmed.confirmed();
                     return Ok(next);
                 }
             }

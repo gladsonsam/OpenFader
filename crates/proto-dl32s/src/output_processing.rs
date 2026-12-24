@@ -327,6 +327,7 @@ impl Dl32sDriver {
                 .collect::<Vec<_>>();
             (revision, rows)
         };
+        let unconfirmed = self.unconfirmed(spec.bank.value_type(), vec![spec.address]);
         session
             .write_int_guarded(
                 spec.address,
@@ -504,6 +505,7 @@ impl Dl32sDriver {
             context(),
             "Output context changed after readback; result uncertain"
         );
+        unconfirmed.confirmed();
         Ok(true)
     }
 }

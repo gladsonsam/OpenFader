@@ -18,6 +18,30 @@ pub(super) struct Refresh {
     pending: std::sync::Arc<std::sync::Mutex<Words>>,
 }
 
+/// Reads the words of a write again unless it was confirmed, also when the
+/// write was cancelled. Otherwise one lost answer leaves its control unknown
+/// until somebody else changes the same setting.
+pub(super) struct Unconfirmed<'a> {
+    driver: &'a Dl32sDriver,
+    bank: u8,
+    addresses: Vec<u32>,
+}
+
+impl Unconfirmed<'_> {
+    pub(super) fn confirmed(mut self) {
+        self.addresses.clear();
+    }
+}
+
+impl Drop for Unconfirmed<'_> {
+    fn drop(&mut self) {
+        if !self.addresses.is_empty() {
+            self.driver
+                .schedule_readback(self.bank, std::mem::take(&mut self.addresses));
+        }
+    }
+}
+
 /// Value bank and address of each word to read.
 #[derive(Default)]
 struct Words {
@@ -217,6 +241,8 @@ impl Dl32sDriver {
             "Input processor changed before dispatch"
         );
         let address = table.address(channel, native)?;
+        let unconfirmed =
+            self.unconfirmed(VALUE_TYPE_PARAM, processor_addresses(strip, processor)?);
         session.write_int(address, raw, VALUE_TYPE_PARAM).await?;
         // Accepted is not verified. Baseline the receipt counter after ACK;
         // only a subsequent independent push may complete this command.
@@ -273,6 +299,7 @@ impl Dl32sDriver {
                     );
                     connected()?;
                     check()?;
+                    unconfirmed.confirmed();
                     return Ok(current);
                 }
             }
@@ -374,6 +401,15 @@ impl Dl32sDriver {
         };
         if let Ok(addresses) = addresses {
             self.schedule_readback(VALUE_TYPE_PARAM, addresses);
+        }
+    }
+
+    /// Hold this from before a write until its readback has arrived.
+    pub(super) fn unconfirmed(&self, bank: u8, addresses: Vec<u32>) -> Unconfirmed<'_> {
+        Unconfirmed {
+            driver: self,
+            bank,
+            addresses,
         }
     }
 

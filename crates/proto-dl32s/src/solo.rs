@@ -205,19 +205,24 @@ impl Dl32sDriver {
             validate(false),
             "Solo session, scope or value changed; reopen control"
         );
+        let mut reads: std::collections::BTreeSet<usize> = snapshot
+            .iter()
+            .filter_map(|r| index(&r.target, &r.id))
+            .collect();
+        reads.insert(i);
+        if let Some((left, _)) = pair(i) {
+            reads.extend([left, left + 1]);
+        }
+        let unconfirmed = self.unconfirmed(
+            VALUE_TYPE_MUTE_GROUP,
+            reads.iter().map(|read| 23 + *read as u32).collect(),
+        );
         // Repeat the exact snapshot/policy/lock/link checks inside socket lane.
         session
             .write_int_guarded(23 + i as u32, value as u32, VALUE_TYPE_MUTE_GROUP, &|| {
                 validate(true)
             })
             .await?;
-        let mut reads: std::collections::BTreeSet<usize> = snapshot
-            .iter()
-            .filter_map(|r| index(&r.target, &r.id))
-            .collect();
-        if let Some((left, _)) = pair(i) {
-            reads.extend([left, left + 1]);
-        }
         let (readback_revision, observed) = {
             let mut native = self
                 .native
@@ -292,6 +297,7 @@ impl Dl32sDriver {
                             context(),
                             "Solo context changed after readback; result uncertain"
                         );
+                        unconfirmed.confirmed();
                         return Ok(receipt);
                     }
                 }

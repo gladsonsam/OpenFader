@@ -151,6 +151,7 @@ impl Dl32sDriver {
             valid(),
             "Destination tap relationship, policy or configuration changed"
         );
+        let unconfirmed = self.unconfirmed(VALUE_TYPE_PARAM, vec![address]);
         session
             .write_int_guarded(address, value as u32, VALUE_TYPE_PARAM, &valid)
             .await?;
@@ -224,6 +225,7 @@ impl Dl32sDriver {
                         context(),
                         "Destination tap context changed after readback; result uncertain"
                     );
+                    unconfirmed.confirmed();
                     return Ok(receipt);
                 }
             }

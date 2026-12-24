@@ -314,6 +314,7 @@ impl Dl32sDriver {
         // RX before native ingest, so even blocked-ingest A→B→A is rejected.
         let cache = session.value_cache();
         let rejected = AtomicBool::new(false);
+        let unconfirmed = self.unconfirmed(VALUE_TYPE_PARAM, vec![pid]);
         let authorize = || {
             let allowed = context()
                 && session.is_alive()
@@ -382,6 +383,7 @@ impl Dl32sDriver {
                                     .wrapping_add(u64::from(raw != observed.0)),
                         "Output changed during readback; result uncertain"
                     );
+                    unconfirmed.confirmed();
                     return Ok(());
                 }
             }

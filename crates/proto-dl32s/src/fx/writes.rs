@@ -238,6 +238,7 @@ impl Dl32sDriver {
                 true
             })
         };
+        let unconfirmed = self.unconfirmed(VALUE_TYPE_PARAM, addresses.to_vec());
         session
             .write_multi_guarded(&pairs, VALUE_TYPE_PARAM, &authorize)
             .await
@@ -328,6 +329,7 @@ impl Dl32sDriver {
                         context(),
                         "FX context changed after readback; result uncertain"
                     );
+                    unconfirmed.confirmed();
                     return Ok(receipt);
                 }
             }
