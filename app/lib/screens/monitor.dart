@@ -178,7 +178,8 @@ class _Part extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final part = this.part;
-    final talk = part == null ? null : store.talk(part);
+    // An oscillator that can be turned on has a switch.
+    final talk = part == null || oscillator ? null : store.talk(part);
     final controls = part?.controls ?? const <DestinationControlVm>[];
     final destinations = [...?part?.destinations];
     final rest = [
