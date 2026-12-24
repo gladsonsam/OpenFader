@@ -132,14 +132,16 @@ mixin _AppStoreLocalGroups
         mix.client.isEmpty) {
       return null;
     }
-    return (
-      mix: mix,
-      address: engine.linkIp,
-      model: engine.model,
-      host: _localHost,
-      revision: _localRevision,
-    );
+    return _ownerOf(mix);
   }
+
+  _LocalOwner _ownerOf(_MixScope mix) => (
+    mix: mix,
+    address: engine.linkIp,
+    model: engine.model,
+    host: _localHost,
+    revision: _localRevision,
+  );
 
   bool _sameLocalHost(_LocalOwner owner) =>
       owner.mix.client == _clientId &&

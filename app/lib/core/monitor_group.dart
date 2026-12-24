@@ -350,10 +350,34 @@ abstract interface class MonitorGroupStore implements Listenable {
   bool monitorGroupsCurrent(MonitorGroupMenu menu);
   bool monitorMemberAvailable(MonitorGroupMenu menu, String key);
   List<MonitorGroup> monitorGroups(MonitorGroupMenu menu);
-  Future<void> saveMonitorGroups(
+
+  /// Adds [group], or changes or removes it. [before] is how it was shown, and
+  /// null for a new one.
+  Future<void> saveMonitorGroup(
     MonitorGroupMenu menu,
-    List<MonitorGroup> groups,
-  );
+    MonitorGroup group, {
+    MonitorGroup? before,
+    bool remove = false,
+  });
+
+  /// False for a group of all devices without the right to change it.
+  bool canEditMonitorGroup(MonitorGroupMenu menu, MonitorGroup group);
+
+  /// Whether the host keeps groups and this one is on this device only.
+  bool isUnsharedMonitorGroup(MonitorGroupMenu menu, MonitorGroup group);
+  bool mayShareMonitorGroups(MonitorGroupMenu menu);
+
+  /// Groups of this device that the host does not have, and that nobody has
+  /// decided about yet.
+  List<MonitorGroup> monitorGroupsToShare(MonitorGroupMenu menu);
+
+  /// Gives [groups] of this device to the host, or keeps them here without
+  /// asking again.
+  Future<void> shareMonitorGroups(
+    MonitorGroupMenu menu,
+    List<MonitorGroup> groups, {
+    required bool share,
+  });
   Future<MonitorGroupCapture> captureMonitorGroup(
     MonitorGroupMenu menu,
     MonitorGroup group,
