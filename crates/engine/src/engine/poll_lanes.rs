@@ -381,7 +381,7 @@ pub(super) fn safe_order_key(id: &str) -> (u8, u8, &str) {
         6
     } else if id.starts_with("send") || id.starts_with("aux") || id.starts_with("fx") {
         7
-    } else if id == "pan" || id == "balance" || id == "wing:width" {
+    } else if id == "link" || id == "pan" || id == "balance" || id == "wing:width" {
         8
     } else {
         9
@@ -391,6 +391,8 @@ pub(super) fn safe_order_key(id: &str) -> (u8, u8, &str) {
         "delay_on" | "hpf_on" | "wing:hcf_on" | "wing:filter_on" | "wing:source_mode" => 2,
         // A subgroup switch needs its send tap set first.
         _ if id.ends_with("_grpon") => 2,
+        // Linking two strips centers their balance.
+        "link" => 0,
         _ => 1,
     };
     (lane, priority, id)

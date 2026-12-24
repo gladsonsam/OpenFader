@@ -966,6 +966,30 @@ impl Engine {
             out,
         )
         .await?;
+        if !drv.guarded_link_writes() {
+            // Undo a stereo link before the levels and mutes. The mixer can
+            // copy one side to the other when the link ends.
+            for pair in drv.stereo_pairs() {
+                let ends = strips.iter().any(|(saved, strip)| {
+                    pair.contains(strip)
+                        && saved.params.get("link").and_then(Value::as_bool) == Some(false)
+                }) && scope.is_none_or(|sc| sc.allows_param_for(drv.as_ref(), "link"))
+                    && !pair.iter().any(|strip| protected.has(*strip));
+                let left = StripId(pair[0]);
+                if !ends
+                    || matches!(
+                        drv.get_param(left, "link").await,
+                        Ok(ParamValue::Bool(false))
+                    )
+                {
+                    continue;
+                }
+                check()?;
+                drv.set_param(left, "link", ParamValue::Bool(false)).await?;
+                late_affected_preamp.lock().unwrap().extend(pair);
+            }
+            check()?;
+        }
         self.restore_scene_inserts(&driver, writer, &inserts.strips, &check)
             .await?;
         if scope.is_none_or(|sc| sc.allows_global("routing")) {
