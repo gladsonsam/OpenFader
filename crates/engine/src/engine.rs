@@ -298,6 +298,7 @@ pub struct Engine {
     glide: std::sync::Mutex<Option<Arc<scene_recall::Glide>>>,
     /// The mutes that somebody pressed since the last recall began.
     presses: std::sync::Mutex<Option<Arc<scene_recall::Presses>>>,
+    recall_orders: Arc<scene_recall::RecallOrders>,
     fx_preset_stops: commands::FxPresetStops,
     processor_groups: commands::ProcessorGroups,
     local_groups: commands::LocalGroups,
@@ -584,6 +585,7 @@ impl Engine {
             native_lane: Mutex::new(()),
             glide: Default::default(),
             presses: Default::default(),
+            recall_orders: Default::default(),
             fx_preset_stops: Default::default(),
             processor_groups: Default::default(),
             local_groups: Default::default(),

@@ -161,6 +161,25 @@ impl Engine {
         requests.seen.insert((writer, id))
     }
 
+    /// Whether this request may go on: nobody stopped it, and it is still the
+    /// same connection to the mixer.
+    pub(super) fn request_live(
+        &self,
+        writer: &str,
+        driver: &str,
+        epoch: u64,
+        request: &str,
+    ) -> bool {
+        let cancelled = {
+            let requests = self.native_requests.lock().unwrap();
+            requests.cancelled.contains((writer, request))
+        };
+        !cancelled
+            && self.active_driver() == driver
+            && self.connection_gen.load(Ordering::Acquire) == epoch
+            && !self.reads_suspended.load(Ordering::Acquire)
+    }
+
     pub(in crate::engine) fn native_access(
         &self,
         writer: &str,
@@ -169,16 +188,7 @@ impl Engine {
         request: &str,
         write: bool,
     ) -> bool {
-        let cancelled = {
-            let requests = self.native_requests.lock().unwrap();
-            requests.cancelled.contains((writer, request))
-        };
-        if cancelled
-            || !self.has_client(writer)
-            || self.active_driver() != driver
-            || self.connection_gen.load(Ordering::Acquire) != epoch
-            || self.reads_suspended.load(Ordering::Acquire)
-        {
+        if !self.has_client(writer) || !self.request_live(writer, driver, epoch, request) {
             return false;
         }
         if !write {

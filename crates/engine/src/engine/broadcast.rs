@@ -194,10 +194,11 @@ impl Engine {
     pub(super) fn remove_client(&self, id: &str) {
         {
             let mut clients = self.clients.write().unwrap();
-            if clients.remove(id).is_none() {
+            let Some(entry) = clients.remove(id) else {
                 return;
-            }
-            self.policy_revisions.write().unwrap().remove(id);
+            };
+            let revision = self.policy_revisions.write().unwrap().remove(id);
+            self.recall_orders.leaves(id, entry.policy, revision);
             self.mix_drafts.revoke(id);
             self.live_edits.interrupt_client(id, true);
             self.shown.write().unwrap().remove(id);
@@ -293,6 +294,7 @@ impl Engine {
             .unwrap()
             .get(id)
             .map(|e| e.policy.clone())
+            .or_else(|| self.recall_orders.kept(id).map(|(policy, _)| policy))
             // A detached writer must not regain privileges in a guarded callback.
             .unwrap_or_else(|| Policy::musician([]))
     }

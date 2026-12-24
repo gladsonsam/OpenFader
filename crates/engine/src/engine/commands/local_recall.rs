@@ -4,7 +4,7 @@
 use super::*;
 use crate::protocol::{LayerScene, LocalRecallCommand, LocalRecallStatus};
 use anyhow::{anyhow, ensure, Context, Result};
-use scene_recall::{Glide, Protected, RecallProgress, Recalled, SceneRecallAccess};
+use scene_recall::{Glide, Ordered, Protected, RecallProgress, Recalled, SceneRecallAccess};
 
 const NO_ROUTING: &str =
     "This scene has routing that this mixer does not have. Capture a new one here";
@@ -21,6 +21,7 @@ struct Glided {
     revision: u64,
     done: Recalled,
     started: openfader_core::snapshot_history::ObservedAt,
+    ordered: Ordered,
 }
 
 impl Engine {
@@ -227,6 +228,7 @@ impl Engine {
             revision,
             done,
             started,
+            ordered: _ordered,
         } = job;
         let access = SceneRecallAccess {
             writer: &writer,
@@ -238,7 +240,7 @@ impl Engine {
             ensure!(!glide.replaced(), "Another recall started");
             engine.check_scene_recall(&access)?;
             ensure!(
-                engine.native_access(&writer, &req.driver, req.epoch, &req.request_id, false),
+                engine.request_live(&writer, &req.driver, req.epoch, &req.request_id),
                 "Recall stopped"
             );
             Ok::<_, anyhow::Error>(())
@@ -301,7 +303,9 @@ impl Engine {
             generation: req.epoch,
             driver: req.driver.clone(),
         };
-        let active = || self.native_access(writer, &req.driver, req.epoch, &req.request_id, false);
+        // The recall goes on when the device that asked for it is gone.
+        let ordered = self.recall_orders.begin(writer);
+        let active = || self.request_live(writer, &req.driver, req.epoch, &req.request_id);
         let progress = RecallProgress {
             active: &active,
             dispatch: AtomicBool::new(false),
@@ -415,6 +419,7 @@ impl Engine {
                     revision,
                     done,
                     started,
+                    ordered,
                 }));
                 return None;
             }

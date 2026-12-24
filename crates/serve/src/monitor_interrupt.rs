@@ -1,6 +1,7 @@
-//! Read ahead while a command is in flight. A client stop or lost socket must
-//! reach a reviewed monitor write or scene recall between individual sends,
-//! and a move must keep the time it came in. Commands run in order, except that
+//! Read ahead while a command is in flight. A client stop must reach a reviewed
+//! monitor write or scene recall between individual sends, and so must a lost
+//! socket, except that a scene recall goes on to its end without the device.
+//! A move must keep the time it came in. Commands run in order, except that
 //! moves of different levels do not wait for each other.
 use super::{Arc, Message, VecDeque, WebSocket};
 use axum::extract::ws::Utf8Bytes;
@@ -352,6 +353,9 @@ impl Inbox {
         // This operation and its stop may both have queued behind a write.
         let mut stop = self.waiting.iter().position(|frame| stops(&active, &frame.text));
         let mut connected = self.open();
+        let began = connected;
+        let recall = matches!(active, Cmd::LocalLibraryRecall(_));
+        let most = if recall { MAX_QUEUED } else { MAX_WAITING };
         // Whoever sends a show still has the faders.
         let past = matches!(active, Cmd::Prepare { .. });
         if past && connected && stop.is_none() {
@@ -359,7 +363,7 @@ impl Inbox {
         }
         // Moves of one control take one place, so a long recall goes on while
         // somebody moves a fader.
-        while connected && stop.is_none() && self.waiting.len() < MAX_WAITING && bytes < MAX_BYTES {
+        while connected && stop.is_none() && self.waiting.len() < most && bytes < MAX_BYTES {
             tokio::select! {
                 biased;
                 frame = self.rx.next() => match frame {
@@ -399,7 +403,9 @@ impl Inbox {
         }
         // At the limit, apply backpressure and stop rather than continuing
         // to write while unable to observe the next cancellation or close.
-        engine.interrupt_monitor_write(&writer, &active);
+        if !(recall && began && !connected) {
+            engine.interrupt_monitor_write(&writer, &active);
+        }
         if let Some(index) = stop {
             let consumed = match active {
                 Cmd::MixCopy(_)

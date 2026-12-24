@@ -5,6 +5,7 @@ mod glide;
 mod hands;
 mod inserts;
 mod mute_groups;
+mod order;
 mod output_taps;
 mod presses;
 mod protected;
@@ -16,6 +17,7 @@ use hands::Levels;
 use mute_groups::{selected_mute_members, validate_mute_group_snapshot};
 use output_taps::validate_scene_output_taps;
 use presses::Muted;
+pub(super) use order::{Ordered, RecallOrders};
 pub(super) use presses::Presses;
 pub(super) use protected::Protected;
 pub(super) use settings::snapshot_control_allows;
@@ -73,7 +75,7 @@ impl Engine {
         );
         anyhow::ensure!(
             self.policy_of(access.writer).allow_shared_change().is_ok()
-                && self.client_policy_revision(access.writer) == Some(access.policy_revision),
+                && self.recall_revision(access.writer) == Some(access.policy_revision),
             "snapshot recall interrupted: access changed; mixer may be partly changed"
         );
         anyhow::ensure!(
