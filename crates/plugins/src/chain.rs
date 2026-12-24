@@ -991,6 +991,12 @@ impl Chain {
         self.slots.iter().any(|slot| slot.window.is_some())
     }
 
+    /// Something wants to be looked after often.
+    pub fn is_lively(&self) -> bool {
+        let timers = |slot: &Slot| slot.instance.as_ref().is_some_and(|i| i.has_timers());
+        !self.settled() || self.has_open_window() || self.slots.iter().any(timers)
+    }
+
     /// Let the windows follow the user. None is closed while `inner`: another
     /// event loop may still be busy with it.
     pub fn follow_windows(&mut self, inner: bool) {

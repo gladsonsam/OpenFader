@@ -123,6 +123,7 @@ impl Module for ClapModule {
         let count = unsafe { count(factory) }.min(MAX_PLUGINS);
         (0..count)
             .filter_map(|index| {
+                FOUND.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 // SAFETY: `index` is below the count; the descriptor may be null.
                 let d = unsafe { get(factory, index).as_ref() }?;
                 // SAFETY: descriptor texts are null or end with a zero.
@@ -1230,6 +1231,15 @@ impl Instance for ClapInstance {
         if host.wishes.take(WINDOW_GONE) {
             self.close_gui();
         }
+    }
+
+    fn has_timers(&self) -> bool {
+        let shared = &self.host.shared;
+        #[cfg(unix)]
+        if !lock(&shared.fds).is_empty() {
+            return true;
+        }
+        !lock(&shared.timers).1.is_empty()
     }
 
     fn events(&mut self) -> Vec<InstanceEvent> {

@@ -25,8 +25,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// How often the plugins' own timers run.
+/// How often the plugins' own timers run and open windows are looked after.
 const TICK: Duration = Duration::from_millis(10);
+/// The same without timers and windows, and without any plugin.
+const CALM: Duration = Duration::from_millis(30);
+const IDLE: Duration = Duration::from_millis(500);
 /// Time for an orderly end before the process is ended the hard way.
 const GRACE: Duration = Duration::from_secs(2);
 /// No block for this long means that no audio is flowing.
@@ -413,14 +416,21 @@ pub fn run(loader: Loader) -> ! {
             busy.borrow_mut().line(&Busy { busy: true });
         }
     });
-    // Plugins open dialogs also without a window of ours.
-    events.set_windows(true);
     loop {
-        let idle = {
+        let (limit, windows) = {
             let chains = &host.borrow().chains;
-            chains.values().all(|entry| entry.chain.is_empty())
+            let has = |what: fn(&Chain) -> bool| chains.values().any(|entry| what(&entry.chain));
+            let limit = if has(Chain::is_lively) {
+                TICK
+            } else if has(|chain| !chain.is_empty()) {
+                CALM
+            } else {
+                IDLE
+            };
+            (limit, has(Chain::has_open_window))
         };
-        events.wait(if idle { TICK * 50 } else { TICK });
+        events.set_windows(windows);
+        events.wait(limit);
         with_pool(|| host.borrow_mut().round(&requests, false));
     }
 }

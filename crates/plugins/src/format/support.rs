@@ -14,6 +14,8 @@ pub const MAX_PARAMS: u32 = 65_536;
 pub const MAX_PORTS: u32 = 64;
 pub const MAX_PORT_CHANNELS: u32 = 64;
 pub const MAX_STATE: usize = 512 << 20;
+/// Counts the classes read from plugin files.
+pub static FOUND: AtomicU32 = AtomicU32::new(0);
 const MAX_WINDOW: u32 = 16_384;
 /// Values on their way between the main and the audio thread.
 pub const RING: usize = 4096;

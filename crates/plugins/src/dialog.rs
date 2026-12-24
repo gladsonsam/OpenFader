@@ -1,10 +1,10 @@
 //! Whether a plugin process waits for a person.
 
 /// A window of this process other than a plugin's own view is open and its
-/// thread answers, such as a licence question. The window comes to the front,
-/// because the system opens it behind the app. Known on Windows only.
+/// thread answers, such as a licence question. With `raise` it comes to the
+/// front, because the system opens it behind the app. Known on Windows only.
 #[cfg(windows)]
-pub fn shown(process: u32) -> bool {
+pub fn shown(process: u32, raise: bool) -> bool {
     use windows_sys::{
         core::BOOL,
         Win32::{
@@ -58,6 +58,9 @@ pub fn shown(process: u32) -> bool {
         if search.found.is_null() {
             return false;
         }
+        if !raise {
+            return true;
+        }
         let stay = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
         SetWindowPos(search.found, HWND_TOPMOST, 0, 0, 0, 0, stay);
         SetWindowPos(search.found, HWND_NOTOPMOST, 0, 0, 0, 0, stay);
@@ -66,7 +69,7 @@ pub fn shown(process: u32) -> bool {
 }
 
 #[cfg(not(windows))]
-pub fn shown(_process: u32) -> bool {
+pub fn shown(_process: u32, _raise: bool) -> bool {
     false
 }
 

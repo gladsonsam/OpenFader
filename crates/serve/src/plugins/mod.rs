@@ -2147,12 +2147,14 @@ impl Service {
                 delay = latency.max(delay);
                 load += own_load;
             }
+            let error = running.and_then(|running| running.error.clone());
+            let error = error.or_else(|| running.and_then(|running| self.dialog(running)));
             chains.push(json!({
                 "id": chain.id,
                 "channels": chain.channels,
                 "on": chain.on,
                 "state": state,
-                "error": running.and_then(|running| running.error.as_ref()),
+                "error": error,
                 "latency": latency,
                 "latency_ms": ms(latency),
                 "load": own_load,
@@ -2178,6 +2180,20 @@ impl Service {
             "undo": self.rack.next_undo(),
             "redo": self.rack.next_redo(),
         })
+    }
+
+    /// A plugin of this chain asks a person something, such as for a licence.
+    fn dialog(&self, running: &Running) -> Option<String> {
+        self.hosts
+            .get(&running.host?)
+            .filter(|h| h.shows_dialog())?;
+        let loads = |slot: &&Slot| {
+            let known = self.slots.get(&slot.id);
+            known.is_none_or(|known| !known.status.loaded && known.error().is_none())
+        };
+        let slot = running.told.iter().find(loads);
+        let name = slot.map_or("a plugin", |slot| slot.plugin.name.as_str());
+        Some(format!("Waiting for a window of {name}."))
     }
 
     fn failed(&self) -> Vec<Value> {

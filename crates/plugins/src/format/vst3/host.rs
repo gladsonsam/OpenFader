@@ -51,6 +51,18 @@ impl HostContext {
         self.run_loop.run();
     }
 
+    /// Elsewhere plugins use the timers of the system.
+    pub fn has_timers(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            self.run_loop.is_used()
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            false
+        }
+    }
+
     /// Let go of everything the plugin registered.
     pub fn stop(&self) {
         #[cfg(target_os = "linux")]
@@ -628,6 +640,10 @@ mod run_loop {
         pub fn clear(&self) {
             drop(remove(&self.timers, |_| true));
             drop(remove(&self.events, |_| true));
+        }
+
+        pub fn is_used(&self) -> bool {
+            !lock(&self.timers).is_empty() || !lock(&self.events).is_empty()
         }
 
         pub fn run(&self) {

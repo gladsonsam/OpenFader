@@ -22,6 +22,10 @@ const LONGEST_LINE: u64 = 64 << 20;
 const QUIET: Duration = Duration::from_secs(5);
 /// A request may wait this long for a person to answer a plugin's dialog.
 const DIALOG: Duration = Duration::from_secs(600);
+/// Before that a window is not asked for: plugins show pictures while they load.
+const DIALOG_AFTER: Duration = Duration::from_secs(3);
+/// How long the answer holds.
+const LOOK: Duration = Duration::from_secs(1);
 /// Time to end after it was asked to, a bit more than the host allows itself.
 pub const TO_QUIT: Duration = Duration::from_secs(3);
 
@@ -65,6 +69,8 @@ pub struct Host<T> {
     turn: Instant,
     /// The host said that a dialog keeps it waiting.
     busy: Arc<AtomicBool>,
+    /// Whether it shows a window that waits for a person, and since when we know.
+    dialog: Cell<(Instant, bool)>,
     /// It was asked to end.
     ending: Option<Instant>,
 }
@@ -103,6 +109,7 @@ impl<T> Host<T> {
             since: Cell::new(Instant::now()),
             turn: Instant::now(),
             busy,
+            dialog: Cell::new((Instant::now(), false)),
             ending: None,
         })
     }
@@ -169,8 +176,7 @@ impl<T> Host<T> {
                     return false;
                 };
                 let late = self.since.get().elapsed() > first.limit;
-                let person =
-                    self.busy.swap(false, Relaxed) || (late && dialog::shown(self.child.id()));
+                let person = self.busy.swap(false, Relaxed) | self.shows_dialog();
                 if person && self.turn.elapsed() < DIALOG {
                     // The time counts from when the dialog is gone.
                     self.since.set(Instant::now());
@@ -179,6 +185,22 @@ impl<T> Host<T> {
                 late
             }
         }
+    }
+
+    /// A request waits for a person, such as at the question for a licence.
+    pub fn shows_dialog(&self) -> bool {
+        if self.waiting.is_empty() || self.turn.elapsed() < DIALOG_AFTER {
+            return false;
+        }
+        let (at, known) = self.dialog.get();
+        // What was seen during an earlier request says nothing.
+        let known = (at > self.turn).then_some(known);
+        if let Some(known) = known.filter(|_| at.elapsed() < LOOK) {
+            return known;
+        }
+        let shown = dialog::shown(self.child.id(), known != Some(true));
+        self.dialog.set((Instant::now(), shown));
+        shown
     }
 
     pub fn is_ending(&self) -> bool {

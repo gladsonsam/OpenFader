@@ -81,6 +81,10 @@ pub trait Instance {
     fn load_state(&mut self, state: &[u8]) -> Result<()>;
     /// Run timers and callbacks the plugin asked for. Called about every 10 ms.
     fn idle(&mut self);
+    /// The plugin has timers or files that only [`Instance::idle`] looks after.
+    fn has_timers(&self) -> bool {
+        false
+    }
     /// Events since the last call.
     fn events(&mut self) -> Vec<InstanceEvent>;
     fn has_window(&self) -> bool {
@@ -122,6 +126,12 @@ pub fn load(format: Format, path: &Path) -> Result<Box<dyn Module>> {
         Format::Clap => clap::load(path),
         Format::Vst3 => vst3::load(path),
     }
+}
+
+/// Classes read from plugin files by this process, to see that a large file
+/// goes on.
+pub fn found_so_far() -> u32 {
+    support::FOUND.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 pub use crate::model::format_of;

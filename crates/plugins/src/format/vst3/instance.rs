@@ -749,6 +749,11 @@ impl Instance for Vst3Instance {
         self.exchange();
     }
 
+    fn has_timers(&self) -> bool {
+        // An open window counts by itself.
+        self.parts.file.host.has_timers() || self.parts.host.has_timers()
+    }
+
     fn events(&mut self) -> Vec<InstanceEvent> {
         self.exchange();
         let events = self.notes.wishes.events(&mut self.edited);
