@@ -126,6 +126,8 @@ class _AccessLimitsDetailState extends State<AccessLimitsDetail> {
           ]),
         ]),
         ConsoleSections(children: [ExpansionTile(
+          // Its open state must not share a place with the scroll offset.
+          key: const PageStorageKey('about-access-limits'),
           tilePadding:
               const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
           childrenPadding: const EdgeInsets.fromLTRB(AppDesign.spaceMd, 0,
