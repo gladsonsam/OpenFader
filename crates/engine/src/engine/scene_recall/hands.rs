@@ -134,6 +134,8 @@ impl Default for Levels {
 #[derive(Default)]
 struct Fader {
     hand: Hand,
+    /// Everything this recall sent, also in an attempt that failed.
+    steps: overtaken::Steps,
     /// Where the mixer had it when the recall began.
     start: Option<f32>,
     leaving: usize,
@@ -173,6 +175,7 @@ impl Levels {
         if !fader.hand.sends(value) {
             return None;
         }
+        fader.steps.sends(value);
         fader.leaving += 1;
         drop(faders);
         Some(LevelTurn {
@@ -303,12 +306,26 @@ impl Levels {
     pub(super) fn follow_step(&self, strips: &[StripId], start: f32, value: f32) {
         let mut faders = self.faders.lock().unwrap();
         for strip in strips {
-            let hand = &mut faders.entry(strip.0).or_default().hand;
-            if hand.last_sent().is_none() {
-                hand.sends(start);
+            let fader = faders.entry(strip.0).or_default();
+            if fader.hand.last_sent().is_none() {
+                fader.hand.sends(start);
             }
-            hand.sends(value);
+            if fader.hand.sends(value) {
+                fader.steps.sends(value);
+            }
         }
+    }
+
+    pub(super) fn last_before(&self, strip: u16, target: f32) -> Option<Instant> {
+        let faders = self.faders.lock().unwrap();
+        faders.get(&strip)?.steps.last_before(target)
+    }
+
+    pub(super) fn is_older(&self, strip: u16, target: f32, now: f32) -> bool {
+        let faders = self.faders.lock().unwrap();
+        faders
+            .get(&strip)
+            .is_some_and(|fader| fader.steps.is_older(target, now))
     }
 
     /// Whether a hand that the mixer reported has not been looked after.
@@ -410,6 +427,12 @@ impl ScopedSceneFade<'_> {
 }
 
 impl Engine {
+    /// Whether a recall began after this.
+    pub(in crate::engine) fn recalled_since(&self, at: Instant) -> bool {
+        self.pressed_during_recall()
+            .is_some_and(|presses| presses.levels.began > at)
+    }
+
     /// The other half of a linked pair, as the mixer last reported the link.
     pub(super) fn linked_partner(&self, strip: u16) -> Option<u16> {
         let partner = self.stereo_partner(strip)?;

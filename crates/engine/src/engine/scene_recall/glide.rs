@@ -500,6 +500,7 @@ impl Engine {
         let drv = self.drv(driver);
         let fade = Duration::from_millis(fade_ms);
         let began = Instant::now();
+        let mut last = began;
         loop {
             check()?;
             let way = (glide.elapsed(began).as_secs_f32() / fade.as_secs_f32()).min(1.0);
@@ -508,9 +509,13 @@ impl Engine {
             if way >= 1.0 {
                 break;
             }
+            last = Instant::now();
             tokio::time::sleep(STEP.min(fade.saturating_sub(glide.elapsed(began)))).await;
         }
         self.confirm_glide(glide, drv.as_ref(), check).await?;
+        if presses::sends_packets(drv.as_ref()) {
+            self.outlast_glide(glide, last, drv.as_ref(), check).await?;
+        }
         // The last hand may have come just now.
         tokio::time::sleep(RESTS).await;
         self.leave_to_hands(glide, drv.as_ref(), check).await
@@ -702,6 +707,47 @@ impl Engine {
                 }
             }
         }
+        Ok(())
+    }
+
+    /// Send a level again whose fader an older step moved back after it was
+    /// confirmed. See `overtaken`.
+    async fn outlast_glide(
+        &self,
+        glide: &Glide,
+        last: Instant,
+        drv: &dyn DynDriver,
+        check: &(dyn Fn() -> anyhow::Result<()> + Send + Sync),
+    ) -> anyhow::Result<()> {
+        let mut open: BTreeSet<u16> = glide.moving().iter().map(|row| row.strip).collect();
+        for _ in 0..5 {
+            let rows: Vec<&Row> = open
+                .iter()
+                .filter_map(|strip| glide.rows.get(strip))
+                .filter(|row| !row.taken())
+                .collect();
+            if rows.is_empty() {
+                break;
+            }
+            let strips: Vec<u16> = rows.iter().map(|row| row.strip).collect();
+            let reads = overtaken::read_after(drv, &strips, last, check).await?;
+            open.clear();
+            for (row, level) in rows.into_iter().zip(reads) {
+                match level {
+                    // `sent` also knows the steps that left before the last.
+                    Ok(now) if (now - row.target).abs() > overtaken::APART && row.sent(now) => {
+                        self.glide_write(glide, row, row.target, drv, check).await?;
+                        open.insert(row.strip);
+                    }
+                    Ok(_) => {}
+                    Err(error) if is_timeout_error(&error) => {
+                        open.insert(row.strip);
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+        // What is still wrong is named by the look after the recall.
         Ok(())
     }
 
