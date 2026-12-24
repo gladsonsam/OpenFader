@@ -2082,9 +2082,17 @@ async fn worker_with_config(
                                 soundcheck_reason = backend.unavailable_reason();
                             }
                         }
-                        if transport_active && request["op"] == "refresh_devices" {
-                            scan_error = Some("Stop capture or playback and return to live before refreshing audio interfaces".into());
-                        }
+                        // Only the answer to this request says it. The list and
+                        // what the last search found stay as they are.
+                        let refusal = if !transport_active || request["op"] != "refresh_devices" {
+                            None
+                        } else if opening {
+                            Some("A live insert is starting. Try again in a moment.")
+                        } else if inserts_run(&insert_status) && !recording!() {
+                            Some("Turn off the live inserts first.")
+                        } else {
+                            Some("Stop capture or playback and return to live before refreshing audio interfaces")
+                        };
                         if scan.is_none()
                             && !transport_active
                             && (!scan_started || request["op"] == "refresh_devices")
@@ -2116,7 +2124,8 @@ async fn worker_with_config(
                             scan = Some(rx);
                             scan_error = None;
                         }
-                        json!({"devices":devices, "scan_pending":scan.is_some(), "scan_error":scan_error})
+                        let error = refusal.or(scan_error.as_deref());
+                        json!({"devices":devices, "scan_pending":scan.is_some(), "scan_error":error})
                     }
                     "takes" => match s.takes() {
                         Ok(v) => {
