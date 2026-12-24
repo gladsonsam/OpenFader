@@ -1028,19 +1028,21 @@ class _InputTab extends StatelessWidget {
               child: ConsoleSections(children: [?preamp, ?groups, ?setupRow]),
             );
     }
-    final least = ConsoleDensity.of(context).largeTargets
-        ? AppDesign.controlHeight
-        : AppDesign.touchTarget;
-    const edges = (AppDesign.spaceSm + 1) * 2;
+    const edges = (AppDesign.spaceXs + 1) * 2;
     // The sends share the height of the page. A long list scrolls.
     Widget sends(double room) {
       final rows = store.sends;
-      final height = math.max(least, (room - edges) / rows.length);
+      final share = (room - edges) / rows.length;
+      final height = share >= AppDesign.touchTarget
+          ? share
+          : ConsoleDensity.of(context).largeTargets
+          ? AppDesign.controlHeight
+          : AppDesign.touchTarget;
       final names = _namesWidth(context, [for (final row in rows) row.destName]);
       return Padding(
         padding: const EdgeInsets.symmetric(
           horizontal: AppDesign.spaceMd,
-          vertical: AppDesign.spaceSm,
+          vertical: AppDesign.spaceXs,
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1101,7 +1103,9 @@ class _InputTab extends StatelessWidget {
 
   /// Room for the longest of these names, up to a limit.
   static double _namesWidth(BuildContext context, List<String> names) {
-    final style = consoleTextStyle(context, ConsoleTextRole.body);
+    final style = DefaultTextStyle.of(
+      context,
+    ).style.merge(consoleTextStyle(context, ConsoleTextRole.body));
     final scaler = MediaQuery.textScalerOf(context);
     var width = AppDesign.touchTarget + AppDesign.spaceSm;
     for (final name in names) {
