@@ -455,6 +455,9 @@ class _FocusedValueState extends State<_FocusedValue> {
               const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
           suffixText: focus.label == 'Frequency' ? 'Hz' : null,
         ),
+        onChanged: (_) {
+          if (_refused) setState(() => _refused = false);
+        },
         onSubmitted: (_) => _submit(),
         onTapOutside: (_) {
           setState(() {
