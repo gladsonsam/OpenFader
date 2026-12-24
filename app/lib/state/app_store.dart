@@ -191,7 +191,11 @@ abstract class _AppStoreContext extends ChangeNotifier
         _AppStoreChannelContract,
         _AppStoreEqMotionContract,
         _AppStoreDestinationsContract,
-        _AppStoreAccessContract {}
+        _AppStoreAccessContract {
+  /// Which strip has which control, for as long as these three stay the same.
+  final _stripParams = <(int, String), bool>{};
+  Object? _stripParamStrips, _stripParamMetadata, _stripParamTopology;
+}
 
 abstract interface class _AppStoreCoreContract {
   EngineApi get _api;
