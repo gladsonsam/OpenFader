@@ -5,7 +5,7 @@
 use super::{hex, random_hex, Client, Keeper, RemoteAccess, State};
 use openfader_engine::engine::HostGrant;
 use serde_json::{json, Value};
-use std::{io::ErrorKind, path::Path, path::PathBuf};
+use std::{io::ErrorKind, path::Path, path::PathBuf, sync::atomic::Ordering};
 
 const MOST: usize = 64;
 
@@ -103,6 +103,14 @@ impl RemoteAccess {
                     .filter_map(|list| value[*list].as_array())
                     .flatten()
                     .filter_map(read)
+                    .map(|(id, mut client)| {
+                        // After a power cut some computers do not know the time
+                        // at first. A day begins now for what seems to come later.
+                        if client.seen > now() {
+                            client.seen = now();
+                        }
+                        (id, client)
+                    })
                     .filter(|(_, client)| !client.has_ended())
                     .collect();
             }
@@ -137,7 +145,34 @@ impl RemoteAccess {
                 (None, None) => {}
             }
         }
-        write_private(path, &json!({"devices":devices, "sign_ins":sign_ins}))
+        let saved = write_private(path, &json!({"devices":devices, "sign_ins":sign_ins}));
+        self.unsaved.store(saved.is_err(), Ordering::Release);
+        saved
+    }
+
+    /// Writes what could not be written before, and that the clients that stay
+    /// connected are still here. Otherwise a power cut after a day would sign
+    /// them out.
+    pub(crate) fn save_again(&self) {
+        const HOUR: u64 = 60 * 60;
+        let mut state = self.state.lock().unwrap();
+        let now = now();
+        let mut due = self.unsaved.load(Ordering::Acquire);
+        let here = state.clients.values_mut().filter(|client| !client.actors.is_empty());
+        for client in here {
+            let hour_ago = match (client.seen, now) {
+                (Some(seen), Some(now)) => now.abs_diff(seen) >= HOUR,
+                (None, Some(_)) => true,
+                (_, None) => false,
+            };
+            if hour_ago {
+                client.seen = now;
+                due |= client.is_stored();
+            }
+        }
+        if due {
+            let _ = self.save_devices(&state);
+        }
     }
 
     /// Notes that a client is here or was until now. One whose connection
@@ -147,10 +182,16 @@ impl RemoteAccess {
         let Some(client) = state.clients.get_mut(id) else {
             return;
         };
-        let before = std::mem::replace(&mut client.seen, now());
-        let old = before.is_none_or(|t| client.seen.is_none_or(|now| now.abs_diff(t) >= APART));
-        if old && client.is_stored() {
-            let _ = self.save_devices(state);
+        let now = now();
+        let old = client
+            .seen
+            .is_none_or(|seen| now.is_none_or(|now| now.abs_diff(seen) >= APART));
+        // The time that is kept here is the one on disk.
+        if old {
+            client.seen = now;
+            if client.is_stored() {
+                let _ = self.save_devices(state);
+            }
         }
     }
 

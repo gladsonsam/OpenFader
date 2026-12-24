@@ -283,6 +283,8 @@ pub struct RemoteAccess {
     password_file: Option<std::path::PathBuf>,
     access_marker: Option<std::path::PathBuf>,
     devices_file: Option<std::path::PathBuf>,
+    /// The last write of the devices file failed.
+    unsaved: std::sync::atomic::AtomicBool,
 }
 
 fn random_hex(bytes: usize) -> anyhow::Result<String> {
@@ -322,6 +324,7 @@ impl RemoteAccess {
             password_file: None,
             access_marker: None,
             devices_file: None,
+            unsaved: Default::default(),
         })
     }
     pub fn with_password_file(mut self, path: std::path::PathBuf) -> anyhow::Result<Self> {

@@ -2105,6 +2105,16 @@ pub async fn run_with_full(
     }
     let restoring = (waits && opts.app_port.is_none() && opts.web_port.is_none())
         .then(|| tokio::spawn(web_host::keep_restoring(state.clone())));
+    let saving = tokio::spawn({
+        let remote = Arc::clone(&remote);
+        async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(60)).await;
+                let remote = Arc::clone(&remote);
+                let _ = tokio::task::spawn_blocking(move || remote.access.save_again()).await;
+            }
+        }
+    });
     let app = app.with_state(state.clone());
 
     eprintln!("openfader-serve: listening on http://{local} (ws://{local}/ws)");
@@ -2113,6 +2123,7 @@ pub async fn run_with_full(
         restoring.abort();
         let _ = restoring.await;
     }
+    saving.abort();
     state.engine.save_prepared();
     remote.access.close();
     stop_listener(remote.web_listener.lock().await.take()).await;
