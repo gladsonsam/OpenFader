@@ -2010,10 +2010,12 @@ pub async fn run_with_full(
         .await
         .map_err(anyhow::Error::msg)?;
     }
+    let mut waits = false;
     if opts.app_port.is_none() {
         let mut listener = remote.listener.lock().await;
         if let Err(error) = web_host::restore_app(&state, &mut listener).await {
             eprintln!("openfader-serve: {error}");
+            waits = true;
         }
     }
     if let Some(port) = opts.web_port {
@@ -2027,12 +2029,19 @@ pub async fn run_with_full(
         if let Err(error) = web_host::restore(&state).await {
             eprintln!("openfader-serve: {error}");
             *remote.web_startup_error.lock().unwrap() = Some(error);
+            waits = true;
         }
     }
+    let restoring = (waits && opts.app_port.is_none() && opts.web_port.is_none())
+        .then(|| tokio::spawn(web_host::keep_restoring(state.clone())));
     let app = app.with_state(state.clone());
 
     eprintln!("openfader-serve: listening on http://{local} (ws://{local}/ws)");
     let result = serve_loop(listener, app, shutdown).await;
+    if let Some(restoring) = restoring {
+        restoring.abort();
+        let _ = restoring.await;
+    }
     state.engine.save_prepared();
     remote.access.close();
     stop_listener(remote.web_listener.lock().await.take()).await;

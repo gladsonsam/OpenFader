@@ -316,6 +316,24 @@ pub(super) async fn restore_app(
     };
     enable_app_listener(app, listener, address.ip(), address.port()).await
 }
+
+/// A port that is taken at the start can become free, such as when the host
+/// before this one still closes. Try again until both listeners run or are
+/// not wanted any more.
+pub(super) async fn keep_restoring(app: AppState) {
+    const PAUSE: std::time::Duration = std::time::Duration::from_secs(3);
+    loop {
+        tokio::time::sleep(PAUSE).await;
+        // Held to the end, so that switching one off cannot fall in between.
+        let mut listener = app.remote.listener.lock().await;
+        let native = restore_app(&app, &mut listener).await;
+        let web = restore(&app).await;
+        *app.remote.web_startup_error.lock().unwrap() = web.as_ref().err().cloned();
+        if native.is_ok() && web.is_ok() {
+            return;
+        }
+    }
+}
 fn save_address(path: &StdPath, address: Option<std::net::SocketAddr>) -> Result<(), String> {
     let save = || -> anyhow::Result<()> {
         let parent = path
