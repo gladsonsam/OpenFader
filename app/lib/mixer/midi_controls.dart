@@ -223,7 +223,13 @@ class MidiControls extends ChangeNotifier {
                 .where((kind) => kind.name == name)
                 .firstOrNull;
             final found = MidiTarget._decode(target);
-            if (kind != null && found != null) {
+            // One that no device can send would end the connection.
+            final fits =
+                channel >= 1 &&
+                channel <= 16 &&
+                number >= 0 &&
+                number < (kind == MidiKind.control ? 120 : 128);
+            if (kind != null && found != null && fits) {
               _targets[(kind: kind, channel: channel, number: number)] = found;
             }
           }
@@ -262,6 +268,10 @@ class MidiControls extends ChangeNotifier {
 
   // --- ports ------------------------------------------------------------------
   int? _token;
+
+  /// The lights are connected too. They can come later than the input, or be
+  /// left out.
+  bool _lights = false;
   bool _busy = false;
   List<MidiPort> _inputs = const [], _outputs = const [];
   List<MidiPort> get inputs => _inputs;
@@ -276,7 +286,7 @@ class MidiControls extends ChangeNotifier {
       ? MidiStatus.searching
       : MidiStatus.on;
 
-  /// Since the last look for a device that is not there.
+  /// Since the last try to connect the device, or a part that is not there.
   final _looked = Stopwatch();
   static const _lookAgain = Duration(seconds: 3);
 
@@ -384,6 +394,7 @@ class MidiControls extends ChangeNotifier {
   void _close() {
     final token = _token;
     _token = null;
+    _lights = false;
     _hands.clear();
     _down.clear();
     _sent.clear();
@@ -423,8 +434,22 @@ class MidiControls extends ChangeNotifier {
       return;
     }
     _token = token;
+    _lights = output != null;
     _problem = null;
-    _looked.stop();
+  }
+
+  /// Connects again once lights that were not there are.
+  Future<void> _findLights() async {
+    if (_output == null || _lights || _looked.elapsed < _lookAgain) return;
+    _looked.reset();
+    final token = _token;
+    await _readPorts();
+    if (token == null || _token != token) return;
+    if (_output?._among(_outputs) == null) return;
+    _looked
+      ..stop()
+      ..reset();
+    _close();
   }
 
   // --- learn ------------------------------------------------------------------
@@ -620,7 +645,7 @@ class MidiControls extends ChangeNotifier {
   void _move(MidiAddress address, MidiTarget target, List<double> values) {
     final level = _levelOf(target);
     if (level == null) {
-      _sent.remove(address);
+      _unused(address, values.last);
       return;
     }
     final hand = _hands[address] ??= _MidiHand();
@@ -674,6 +699,15 @@ class MidiControls extends ChangeNotifier {
     }
   }
 
+  /// A control was moved while its level could not be. It has to find it
+  /// again, or the level would jump to it later.
+  void _unused(MidiAddress address, double value) {
+    _sent.remove(address);
+    _hands[address]
+      ?..holds = false
+      ..at = value;
+  }
+
   void _press(MidiTarget target) {
     if (target.action case final action?) return onAction?.call(action);
     if (_groupOf(target) case final group?) {
@@ -724,6 +758,7 @@ class MidiControls extends ChangeNotifier {
       if (read == null) continue;
       final (address, value) = read;
       if (_learning != null) {
+        _hands.remove(address);
         _learn(address, value);
         continue;
       }
@@ -747,7 +782,9 @@ class MidiControls extends ChangeNotifier {
       }
     } else {
       // A motor goes back to its level later.
-      moves.keys.forEach(_sent.remove);
+      for (final MapEntry(key: address, value: values) in moves.entries) {
+        _unused(address, values.last);
+      }
     }
     if (moves.isEmpty) {
       for (final group in _movedGroups) {
@@ -804,7 +841,7 @@ class MidiControls extends ChangeNotifier {
   /// What has to change on the device. Lights and motor faders get nothing
   /// until the levels of the mixer are read, also after it was connected again.
   List<List<int>> _feedback() {
-    if (_output == null || _learning != null || !_live || !_levelsRead) {
+    if (!_lights || _learning != null || !_live || !_levelsRead) {
       return const [];
     }
     final messages = <List<int>>[];
@@ -872,6 +909,7 @@ class MidiControls extends ChangeNotifier {
         });
         if (!_disposed && _token == token) {
           _receive(reply['events'] as List? ?? const []);
+          await _findLights();
         }
       }
     } catch (error) {
