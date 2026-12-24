@@ -223,6 +223,9 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
     fn current_control_members(&self, strip: StripId, param: &str) -> anyhow::Result<Option<Vec<StripId>>> {
         self.current_output_control_members(strip, param).map(Some)
     }
+    async fn renew_members(&self, controls: &[(StripId, &str)]) -> anyhow::Result<()> {
+        self.renew_control_members(controls).await
+    }
     fn capture_input_links_with_global(&self) -> bool { true }
     fn guarded_link_writes(&self) -> bool { true }
 

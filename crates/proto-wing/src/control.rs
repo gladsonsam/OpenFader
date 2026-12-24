@@ -482,16 +482,19 @@ impl WingDriver {
     }
     pub async fn clear_solos(&self) -> anyhow::Result<()> {
         let session = self.session()?;
-        let _guard = self.writes.write().await;
-        self.ensure_current(&session)?;
         let mut left = (0..STRIPS as u16)
             .map(|strip| Ok(format!("{}/$solo", root(StripId(strip))?.0)))
             .collect::<anyhow::Result<Vec<_>>>()?;
         // The mixer reports nothing by itself, so a lost packet would leave a
         // solo on without a word.
         for _ in 0..3 {
-            for path in &left {
-                session.send(path, vec![OscType::Int(0)]).await?;
+            {
+                // Not held for the answers, which other controls would wait for.
+                let _guard = self.writes.write().await;
+                self.ensure_current(&session)?;
+                for path in &left {
+                    session.send(path, vec![OscType::Int(0)]).await?;
+                }
             }
             let replies = session.query_all(&left, QUERY_TIMEOUT).await?;
             self.ensure_current(&session)?;

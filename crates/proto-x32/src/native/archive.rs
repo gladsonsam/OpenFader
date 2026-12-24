@@ -339,15 +339,28 @@ impl X32Driver {
             }
         }
         // Phase 3: the mixer does not answer a node write, and a packet can get
-        // lost. Read everything back and send again what did not arrive.
-        let mut unverified = self.differing(session, &nodes, &applied).await;
+        // lost. That leaves the line from before the import, and it is sent
+        // again. Any other line is what somebody set since, and it stays.
+        let before = |path: &str| {
+            let saved = backup.iter().find(|saved| saved["path"] == path)?;
+            Some(node_values(path, saved["text"].as_str()?))
+        };
+        let mut differing = self.differing(session, &nodes, &applied).await;
         for _ in 0..SEND_AGAIN {
-            if unverified.is_empty() || !failed.is_empty() {
+            let lost: Vec<&str> = differing
+                .iter()
+                .filter(|(path, now)| {
+                    now.as_deref()
+                        .is_some_and(|now| before(path) == Some(node_values(path, now)))
+                })
+                .map(|(path, _)| path.as_str())
+                .collect();
+            if lost.is_empty() || !failed.is_empty() {
                 break;
             }
             for node in &nodes {
                 let path = node["path"].as_str().unwrap_or("");
-                if !unverified.iter().any(|p| p == path) {
+                if !lost.contains(&path) {
                     continue;
                 }
                 let values = node_values(path, node["text"].as_str().unwrap_or(""));
@@ -360,8 +373,9 @@ impl X32Driver {
                     break;
                 }
             }
-            unverified = self.differing(session, &nodes, &applied).await;
+            differing = self.differing(session, &nodes, &applied).await;
         }
+        let unverified: Vec<String> = differing.into_iter().map(|(path, _)| path).collect();
         self.scene_names.lock().unwrap().read_again(0..SCENE_SLOTS as u8);
         if let Ok(mut cache) = state.lock() {
             cache.revision += 1;
@@ -402,13 +416,14 @@ impl X32Driver {
         Ok(result)
     }
 
-    /// The sent nodes that the mixer does not report as they are in the file.
+    /// The sent nodes that the mixer does not report as they are in the file,
+    /// with the line it reports. `None` when it could not be read.
     async fn differing(
         &self,
         session: &Arc<OscSession>,
         nodes: &[Value],
         sent: &[String],
-    ) -> Vec<String> {
+    ) -> Vec<(String, Option<String>)> {
         let read: std::collections::HashMap<String, String> =
             fan_out_simple(sent.to_vec(), |path: String| {
                 let session = session.clone();
@@ -421,16 +436,20 @@ impl X32Driver {
             .into_iter()
             .flatten()
             .collect();
-        let differs = |path: &str, text: &str| {
-            let now = read.get(path).map(|now| node_values(path, now));
-            now != Some(node_values(path, text))
-        };
-        nodes
-            .iter()
-            .filter_map(|node| Some((node["path"].as_str()?, node["text"].as_str()?)))
-            .filter(|(path, text)| sent.iter().any(|p| p == path) && differs(path, text))
-            .map(|(path, _)| path.to_string())
-            .collect()
+        let mut differing = Vec::new();
+        for node in nodes {
+            let path = node["path"].as_str().unwrap_or("");
+            let text = node["text"].as_str().unwrap_or("");
+            if !sent.iter().any(|p| p == path) {
+                continue;
+            }
+            let now = read.get(path).cloned();
+            let there = now.as_deref().map(|now| node_values(path, now));
+            if there != Some(node_values(path, text)) {
+                differing.push((path.to_string(), now));
+            }
+        }
+        differing
     }
 }
 
