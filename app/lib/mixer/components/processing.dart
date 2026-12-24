@@ -31,6 +31,11 @@ class MixerProcessingCell extends StatelessWidget {
   final Set<StripPreview> previews;
   final bool showPhantom;
   final bool showGainValue;
+
+  /// What the strips beside this one show as well. A part that is not in
+  /// [previews] leaves its place empty, so the others stay in line.
+  final Set<StripPreview> room;
+  final bool roomForGainValue;
   final bool roomy;
 
   /// The height of this part on the strips beside the main one.
@@ -43,6 +48,8 @@ class MixerProcessingCell extends StatelessWidget {
     required this.previews,
     required this.showPhantom,
     this.showGainValue = false,
+    required this.room,
+    required this.roomForGainValue,
     required this.roomy,
     this.besideHeight,
     required this.onOpen,
@@ -75,7 +82,9 @@ class MixerProcessingCell extends StatelessWidget {
       return const SizedBox.shrink();
     }
     final gainContext = controller.gainContextOf(channel);
-    return previews.length == 1 && previews.contains(StripPreview.eq)
+    return room.length == 1 &&
+            previews.length == 1 &&
+            previews.contains(StripPreview.eq)
         ? MixerEqPreview(
             channel: channel,
             controller: controller,
@@ -95,6 +104,8 @@ class MixerProcessingCell extends StatelessWidget {
             phantom: phantom,
             phantomLabelSize: phantomLabelSize,
             showGainValue: showGainValue,
+            room: room,
+            roomForGainValue: roomForGainValue,
             besideHeight: besideHeight,
             demo: controller.demo,
             onOpen: onOpen,
@@ -147,6 +158,10 @@ class MixerProcessingRack extends StatefulWidget {
   bool get showGain => previews.contains(StripPreview.gain);
   final bool showGainValue;
 
+  /// See [MixerProcessingCell.room].
+  final Set<StripPreview> room;
+  final bool roomForGainValue;
+
   /// See [MixerProcessingCell.besideHeight].
   final double? besideHeight;
   final List<double>? gainRange;
@@ -166,6 +181,8 @@ class MixerProcessingRack extends StatefulWidget {
     required this.controller,
     required this.previews,
     this.showGainValue = false,
+    required this.room,
+    required this.roomForGainValue,
     this.besideHeight,
     this.gainRange,
     this.gain,
@@ -239,6 +256,8 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
                 StripPreview.comp => available(ChannelTab.comp),
               });
       if (!StripPreview.values.any(shows)) return const SizedBox.shrink();
+      bool placed(StripPreview part) =>
+          shows(part) || !channel.master && widget.room.contains(part);
       Widget reduction(ChannelTab tab) {
         final gate = tab == ChannelTab.gate;
         final measured = channel.params[gate ? 'gate_gr' : 'comp_gr'];
@@ -288,15 +307,15 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
         );
       }
 
-      if (MixerProcessingRack.isCompact(widget.previews, box.maxHeight)) {
+      if (MixerProcessingRack.isCompact(widget.room, box.maxHeight)) {
         final meters = [
           for (final (part, tab) in const [
             (StripPreview.gate, ChannelTab.gate),
             (StripPreview.comp, ChannelTab.comp),
           ])
-            if (shows(part))
+            if (placed(part))
               Expanded(
-                child: available(tab)
+                child: shows(part) && available(tab)
                     ? reduction(tab)
                     : const SizedBox.shrink(),
               ),
@@ -317,24 +336,26 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  if (shows(StripPreview.gain))
+                  if (placed(StripPreview.gain))
                     Expanded(
-                      child: Opacity(
-                        opacity: waiting ? .4 : 1,
-                        child: CustomPaint(
-                          painter: _GainPainter(
-                            palette,
-                            amount,
-                            widget.phantom,
-                            _compactPhantomLabelSize,
-                          ),
-                        ),
-                      ),
+                      child: shows(StripPreview.gain)
+                          ? Opacity(
+                              opacity: waiting ? .4 : 1,
+                              child: CustomPaint(
+                                painter: _GainPainter(
+                                  palette,
+                                  amount,
+                                  widget.phantom,
+                                  _compactPhantomLabelSize,
+                                ),
+                              ),
+                            )
+                          : const SizedBox.shrink(),
                     ),
-                  if (shows(StripPreview.eq))
+                  if (placed(StripPreview.eq))
                     Expanded(
                       flex: 2,
-                      child: available(ChannelTab.eq)
+                      child: shows(StripPreview.eq) && available(ChannelTab.eq)
                           ? MixerEqCurve(
                               channel: channel,
                               controller: widget.controller,
@@ -353,20 +374,22 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
       // what it is for, and reaches over the edge of the EQ.
       final withGain =
           shows(StripPreview.gain) && (hasGain || widget.phantom != null);
-      final withEq = shows(StripPreview.eq);
+      final withEq = placed(StripPreview.eq);
+      final showsEq = shows(StripPreview.eq) && available(ChannelTab.eq);
       final dynamics = [
         for (final (part, tab) in const [
           (StripPreview.gate, ChannelTab.gate),
           (StripPreview.comp, ChannelTab.comp),
         ])
-          if (shows(part)) tab,
+          if (placed(part)) (tab, shown: shows(part)),
       ];
-      final gainHeight = !shows(StripPreview.gain)
+      final gainHeight = !placed(StripPreview.gain)
           ? 0.0
           : dynamics.isEmpty && !withEq
           ? box.maxHeight
           : withEq
-          ? AppDesign.spaceXl + (widget.showGainValue ? AppDesign.spaceMd : 0)
+          ? AppDesign.spaceXl +
+                (widget.roomForGainValue ? AppDesign.spaceMd : 0)
           : AppDesign.touchTarget;
       double under(int meters) =>
           meters == 0 ? 0 : AppDesign.spaceLg * meters + AppDesign.spaceSm;
@@ -399,7 +422,7 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            if (withEq && available(ChannelTab.eq))
+            if (showsEq)
               Positioned(
                 left: 0,
                 right: 0,
@@ -427,9 +450,9 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
                   ),
                   child: Column(
                     children: [
-                      for (final tab in dynamics)
+                      for (final (tab, :shown) in dynamics)
                         Expanded(
-                          child: available(tab)
+                          child: shown && available(tab)
                               ? reduction(tab)
                               : const SizedBox.shrink(),
                         ),
@@ -444,8 +467,12 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
                 height: math.max(AppDesign.touchTarget, dynamicsHeight),
                 child: Column(
                   children: [
-                    for (final tab in dynamics)
-                      Expanded(child: meterTarget(tab)),
+                    for (final (tab, :shown) in dynamics)
+                      Expanded(
+                        child: shown
+                            ? meterTarget(tab)
+                            : const SizedBox.shrink(),
+                      ),
                   ],
                 ),
               ),
@@ -460,9 +487,7 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
                   box.maxWidth,
                   hasGain ? range : null,
                   gain,
-                  withEq && available(ChannelTab.eq)
-                      ? gainHeight
-                      : double.infinity,
+                  showsEq ? gainHeight : double.infinity,
                   Align(
                     alignment: Alignment.topCenter,
                     child: SizedBox(
@@ -479,6 +504,9 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
                             value: widget.showGainValue && hasGain
                                 ? '${gain.toStringAsFixed(1)} dB'
                                 : null,
+                            lowered:
+                                widget.roomForGainValue &&
+                                !widget.showGainValue,
                           ),
                         ),
                       ),
@@ -707,12 +735,16 @@ class _GainPainter extends CustomPainter {
 
   /// Written above the track.
   final String? value;
+
+  /// Whether the track is where it is under a value.
+  final bool lowered;
   _GainPainter(
     this.palette,
     this.amount,
     this.phantom,
     this.phantomLabelSize, {
     this.value,
+    this.lowered = false,
   });
   @override
   void paint(Canvas c, Size s) {
@@ -746,7 +778,9 @@ class _GainPainter extends CustomPainter {
       );
     }
     // The track stays centred in what the value leaves.
-    final top = reading == null ? 0.0 : AppDesign.caption + AppDesign.spaceXs;
+    final top = reading == null && !lowered
+        ? 0.0
+        : AppDesign.caption + AppDesign.spaceXs;
     final trackY = top + (s.height - top - track) / 2;
     if (label != null) {
       label.paint(c, Offset(labelX, trackY + track / 2 - label.height / 2));
@@ -781,6 +815,7 @@ class _GainPainter extends CustomPainter {
       old.palette != palette ||
       old.amount != amount ||
       old.value != value ||
+      old.lowered != lowered ||
       old.phantom != phantom ||
       old.phantomLabelSize != phantomLabelSize;
 }

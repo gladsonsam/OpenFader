@@ -384,6 +384,8 @@ class _MixerStripState extends State<MixerStrip> {
         for (final part in own.previews)
           if (mine.previews.contains(part)) part,
       };
+      // Beside others a part keeps the place it has on the fullest strip.
+      final previewRoom = widget.alone ? previews : own.previews;
       final shownSends = {
         for (final send in controller.stripSends(mine)) send.key,
       };
@@ -611,6 +613,10 @@ class _MixerStripState extends State<MixerStrip> {
                   previews: previews,
                   showPhantom: mine.showPhantom,
                   showGainValue: mine.showGainValue,
+                  room: previewRoom,
+                  roomForGainValue: widget.alone
+                      ? mine.showGainValue
+                      : layout.showGainValue,
                   besideHeight: isMaster
                       ? heights[StripElement.processing]! +
                             (stretches ? start : 0)
@@ -637,9 +643,14 @@ class _MixerStripState extends State<MixerStrip> {
                     has(StripElement.processing) &&
                     controller.hasProcessor(ch, meterLane!)
                 ? () => _openProcessing(
-                    previews.length < own.previews.length ||
+                    widget.alone && previews.length < own.previews.length ||
+                            !previews.contains(
+                              meterLane == ChannelTab.comp
+                                  ? StripPreview.comp
+                                  : StripPreview.gate,
+                            ) ||
                             MixerProcessingRack.isCompact(
-                              previews,
+                              previewRoom,
                               heights[StripElement.processing]!,
                             )
                         ? MixerProcessingRack.entry(controller, ch, previews)
