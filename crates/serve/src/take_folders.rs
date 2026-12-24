@@ -3,18 +3,31 @@
 //! disk. The folders that were used before are remembered, so that the takes in
 //! them are still found; nothing is moved.
 
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 
 /// Names the folder for new takes. The app cannot change it then.
 pub const VARIABLE: &str = "OPENFADER_RECORDINGS_DIR";
 const PREFERENCE: &str = "recordings-folder";
+/// The takes that were seen in the chosen folders.
+const SEEN: &str = "recordings-seen";
+/// What the list shows of a take.
+const SHOWN: [&str; 6] = [
+    "name",
+    "frames",
+    "sample_rate",
+    "channels",
+    "complete",
+    "capture_sample_format",
+];
 /// A file in each folder that was chosen. Where a disk is not connected, an
 /// empty folder on the system disk can have the same path.
 const MARK: &str = ".openfader-recordings";
 const UNREADABLE: &str =
     "The recordings folder is not known. Choose it again in the setup of the recorder.";
 const NOT_ABSOLUTE: &str = "The recordings folder needs its full path.";
+const ON_NETWORK: &str =
+    "This folder is on the network. Choose one on a disk of the recorder computer.";
 
 /// A copy of the choice. It is read from the disk each time, so that every part
 /// of the host always has the same one.
@@ -168,7 +181,85 @@ impl TakeFolders {
             "problem": self.problem().map(|problem| error.unwrap_or(problem)),
         })
     }
-    /// Use `folder` for new takes, or the data folder without one.
+    /// Keeps what the list shows of the takes in the chosen folders, for the
+    /// time when their disk is away.
+    pub(crate) fn note_takes(&self) {
+        static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _one = ONE.lock();
+        let before = seen(&self.data);
+        let mut now = Map::new();
+        for folder in self.all.iter().filter(|folder| **folder != self.data) {
+            let Some(name) = folder.to_str() else {
+                continue;
+            };
+            let listed = self
+                .there(folder)
+                .then(|| openfader_audio::takes_in(std::slice::from_ref(folder)))
+                .and_then(Result::ok)
+                // The disk can go while it is read.
+                .filter(|_| self.there(folder));
+            let takes = match listed {
+                Some(mut takes) => {
+                    takes.sort_by(|a, b| a.0.cmp(&b.0));
+                    Some(takes.into_iter().map(shown).collect())
+                }
+                None => before.get(name).cloned(),
+            };
+            if let Some(takes) = takes {
+                now.insert(name.to_owned(), takes);
+            }
+        }
+        if now == before {
+            return;
+        }
+        if let Err(e) = crate::recorder::write_preference(
+            &self.data,
+            SEEN,
+            &Value::Object(now),
+            "Cannot save the list of takes on other disks",
+        ) {
+            eprintln!("{e}");
+        }
+    }
+    /// The takes that were seen in the folders that are not there now, without
+    /// those that `known` finds elsewhere.
+    pub(crate) fn takes_away(&self, known: impl Fn(&str) -> bool) -> Vec<Value> {
+        let away: Vec<_> = self
+            .all
+            .iter()
+            .filter(|folder| !self.there(folder))
+            .filter_map(|folder| folder.to_str())
+            .collect();
+        if away.is_empty() {
+            return Vec::new();
+        }
+        let mut seen = seen(&self.data);
+        let mut takes = Vec::new();
+        for folder in away {
+            if let Some(Value::Array(listed)) = seen.remove(folder) {
+                takes.extend(listed);
+            }
+        }
+        takes.retain(|take| take["id"].as_str().is_some_and(|id| !known(id)));
+        takes
+    }
+    /// Whether `folder` can be chosen. Everything here waits for its disk.
+    pub(crate) fn check(data: &Path, folder: &Path) -> Result<(), String> {
+        if folder == data {
+            return Ok(());
+        }
+        if on_network(folder) {
+            return Err(ON_NETWORK.into());
+        }
+        take_up(data, folder)?;
+        // A link can lead to one.
+        if folder.canonicalize().is_ok_and(|place| on_network(&place)) {
+            return Err(ON_NETWORK.into());
+        }
+        Ok(())
+    }
+    /// Use `folder` for new takes, or the data folder without one. It was
+    /// checked before.
     pub(crate) fn choose(data: &Path, folder: Option<PathBuf>) -> Result<Self, String> {
         if named().is_some() {
             return Err(format!(
@@ -179,10 +270,7 @@ impl TakeFolders {
         let known = saved(data).map_or_else(Vec::new, |saved| saved.known);
         match folder {
             None => write(data, None, &known)?,
-            Some(folder) => {
-                take_up(data, &folder)?;
-                remember(data, Some(folder.clone()), known, folder)?;
-            }
+            Some(folder) => remember(data, Some(folder.clone()), known, folder)?,
         }
         Ok(Self::read(data))
     }
@@ -220,6 +308,109 @@ fn take_up(data: &Path, folder: &Path) -> Result<(), String> {
     mark.write_all(b"OpenFader records here. Keep this file.\n")
         .and_then(|()| mark.sync_all())
         .map_err(said)
+}
+
+/// The takes by folder. Without this list they are only missing from the app
+/// while their disk is away.
+fn seen(data: &Path) -> Map<String, Value> {
+    let read = crate::recorder::read_preference(
+        &data.join(format!("{SEEN}.json")),
+        16 * 1024 * 1024,
+        "Cannot read the list of takes on other disks",
+        "The list of takes on other disks is too large",
+    );
+    match read {
+        Ok(Some(bytes)) => serde_json::from_slice(&bytes).unwrap_or_default(),
+        Ok(None) => Map::new(),
+        Err(e) => {
+            eprintln!("{e}");
+            Map::new()
+        }
+    }
+}
+fn shown((id, manifest): (String, openfader_audio::TakeManifest)) -> Value {
+    let mut manifest = json!(manifest);
+    if let Some(manifest) = manifest.as_object_mut() {
+        manifest.retain(|key, _| SHOWN.contains(&key.as_str()));
+    }
+    json!({"id":id,"manifest":manifest})
+}
+
+/// Whether the system says that `folder` is on another computer. Such a folder
+/// can stop answering in the middle of a recording. It is not asked itself.
+#[cfg(target_os = "linux")]
+fn on_network(folder: &Path) -> bool {
+    let Ok(mounts) = std::fs::read_to_string("/proc/self/mountinfo") else {
+        return false;
+    };
+    let kind = mounts
+        .lines()
+        .filter_map(|line| {
+            let (mount, source) = line.split_once(" - ")?;
+            let point = mount.split(' ').nth(4)?.replace("\\040", " ");
+            let depth = Path::new(&point).components().count();
+            folder
+                .starts_with(&point)
+                .then(|| (depth, source.split(' ').next().unwrap_or("")))
+        })
+        // Of two in one place, the later one is seen.
+        .max_by_key(|(depth, _)| *depth)
+        .map_or("", |(_, kind)| kind);
+    matches!(
+        kind,
+        "nfs"
+            | "nfs4"
+            | "cifs"
+            | "smb3"
+            | "smbfs"
+            | "afs"
+            | "ceph"
+            | "davfs"
+            | "fuse.sshfs"
+            | "fuse.rclone"
+            | "fuse.davfs"
+            | "fuse.glusterfs"
+            | "fuse.gvfsd-fuse"
+            | "fuse.kio-fuse"
+    )
+}
+#[cfg(target_os = "macos")]
+fn on_network(folder: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(path) = std::ffi::CString::new(folder.as_os_str().as_bytes()) else {
+        return false;
+    };
+    let mut info = std::mem::MaybeUninit::<libc::statfs>::uninit();
+    // SAFETY: path is NUL terminated and info points to valid writable storage.
+    if unsafe { libc::statfs(path.as_ptr(), info.as_mut_ptr()) } != 0 {
+        return false;
+    }
+    // SAFETY: statfs initialized info on the successful call above.
+    let info = unsafe { info.assume_init() };
+    info.f_flags & (libc::MNT_LOCAL as u32) == 0
+}
+#[cfg(windows)]
+fn on_network(folder: &Path) -> bool {
+    use std::path::{Component, Prefix};
+    let Some(Component::Prefix(prefix)) = folder.components().next() else {
+        return false;
+    };
+    match prefix.kind() {
+        Prefix::UNC(..) | Prefix::VerbatimUNC(..) => true,
+        Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => {
+            const DRIVE_REMOTE: u32 = 4;
+            let root = [u16::from(letter), u16::from(b':'), u16::from(b'\\'), 0];
+            // SAFETY: root is NUL terminated.
+            let kind =
+                unsafe { windows_sys::Win32::Storage::FileSystem::GetDriveTypeW(root.as_ptr()) };
+            kind == DRIVE_REMOTE
+        }
+        _ => false,
+    }
+}
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+fn on_network(_: &Path) -> bool {
+    false
 }
 
 fn remember(

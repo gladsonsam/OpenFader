@@ -1230,38 +1230,7 @@ impl RecorderService {
         read_manifest(self.take_dir(id))
     }
     pub fn takes(&self) -> io::Result<Vec<(String, TakeManifest)>> {
-        let mut out: Vec<(String, TakeManifest)> = Vec::new();
-        let mut seen = std::collections::HashSet::new();
-        let (mut read, mut failed) = (false, None);
-        for folder in &self.folders {
-            // A folder on a disk that is not connected does not hide the others.
-            let entries = match fs::read_dir(folder) {
-                Ok(entries) => entries,
-                Err(e) => {
-                    failed = Some(e);
-                    continue;
-                }
-            };
-            read = true;
-            for e in entries {
-                // One that is just being removed does not hide the others.
-                let Ok(e) = e else { continue };
-                if e.file_type().is_ok_and(|kind| kind.is_dir()) {
-                    let id = e.file_name().to_string_lossy().into_owned();
-                    // Of two with one name, the one in the first folder is used.
-                    if !seen.insert(id.clone()) {
-                        continue;
-                    }
-                    if let Ok(m) = read_manifest(e.path()) {
-                        out.push((id, m));
-                    }
-                }
-            }
-        }
-        match failed {
-            Some(e) if !read => Err(e),
-            _ => Ok(out),
-        }
+        crate::takes_in(&self.folders)
     }
     pub fn set_take_gain(&mut self, id: &str, db: f64) -> io::Result<()> {
         let db = crate::take_gain::validate_db(db)?;

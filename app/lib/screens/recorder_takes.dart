@@ -157,9 +157,10 @@ class _RecorderTakesState extends State<_RecorderTakes> {
     builder: (context, _) {
       final p = ConsolePalette.of(context);
       final reasons = widget.reasons;
-      final takes = [...widget.store.takes]
+      final away = widget.store.takesAway;
+      final takes = [...widget.store.takes, ...away]
         ..sort((a, b) => _timestamp(b).compareTo(_timestamp(a)));
-      final selected = takes
+      final selected = widget.store.takes
           .where((t) => t['id'] == _selected && t['complete'] == true)
           .firstOrNull;
       return ConsolePanelDialog(
@@ -205,10 +206,12 @@ class _RecorderTakesState extends State<_RecorderTakes> {
                     itemBuilder: (context, index) {
                       final take = takes[index];
                       final id = take['id'] as String;
-                      final complete = take['complete'] == true;
+                      final gone = away.contains(take);
+                      final complete = !gone && take['complete'] == true;
                       final current = id == _selected;
                       final state = widget.store.state;
                       final recording =
+                          !gone &&
                           !complete &&
                           state['transport'] == 'recording' &&
                           state['selected_take_id'] == id;
@@ -218,9 +221,12 @@ class _RecorderTakesState extends State<_RecorderTakes> {
                       return _TakeRow(
                         palette: p,
                         current: current,
+                        dim: gone,
                         name: name,
                         detail: [
-                          if (recording)
+                          if (gone)
+                            'Disk not connected'
+                          else if (recording)
                             'Recording'
                           else if (!complete)
                             widget.recovers
@@ -231,7 +237,9 @@ class _RecorderTakesState extends State<_RecorderTakes> {
                           if (take['manifest'] case final Map manifest)
                             ?recorderBits(manifest['capture_sample_format']),
                         ].join(', '),
-                        duration: complete ? widget.durationOf(take) : '',
+                        duration: complete || gone
+                            ? widget.durationOf(take)
+                            : '',
                         onSelect: complete ? () => _select(id) : null,
                         onMenu: complete
                             ? (row, at) => _menu(row, id, at)
@@ -248,7 +256,7 @@ class _RecorderTakesState extends State<_RecorderTakes> {
                                     : null,
                                 unavailableReason: reasons.open,
                               )
-                            : recording || !widget.recovers
+                            : gone || recording || !widget.recovers
                             ? null
                             : ConsoleKey(
                                 label: 'Recover',
@@ -323,6 +331,7 @@ class _TakeRow extends StatelessWidget {
   const _TakeRow({
     required this.palette,
     required this.current,
+    required this.dim,
     required this.name,
     required this.detail,
     required this.duration,
@@ -331,7 +340,7 @@ class _TakeRow extends StatelessWidget {
     required this.action,
   });
   final ConsolePalette palette;
-  final bool current;
+  final bool current, dim;
   final String name, detail, duration;
   final VoidCallback? onSelect;
 
@@ -382,11 +391,15 @@ class _TakeRow extends StatelessWidget {
                             child: RecorderTitle(
                               title: name,
                               detail: detail.isEmpty ? null : detail,
+                              dim: dim,
                             ),
                           ),
                           ConsoleText(
                             duration,
                             role: ConsoleTextRole.parameterValue,
+                            tone: dim
+                                ? ConsoleTextTone.muted
+                                : ConsoleTextTone.normal,
                           ),
                         ],
                       ),
