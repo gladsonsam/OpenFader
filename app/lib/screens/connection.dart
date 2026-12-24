@@ -221,10 +221,7 @@ class ConnectionsDetail extends StatelessWidget {
             ConsoleForm(
               sections: [
                 ConsoleFormSection('Mixer', [_current()]),
-                ConsoleFormSection('On this network', [
-                  // The mixer in use is in the first section.
-                  for (final device in store.devices)
-                    if (!device.connected) _deviceLine(device),
+                ConsoleFormSection('Another mixer', [
                   _discover(),
                   if (store.discoveryPermissionHint != null)
                     ConsoleFormLine(
@@ -238,6 +235,11 @@ class ConnectionsDetail extends StatelessWidget {
                     unavailableReason: store.probing ? 'Connecting…' : null,
                     onPressed: (_) => _add(context),
                   ),
+                ]),
+                // Last, so that no other line moves when one is found.
+                ConsoleFormSection('On this network', [
+                  for (final device in store.devices)
+                    if (!device.connected) _deviceLine(device),
                 ]),
               ],
             ),
@@ -281,7 +283,7 @@ class ConnectionsDetail extends StatelessWidget {
       detail: store.scanning
           ? 'Searching…'
           : found || waits && !store.searchRefused
-          ? 'Look for more mixers'
+          ? 'Look on this network'
           : '$none. $hint',
       icon: Icons.refresh,
       onTap: busy ? null : store.scan,
