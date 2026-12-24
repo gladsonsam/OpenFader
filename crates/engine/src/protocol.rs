@@ -51,8 +51,17 @@ pub struct SharedGroup {
     pub pairs: Vec<[String; 2]>,
 }
 
-/// Reads the shared groups of a mix, or replaces all of them with `groups`
-/// when `expected_revision` is still the last one.
+/// One group added or replaced by its id, or the id of one to remove.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SharedGroupChange {
+    Save(SharedGroup),
+    Remove(String),
+}
+
+/// Reads the shared groups of a mix. With `change` it changes one of them, and
+/// with `groups` it replaces all, when `expected_revision` is still the last
+/// one. A mix of linked buses is named by both keys with `+` between them.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SharedGroupsCommand {
@@ -64,6 +73,8 @@ pub struct SharedGroupsCommand {
     pub expected_revision: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub groups: Option<Vec<SharedGroup>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change: Option<SharedGroupChange>,
 }
 
 /// A comparison can only name an engine-retained capture and desired
