@@ -251,7 +251,9 @@ class _RecorderSetupPanelState extends State<RecorderSetupPanel> {
 
     if (!store.connected) {
       icon = Icons.cloud_off_outlined;
-      message = 'No connection to the recorder computer';
+      message = store.recorderComputer == null
+          ? 'The recorder does not answer'
+          : 'No connection to the recorder computer';
     } else if (scanning) {
       icon = Icons.sync;
       message = 'Searching for interfaces';
@@ -508,7 +510,7 @@ class _RecorderSetupPanelState extends State<RecorderSetupPanel> {
                       ? null
                       : store.refreshDevices,
                   unavailableReason: !store.connected
-                      ? noRecorderComputer
+                      ? recorderGone(store)
                       : recorderWaits,
                 ),
               ),

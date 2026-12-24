@@ -3,7 +3,6 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../ui/console.dart';
-import 'recorder.dart' show noRecorderComputer;
 
 /// Digit sizes of the timecode well. Recording shows one large counter;
 /// playback keeps a slim one beside the transport keys.
@@ -346,12 +345,38 @@ class _MonitorBar extends StatelessWidget {
   }
 }
 
+/// Text that says what to do when it is tapped. Only text without [help].
+class RecorderHelpTap extends StatelessWidget {
+  const RecorderHelpTap({super.key, required this.help, required this.child});
+  final String? help;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final help = this.help;
+    if (help == null) return child;
+    void say() => showConsoleNotice(context, ConsoleNotice(help));
+    return MergeSemantics(
+      child: Semantics(
+        button: true,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: say,
+          child: child,
+        ),
+      ),
+    );
+  }
+}
+
 /// The audio interface that is used, and what listens to it.
 class RecorderInterface extends StatelessWidget {
   const RecorderInterface({
     super.key,
     required this.device,
     required this.note,
+    this.noteHelp,
+    required this.gone,
     this.format,
     this.onDevice,
     this.monitor,
@@ -374,6 +399,12 @@ class RecorderInterface extends StatelessWidget {
   /// Instead of the name while there is something to know.
   final String? note;
 
+  /// What a tap on [note] says, or null.
+  final String? noteHelp;
+
+  /// Why the keys cannot be used while they have nothing to open.
+  final String gone;
+
   /// Input monitor state; null hides the monitor group.
   final RecorderMonitorSummary? monitor;
   final VoidCallback? onMonitor;
@@ -381,6 +412,7 @@ class RecorderInterface extends StatelessWidget {
   /// The two keys, also for a page without room for this surface.
   static List<Widget> keys({
     required bool chosen,
+    required String gone,
     required VoidCallback? onDevice,
     required RecorderMonitorSummary? monitor,
     required VoidCallback? onMonitor,
@@ -396,7 +428,7 @@ class RecorderInterface extends StatelessWidget {
           ? 'Change audio interface'
           : 'Choose audio interface',
       onPressed: onDevice,
-      unavailableReason: noRecorderComputer,
+      unavailableReason: gone,
     ),
     if (monitor != null)
       RecorderKey(
@@ -404,7 +436,7 @@ class RecorderInterface extends StatelessWidget {
         semanticLabel: monitor.active ? 'Input monitor, on' : 'Input monitor',
         selected: monitor.active,
         onPressed: onMonitor,
-        unavailableReason: noRecorderComputer,
+        unavailableReason: gone,
       ),
   ];
 
@@ -418,48 +450,52 @@ class RecorderInterface extends StatelessWidget {
         spacing: AppDesign.spaceSm,
         children: [
           Expanded(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                ConsoleFitText(
-                  const ['Audio interface', 'Interface'],
-                  textAlign: TextAlign.start,
-                  leastSize: AppDesign.controlLabel,
-                  style: consoleTextStyle(
-                    context,
-                    ConsoleTextRole.sectionTitle,
+            child: RecorderHelpTap(
+              help: noteHelp,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  ConsoleFitText(
+                    const ['Audio interface', 'Interface'],
+                    textAlign: TextAlign.start,
+                    leastSize: AppDesign.controlLabel,
+                    style: consoleTextStyle(
+                      context,
+                      ConsoleTextRole.sectionTitle,
+                    ),
                   ),
-                ),
-                Tooltip(
-                  message: text,
-                  child: Stack(
-                    children: [
-                      // Keeps the height of the surface, whatever it says.
-                      if (narrow && !oneLine)
-                        const ExcludeSemantics(
-                          child: ConsoleText(
-                            '\n',
-                            role: ConsoleTextRole.caption,
+                  Tooltip(
+                    message: text,
+                    child: Stack(
+                      children: [
+                        // Keeps the height of the surface, whatever it says.
+                        if (narrow && !oneLine)
+                          const ExcludeSemantics(
+                            child: ConsoleText(
+                              '\n',
+                              role: ConsoleTextRole.caption,
+                            ),
                           ),
+                        ConsoleText(
+                          text,
+                          role: ConsoleTextRole.caption,
+                          tone: ConsoleTextTone.muted,
+                          maxLines: narrow && !oneLine ? 2 : 1,
+                          overflow: TextOverflow.ellipsis,
                         ),
-                      ConsoleText(
-                        text,
-                        role: ConsoleTextRole.caption,
-                        tone: ConsoleTextTone.muted,
-                        maxLines: narrow && !oneLine ? 2 : 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
           if (m != null && m.active && (!narrow || m.drops > 0))
             _monitorGroup(context, m),
           ...keys(
             chosen: device != null,
+            gone: gone,
             onDevice: onDevice,
             monitor: m,
             onMonitor: onMonitor,

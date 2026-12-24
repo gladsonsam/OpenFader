@@ -460,7 +460,7 @@ class ShellRecorderStore extends RecorderStore {
       } catch (e) {
         debugPrint('Recorder $path refresh failed: $e');
         return (null,
-            noRecorderComputer);
+            recorderGone(this));
       }
     }
 
@@ -657,7 +657,9 @@ class ShellRecorderStore extends RecorderStore {
         if (e is IOException) _connected = false;
         debugPrint('Recorder command $action failed: $e');
         _error = e is IOException
-            ? 'The connection to the recorder computer was lost. Try again.'
+            ? recorderComputer == null
+                ? 'The recorder does not answer. Try again.'
+                : 'The connection to the recorder computer was lost. Try again.'
             : recorderError(e, action);
       } finally {
         if (starting) {
@@ -791,13 +793,6 @@ class ShellRecorderStore extends RecorderStore {
   String _requestId() => List.generate(
           16, (_) => _random.nextInt(256).toRadixString(16).padLeft(2, '0'))
       .join();
-
-  @override
-  Future<Map<String, dynamic>> inspectTake(String takeId) async {
-    final result = await _request('inspect', body: {'take_id': takeId});
-    if (result['error'] != null) throw StateError('${result['error']}');
-    return result;
-  }
 
   final Map<String, Map<String, dynamic>> _waveformCache = {};
   @override

@@ -419,7 +419,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           !_pointers.any &&
           ModalRoute.of(context)?.isCurrent != false,
     );
-    _debug = ShellDebugStore(widget.store);
+    _debug = ShellDebugStore(widget.store, recorder: () => _recorder.state);
     _consoleControls = ShellConsoleControlsStore(widget.store);
     _applyMeterTuning();
     PrefsService.instance.addListener(_onPrefs);
