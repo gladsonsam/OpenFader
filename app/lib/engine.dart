@@ -765,6 +765,7 @@ class EngineState {
   void beginHostSession({required bool replacement}) {
     _waitingForHello = true;
     _hostStateSeen = false;
+    engineVersion = '';
     if (!replacement) return;
     clientId = '';
     _syncEpoch = null;
@@ -1176,6 +1177,9 @@ class EngineState {
 
   /// Counts the answers to what this client said about itself.
   int hellos = 0;
+
+  /// Empty where the host does not tell it.
+  String engineVersion = '';
   String linkName = '';
   String error = '';
 
@@ -1692,6 +1696,7 @@ class EngineState {
         return awaitClientPolicy();
       case 'hello':
         hellos++;
+        if (e['version'] case final String version) engineVersion = version;
         // The full catalogue and any private policy precede this ack on
         // the host's ordered control lane, including on a legacy host.
         if (!_waitingForHello || !_hostStateSeen || !capsReady ||

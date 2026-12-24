@@ -89,5 +89,5 @@ None of these change anything on the mixer.
 - **Keyboard** lists the keys you can use on a computer.
 - **Report a bug** and **Request a feature** open the project's issue pages.
 - **Diagnostics** shows the connection and checks your mixer.
-- **Export diagnostics** creates a file with app settings, counts and the last errors since the app started, to attach to a bug report. It contains no mixer addresses and no mix contents.
+- **Export diagnostics** creates a file with the versions of the app, the engine and your system, app settings, counts and the last errors since the app started, to attach to a bug report. It contains no mixer addresses and no mix contents.
 - **About OpenFader** leads to the source code, the contributors and the licences.

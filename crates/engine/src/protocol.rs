@@ -2544,6 +2544,9 @@ pub enum Event {
         strip_params: bool,
         #[serde(default, skip_serializing_if = "is_false")]
         output_levels: bool,
+        /// The version of the engine, for reports.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version: Option<String>,
     },
 }
 

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import '../core/access_limits.dart';
+import '../core/app_version.dart';
 import '../core/destination_controls.dart';
 import '../core/error_log.dart';
 import '../core/layout_file_store.dart';
@@ -11,6 +12,7 @@ import '../core/talkback_gesture.dart';
 import '../core/mixer_name.dart';
 import '../core/setup_action.dart';
 import '../core/stored_lan.dart';
+import '../core/system_name.dart';
 import '../core/prepared_show.dart';
 import '../settings/backup.dart';
 import '../settings/mixes.dart';
@@ -449,6 +451,11 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
   Future<void> exportDiagnostics() async {
     final payload = {
       'app': 'OpenFader',
+      'appVersion': appVersion,
+      // The engine can run on another computer.
+      'engineVersion':
+          engine.engineVersion.isEmpty ? 'unknown' : engine.engineVersion,
+      'system': systemName(),
       'generatedAt': DateTime.now().toIso8601String(),
       'preferences': {
         'autoFind': prefs.autoFind,

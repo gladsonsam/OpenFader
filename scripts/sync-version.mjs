@@ -91,8 +91,21 @@ function syncPubspec(rel) {
   writeUnlessCheck(rel, lines.join('\n'), oldV, changed);
 }
 
+// The app names its own version from this constant.
+function syncDart(rel) {
+  const text = readFileSync(join(ROOT, rel), 'utf8');
+  const pattern = /^(const appVersion = ')([^']*)(';)$/m;
+  const m = text.match(pattern);
+  if (!m) {
+    console.error(`sync-version: no appVersion in ${rel}`);
+    process.exit(2);
+  }
+  writeUnlessCheck(rel, text.replace(pattern, () => m[1] + VERSION + m[3]), m[2], m[2] !== VERSION);
+}
+
 syncToml('Cargo.toml', 'workspace.package');
 syncPubspec('app/pubspec.yaml');
+syncDart('app/lib/core/app_version.dart');
 
 if (CHECK && dirty) {
   console.error('sync-version: drift detected (run without --check to fix)');

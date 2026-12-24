@@ -158,6 +158,7 @@ fn examples() -> Vec<(String, Value)> {
                 meter_batches: false,
                 strip_params: false,
                 output_levels: false,
+                version: None,
             },
         ),
     ];
