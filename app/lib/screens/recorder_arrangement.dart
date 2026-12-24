@@ -30,6 +30,8 @@ class RecorderArrangement extends StatefulWidget {
     this.loopEndFrame,
     this.loopOn = true,
     this.onLoopToggle,
+    this.place,
+    this.onPlace,
     this.onMarker,
     this.onMarkerMenu,
   });
@@ -52,6 +54,13 @@ class RecorderArrangement extends StatefulWidget {
 
   /// Null while nothing is marked.
   final VoidCallback? onLoopToggle;
+
+  /// Where a take that is not loaded will play from.
+  final int? place;
+
+  /// Changes [place]. Null while the recorder has the position, or there is
+  /// none.
+  final void Function(int frame)? onPlace;
 
   /// Adds a marker, at a frame that the recorder is still asked to go to or
   /// where it is. Null while there can be none.
@@ -342,6 +351,14 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     var to = at.clamp(0.0, frames);
     if (_loop case (final start, final end) when to < start || to >= end) {
       to = start.toDouble();
+    }
+    if (widget.onPlace case final onPlace?) {
+      // The next key can come before this is drawn.
+      _current = to;
+      _follow = true;
+      onPlace(to.round());
+      _reveal(to);
+      return;
     }
     setState(() {
       _seekTo = to;
@@ -1193,14 +1210,19 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                 ? s['recorded_frames']
                 : s['position_frames'])
             as num?;
-    final current = (active ? (_seekTo ?? position?.toDouble() ?? 0) : 0.0)
-        .clamp(0.0, frames);
+    final current =
+        (active
+                ? _seekTo ?? position?.toDouble() ?? 0.0
+                : widget.place?.toDouble() ?? 0.0)
+            .clamp(0.0, frames);
     _head = recording || prepared && s['transport'] == 'playing'
         ? current / frames
         : null;
     final canLoop = widget.onLoopSelection != null;
     // Kept while the recorder is busy, or a key would lose its place.
-    final canSeek = prepared && caps['seek'] == true && !recording;
+    final canSeek =
+        widget.onPlace != null ||
+        prepared && caps['seek'] == true && !recording;
     _frames = frames;
     _rate = rate;
     _current = current;

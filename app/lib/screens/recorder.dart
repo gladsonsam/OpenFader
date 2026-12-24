@@ -77,6 +77,10 @@ abstract class RecorderStore extends ChangeNotifier {
   /// Takes whose marked part does not repeat now.
   final Set<String> rangesOff = {};
 
+  /// The frame that a take which is not loaded will play from, where that is
+  /// not its start. Forgotten once it is loaded: the recorder has it then.
+  final Map<String, int> places = {};
+
   /// Whether the recorder keeps markers.
   bool get hasMarkers => state['markers'] is Map;
 
@@ -1578,16 +1582,52 @@ class _RecorderPageState extends State<RecorderPage> {
                   'one to it, then tap Play again.',
       );
 
-  Future<void> _listen(String takeId, String deviceId) async {
-    await store.command('listen_take', {
+  /// Where a take begins to play: where the user went, or at the part that
+  /// repeats. Null for its start.
+  int? _startOf(String id) {
+    final place = store.places[id];
+    final range = store.rangesOff.contains(id) ? null : store.ranges[id];
+    if (range case (final start, final end)
+        when place == null || place < start || place >= end) {
+      return start;
+    }
+    final take = store.takes.where((take) => take['id'] == id).firstOrNull;
+    final frames = take?['duration_frames'] as num? ?? 0;
+    // From its end it plays again.
+    return place != null && place < frames ? place : null;
+  }
+
+  /// Loads a take with [action], which plays it.
+  Future<void> _load(
+    String action,
+    String takeId,
+    Map<String, dynamic> args,
+  ) async {
+    final caps = store.state['capabilities'];
+    final asked = caps is Map && caps['start_at'] == true
+        ? _startOf(takeId)
+        : null;
+    await store.command(action, {
+      ...args,
       'take_id': takeId,
-      'expected_device_id': deviceId,
+      'start_frame': ?asked,
     });
+    if (!mounted || store.error != null || !_loaded(takeId)) return;
+    // The user can go elsewhere while it loads, and an older recorder always
+    // begins at the start.
+    final start = _startOf(takeId);
+    if (start != asked && (asked != null || store.places.containsKey(takeId))) {
+      await store.command('seek', {'position_frames': start ?? 0});
+    }
+    await _repeatMarked(takeId);
+  }
+
+  Future<void> _listen(String takeId, String deviceId) async {
+    await _load('listen_take', takeId, {'expected_device_id': deviceId});
     final computer = store.recorderComputer;
     if (mounted && store.error == null && computer != null) {
       _snapshotMessage('Playing on $computer.');
     }
-    await _repeatMarked(takeId);
   }
 
   /// False once the recorder computer says that it cannot play takes.
@@ -1797,8 +1837,7 @@ class _RecorderPageState extends State<RecorderPage> {
             return;
           }
         }
-        await store.command('enter_soundcheck', args);
-        await _repeatMarked(takeId);
+        await _load('enter_soundcheck', takeId, args);
       } else {
         if (listens) {
           var listen = true;
@@ -1900,8 +1939,7 @@ class _RecorderPageState extends State<RecorderPage> {
             store.state['selected_device_id'] != deviceId) {
           return;
         }
-        await store.command('enter_manual_soundcheck', {
-          'take_id': takeId,
+        await _load('enter_manual_soundcheck', takeId, {
           'output_mapping': chosen,
           'routing_confirmed': true,
           'expected_device_id': deviceId,
@@ -1915,7 +1953,6 @@ class _RecorderPageState extends State<RecorderPage> {
           } catch (_) {
             _fail('Playing. The outputs could not be saved for the next time.');
           }
-          await _repeatMarked(takeId);
         }
       }
     } catch (error) {
@@ -2176,7 +2213,7 @@ class _RecorderPageState extends State<RecorderPage> {
   bool _addingMarker = false;
 
   /// While recording at this moment, and otherwise at the play position, or at
-  /// [at] when the take is still on its way there.
+  /// [at] when the page shows another one than the recorder has.
   Future<void> _addMarker(String takeId, [double? at]) async {
     final s = store.state;
     if (s['transport'] == 'recording') {
@@ -2669,6 +2706,7 @@ class _RecorderPageState extends State<RecorderPage> {
                     : completed.firstOrNull?['id'] as String?);
       final take = store.takes.where((t) => t['id'] == previewId).firstOrNull;
       final prepared = soundcheck && previewId == selectedTake;
+      if (soundcheck && !_startingPlay) store.places.remove(selectedTake);
       final enabled =
           store.canOperate &&
           store.connected &&
@@ -2747,13 +2785,22 @@ class _RecorderPageState extends State<RecorderPage> {
           store.canOperate &&
           (prepared || playbackView && !soundcheck && !recovery);
       final marked = loops ? store.ranges[previewId] : null;
+      // And it can be told where to play from.
+      final waits =
+          take?['complete'] == true &&
+          store.canOperate &&
+          _playbackUnavailableReason == null &&
+          playbackView &&
+          !soundcheck &&
+          !recovery;
+      final place = waits ? store.places[previewId] : null;
       final keepsMarkers =
           store.hasMarkers && store.canOperate && store.connected;
       final addMarker =
           keepsMarkers &&
               previewId != null &&
               (recording || take?['complete'] == true)
-          ? ([double? at]) => _addMarker(previewId, at)
+          ? ([double? at]) => _addMarker(previewId, at ?? place?.toDouble())
           : null;
       final playReason = !store.connected
           ? recorderGone(store)
@@ -3135,8 +3182,11 @@ class _RecorderPageState extends State<RecorderPage> {
         final clock = ListenableBuilder(
           listenable: store.live,
           builder: (context, _) => RecorderClockWell(
-            text: _hms(prepared ? store.state['position_frames'] : 0, rate),
-            dim: !prepared,
+            text: _hms(
+              prepared ? store.state['position_frames'] : place ?? 0,
+              rate,
+            ),
+            dim: !prepared && place == null,
           ),
         );
         // The name of the take is the choice of another one.
@@ -3231,6 +3281,14 @@ class _RecorderPageState extends State<RecorderPage> {
                     loopOn: !store.rangesOff.contains(previewId),
                     onLoopToggle: marked != null && previewId != null
                         ? () => _toggleLoop(previewId)
+                        : null,
+                    place: place,
+                    onPlace: waits && previewId != null
+                        ? (frame) => setState(
+                            () => frame == 0
+                                ? store.places.remove(previewId)
+                                : store.places[previewId] = frame,
+                          )
                         : null,
                     onMarker: addMarker,
                     onMarkerMenu: keepsMarkers && previewId != null
@@ -3586,6 +3644,7 @@ class _RecorderPageState extends State<RecorderPage> {
       if (_capturePreviewId == id) _capturePreviewId = null;
       store.ranges.remove(id);
       store.rangesOff.remove(id);
+      store.places.remove(id);
     });
   }
 }

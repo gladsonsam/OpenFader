@@ -59,9 +59,9 @@ If OpenFader can switch the inputs of your mixer, the take plays through the mix
 
 **Listen here** needs no mixer. All tracks play at equal level, centered, on the first two outputs of the interface. If that is the interface of a mixer, they arrive on its first two USB inputs. The interface can have another sample rate than the take. Tap **Close** when you are done. On Windows the output needs an ASIO driver.
 
-While a take is ready to play:
+While a take is open:
 
-- Tap the waveform to jump to that point. **Go to time** in the menu takes an exact time.
+- Tap the waveform to go to that point. Before you tap **Play**, this is where the take will start. **Go to time** in the menu takes an exact time once the take is playing or paused.
 - Pinch to zoom, or hold Ctrl (Cmd on a Mac) and turn the mouse wheel. On a touch screen, double-tap to show the whole take.
 - The view follows the position. Scroll sideways to look at another part. It follows again when you jump to a point or start playback.
 
@@ -77,7 +77,7 @@ On mixers with snapshots, the menu also has **Link mixer snapshot**. The snapsho
 
 Markers show where a song starts. When a mixer snapshot or scene is loaded while recording, a marker with its name is added. To add your own, tap the flag beside **Record** or **Play**. On a very small screen it is in the menu with the three dots. While recording it marks that moment, in a finished take the play position.
 
-- When the take is ready to play, tap a marker above the tracks to jump to it.
+- Tap a marker above the tracks to go to it. Before you tap **Play**, the take will start there.
 - Hold it, or right-click it, for **Loop**, **Rename** and **Delete**. **Loop** repeats the part up to the next marker.
 
 ### Keyboard
