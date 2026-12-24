@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../ui/console.dart';
+import 'recorder.dart' show noRecorderComputer;
 
 /// Digit sizes of the timecode well. Recording shows one large counter;
 /// playback keeps a slim one beside the transport keys.
@@ -377,8 +378,6 @@ class RecorderInterface extends StatelessWidget {
   final RecorderMonitorSummary? monitor;
   final VoidCallback? onMonitor;
 
-  static const _offline = 'Reconnect the recorder computer first.';
-
   /// The two keys, also for a page without room for this surface.
   static List<Widget> keys({
     required bool chosen,
@@ -397,7 +396,7 @@ class RecorderInterface extends StatelessWidget {
           ? 'Change audio interface'
           : 'Choose audio interface',
       onPressed: onDevice,
-      unavailableReason: _offline,
+      unavailableReason: noRecorderComputer,
     ),
     if (monitor != null)
       RecorderKey(
@@ -405,7 +404,7 @@ class RecorderInterface extends StatelessWidget {
         semanticLabel: monitor.active ? 'Input monitor, on' : 'Input monitor',
         selected: monitor.active,
         onPressed: onMonitor,
-        unavailableReason: 'Input monitoring is unavailable.',
+        unavailableReason: noRecorderComputer,
       ),
   ];
 
@@ -509,9 +508,9 @@ class RecorderInterface extends StatelessWidget {
         ],
         if (m.drops > 0)
           Tooltip(
-            message: 'Monitor dropped or underrun frames',
+            message: 'Gaps in the monitor sound',
             child: ConsoleText(
-              'Monitor drops ${m.drops}',
+              'Monitor dropouts ${m.drops}',
               role: ConsoleTextRole.caption,
               tone: ConsoleTextTone.warning,
               maxLines: 1,

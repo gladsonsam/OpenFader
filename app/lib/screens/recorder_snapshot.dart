@@ -122,7 +122,7 @@ extension _SnapshotPlayback on _RecorderPageState {
     String id,
   ) async {
     if (!store.canAdminRemote || !widget.nativeStore.nativeWritable) {
-      _fail('Use the local recorder with a writable mixer.');
+      _fail('Snapshots work on the recorder computer with a connected mixer.');
       return null;
     }
     final take = _reviewedTake(id);
@@ -180,7 +180,7 @@ extension _SnapshotPlayback on _RecorderPageState {
 
     final link = _snapshotLinks[id];
     if (!loaded || link is! Map || link['identity'] is! String) {
-      _fail('Relink this take to verify the mixer and slot.');
+      _fail('Link the snapshot to this take again.');
       return false;
     }
     final list = await _readSnapshots(take);
@@ -218,7 +218,7 @@ extension _SnapshotPlayback on _RecorderPageState {
     );
     if (!recall || !mounted || !unchanged()) return false;
     if (!list.current() || _snapshotLinks[id] != link) {
-      _fail('Snapshot changed. Review again.');
+      _fail('The snapshot changed. Try again.');
       return false;
     }
     // The only dispatch. A readback or acknowledgement never replays a recall.
@@ -236,7 +236,7 @@ extension _SnapshotPlayback on _RecorderPageState {
     }
     if (result == NativeActionResult.confirmed) return true;
     if (result == NativeActionResult.rejected) {
-      _fail('Mixer recall rejected.');
+      _fail('The mixer did not recall the snapshot.');
       return false;
     }
     final after = native.nativeContext;

@@ -88,7 +88,7 @@ Exports use 24-bit WAV, with RF64 for files over 4 GiB. Your audio software must
 
 ## Import a take
 
-Open **Takes** and tap **Import take**. Choose **Multichannel WAV file**, **Native take folder** or **Folder of mono WAV tracks**. A folder of mono tracks must have come from OpenFader.
+Open **Takes** and tap **Import take**. Choose **Multichannel WAV file**, **OpenFader take folder** or **Folder of separate tracks**. A folder of separate tracks must have come from OpenFader.
 
 Export and import only work on the computer itself, not from a phone.
 

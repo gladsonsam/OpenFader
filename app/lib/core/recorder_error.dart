@@ -9,6 +9,7 @@ String recorderError(Object? error, String action) {
   final text = '$error'.replaceFirst(RegExp(r'^(Exception|Bad state): '), '');
   final low = text.toLowerCase();
   if (_ended(low)) return recordingProblem(text);
+  if (_known(low) case final known?) return known;
   bool has(List<String> words) => words.any(low.contains);
   // The recorder puts the step before a sentence of its own.
   final said = text.replaceFirst(
@@ -28,6 +29,122 @@ String recorderError(Object? error, String action) {
   }
   return plain.isEmpty ? _failed(action) : plain;
 }
+
+/// What the recorder says about its setup, in words that need no knowledge of
+/// how it works. Null for no reason, [fallback] for one that says nothing here.
+String? recorderReason(
+  Object? reason, {
+  String fallback = 'The recorder is not ready. Try again.',
+}) {
+  if (reason == null) return null;
+  final text = '$reason'.trim();
+  return _known(text.toLowerCase()) ?? plainError(text, fallback: fallback);
+}
+
+String? _known(String low) {
+  for (final (words, reason) in _setup) {
+    if (words.any(low.contains)) return reason;
+  }
+  return null;
+}
+
+const _reinstall =
+    'A part of OpenFader is missing on the recorder computer. Install it again.';
+
+/// Sentences of the recorder that name its own parts.
+const _setup = [
+  (
+    [
+      'recording helper missing',
+      'capture helper unavailable',
+      'playback helper unavailable',
+    ],
+    _reinstall,
+  ),
+  (
+    ['interface configuration changed'],
+    'The audio interface changed. Choose it again.',
+  ),
+  (
+    ['saved audio interface is unavailable'],
+    'The last audio interface is not connected. Connect it or choose another.',
+  ),
+  (
+    ['saved audio interface', 'saved input labels'],
+    'The last audio interface could not be used. Choose one.',
+  ),
+  (
+    [
+      'mixer usb patch has',
+      'matched to the mixer',
+      'to use names from its usb patch',
+      'does not match the connected mixer',
+    ],
+    'Choose the mixer’s own audio interface for this.',
+  ),
+  (
+    ["checking the connected provider's"],
+    'The mixer is still being asked. Try again in a moment.',
+  ),
+  (
+    ['no verified capture naming', 'readable usb patch'],
+    'This mixer gives no names. Type your own.',
+  ),
+  (
+    [
+      'capture mapping unavailable',
+      'auto names unavailable',
+      'mixer connection unavailable',
+      'capture mapping could not be verified',
+    ],
+    'The mixer gave no names. Check that it is connected.',
+  ),
+  (
+    ['no usable asio'],
+    'No interface with an ASIO driver found. Install its 64-bit driver and '
+        'close other audio programs, then tap Refresh.',
+  ),
+  (
+    ['before refreshing audio interfaces'],
+    'End the recording or playback first, then tap Refresh.',
+  ),
+  (
+    [
+      'device scan failed',
+      'interface scan timed out',
+      'audio scan unavailable',
+    ],
+    'The search for interfaces failed. Tap Refresh.',
+  ),
+  (
+    ['monitor routing was saved for', 'monitor channel layout'],
+    'Monitoring was set up for another interface. Set it up again.',
+  ),
+  (['scanning monitor output'], 'Searching for outputs…'),
+  (
+    ['output devices require windows'],
+    'Monitoring works only when the recorder computer runs Windows.',
+  ),
+  (
+    ['monitor output device is unavailable'],
+    'The monitor output is not connected. Choose another.',
+  ),
+  (
+    ['saved monitor configuration'],
+    'The monitor settings could not be read. Set them again.',
+  ),
+  (
+    ['unavailable on this recorder host'],
+    'This recorder computer cannot play takes.',
+  ),
+  (['access changed. review playback'], 'Your access changed. Try again.'),
+  (
+    ['before accepting routing recovery'],
+    'Stop recording and monitoring first.',
+  ),
+  (['select an audio interface'], 'Choose an audio interface first.'),
+  (['insufficient playback outputs'], 'The interface has too few outputs.'),
+];
 
 /// Whether [low] is about a take that was already being recorded.
 bool _ended(String low) =>
@@ -87,28 +204,30 @@ String _failed(String action) => switch (action) {
   'return_live' ||
   'return_manual_live' ||
   'stop_manual_output' => 'The live inputs are not confirmed. Try again.',
-  'rebind_recovery' ||
-  'accept_current_routing' => 'The routing of the mixer does not match yet.',
+  'rebind_recovery' =>
+    'The mixer inputs could not be checked. Connect the mixer that played '
+        'the take, then try again.',
+  'accept_current_routing' =>
+    'The mixer inputs are not as before playback yet. Set them back, then '
+        'try again.',
   'import_take' => 'The take was not imported.',
   'export_take' => 'The take was not exported.',
   'delete_take' => 'The take was not deleted.',
   'rename_take' => 'The take was not renamed.',
   'recover_take' => 'The take was not recovered.',
+  'set_take_gain' => 'The gain was not changed.',
   'select_device' => 'That interface was not selected.',
   'set_capture_channel_names' => 'The names were not saved.',
   _ => 'That did not work.',
 };
 
 const _reasons = [
-  (
-    ['unknown action'],
-    'The recorder service needs an update. Quit OpenFader on the recorder '
-        'computer, then reopen the updated app.',
-  ),
+  (['unknown action'], recorderOutdated),
   (['no space left', 'os error 28)', 'disk full'], _full),
   (
     ['permission denied', 'os error 13)', 'read-only file system'],
-    'OpenFader may not write to the recordings folder.',
+    'OpenFader may not write to the recordings folder of the recorder '
+        'computer.',
   ),
   (
     [
@@ -124,19 +243,14 @@ const _reasons = [
   (['monitor starting'], 'Monitoring is starting. Try again in a moment.'),
   (
     ['transition active', 'operation pending', 'operation still active'],
-    'Playback is changing. Try again in a moment.',
+    'Playback is starting or stopping. Try again in a moment.',
   ),
   (
     ['return to live before', 'routing recovery'],
-    'Return to live inputs first.',
+    'Bring back the live inputs first.',
   ),
   (
-    [
-      'select an audio interface',
-      'select an interface',
-      'select a device',
-      'selected device and take_id',
-    ],
+    ['select an interface', 'select a device', 'selected device and take_id'],
     'Choose an audio interface first.',
   ),
   (
@@ -180,16 +294,19 @@ const _reasons = [
   ),
   (
     ['wav pcm format', 'riff', 'rf64', 'wav '],
-    'That file is no complete PCM WAV file.',
+    'That file is not a complete WAV file.',
   ),
   (
     ['outputs must be unique', 'channels must be unique'],
     'Give each track an output of its own.',
   ),
   (['channel count'], 'A take holds 1 to 64 tracks.'),
-  (['insufficient playback outputs'], 'The interface has too few outputs.'),
   (['transfer cancelled'], transferCancelled),
   (['cancelled'], 'Stopped before it started.'),
 ];
 
-const _full = 'There is no storage space left.';
+const _full = 'The disk of the recorder computer is full.';
+
+/// When the app is newer than the recorder that it controls.
+const recorderOutdated =
+    'Update OpenFader on the recorder computer, then reopen it there.';

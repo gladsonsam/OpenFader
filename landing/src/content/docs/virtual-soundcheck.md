@@ -17,13 +17,13 @@ You need:
 
 If OpenFader can switch the inputs of your mixer to the playback channels and back, it does so when you tap **Play**. This is marked "Testing needed" for every mixer. It needs a matching audio interface, and the mixer has to report its routing.
 
-Otherwise the **Manual playback** window opens and shows the reason. Manual playback works with any suitable audio interface, also without a network mixer. You set up and restore the mixer routing yourself.
+Otherwise you do it by hand in the window **Through the mixer**. This works with any suitable audio interface, also when OpenFader is not connected to the mixer.
 
 ## Run an automatic soundcheck
 
 1. In the recorder, tap **Playback**, then the name of the take, and tap **Open** beside a take.
-2. Tap **Play**. Pick a playback interface if asked.
-3. If **Map tracks to mixer inputs** opens, choose the input for each track and tap **Save mapping and play**. Tracks without an input and inputs without a track are silent. Otherwise OpenFader asks before it replaces the live inputs. Tap **Play take**.
+2. Tap **Play**. Pick an audio interface if asked.
+3. If **An input for each track** opens, choose the inputs and tap **Play**. Tracks without an input and inputs without a track are silent. Otherwise OpenFader asks before it replaces the live inputs. Tap **Play take**.
 4. Tap **Mixer** at the top left to work on EQ, dynamics and levels.
 
 OpenFader saves your live input patching, switches the inputs to the playback channels and starts the take. Your faders, mutes and processing work as normal.
@@ -36,8 +36,8 @@ To finish, tap **Return to live**. On a phone on its side this is the lit **Soun
 
 1. On the mixer, patch the channels you want to the playback channels of the interface, and turn output levels down to a safe level.
 2. In the recorder, open a take and tap **Start** beside **Soundcheck**. On a phone on its side the key is called **Soundcheck**.
-3. In **Manual playback**, choose an output for each track. Each output can only be used once.
-4. Tap **Play with this mapping**.
+3. In **Through the mixer**, choose an output for each track. Each output can only be used once.
+4. Tap **Play**.
 
 OpenFader never changes the mixer in manual mode.
 
@@ -45,13 +45,13 @@ To finish, tap **Return to live**. Playback stops. Switch the mixer back to its 
 
 ## If something goes wrong
 
-If the mixer disconnects, or someone changes the patching at the desk during an automatic soundcheck, OpenFader does not guess. It shows **Routing recovery required**:
+If the mixer disconnects, or someone changes the patching at the desk during an automatic soundcheck, OpenFader does not guess. It shows **Restore live inputs**:
 
-- **Rebind recovery:** use this when the same mixer is connected again. Tap **Confirm mixer and rebind**, then return to live to put the patching back.
-- **Keep current routing:** use this if you already put the mixer back by hand.
+- **Return to live:** use this when the same mixer is connected again. OpenFader asks whether it is the same one, then puts the patching back.
+- **Already restored:** use this if you already put the mixer back by hand.
 
 Recording stays blocked until one of these is done.
 
 ## Quitting during a soundcheck
 
-OpenFader asks before quitting. **Stop and quit** stops playback and returns the mixer to its live inputs first. For a manual soundcheck, tap **Stop output**, put the live inputs back on the mixer yourself, then tap **Live routing restored**.
+OpenFader asks before quitting. **Stop and quit** stops playback and returns the mixer to its live inputs first. For a manual soundcheck, tap **Stop playback**, put the live inputs back on the mixer yourself, then tap **Live inputs restored**.

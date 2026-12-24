@@ -600,8 +600,8 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
         setState(() {
           _peaks = [];
           _peakError = live
-              ? 'Live waveforms are unavailable; recording continues.'
-              : 'Waveform peaks are unavailable for this take.';
+              ? 'No waveforms right now. The recording continues.'
+              : 'The waveforms of this take could not be read.';
         });
       }
     } finally {
@@ -836,7 +836,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                           ConsoleText(
                             take == null
                                 ? 'No tracks yet'
-                                : 'Track layout unavailable',
+                                : 'Tracks not readable',
                             textAlign: TextAlign.center,
                             role: ConsoleTextRole.sectionTitle,
                           ),
@@ -845,7 +845,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                             Text(
                               take == null
                                   ? 'Tracks will appear when recording starts.'
-                                  : 'This take does not have a usable track layout.',
+                                  : 'The tracks of this take could not be read.',
                               textAlign: TextAlign.center,
                               style: TextStyle(color: p.mutedText),
                             ),

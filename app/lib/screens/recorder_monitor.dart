@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../core/control_reset.dart';
+import '../core/recorder_error.dart';
 import '../ui/console.dart';
 import 'recorder.dart';
 import 'recorder_header.dart';
@@ -90,21 +91,19 @@ class RecorderMonitorController extends ChangeNotifier {
             .toList()
       : const <Map<String, dynamic>>[];
 
-  String? get _outputsError => store.state['monitor_outputs_error'] is String
-      ? store.state['monitor_outputs_error'] as String
-      : null;
+  String? get _outputsError =>
+      recorderReason(store.state['monitor_outputs_error']);
 
-  String? get _configError => store.state['monitor_config_error'] is String
-      ? store.state['monitor_config_error'] as String
-      : null;
+  String? get _configError =>
+      recorderReason(store.state['monitor_config_error']);
 
   /// The first problem worth showing: a failed save, the host's control error
   /// or the monitor's own runtime error.
   String? get error {
     final control = store.state['control_error'];
     return _actionError ??
-        (control is String ? control : null) ??
-        _monitorError(_monitor);
+        recorderReason(control) ??
+        recorderReason(_monitorError(_monitor), fallback: monitoringStopped);
   }
 
   /// Every notice for the Inputs tab, without duplicates.
@@ -140,9 +139,9 @@ class RecorderMonitorController extends ChangeNotifier {
 
   /// Why per-input monitor settings cannot be changed now, or null.
   String? get editReason {
-    if (!store.connected) return 'Reconnect the recorder computer first.';
+    if (!store.connected) return noRecorderComputer;
     if (_outputs.isEmpty) {
-      return _outputsError ?? 'No monitor outputs are available on this computer.';
+      return _outputsError ?? 'The recorder computer has no output for monitoring.';
     }
     if (_config.outputDeviceId.isEmpty) return 'Choose a monitor output first.';
     return null;
@@ -248,15 +247,15 @@ class RecorderMonitorPanel extends StatelessWidget {
       final enabled = controller.monitoredCount;
       final ready = store.connected && enabled > 0 && endpoint != null;
       final startReason = !store.connected
-          ? 'Reconnect the recorder computer to start monitoring.'
+          ? noRecorderComputer
           : config.channels.isEmpty
           ? 'Choose an audio interface with inputs.'
           : outputs.isEmpty
-          ? outputsError ?? 'No monitor outputs are available on this computer.'
+          ? outputsError ?? 'The recorder computer has no output for monitoring.'
           : endpoint == null
           ? 'Choose a monitor output.'
           : enabled == 0
-          ? 'Enable at least one input.'
+          ? 'Turn on at least one input.'
           : null;
       if (outputs.isEmpty && outputsError != null && !active) {
         return ConsoleStatus(
@@ -340,7 +339,7 @@ class RecorderMonitorPanel extends StatelessWidget {
                       ? () => controller.apply(startAfter: true)
                       : null,
                   unavailableReason: busy
-                      ? 'Wait for the current operation.'
+                      ? recorderWaits
                       : startReason,
                 ),
                 if (showSave)
@@ -348,7 +347,7 @@ class RecorderMonitorPanel extends StatelessWidget {
                     label: controller._saving ? 'Saving' : 'Save settings',
                     expand: true,
                     onPressed: busy ? null : controller.apply,
-                    unavailableReason: 'Wait for the current operation.',
+                    unavailableReason: recorderWaits,
                   ),
               ],
             ),
@@ -441,10 +440,10 @@ class _DiagnosticsPopover extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             for (final (label, key) in const [
-              ('Dropped', 'dropped_frames'),
-              ('Underrun', 'underrun_frames'),
+              ('Lost', 'dropped_frames'),
+              ('Missing', 'underrun_frames'),
               ('Clipped', 'clipped_frames'),
-              ('Queued', 'queue_frames'),
+              ('Waiting', 'queue_frames'),
             ])
               _DiagnosticRow(label: label, value: _counter(monitor[key])),
             _DiagnosticRow(

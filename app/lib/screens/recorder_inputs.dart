@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/recorder_error.dart';
 import '../ui/console.dart';
 import 'recorder.dart';
 import 'recorder_header.dart';
@@ -20,18 +21,6 @@ const _tileNameHeight = AppDesign.touchTarget + AppDesign.spaceSm;
 const _dimmedOpacity = .35;
 const _editorWidth = 360.0;
 const _peakFloorDb = -60.0;
-
-/// Why input names cannot be changed now, or null.
-String? _namesReason(RecorderStore store) {
-  final s = store.state;
-  if (!store.connected) return 'Reconnect the recorder computer first.';
-  if (s['available'] != true) return 'The recorder is unavailable.';
-  if (s['transport'] != 'stopped') return 'Stop recording or playback first.';
-  if (s['listening'] == true) return 'Close playback first.';
-  if (s['input_mode'] != 'live') return 'Return to live inputs first.';
-  if (store.pending) return 'Wait for the current operation.';
-  return null;
-}
 
 Map<String, dynamic>? _selectedDevice(RecorderStore store) {
   final selected = store.state['selected_device_id'];
@@ -80,7 +69,7 @@ String? _validateNames(List<String> names) {
         utf8.encode(name).length > 512 ||
         name.runes.any((c) => c < 32 || c >= 127 && c <= 159),
   )) {
-    return 'Use up to 120 characters, without control characters.';
+    return 'Use a shorter name, at most 120 characters.';
   }
   return null;
 }
@@ -111,7 +100,7 @@ Future<String?> _saveNames(
   if (names.isEmpty ||
       names.length != recorderChannelCount(snapshot['input_channels']) ||
       !_sameDevice(store, snapshot)) {
-    return 'The interface changed. Close and open the input again.';
+    return 'The interface changed. Open the input again.';
   }
   final invalid = _validateNames(names);
   if (invalid != null) return invalid;
@@ -238,7 +227,7 @@ class _RecorderInputsTabState extends State<RecorderInputsTab> {
         );
       }
       final monitorReason = monitor.editReason;
-      final namesReason = _namesReason(store);
+      final namesReason = recorderBusy(store);
       final automatic = state['capture_names_automatic'] == true;
       final autoReason = state['channel_names_reason'];
       final monitored = monitor.monitoredCount;
@@ -291,9 +280,8 @@ class _RecorderInputsTabState extends State<RecorderInputsTab> {
                 onPressed: namesReason == null && !_busy ? _useAutoNames : null,
                 unavailableReason:
                     namesReason ??
-                    (autoReason is String
-                        ? autoReason
-                        : 'Wait for the current operation.'),
+                    recorderReason(autoReason) ??
+                    recorderWaits,
               ),
           ],
         ),
@@ -306,8 +294,8 @@ class _RecorderInputsTabState extends State<RecorderInputsTab> {
             RecorderSurface(child: RecorderNotice(notice)),
           if (monitor.needsReview)
             ConsoleGroup(
-              title: 'Input count changed',
-              note: 'Review the monitored inputs',
+              title: 'The number of inputs changed',
+              note: 'Check which inputs you monitor',
               end: ConsoleKey(
                 label: 'Save',
                 onPressed: monitorReason == null ? monitor.apply : null,
@@ -698,10 +686,10 @@ class _InputGridState extends State<_InputGrid> {
             value: [
               if (monitor.hostCanMonitor)
                 monitored ? 'Monitored' : 'Not monitored',
-              if (source != null) 'Mixer source $source',
+              if (source != null) 'From $source',
             ].join(', '),
             hint: canEdit
-                ? 'Tap to toggle monitoring. Long press to edit.'
+                ? 'Tap to monitor, hold to edit.'
                 : 'Tap to edit.',
             excludeSemantics: true,
             onTap: () => _toggle(index),
@@ -709,7 +697,7 @@ class _InputGridState extends State<_InputGrid> {
             child: Tooltip(
               message: source == null
                   ? '${index + 1}, $name'
-                  : '${index + 1}, $name\nMixer source: $source',
+                  : '${index + 1}, $name\nFrom $source',
               triggerMode: TooltipTriggerMode.manual,
               child: _InputTile(
                 number: index + 1,
@@ -979,10 +967,10 @@ class _InputEditorState extends State<_InputEditor> {
       if (index >= monitor.inputCount) {
         return const Padding(
           padding: AppDesign.panelPadding,
-          child: ConsoleText('Input unavailable'),
+          child: ConsoleText('This input is gone.'),
         );
       }
-      final namesReason = _namesReason(store);
+      final namesReason = recorderBusy(store);
       final monitorReason = monitor.editReason;
       final monitored = monitor.isMonitored(index);
       final hasMixerNames = store.channelNames.values.any(
@@ -1001,7 +989,7 @@ class _InputEditorState extends State<_InputEditor> {
               children: [
                 Semantics(
                   textField: true,
-                  label: 'Track name for input ${index + 1}',
+                  label: 'Name of input ${index + 1}',
                   hint: namesReason,
                   child: TextField(
                     controller: _name,
@@ -1010,7 +998,7 @@ class _InputEditorState extends State<_InputEditor> {
                     style: TextStyle(color: ConsolePalette.of(context).text),
                     decoration: const InputDecoration(
                       isDense: true,
-                      hintText: 'Track name',
+                      hintText: 'Name',
                     ),
                     onSubmitted: (_) => _save(),
                   ),
