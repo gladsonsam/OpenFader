@@ -672,8 +672,11 @@ class _CodeLine extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
-              Visibility.maintain(
+              Visibility(
                 visible: copy != null,
+                maintainState: true,
+                maintainAnimation: true,
+                maintainSize: true,
                 child: ConsoleIconButton(
                   label: 'Copy join link',
                   onPressed: copy == null

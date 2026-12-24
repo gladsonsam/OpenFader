@@ -344,7 +344,13 @@ class MixerToolbar extends StatelessWidget {
       // As tall as the keys it lies over, so nothing under them moves.
       return Stack(
         children: [
-          Visibility.maintain(visible: false, child: _side(context)),
+          Visibility(
+            visible: false,
+            maintainState: true,
+            maintainAnimation: true,
+            maintainSize: true,
+            child: _side(context),
+          ),
           Positioned.fill(child: instead),
         ],
       );
@@ -673,8 +679,11 @@ class MixerSideStatus extends StatelessWidget {
           final status = at ?? const BarStatus(name: '');
           return Stack(
             children: [
-              Visibility.maintain(
+              Visibility(
                 visible: !status.troubled,
+                maintainState: true,
+                maintainAnimation: true,
+                maintainSize: true,
                 child: bar(status),
               ),
               if (status.troubled)
@@ -1747,8 +1756,11 @@ class _SelectedLevelState extends State<_SelectedLevel> {
       child: Stack(
         alignment: beside ? Alignment.centerRight : Alignment.center,
         children: [
-          Visibility.maintain(
+          Visibility(
             visible: false,
+            maintainState: true,
+            maintainAnimation: true,
+            maintainSize: true,
             child: Text('-88.8 dB', style: style),
           ),
           Text(text, maxLines: 1, style: style),

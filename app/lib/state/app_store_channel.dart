@@ -176,9 +176,12 @@ mixin _AppStoreChannel on _AppStoreContext {
     return (ch, field);
   }
 
-  // What moves with every step of a drag on the Gate, Comp and Input pages.
-  static final _movingField = RegExp(r'^(?:gain|trim|(?:gate|comp)_'
-      r'(?:thr|range|att|hold|rel|ratio|knee|makeup|mix|filter_freq|filter_q))$');
+  // What moves with every step of a drag on the Gate, Comp, Input and EQ pages.
+  static final _movingField = RegExp(r'^(?:gain|trim|delay_ms|automix_weight|'
+      r'(?:gate|comp)_'
+      r'(?:thr|range|att|hold|rel|ratio|knee|makeup|mix|filter_freq|filter_q)|'
+      r'\w+:(?:width|input_balance|hcf_freq|'
+      r'filter_(?:tilt|low|high|ap[12]_freq|ap2_q)))$');
 
   // One for each value and, without a field, one for the whole channel.
   final Map<(int, String), _ValueNote> _valueNotes = {};

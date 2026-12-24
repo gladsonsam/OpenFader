@@ -49,8 +49,10 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
   bool _trackpadNavigation = false;
   Offset _trackpadFocus = Offset.zero;
   bool _followRecording = true;
-  double? _loopStart;
-  double? _loopEnd;
+
+  /// The part being marked, as shares of the timeline. Only the lines of the
+  /// timeline are painted again while it is dragged.
+  final _marking = ValueNotifier<(double, double)?>(null);
 
   /// Taps on Mute and Solo that the recorder has not answered yet, in order.
   /// They show at once and are sent one by one.
@@ -287,7 +289,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     setState(() {
       _touchNavigation = true;
       _followRecording = false;
-      _loopStart = _loopEnd = null;
+      _marking.value = null;
     });
   }
 
@@ -324,9 +326,11 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
   /// What was dragged over becomes the marked part. Less than a finger is
   /// wide was no drag.
   void _markRange(double width, double frames) {
-    final a = _loopStart, b = _loopEnd;
-    setState(() => _loopStart = _loopEnd = null);
-    if (a == null || b == null || (a - b).abs() * width < kTouchSlop) return;
+    final marked = _marking.value;
+    _marking.value = null;
+    if (marked == null) return;
+    final (a, b) = marked;
+    if ((a - b).abs() * width < kTouchSlop) return;
     final start = (math.min(a, b) * frames).round();
     final end = (math.max(a, b) * frames).round();
     if (start < end) widget.onLoopSelection?.call(start, end, frames.round());
@@ -369,7 +373,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     if (oldWidget.loopStartFrame != widget.loopStartFrame ||
         oldWidget.loopEndFrame != widget.loopEndFrame ||
         widget.onLoopSelection == null) {
-      _loopStart = _loopEnd = null;
+      _marking.value = null;
     }
     if (oldWidget.previewTakeId != widget.previewTakeId) {
       _peaks = [];
@@ -379,8 +383,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
       _requestKey = null;
       _desiredKey = null;
       _seekTo = null;
-      _loopStart = null;
-      _loopEnd = null;
+      _marking.value = null;
       _followRecording = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
@@ -497,6 +500,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
       ..removeListener(_sendMix)
       ..removeListener(_sendSeek);
     _mixShown.dispose();
+    _marking.dispose();
     _horizontal.dispose();
     _vertical.dispose();
     super.dispose();
@@ -1032,13 +1036,11 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                                                     if (_touchNavigation) {
                                                       return;
                                                     }
-                                                    setState(() {
-                                                      _loopStart =
-                                                          (d.localPosition.dx /
-                                                                  width)
-                                                              .clamp(0, 1);
-                                                      _loopEnd = _loopStart;
-                                                    });
+                                                    final at =
+                                                        (d.localPosition.dx /
+                                                                width)
+                                                            .clamp(0.0, 1.0);
+                                                    _marking.value = (at, at);
                                                   }
                                                 : null,
                                             onLongPressMoveUpdate: canLoop
@@ -1046,11 +1048,14 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                                                     if (_touchNavigation) {
                                                       return;
                                                     }
-                                                    setState(
-                                                      () => _loopEnd =
-                                                          (d.localPosition.dx /
-                                                                  width)
-                                                              .clamp(0, 1),
+                                                    final from =
+                                                        _marking.value?.$1;
+                                                    if (from == null) return;
+                                                    _marking.value = (
+                                                      from,
+                                                      (d.localPosition.dx /
+                                                              width)
+                                                          .clamp(0.0, 1.0),
                                                     );
                                                   }
                                                 : null,
@@ -1099,20 +1104,19 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                                                                 viewport) /
                                                             width,
                                                         laneCount: laneCount,
+                                                        marking: _marking,
                                                         loopStart:
-                                                            _loopStart ??
                                                             (widget.loopStartFrame ==
-                                                                    null
-                                                                ? null
-                                                                : widget.loopStartFrame! /
-                                                                      frames),
+                                                                null
+                                                            ? null
+                                                            : widget.loopStartFrame! /
+                                                                  frames),
                                                         loopEnd:
-                                                            _loopEnd ??
                                                             (widget.loopEndFrame ==
-                                                                    null
-                                                                ? null
-                                                                : widget.loopEndFrame! /
-                                                                      frames),
+                                                                null
+                                                            ? null
+                                                            : widget.loopEndFrame! /
+                                                                  frames),
                                                       ),
                                                     ),
                                                   ),
@@ -1526,29 +1530,34 @@ class _TimelinePainter extends CustomPainter {
     required this.laneCount,
     this.loopStart,
     this.loopEnd,
-  });
+    this.marking,
+  }) : super(repaint: marking);
   final ConsolePalette palette;
   final double laneHeight;
   final int laneCount;
   final double frames, rate, visibleStart, visibleEnd;
   final double? loopStart, loopEnd;
+
+  /// The part being marked, shown in place of the other one.
+  final ValueNotifier<(double, double)?>? marking;
   @override
   void paint(Canvas canvas, Size size) {
-    if (loopStart != null && loopEnd != null) {
+    final (from, to) = marking?.value ?? (loopStart, loopEnd);
+    if (from != null && to != null) {
       canvas.drawRect(
         Rect.fromLTRB(
-          math.min(loopStart!, loopEnd!) * size.width,
+          math.min(from, to) * size.width,
           _RecorderArrangementState.rulerHeight - 12,
-          math.max(loopStart!, loopEnd!) * size.width,
+          math.max(from, to) * size.width,
           _RecorderArrangementState.rulerHeight,
         ),
         Paint()..color = palette.accent,
       );
       canvas.drawRect(
         Rect.fromLTRB(
-          math.min(loopStart!, loopEnd!) * size.width,
+          math.min(from, to) * size.width,
           0,
-          math.max(loopStart!, loopEnd!) * size.width,
+          math.max(from, to) * size.width,
           size.height,
         ),
         Paint()..color = palette.selectionFill,

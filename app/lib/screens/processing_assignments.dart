@@ -431,9 +431,15 @@ class _AutomixWeight extends StatelessWidget {
   final ValueChanged<ChannelFocus> onFocus;
   const _AutomixWeight({required this.store, required this.onFocus});
 
+  static const leaf = 'automix_weight';
+
   @override
-  Widget build(BuildContext context) {
-    const leaf = 'automix_weight';
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: store.valueChangesOf(leaf),
+        builder: (context, _) => _control(),
+      );
+
+  Widget _control() {
     final metadata = store.paramMetadata(leaf);
     final display = ParameterNumericDisplay.fromMetadata(metadata);
     final native = _controlRange(store, leaf);
@@ -498,7 +504,8 @@ class _AutomixWeight extends StatelessWidget {
     void focus() => onFocus(ChannelFocus(
           title: 'Automix',
           label: 'Weight',
-          valueListenable: store,
+          valueListenable:
+              Listenable.merge([store, store.valueChangesOf(leaf)]),
           matchesTarget: sameTarget,
           editIdentity: () =>
               (_automixContext(store, leaf), store.paramNum(leaf)),

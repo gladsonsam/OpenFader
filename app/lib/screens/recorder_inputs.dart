@@ -1048,18 +1048,24 @@ class _InputEditorState extends State<_InputEditor> {
                 ),
                 children: [
                   if (monitored) ...[
-                    MonitorDbSlider(
-                      label: 'Gain',
-                      value: monitor.gainDb(index),
-                      enabled: monitorReason == null,
-                      onChanged: (value) => monitor.setGainDb(index, value),
-                      onChangeEnd: (_) => monitor.apply(),
+                    ListenableBuilder(
+                      listenable: monitor.levels,
+                      builder: (context, _) => MonitorDbSlider(
+                        label: 'Gain',
+                        value: monitor.gainDb(index),
+                        enabled: monitorReason == null,
+                        onChanged: (value) => monitor.setGainDb(index, value),
+                        onChangeEnd: (_) => monitor.apply(),
+                      ),
                     ),
-                    MonitorPanSlider(
-                      value: monitor.pan(index),
-                      enabled: monitorReason == null,
-                      onChanged: (value) => monitor.setPan(index, value),
-                      onChangeEnd: (_) => monitor.apply(),
+                    ListenableBuilder(
+                      listenable: monitor.levels,
+                      builder: (context, _) => MonitorPanSlider(
+                        value: monitor.pan(index),
+                        enabled: monitorReason == null,
+                        onChanged: (value) => monitor.setPan(index, value),
+                        onChangeEnd: (_) => monitor.apply(),
+                      ),
                     ),
                   ],
                 ],
