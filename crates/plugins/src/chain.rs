@@ -137,6 +137,8 @@ struct Unit {
     fault: Option<Fault>,
     /// Blocks refused in a row.
     refused: u32,
+    /// It refused one, and has not been faded out since.
+    skips: bool,
     told: bool,
     /// 1 is the plugin, 0 the same signal without it but with its delay.
     wet: f32,
@@ -155,9 +157,8 @@ struct Unit {
 }
 
 impl Unit {
-    /// The last block was no use, or it is turned off.
     fn failing(&self) -> bool {
-        self.fault.is_some() || self.refused > 0
+        self.fault.is_some() || self.skips
     }
 
     fn works(&self) -> bool {
@@ -216,6 +217,7 @@ impl Unit {
         }
         if result.is_err() {
             // The dry signal stands in until it works again.
+            self.skips = true;
             self.refused += 1;
             if self.refused >= REFUSALS {
                 self.fault = Some(Fault::Refused);
@@ -223,6 +225,8 @@ impl Unit {
             return;
         }
         self.refused = 0;
+        // Back in from silence only, or there would be a jump.
+        self.skips &= self.wet > 0.0;
         let used = self.outputs.iter().take(self.channels);
         if used
             .flat_map(|buffer| &buffer[..frames])
@@ -873,6 +877,7 @@ impl Chain {
             detaching: false,
             fault: None,
             refused: 0,
+            skips: false,
             told: false,
             wet: f32::from(u8::from(!slot.spec.bypass)),
             here: 0.0,
