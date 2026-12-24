@@ -153,7 +153,7 @@ class _PageWindowShellState extends State<PageWindowShell>
     final resumed = state == null || state == AppLifecycleState.resumed;
     widget.store.monitorVisibilityChanged(resumed);
     widget.store.gainVisibilityChanged(resumed);
-    if (!resumed) _scenes.suspendRecall();
+    if (!resumed) _scenes.closeReviews();
     // A window that is only not in front still shows its meters.
     _rest(
       state == AppLifecycleState.hidden || state == AppLifecycleState.paused,
