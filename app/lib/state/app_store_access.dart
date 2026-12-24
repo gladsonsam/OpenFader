@@ -20,6 +20,7 @@ abstract interface class _AppStoreAccessContract implements AccessLimitsStore {
   bool _ownMix(String target);
   void _expireOpenControls();
   void _invalidateAccess();
+  void _restoreStrips();
   Future<void> _command(String clientId, String json);
 }
 
@@ -1108,15 +1109,7 @@ mixin _AppStoreAccess on _AppStoreContext {
     // Queued writes and captured preset editors must not outlive permission.
     _coalescer.clear();
     // Dropping pending edits must also discard optimistic strip values.
-    for (final strip in engine.strips) {
-      final ch = strip.ch;
-      if (ps.isPending(_maps, ch, 'fader')) {
-        strip.fader = _confirmedFader[ch] ?? strip.fader;
-      }
-      if (ps.isPending(_maps, ch, 'mute')) {
-        strip.muted = _confirmedMute[ch] ?? strip.muted;
-      }
-    }
+    _restoreStrips();
     _maps.pending.clear();
     _forgetSent();
     _invalidatePresetOperations('Access limits changed. Reopen presets.');
@@ -1134,6 +1127,19 @@ mixin _AppStoreAccess on _AppStoreContext {
     _dropClosedUndo();
     _syncControlNotes();
     notifyListeners();
+  }
+
+  @override
+  void _restoreStrips() {
+    for (final strip in engine.strips) {
+      final ch = strip.ch;
+      if (ps.isPending(_maps, ch, 'fader')) {
+        strip.fader = _confirmedFader[ch] ?? strip.fader;
+      }
+      if (ps.isPending(_maps, ch, 'mute')) {
+        strip.muted = _confirmedMute[ch] ?? strip.muted;
+      }
+    }
   }
 
   /// Puts a prepared show on the mixer, or takes it back.
@@ -1450,6 +1456,8 @@ mixin _AppStoreAccess on _AppStoreContext {
       throw StateError('Access policy is changing. Reopen this control.');
     }
     final decoded = jsonDecode(json);
+    // A level or a setting. Keys that are held still let go.
+    if (_lettingGo && decoded is Map && decoded['value'] is num) return;
     if (decoded is Map && !_outputCommandAllowed(decoded)) {
       throw StateError(
         'Output relationship changed or this control is unavailable.',

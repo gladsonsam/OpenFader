@@ -7,6 +7,10 @@ abstract interface class _AppStorePollContract {
   Future<void> pollMeters();
   void Function(Map<String, dynamic> frame)? get onFrame;
   Future<void> Function()? get beforeLoss;
+  void Function()? get letGo;
+
+  /// Drags end because the connection is lost. Nothing they set goes out.
+  bool get _lettingGo;
   Future<void> _loseHost();
 }
 
@@ -39,6 +43,7 @@ mixin _AppStorePoll on _AppStoreContext {
     }
     _losingHost = true;
     try {
+      _dropUnsent();
       _emptyMeters();
       await beforeLoss?.call();
     } finally {
@@ -46,6 +51,35 @@ mixin _AppStorePoll on _AppStoreContext {
       _hostLost = true;
       notifyListeners();
     }
+  }
+
+  @override
+  bool _lettingGo = false;
+
+  /// The mixer is gone. Every drag ends, and each control goes back to the last
+  /// value that the mixer had. It stays like that until the mixer is back.
+  void _dropUnsent() {
+    _lettingGo = true;
+    try {
+      letGo?.call();
+    } finally {
+      _lettingGo = false;
+    }
+    _coalescer.clear();
+    _panMotions.clear();
+    _dropLinkedMotions();
+    _dropScopedSends();
+    _interruptGainFaders();
+    _interruptFxEdits();
+    _restoreStrips();
+    engine.restoreMasterFaders();
+    // Names and colours report their own result.
+    _maps.pending.removeWhere((_, edit) => edit.value is! String);
+    _forgetSent();
+    _pollGainFaders();
+    _invalidateDerived();
+    _syncControlNotes();
+    notifyListeners();
   }
 
   // ------------------------------------------------------------------
@@ -328,6 +362,7 @@ mixin _AppStorePoll on _AppStoreContext {
                     _hostSession != null &&
                     transport.polledSession != _hostSession ||
                 frames.any(_losesLink))) {
+      _dropUnsent();
       _emptyMeters();
       await before();
     }
