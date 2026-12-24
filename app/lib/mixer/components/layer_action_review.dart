@@ -87,7 +87,7 @@ class _ReviewState extends State<_Review> with WidgetsBindingObserver {
       if (result.inputs.isEmpty && result.loadRemap == null) {
         review = LayerReview(
           LayerStage.stopped,
-          message: result.unavailable ?? 'No eligible inputs.',
+          message: result.unavailable ?? 'No inputs can be changed here.',
         );
       } else {
         menu = result;

@@ -60,7 +60,7 @@ class SceneRecallMenu {
   const SceneRecallMenu(this.inputs, this.limit, this.choose, {this.loadRemap})
     : unavailable = null;
   const SceneRecallMenu.disabled([
-    this.unavailable = 'Selective recall unavailable.',
+    this.unavailable = 'Selective recall is not possible here.',
     this.loadRemap,
   ]) : inputs = const {},
        limit = 0,
@@ -393,6 +393,6 @@ class LayerReview {
     final reason = result['message'];
     return reason is String && reason.trim().isNotEmpty && reason.length <= 180
         ? plainMessage(reason)
-        : 'Review unavailable. Check the mixer.';
+        : 'That did not work. Check the mixer.';
   }
 }

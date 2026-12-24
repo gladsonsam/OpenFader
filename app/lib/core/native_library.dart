@@ -183,7 +183,7 @@ class NativeLibraryVm {
       final active = mask[field['index'] as int] == '+';
       (active ? on : off).add(field['label'] as String);
     }
-    final count = '${on.length}/${fields.length} recall flags enabled';
+    final count = '${on.length} of ${fields.length} parts are recalled';
     if (on.isEmpty || off.isEmpty) return count;
     if (on.length <= 4) return '$count\n${on.join(' · ')}';
     if (off.length <= 4) return '$count\nExcluded · ${off.join(' · ')}';

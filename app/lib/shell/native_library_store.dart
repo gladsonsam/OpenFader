@@ -79,7 +79,7 @@ mixin ShellNativeLibrary on ShellStoreAdapter {
       return _refused;
     }
     if (app.libraryActive || app.libraryResetting) {
-      _nativeStatus = _nativeNotice = 'Local library is busy.';
+      _nativeStatus = _nativeNotice = 'The last change is still being saved.';
       notifyListeners();
       return _refused;
     }
@@ -123,7 +123,7 @@ mixin ShellNativeLibrary on ShellStoreAdapter {
         _nativeArchive ??= await NativeArchiveFiles.latest();
       } catch (error) {
         result['message'] =
-            '${result['message']} An earlier show file could not be read. ${plainError(error)}';
+            '${result['message']} An earlier show file could not be read.';
       }
       if (stale()) return _interrupted;
       final raw = result['file_bytes'] ??
@@ -137,7 +137,7 @@ mixin ShellNativeLibrary on ShellStoreAdapter {
               '${result['message']} Save file copy puts the show in a file.';
         } catch (error) {
           result['status'] = 'rejected';
-          result['message'] = 'The show file could not be saved on this device. ${plainError(error)}';
+          result['message'] = failed('The show file could not be saved on this device.', error);
         }
       }
       final index = result['file_index'];
@@ -447,7 +447,7 @@ mixin ShellNativeLibrary on ShellStoreAdapter {
       if (isDisposed) return;
       _nativeLastConfirmed = false;
       _nativeNotice = 'Import failed';
-      _nativeStatus = 'The file could not be opened. ${plainError(error)}';
+      _nativeStatus = failed('The file could not be opened.', error);
       notifyListeners();
     }
   }

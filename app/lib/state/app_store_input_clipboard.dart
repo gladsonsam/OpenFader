@@ -101,13 +101,13 @@ extension _InputPresetGuards on _AppStorePresets {
     final reviewed = _presetPairs[target];
     for (final ch in pair ?? [target.channel]) {
       if (engine.locks.containsKey(ch)) {
-        return 'This channel or its stereo partner is locked.';
+        return 'This channel or its linked one is locked by another device.';
       }
       if (_maps.pending.containsKey(ps.pendingKey(ch, 'link'))) {
         return 'Wait for stereo link changes to be confirmed.';
       }
       if (_presetFields(target).any((f) => !_accessParamAllowed(ch, f))) {
-        return 'This processor or its stereo partner is limited on this device.';
+        return 'This is limited on this device.';
       }
       if (pair != null) {
         final linked = engine.params[ch]?['link'];
@@ -117,7 +117,7 @@ extension _InputPresetGuards on _AppStorePresets {
         }
         if (linked != (reviewed != null)) {
           return linked
-              ? 'Linked presets unavailable. Check the pair.'
+              ? 'The linked channels differ. Check both.'
               : 'Input pair changed. Reopen presets.';
         }
       }

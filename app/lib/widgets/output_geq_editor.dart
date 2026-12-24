@@ -165,7 +165,7 @@ class _OutputGeqEditorState extends State<_OutputGeqEditor> {
       _finished = true;
       _message =
           result.error ??
-          '${result.confirmed} of ${result.total} bands verified.';
+          '${result.confirmed} of ${result.total} bands confirmed.';
     });
   }
 
@@ -305,7 +305,7 @@ class _OutputGeqEditorState extends State<_OutputGeqEditor> {
                       widget.store.cancelOutputPresetRecall();
                       setState(() => _stopping = true);
                     },
-              label: _stopping ? 'Stopping…' : 'Stop after current write',
+              label: _stopping ? 'Stopping…' : 'Stop after this one',
             )
           else
             consoleDialogCancel(context, label: _finished ? 'Close' : 'Cancel'),

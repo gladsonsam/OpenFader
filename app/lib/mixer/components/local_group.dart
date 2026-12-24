@@ -115,7 +115,7 @@ class _InputGroupsState extends State<_InputGroups> {
         if (!mounted || busy || !identical(capture, fresh)) return;
         setState(() {
           capture = null;
-          notice = 'Inputs changed or review expired';
+          notice = 'Inputs changed. Open this again';
         });
       });
     } on MonitorGroupException catch (e) {

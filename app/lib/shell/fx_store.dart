@@ -174,7 +174,7 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
     List<String> ids,
     bool on,
   ) async {
-    const changed = 'FX control changed or locked.';
+    const changed = 'This was changed or locked on another device.';
     final session = engine.session;
     FxSlot? current() {
       final slot = _raw.where((s) => s.slot == shown.slot).firstOrNull;

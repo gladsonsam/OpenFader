@@ -1429,12 +1429,12 @@ mixin _AppStoreStrips on _AppStoreContext {
       return 'Solo unavailable';
     }
     final row = _exclusiveSoloRow(ch);
-    if (row == null) return 'Exclusive solo unavailable on this strip';
+    if (row == null) return 'Exclusive solo is not possible here';
     if (engine.stereoPairs.any((p) =>
         p.contains(ch) && engine.params[p.first]?['link'] == true)) {
-      return 'Exclusive solo requires an unlinked input';
+      return 'Exclusive solo needs an unlinked input';
     }
-    return 'Exclusive solo busy or unavailable';
+    return 'Exclusive solo is not possible now';
   }
 
   @override
@@ -1865,7 +1865,7 @@ mixin _AppStoreStrips on _AppStoreContext {
       _canonicalOutput(_processingTargetForAccessBus(id), 'master') == null
       ? 'Unavailable'
       : muted == null
-      ? 'Awaiting desk values'
+      ? 'Reading the mixer'
       : muted
       ? 'muted'
       : 'open';

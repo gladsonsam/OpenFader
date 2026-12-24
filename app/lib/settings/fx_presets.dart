@@ -18,11 +18,11 @@ class FxPresetLibrary {
     final raw = prefs.getString(_key);
     if (raw == null) return (items: <FxPreset>[], unread: const []);
     if (raw.length > 2000000) {
-      throw const FormatException('FX library too large.');
+      throw const FormatException('The saved FX presets cannot be read.');
     }
     final json = jsonDecode(raw);
     if (json is! Map || json['version'] != 1 || json['presets'] is! List) {
-      throw const FormatException('Invalid FX preset library.');
+      throw const FormatException('The saved FX presets cannot be read.');
     }
     return readStored(
       json['presets'] as List,
@@ -71,20 +71,24 @@ class FxPresetLibrary {
       if (_overfull(rows) || rows.length + unread.length > 1000) {
         throw StateError(
 
-          'A preset with this name already exists or the library is full.',
+          'This name is taken, or there is no more room.',
         );
       }
       final encoded = jsonEncode({
         'version': 1,
         'presets': [for (final row in rows) row.toJson(), ...unread],
       });
-      if (encoded.length > 2000000) throw StateError('FX library is full.');
+      if (encoded.length > 2000000) {
+        throw StateError(
+          'There is no more room for FX presets. Delete some first.',
+        );
+      }
       if (check) return;
       final prefs = await SharedPreferences.getInstance();
       if (!await prefs.setString(_key, encoded)) {
         // The list goes back to what is really stored.
         await prefs.reload();
-        throw StateError('Could not save the FX preset library.');
+        throw StateError('The FX preset was not saved. Try again.');
       }
     });
     _tail = next.then((_) {}, onError: (Object _) {});

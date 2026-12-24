@@ -121,17 +121,17 @@ mixin _AppStoreAppearance on _AppStoreContext {
     }
     if (target.accessEpoch != null &&
         target.accessEpoch != controlAccessEpoch) {
-      return 'Local access changed. Reopen this editor.';
+      return 'Your access changed. Open this again.';
     }
     if (!_accessParamAllowed(target.channel, 'name')) {
-      return 'Channel identity is limited on this device.';
+      return 'Names, colors and icons are limited on this device.';
     }
     final holder = engine.locks[target.channel];
     if (holder != null && holder != engine.clientId) {
-      return 'This channel is locked by another controller.';
+      return 'This channel is locked by another device.';
     }
     if (!engine.capsReady || !engine.supportedParams.contains('name')) {
-      return 'Channel naming is unavailable on this connection.';
+      return 'Names cannot be changed here.';
     }
     if (target.name == null ||
         ps.optimisticValue(_maps, target.channel, 'name') is! String ||
@@ -198,7 +198,7 @@ mixin _AppStoreAppearance on _AppStoreContext {
     if (selected.kind == ChannelIconKind.catalog) {
       return ResolvedChannelIcon(selected,
           reason: openFaderIcon(selected.id) == null
-              ? 'This saved OpenFader icon is unavailable in this version.'
+              ? 'This icon is from a newer OpenFader.'
               : null);
     }
     if (selected.kind == ChannelIconKind.none) {
@@ -222,7 +222,7 @@ mixin _AppStoreAppearance on _AppStoreContext {
     return ResolvedChannelIcon(const ChannelIconSelection.followProvider(),
         reason: PrefsService.instance.channelIcons?.error ??
             (engine.supportedParams.contains('icon')
-                ? 'The mixer icon has no available OpenFader mapping.'
+                ? 'OpenFader has no picture for this mixer icon.'
                 : 'This mixer has no icons of its own. Choose an OpenFader icon.'));
   }
 
@@ -272,7 +272,7 @@ mixin _AppStoreAppearance on _AppStoreContext {
   String? iconEditError(ChannelNameTarget target) {
     final repository = PrefsService.instance.channelIcons;
     if (repository == null) {
-      return 'Icon storage is unavailable on this device.';
+      return 'Icons cannot be saved on this device.';
     }
     if (repository.error != null) return repository.error;
     if (!engine.connected || engine.session != target.session) {
@@ -280,10 +280,10 @@ mixin _AppStoreAppearance on _AppStoreContext {
     }
     if (target.accessEpoch != null &&
         target.accessEpoch != controlAccessEpoch) {
-      return 'Local access changed. Reopen this editor.';
+      return 'Your access changed. Open this again.';
     }
     if (!_accessParamAllowed(target.channel, 'icon')) {
-      return 'Channel identity is limited on this device.';
+      return 'Names, colors and icons are limited on this device.';
     }
     if (!engine.connected ||
         engine.session != target.session ||
@@ -336,7 +336,7 @@ mixin _AppStoreAppearance on _AppStoreContext {
     }
     if (target.accessEpoch != null &&
         target.accessEpoch != controlAccessEpoch) {
-      return 'Local access changed. Reopen this editor.';
+      return 'Your access changed. Open this again.';
     }
     if (!_accessParamAllowed(target.channel, field)) {
       return 'This control is limited on this device.';
@@ -349,7 +349,7 @@ mixin _AppStoreAppearance on _AppStoreContext {
     }
     final holder = engine.locks[target.channel];
     if (holder != null && holder != engine.clientId) {
-      return 'This channel is locked by another controller.';
+      return 'This channel is locked by another device.';
     }
     if (!engine.capsReady ||
         !engine.supportedParams.contains(field) ||
@@ -361,8 +361,8 @@ mixin _AppStoreAppearance on _AppStoreContext {
             : _appearanceChoices(target, field).isEmpty) ||
         _presetEditingBlocked(target.channel, field)) {
       return field == 'link'
-          ? 'Stereo linking is unavailable on this connection.'
-          : 'Channel ${field}s are unavailable on this connection.';
+          ? 'Stereo links cannot be changed here.'
+          : 'The $field cannot be changed here.';
     }
     return null;
   }
@@ -434,7 +434,7 @@ mixin _AppStoreAppearance on _AppStoreContext {
       await repository.save(driver, target.key, value,
           isCurrent: () => iconEditError(target) == null);
     } catch (failure) {
-      return ChannelIconEditResult(false, 'Could not save the icon. ${plainError(failure)}');
+      return ChannelIconEditResult(false, failed('Could not save the icon.', failure));
     }
     if (before != value) _noteUndoIcon(target.channel, before);
     _invalidateDerived();
@@ -443,13 +443,13 @@ mixin _AppStoreAppearance on _AppStoreContext {
       return ChannelIconEditResult(
           true,
           value.kind == ChannelIconKind.followProvider
-              ? 'Saved on this device. Using the mixer icon when mapped.'
+              ? 'Saved on this device.'
               : 'Saved on this device, OpenFader only.');
     }
     final nativeError = nativeIconEditError(target, value);
     if (nativeError != null) {
       return ChannelIconEditResult(
-          true, 'Saved on this device. Mixer unchanged: $nativeError',
+          true, 'Saved on this device, not on the mixer. $nativeError',
           native: ChannelIconNativeOutcome.unavailable);
     }
     final failure = await _appearanceChannel(
@@ -458,7 +458,8 @@ mixin _AppStoreAppearance on _AppStoreContext {
         true,
         failure == null
             ? 'Saved on this device. The mixer accepted the icon but has not confirmed it.'
-            : 'Saved on this device. Mixer result: ${plainError(failure)}',
+            : 'Saved on this device, not on the mixer. '
+                '${plainError(failure, fallback: 'Try again.')}',
         native: failure == null
             ? ChannelIconNativeOutcome.accepted
             : ChannelIconNativeOutcome.failed);
@@ -505,7 +506,7 @@ mixin _AppStoreAppearance on _AppStoreContext {
     final relationship = _paramOutputContext(target.channel, field);
     final key = ps.pendingKey(target.channel, field);
     if (_appearanceEdits.containsKey(key) || _maps.pending.containsKey(key)) {
-      return 'A $field change is already pending.';
+      return 'The last $field change is still on its way.';
     }
     final fields = _linkedEditFields(field);
     final guard =
@@ -545,7 +546,7 @@ mixin _AppStoreAppearance on _AppStoreContext {
         (_) {},
         onError: (Object e) {
           if (identical(_appearanceEdits[key]?.done, done)) {
-            _finishAppearanceEdit(key, 'Could not send channel $field. ${plainError(e)}');
+            _finishAppearanceEdit(key, failed('Could not send channel $field.', e));
           }
         },
       ),
@@ -614,7 +615,7 @@ mixin _AppStoreAppearance on _AppStoreContext {
     final relationship = _paramOutputContext(target.channel, 'name');
     final key = ps.pendingKey(target.channel, 'name');
     if (_maps.pending.containsKey(key) || _nameEdits.containsKey(key)) {
-      return 'A name change is already pending.';
+      return 'The last name change is still on its way.';
     }
     final fields = _linkedEditFields('name');
     final guard =
@@ -649,7 +650,7 @@ mixin _AppStoreAppearance on _AppStoreContext {
         onError: (Object e) {
           // A late transport failure must not cancel a newer edit of this channel.
           if (identical(_nameEdits[key], done)) {
-            _finishNameEdit(key, 'Could not rename channel. ${plainError(e)}');
+            _finishNameEdit(key, failed('Could not rename channel.', e));
           }
         },
       ),

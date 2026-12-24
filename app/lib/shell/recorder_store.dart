@@ -1155,7 +1155,7 @@ class ShellRecorderStore extends RecorderStore {
       await host!.quitHost();
       return true;
     } catch (e) {
-      _error = 'Could not quit OpenFader. ${plainError(e)}';
+      _error = failed('Could not quit OpenFader.', e);
       return false;
     } finally {
       _pending = false;

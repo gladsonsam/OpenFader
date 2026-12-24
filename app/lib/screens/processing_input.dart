@@ -408,7 +408,7 @@ class _InputTab extends StatelessWidget {
         outlined: true,
         expand: true,
         height: part == null ? barHeight : null,
-        unavailableReason: 'Source selection is unavailable on this device.',
+        unavailableReason: 'The input cannot be chosen here.',
         onPressed: store.supports('source_select') && src.selected != null
             ? () {
                 final current = store.source;
@@ -438,7 +438,7 @@ class _InputTab extends StatelessWidget {
     final phantomReason = store.localAccessMessage('phantom') ??
         (store.preampPhantomAvailable == false
             ? preampScope?.linked == true
-                ? '48V read-only on linked inputs'
+                ? '48V cannot be changed on linked inputs'
                 : store.preampPhantomReason ??
                     '48V unavailable for this source'
             : null);

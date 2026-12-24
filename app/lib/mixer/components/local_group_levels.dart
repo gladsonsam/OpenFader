@@ -75,7 +75,7 @@ class _GroupLevelsState extends State<_GroupLevels> {
                       headed: true,
                       label: 'Level',
                       semanticLabel:
-                          'Preview input levels and post-fader sends',
+                          'Shows the new levels first',
                       text: _amount(selected),
                       format: (v) => _amount(_choice(v.round())),
                       value: position.toDouble(),
@@ -94,7 +94,7 @@ class _GroupLevelsState extends State<_GroupLevels> {
                     if (capture.canMute)
                       ConsoleSwitchRow(
                         label: 'Mute in all mixes',
-                        semanticLabel: 'Preview input mute on all mixes',
+                        semanticLabel: 'Shows the inputs first',
                         value: mute,
                         onChanged: dragging
                             ? null

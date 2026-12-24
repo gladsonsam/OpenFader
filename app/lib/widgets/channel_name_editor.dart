@@ -548,7 +548,7 @@ class _NameEditorState extends State<_NameEditor> {
       return;
     }
     if (widget.store.linkedForChannel(widget.target) != original) {
-      _message('Link state changed. Review and try again.', error: true);
+      _message('The link changed. Check it, then try again.', error: true);
       return;
     }
     await _run(() async {
@@ -1100,7 +1100,7 @@ class _NameEditorState extends State<_NameEditor> {
                   widget.store.channelEditContext(widget.target, choice.id);
               final unavailable = widget.store
                       .assignmentEditError(widget.target, choice.id) ??
-                  (current == null ? 'Assignment state is unavailable.' : null);
+                  (current == null ? 'The assignments are not read yet.' : null);
               final selected = current == true;
               final sending = _pending && _assignmentPendingId == choice.id;
               final failed = _assignmentErrorId == choice.id;

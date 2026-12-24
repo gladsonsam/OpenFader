@@ -20,7 +20,7 @@ extension _FileTransferActions on _SceneFileEditorState {
           if (sources.isNotEmpty && report.transferSlots.isEmpty)
             const PopupMenuItem(
               enabled: false,
-              child: Text('Import · Incomplete processor'),
+              child: Text('Import · Not complete'),
             )
           else
             for (final format in sources)
@@ -36,7 +36,7 @@ extension _FileTransferActions on _SceneFileEditorState {
           if (report.format.canCompare)
             PopupMenuItem(
               value: () => _compare(report),
-              child: const Text('Compare with mixer · Read only'),
+              child: const Text('Compare with mixer'),
             ),
         ];
       },
@@ -52,7 +52,7 @@ extension _FileTransferActions on _SceneFileEditorState {
     final store = widget.store;
     final destination = _source!;
     if (report.transferSlots.isEmpty) {
-      throw const SceneFileException('No complete processor and key filter.');
+      throw const SceneFileException('This file holds no complete gate or compressor.');
     }
     final file = await SceneFileSource.pick([format]);
     if (file == null) return;
@@ -63,7 +63,7 @@ extension _FileTransferActions on _SceneFileEditorState {
         !identical(source.format, format) ||
         source.text != file.text ||
         source.changes.isNotEmpty) {
-      throw const SceneFileException('Could not verify the source file.');
+      throw const SceneFileException('The file could not be checked. Open it again.');
     }
     final choices = SceneFileTransfer.choices(source, report);
     if (!mounted) return;

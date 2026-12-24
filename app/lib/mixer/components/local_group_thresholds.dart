@@ -65,7 +65,7 @@ class _GroupThresholdsState extends State<_GroupThresholds> {
       fresh.expired.then((_) {
         if (!mounted || closing || busy || finished || !identical(review, fresh)) return;
         setState(() {
-          warning = 'Inputs changed or review expired';
+          warning = 'Inputs changed. Open this again';
           review = null;
           dragging = false;
         });
@@ -396,7 +396,7 @@ class _GroupThresholdsState extends State<_GroupThresholds> {
                 ProcessorGroupOutcome.verified => '$count confirmed',
                 ProcessorGroupOutcome.uncertain => '$count confirmed · Check highlighted input',
                 ProcessorGroupOutcome.partial => '$count confirmed · Check inputs',
-                ProcessorGroupOutcome.rejected => stopping ? 'Stopped' : 'Review changed · No write',
+                ProcessorGroupOutcome.rejected => stopping ? 'Stopped' : 'Something changed. Nothing was sent',
                 null => null,
               };
     return PopScope(

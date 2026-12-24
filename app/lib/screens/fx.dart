@@ -138,7 +138,7 @@ abstract class FxStore extends ChangeNotifier implements FxPresetStore {
   Future<String?> setDestinationControl(
     DestinationControlVm control,
     double value,
-  ) => Future.value('This FX control is unavailable.');
+  ) => Future.value('This is not available now.');
   Future<String?> tapDestinationControl(DestinationControlVm control) =>
       Future.value('Tap tempo is unavailable.');
   List<FxSlotVm> get slots;
@@ -393,7 +393,7 @@ class _U4FxPageState extends State<U4FxPage> {
         epoch != store.controlAccessEpoch ||
         session != store.controlSession ||
         !store.destinationControlIsCurrent(control)) {
-      InlineFeedbackScope.show(context, 'FX control changed.');
+      InlineFeedbackScope.show(context, 'The effect was changed. Try again.');
       return;
     }
     await _reportFxEdit(
@@ -495,7 +495,7 @@ class _U4FxPageState extends State<U4FxPage> {
                         k.entryMax == knob.entryMax,
                   )) {
                 if (context.mounted) {
-                  InlineFeedbackScope.show(context, 'FX control changed.');
+                  InlineFeedbackScope.show(context, 'The effect was changed. Try again.');
                 }
                 return;
               }

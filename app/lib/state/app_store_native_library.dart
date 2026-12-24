@@ -72,7 +72,7 @@ mixin _AppStoreNativeLibrary on _AppStoreContext {
         _finishNative(id, {
           'status': 'uncertain',
           'message':
-              'The connection or access was interrupted. ${plainError(error)} Check the mixer.',
+              'The connection was interrupted. Check the mixer.',
         });
       }),
     );

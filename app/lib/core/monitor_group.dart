@@ -338,10 +338,10 @@ class MonitorGroupCapture {
       if (result['status'] == 'uncertain' &&
           confirmed > 0 &&
           confirmed < changes) {
-        detail = '$confirmed of $changes verified. ';
+        detail = '$confirmed of $changes confirmed. ';
       }
     }
-    throw MonitorGroupException('${detail}Move unconfirmed. Check the mix.');
+    throw MonitorGroupException('${detail}The mixer did not confirm all. Check the mix.');
   }
 }
 

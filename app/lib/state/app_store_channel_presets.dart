@@ -46,7 +46,7 @@ class _ChannelPresetReview {
       };
       for (final row in fresh['rows'] as List) {
         if (expected.remove(row['id']) != row['value']) {
-          throw StateError('Unexpected processing change.');
+          throw StateError('The channel was changed meanwhile. Check it.');
         }
       }
       if (expected.isNotEmpty) {
@@ -161,7 +161,7 @@ mixin _AppStoreChannelPresets
         context['epoch'] != engine.syncEpoch ||
         context['policy_revision'] is! int ||
         snapshot['generation'] is! int) {
-      throw StateError('Channel owner changed.');
+      throw StateError('The channel changed. Open this again.');
     }
     final ChannelPresetScope scope;
     try {
@@ -263,7 +263,7 @@ mixin _AppStoreChannelPresets
     SavedChannelPreset? item,
   ]) {
     final read = _requireMenu(menu);
-    if (_channelRecall != null) throw StateError('Wait for processing.');
+    if (_channelRecall != null) throw StateError('Wait until the channel is read.');
     if (item != null && !read.scope.fits(item)) {
       throw StateError('Incompatible preset.');
     }

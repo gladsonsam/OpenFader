@@ -88,9 +88,9 @@ mixin _AppStoreFxPresets on _AppStoreContext {
         target.accessEpoch != controlAccessEpoch ||
         !accessFamilyAllowed(AccessFamily.fx) ||
         !accessTargetAllowed(target.target)) {
-      return 'FX connection or access changed. Reopen presets.';
+      return 'The effect or your access changed. Open the presets again.';
     }
-    if (_fxBusy.contains(target.target)) return 'An FX operation is pending.';
+    if (_fxBusy.contains(target.target)) return 'The last FX change is still on its way.';
     if (target.slot case final slot?) {
       final now = engine.fx.where((s) => s.slot == slot.slot).singleOrNull;
       if (now?.kept == true) return 'Waiting for the values of this effect.';
@@ -241,7 +241,7 @@ mixin _AppStoreFxPresets on _AppStoreContext {
         final index = rows.indexWhere(
           (r) => r.id == id && r.driver == target.driver,
         );
-        if (index < 0) throw StateError('User preset no longer exists.');
+        if (index < 0) throw StateError('This preset is gone.');
         final old = rows[index];
         rows[index] = FxPreset(
           id: old.id,
@@ -262,7 +262,7 @@ mixin _AppStoreFxPresets on _AppStoreContext {
       await _fxLibrary.mutate((rows) {
         _requireFxTarget(target);
         if (!rows.any((r) => r.id == id && r.driver == target.driver)) {
-          throw StateError('User preset no longer exists.');
+          throw StateError('This preset is gone.');
         }
         rows.removeWhere((r) => r.id == id && r.driver == target.driver);
       });
@@ -345,7 +345,7 @@ mixin _AppStoreFxPresets on _AppStoreContext {
       }
       return result;
     } catch (e) {
-      return 'FX $action failed. ${plainError(e)} Check the mixer.';
+      return '${failed('FX $action failed.', e)} Check the mixer.';
     } finally {
       _fxRequests.remove(id);
       _fxBusy.remove(target.target);

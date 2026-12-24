@@ -213,7 +213,7 @@ mixin _AppStoreFx on _AppStoreContext {
       return Future.value((
         applied: null,
         paired: null,
-        error: 'FX control changed or locked.',
+        error: 'This was changed or locked on another device.',
       ));
     }
     final desired = fxWireValue(value);
@@ -344,7 +344,7 @@ mixin _AppStoreFx on _AppStoreContext {
           pair?.other.id != edit.paired?.other.id ||
           pair?.scopeRevision != edit.paired?.scopeRevision ||
           current.algorithm != edit.before.algorithm) {
-        _finishFx(id, error: 'FX control changed or locked.');
+        _finishFx(id, error: 'This was changed or locked on another device.');
       } else if (now >= edit.deadline) {
         _finishFx(id, error: 'FX change unconfirmed. Check the mixer.');
       } else if (edit.revision != null &&

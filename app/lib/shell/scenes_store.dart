@@ -198,7 +198,7 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
     _busy = false;
     _pendingContext = null;
     if (_recallNotice?.pending == true && _noticeOwner != _mixer) {
-      message = 'Previous recall unconfirmed · Check the mixer.';
+      message = 'The last recall was not confirmed. Check the mixer.';
       warning = true;
     }
     _tell(message, warning: warning);
@@ -209,7 +209,7 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
     if (isDisposed || !_busy) return;
     if (!engine.connected || _pendingContext != _context) {
       app.cancelLocalLibraryOperations(this,
-          'Connection or selection changed while waiting for the library result.');
+          'The connection or the choice changed. Check the list.');
       _finish(_recallNotice?.pending == true
           ? 'Recall unconfirmed · Check the mixer.'
           : 'Scene change unconfirmed · Check the library.');

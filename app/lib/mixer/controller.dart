@@ -1843,9 +1843,9 @@ class MixerController extends ChangeNotifier {
   String get masterProcessingUnavailableReason {
     if (!store.accessFamilyAllowed(AccessFamily.masterDsp) ||
         !store.accessTargetAllowed(store.masterProcessingTarget)) {
-      return 'Output processing is limited on this device.';
+      return 'EQ and dynamics of outputs are limited on this device.';
     }
-    return 'This connection does not provide processing controls for ${store.masterName}.';
+    return 'This mixer has no EQ or dynamics for ${store.masterName}.';
   }
 
   /// Of the main output where no other [output] is given.

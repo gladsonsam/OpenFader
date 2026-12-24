@@ -369,7 +369,7 @@ mixin _AppStoreMixCopy on _AppStoreContext {
             (id) =>
                 ps.isPending(_maps, ch, id) || _presetEditingBlocked(ch, id),
           )) {
-        throw const MixCopyException('Wait for pending send edits.');
+        throw const MixCopyException('The last send change is still on its way.');
       }
     }
   }
@@ -446,12 +446,12 @@ mixin _AppStoreMixCopy on _AppStoreContext {
     for (final key in preview.menu.live ? const <String>[] : preview.to) {
       final ch = engine.strips.firstWhere((s) => s.key == key).ch;
       if (_maps.pending.containsKey(ps.pendingKey(ch, 'mute'))) {
-        throw const MixCopyException('Destination mute pending. Review again.');
+        throw const MixCopyException('The mute is still on its way. Review again.');
       }
       if (preview.needsMute &&
           (engine.clientPolicy?.allowMain == false ||
               !_accessParamAllowed(ch, 'mute'))) {
-        throw const MixCopyException('Mute the destination first.');
+        throw const MixCopyException('Mute the mix first.');
       }
     }
     for (final row in preview.rows) {
@@ -461,12 +461,12 @@ mixin _AppStoreMixCopy on _AppStoreContext {
           for (final key in preview.to) ?leaf.of(preview.menu.fields[key]!),
         };
         if (fields.any((id) => ps.isPending(_maps, ch, id))) {
-          throw const MixCopyException('Send edit pending. Review again.');
+          throw const MixCopyException('A send change is still on its way. Review again.');
         }
         if (leaf == MixCopyLeaf.tap &&
             !fields.every((id) => _accessParamAllowed(ch, id))) {
           throw const MixCopyException(
-            'This device may not change pre/post here.',
+            'Pre and post are limited on this device.',
           );
         }
       }
@@ -474,7 +474,7 @@ mixin _AppStoreMixCopy on _AppStoreContext {
     if (preview.rows.any((row) => row.panChanged) &&
         !accessFamilyAllowed(AccessFamily.pan)) {
       throw const MixCopyException(
-        'This copy includes restricted pan controls.',
+        'This copy changes pan, which is limited on this device.',
       );
     }
   }

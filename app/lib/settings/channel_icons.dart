@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:path/path.dart' as path;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -36,16 +37,16 @@ class ChannelIconRepository {
           data['bindings'] is! Map ||
           data['overrides'] is! Map ||
           data['images'] is! Map) {
-        throw const FormatException('Unknown icon storage format');
+        throw const FormatException('The saved icons cannot be read.');
       }
       for (final binding in (data['bindings'] as Map).values) {
         if (binding is! String || binding.isEmpty) {
-          throw const FormatException('Invalid provider binding');
+          throw const FormatException('The saved icons cannot be read.');
         }
       }
       for (final strips in (data['overrides'] as Map).values) {
         if (strips is! Map) {
-          throw const FormatException('Invalid icon overrides');
+          throw const FormatException('The saved icons cannot be read.');
         }
         for (final selection in strips.values) {
           ChannelIconSelection.fromJson(selection);
@@ -54,7 +55,8 @@ class ChannelIconRepository {
       _document = data;
     } catch (failure) {
       // Preserve unsupported/corrupt data. Never overwrite it with defaults.
-      error = 'Saved icons are unavailable: $failure';
+      debugPrint('Channel icons could not be read: $failure');
+      error = 'The saved icons could not be read.';
     }
   }
 
@@ -68,7 +70,7 @@ class ChannelIconRepository {
 
   /// Stop queued/import work before the existing explicit app-data reset.
   Future<void> prepareForReset() async {
-    error = 'Icon storage is being reset. Reopen the editor afterwards.';
+    error = 'The icons are being reset. Open this again in a moment.';
     await _queue;
   }
 
@@ -136,7 +138,7 @@ class ChannelIconRepository {
   Future<void> save(String driver, String strip, ChannelIconSelection value,
           {required bool Function() isCurrent}) =>
       _serialize(() async {
-        if (!isCurrent()) throw StateError('The icon editor target changed.');
+        if (!isCurrent()) throw StateError('The channel changed. Open this again.');
         final next = _candidate();
         final bindings = next['bindings'] as Map;
         final binding = bindings.putIfAbsent(driver, _uuid);
@@ -176,7 +178,7 @@ class ChannelIconRepository {
   Future<void> removeUnusedImage(String id,
           {required bool Function() isCurrent}) =>
       _serialize(() async {
-        if (!isCurrent()) throw StateError('The icon editor target changed.');
+        if (!isCurrent()) throw StateError('The channel changed. Open this again.');
         if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(id)) {
           throw ArgumentError.value(id, 'id');
         }
@@ -205,9 +207,9 @@ class ChannelIconRepository {
           {required bool Function() isCurrent}) =>
       _serialize(() async {
         if (error != null) throw StateError(error!);
-        if (!isCurrent()) throw StateError('The icon editor target changed.');
+        if (!isCurrent()) throw StateError('The channel changed. Open this again.');
         if (_directory == null) {
-          throw StateError('Image storage is unavailable.');
+          throw StateError('Images cannot be saved on this device.');
         }
         if (bytes.isEmpty || bytes.length > 8 * 1024 * 1024) {
           throw StateError('Choose an image smaller than 8 MB.');
@@ -228,8 +230,8 @@ class ChannelIconRepository {
               targetHeight: max(1, (descriptor.height * scale).round()));
           image = (await codec.getNextFrame()).image;
           final png = await image.toByteData(format: ui.ImageByteFormat.png);
-          if (png == null) throw StateError('This image could not be decoded.');
-          if (!isCurrent()) throw StateError('The icon editor target changed.');
+          if (png == null) throw StateError('This image cannot be read. Choose another.');
+          if (!isCurrent()) throw StateError('The channel changed. Open this again.');
           final normalized = png.buffer.asUint8List();
           final id = sha256.convert(normalized).toString();
           await Directory(_directory!).create(recursive: true);
@@ -243,7 +245,7 @@ class ChannelIconRepository {
               if (await temporary.exists()) await temporary.delete();
             }
           }
-          if (!isCurrent()) throw StateError('The icon editor target changed.');
+          if (!isCurrent()) throw StateError('The channel changed. Open this again.');
           final next = _candidate();
           (next['images'] as Map)[id] = {
             'width': image.width,

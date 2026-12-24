@@ -99,7 +99,7 @@ mixin _AppStoreSceneFiles on _AppStoreContext {
     SceneFileReport document,
   ) async {
     if (!format.canCompare) {
-      throw const SceneFileException('Mixer comparison unavailable.');
+      throw const SceneFileException('The scene cannot be compared with the mixer now.');
     }
     final result = await _readCurrentScene(format, text: document.text);
     return SceneFileComparison.parse(format, document, result['comparison']);
@@ -123,7 +123,7 @@ mixin _AppStoreSceneFiles on _AppStoreContext {
     if (source != _sceneSource ||
         result['source'] != 'current_mix' ||
         result['epoch'] != source.epoch) {
-      throw const SceneFileException('Capture interrupted. Check the mixer.');
+      throw const SceneFileException('The mixer was not read completely. Try again.');
     }
     return result;
   }
@@ -171,7 +171,7 @@ mixin _AppStoreSceneFiles on _AppStoreContext {
       'action': action,
     });
     if (utf8.encode(command).length > 3 << 20) {
-      throw const SceneFileException('The scene file request is too large.');
+      throw const SceneFileException('The scene file is too large.');
     }
     final pending = _SceneFileRequest(
       _clientId,
@@ -227,7 +227,7 @@ mixin _AppStoreSceneFiles on _AppStoreContext {
     if (_pendingSceneFiles.isEmpty) return;
     for (final entry in _pendingSceneFiles.entries.toList()) {
       if (entry.value.capture != null && entry.value.capture != _sceneSource) {
-        _failSceneFile(entry.key, 'Mixer changed during capture.');
+        _failSceneFile(entry.key, 'The mixer changed meanwhile. Try again.');
       } else if (entry.value.client != _clientId ||
           now >= entry.value.deadline) {
         _failSceneFile(

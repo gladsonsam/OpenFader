@@ -131,7 +131,7 @@ class _LocalEditorState extends State<_LocalEditor> {
     final reason = widget.store.processorGroups.unavailable(menu, selectedKeys);
     final warning = notice ??
         (changed.isNotEmpty
-            ? 'Links changed. Clear highlighted inputs'
+            ? 'Links changed. Remove the marked inputs'
             : null);
     return PopScope(
       canPop: !saving,

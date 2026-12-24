@@ -991,7 +991,7 @@ class _MixerStripState extends State<MixerStrip> {
       } else {
         showConsoleFeedback(
           context,
-          'This output has no channel identity controls on this connection.',
+          'This output has no name or color here.',
         );
       }
     };

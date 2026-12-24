@@ -44,7 +44,7 @@ mixin _AppStoreLan on _AppStoreContext {
         engine.linkState != 'connected' ||
         engine.syncEpoch == null ||
         engine.clientId.isEmpty) {
-      return 'A live mixer connection is required.';
+      return 'Connect a mixer first.';
     }
     final prefs = PrefsService.instance;
     if (!prefs.loaded || prefs.accessSaving || blockedAccess.isNotEmpty ||
@@ -54,7 +54,7 @@ mixin _AppStoreLan on _AppStoreContext {
           : 'Not ready yet.';
     }
     if (engine.locks.values.any((owner) => owner != engine.clientId)) {
-      return 'Another device holds a channel lock.';
+      return 'Another device has locked a channel.';
     }
     return null;
   }
@@ -79,7 +79,7 @@ mixin _AppStoreLan on _AppStoreContext {
     final scope = _lanScope;
     if (scope == null) throw LanException(lanUnavailable!);
     if (_lanRequest != null) {
-      throw const LanException('LAN request in progress.');
+      throw const LanException('The last change is still on its way.');
     }
     _lanSnapshot = null;
     _lanOwner = null;
@@ -87,7 +87,7 @@ mixin _AppStoreLan on _AppStoreContext {
     if (_lanScope != scope || result['status'] != 'read') {
       throw LanException(
         result['status'] == 'unsupported'
-            ? 'Stored LAN settings are unavailable on this mixer.'
+            ? 'This mixer has no LAN settings here.'
             : 'Could not read LAN settings. Check access and connection.',
       );
     }
@@ -129,7 +129,7 @@ mixin _AppStoreLan on _AppStoreContext {
     if (_lanScope != scope) throw uncertain;
     if (result['status'] == 'rejected' || result['status'] == 'unsupported') {
       throw const LanException(
-        'LAN change rejected. Check access and read again.',
+        'The mixer did not take the change. Read again.',
       );
     }
     if (result['status'] == 'failed') {
@@ -137,7 +137,7 @@ mixin _AppStoreLan on _AppStoreContext {
       throw LanException(
         failure is Map && failure['possibly_staged'] == false
             ? 'No change sent. Read the mixer again.'
-            : 'Some values may be stored. Check the mixer before retrying.',
+            : 'A part may be stored. Check the mixer before you try again.',
       );
     }
     final receipt = result['receipt'];

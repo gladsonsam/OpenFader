@@ -42,7 +42,7 @@ enum ProcessorPresetKind {
     for (final kind in ProcessorPresetKind.values) {
       if (kind.name == wire) return kind;
     }
-    throw FormatException('Unknown processor preset kind "$wire".');
+    throw const FormatException('This preset is for something that is not known here.');
   }
 }
 
@@ -156,7 +156,7 @@ class ProcessorPreset {
       'updatedAt',
     };
     if (json.keys.any((key) => !keys.contains(key))) {
-      throw const FormatException('Preset contains unknown properties.');
+      throw const FormatException('This preset cannot be read.');
     }
     final id = json['id'];
     final name = json['name'];
@@ -167,44 +167,44 @@ class ProcessorPreset {
     final createdRaw = json['createdAt'];
     final updatedRaw = json['updatedAt'];
     if (id is! String || !_isToken(id, kProcessorPresetMaxIdLength)) {
-      throw const FormatException('Preset has a bad id.');
+      throw const FormatException('This preset cannot be read.');
     }
     if (name is! String || validateProcessorPresetName(name) != null) {
-      throw const FormatException('Preset has a bad name.');
+      throw const FormatException('This preset cannot be read.');
     }
     if (driver is! String ||
         !_isToken(driver, kProcessorPresetMaxScopeLength)) {
-      throw const FormatException('Preset has a bad driver.');
+      throw const FormatException('This preset cannot be read.');
     }
     if (family is! String ||
         !_isToken(family, kProcessorPresetMaxScopeLength)) {
-      throw const FormatException('Preset has a bad family.');
+      throw const FormatException('This preset cannot be read.');
     }
     if (kindRaw is! String) {
-      throw const FormatException('Preset has a bad kind.');
+      throw const FormatException('This preset cannot be read.');
     }
     final ProcessorPresetKind kind;
     try {
       kind = ProcessorPresetKind.fromWire(kindRaw);
     } on FormatException {
-      throw const FormatException('Preset has a bad kind.');
+      throw const FormatException('This preset cannot be read.');
     }
     if (valuesRaw is! Map) {
-      throw const FormatException('Preset has bad values.');
+      throw const FormatException('This preset cannot be read.');
     }
     if (valuesRaw.isEmpty ||
         valuesRaw.length > kProcessorPresetMaxValuesPerPreset) {
-      throw const FormatException('Preset values out of bounds.');
+      throw const FormatException('This preset holds a value that cannot be used.');
     }
     final values = <String, Object>{};
     for (final entry in valuesRaw.entries) {
       final field = entry.key;
       final value = entry.value;
       if (field is! String || !processorPresetField(kind, field)) {
-        throw FormatException('Preset has unknown field "$field".');
+        throw const FormatException('This preset holds a setting that is not known here.');
       }
       if (!_isPresetValue(value)) {
-        throw FormatException('Preset field "$field" has a bad value.');
+        throw const FormatException('This preset holds a value that cannot be used.');
       }
       values[field] = value as Object;
     }
@@ -213,7 +213,7 @@ class ProcessorPreset {
     final updatedAt =
         updatedRaw is String ? DateTime.tryParse(updatedRaw) : null;
     if (createdAt == null || updatedAt == null) {
-      throw const FormatException('Preset has bad timestamps.');
+      throw const FormatException('This preset cannot be read.');
     }
     return ProcessorPreset(
       id: id,
@@ -555,13 +555,13 @@ String encodeProcessorPresets(
 ) {
   if (presets.length + unread.length > kProcessorPresetMaxPresets) {
     throw StateError(
-      'Too many processor presets (max $kProcessorPresetMaxPresets).',
+      'There is room for $kProcessorPresetMaxPresets presets. Delete some first.',
     );
   }
   final seen = <String>{};
   for (final preset in presets) {
     if (!seen.add(preset.id)) {
-      throw StateError('Duplicate processor preset id.');
+      throw StateError('This preset is already here.');
     }
   }
   final raw = jsonEncode({
@@ -569,7 +569,7 @@ String encodeProcessorPresets(
     'presets': [for (final preset in presets) preset.toJson(), ...unread],
   });
   if (utf8.encode(raw).length > kProcessorPresetMaxDocBytes) {
-    throw StateError('Processor preset library is too large.');
+    throw StateError('There is no more room for presets. Delete some first.');
   }
   return raw;
 }
@@ -581,31 +581,31 @@ String encodeProcessorPresets(
 List<Object?> decodeProcessorPresetRows(String? raw) {
   if (raw == null || raw.isEmpty) return const [];
   if (utf8.encode(raw).length > kProcessorPresetMaxDocBytes) {
-    throw const FormatException('Processor preset library is too large.');
+    throw const FormatException('The saved presets cannot be read.');
   }
   dynamic decoded;
   try {
     decoded = jsonDecode(raw);
   } catch (_) {
-    throw const FormatException('Processor presets are not valid JSON.');
+    throw const FormatException('The saved presets cannot be read.');
   }
   if (decoded is! Map<String, dynamic>) {
-    throw const FormatException('Processor presets have a bad document.');
+    throw const FormatException('The saved presets cannot be read.');
   }
   if (decoded.keys.any((key) => key != 'version' && key != 'presets')) {
     throw const FormatException(
-        'Processor presets contain unknown properties.');
+        'The saved presets cannot be read.');
   }
   if (decoded['version'] is! int ||
       decoded['version'] != kProcessorPresetDocVersion) {
-    throw const FormatException('Processor presets have a bad version.');
+    throw const FormatException('The saved presets cannot be read.');
   }
   final list = decoded['presets'];
   if (list is! List) {
-    throw const FormatException('Processor presets have a bad list.');
+    throw const FormatException('The saved presets cannot be read.');
   }
   if (list.length > kProcessorPresetMaxPresets) {
-    throw const FormatException('Too many processor presets.');
+    throw const FormatException('There are too many saved presets.');
   }
   return list;
 }

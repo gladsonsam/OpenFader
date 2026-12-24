@@ -212,7 +212,7 @@ mixin _AppStoreInputLink on _AppStoreContext {
     _finishPair(
       _pairRequest?.applying == true
           ? 'Link not confirmed. Check both inputs.'
-          : 'Pair review unavailable.',
+          : 'That did not work. Try again.',
     );
   }
 

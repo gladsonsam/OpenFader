@@ -99,7 +99,7 @@ class _GroupsState extends State<_Groups> {
         if (moving) store.stopMonitorMove(menu);
         message = !valid
             ? 'Mix changed. Reopen groups.'
-            : 'Member unavailable. Refresh the group.';
+            : 'A channel of the group is missing. Refresh the group.';
       }
     });
   }

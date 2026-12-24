@@ -312,7 +312,7 @@ class _LinkedMotion {
       return;
     }
     if (current.scope != scopes[primary]) {
-      stop('$title target changed.');
+      stop('The channel changed. Open this again.');
       return;
     }
     for (final member in current.rows.entries) {
@@ -367,7 +367,7 @@ class _LinkedMotion {
     store._noteReviewed(capture.rows, edit);
     unawaited(
       store._command(store._clientId, command).catchError((Object error) {
-        stop('$title unavailable. Check connection and access.');
+        stop('$title is not available now.');
       }),
     );
   }
@@ -457,7 +457,7 @@ class _LinkedMotion {
     if (id == null) return;
     final current = store._linkedEdit(ch, id, fields, settling: true);
     if (current != null && current.scope != scopes[id]) {
-      stop('$title target changed.');
+      stop('The channel changed. Open this again.');
     }
   }
 
@@ -475,7 +475,7 @@ class _LinkedMotion {
       if (current != null) {
         if (current.scope != capture.scope ||
             !setEquals(current.rows.keys.toSet(), capture.rows.keys.toSet())) {
-          stop('$title target changed.');
+          stop('The channel changed. Open this again.');
           return;
         }
         var complete = true;

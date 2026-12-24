@@ -51,10 +51,10 @@ class XairNativeLibraryPolicy extends NativeLibraryPolicy {
   }
 
   @override
-  String get refreshTitle => 'Read snapshot names and scopes?';
+  String get refreshTitle => 'Read the snapshots?';
   @override
   String get refreshDescription =>
-      'Read the snapshot names and recall scopes from the mixer.';
+      'Read the names of the snapshots and what each one recalls.';
   @override
   String get recallDescription =>
       'Levels and routing may change. Stored FX paths can’t be checked for feedback.';
@@ -62,7 +62,8 @@ class XairNativeLibraryPolicy extends NativeLibraryPolicy {
   String get replaceLabel => 'Save to slot';
   @override
   String replaceDescription(bool mixer) =>
-      'Save current mixer settings to this slot, replacing its contents. Later recalls use its recall scope.';
+      'Replaces what is in this slot with the current mixer settings. What the slot '
+          'recalls stays as it is.';
   @override
   String deleteDescription(bool mixer) =>
       'Delete this mixer snapshot. It cannot be undone.';

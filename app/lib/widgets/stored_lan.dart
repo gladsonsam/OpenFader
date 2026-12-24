@@ -91,9 +91,9 @@ class _StoredLanDialogState extends State<_StoredLanDialog> {
         apply: apply,
       );
       _message = switch (result) {
-        LanOutcome.stored => 'Stored values confirmed by the mixer. Apply was not requested.',
+        LanOutcome.stored => 'Stored on the mixer. Not applied yet.',
         LanOutcome.applyUnconfirmed =>
-          'Stored values confirmed. The mixer did not confirm the apply.',
+          'Stored on the mixer. The mixer did not confirm that it applied them.',
       };
     } on LanException catch (error) {
       _message = error.message;
@@ -125,9 +125,10 @@ class _StoredLanDialogState extends State<_StoredLanDialog> {
     LanMode.dhcp =>
       'Find the new address on the router, then scan in Connections.',
     LanMode.server =>
-      'Connect directly by Ethernet, renew the computer’s DHCP lease and reconnect to ${config.address}.',
+      'Connect the computer to the mixer with a cable, then connect to ${config.address}.',
     LanMode.manual =>
-      'Join the ${config.address} / ${config.mask} subnet and reconnect from Connections.',
+      'Give this device an address that fits ${config.address} / ${config.mask}, '
+          'then connect again.',
   };
 
   @override
@@ -321,7 +322,7 @@ class _StoredLanDialogState extends State<_StoredLanDialog> {
           ],
         ),
       if (desired.mode == LanMode.server)
-        const Text('Use an isolated network with no other DHCP server.'),
+        const Text('Use a network of its own, without another router.'),
       if (snapshot.canApply) ...[
         Text(
           'Applying can disconnect control. Keep physical access to the mixer.',

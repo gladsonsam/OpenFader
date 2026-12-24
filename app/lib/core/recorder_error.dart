@@ -89,7 +89,48 @@ const _setup = [
     _reinstall,
   ),
   (
-    ['interface configuration changed'],
+    [
+      'live inputs not restored',
+      'could not restore the live inputs',
+    ],
+    'The live inputs are not back yet. Tap Return to live again.',
+  ),
+  (
+    [
+      'playback stop failed',
+      'did not confirm silence',
+      'output may still be active',
+      'playback helper has not exited',
+    ],
+    'Playback may still be running. Turn the mixer down, then try again.',
+  ),
+  (
+    [
+      'user signal',
+      'user inputs',
+      'usb lane',
+      'usb capture',
+      'usb channel',
+      'free usb return',
+      'expansion card does not',
+      'is captured for soundcheck',
+      'available for soundcheck',
+      'linked preamps on stereo pairs',
+      'mode override',
+    ],
+    'The inputs of this mixer are set in a way that OpenFader cannot switch.',
+  ),
+  (
+    ['routing changed', 'routing conflict', 'soundcheck routing'],
+    'The inputs were changed on the mixer. Check them, then try again.',
+  ),
+  (
+    [
+      'interface configuration changed',
+      'selected interface changed',
+      'output layout changed',
+      'input layout changed',
+    ],
     'The audio interface changed. Choose it again.',
   ),
   (
@@ -291,6 +332,9 @@ const _reasons = [
       'stop recording',
       'stop transport',
       'stop capture',
+      'stop playback',
+      'transport active',
+      'capture is active',
     ],
     'Stop recording, playback and monitoring first.',
   ),

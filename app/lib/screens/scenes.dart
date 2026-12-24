@@ -976,9 +976,9 @@ class _NativeSnapshotsSection extends StatelessWidget {
     final message = switch (view.status) {
       NativeSnapshotsStatus.unknown => 'Snapshots not known yet',
       NativeSnapshotsStatus.unsupported => view.driver == 'sim'
-          ? 'Unavailable in simulator'
+          ? 'Not available without a mixer'
           : 'Snapshots not offered by this mixer',
-      NativeSnapshotsStatus.unavailable => 'Unavailable while disconnected',
+      NativeSnapshotsStatus.unavailable => 'Connect a mixer first',
       NativeSnapshotsStatus.loading =>
         view.slots.isEmpty ? 'Loading mixer snapshots…' : null,
       NativeSnapshotsStatus.ready =>
@@ -1003,9 +1003,9 @@ class _NativeSnapshotsSection extends StatelessWidget {
         if (view.slots.isEmpty)
           line(view.complete
               ? 'No snapshots stored in the mixer'
-              : 'No slot names reported yet.'),
+              : 'The mixer has not sent any names yet.'),
         if (current != null && !view.slots.any((slot) => slot.slot == current))
-          line('Last reported slot $current'),
+          line('Last slot $current'),
         for (final slot in view.slots)
           SizedBox(
               height: ConsoleSectionRow.heightOf(context),
@@ -1020,7 +1020,7 @@ class _NativeSnapshotsSection extends StatelessWidget {
                 Expanded(
                     child: ConsoleShrink(child: Text(
                         slot.name.trim().isEmpty
-                            ? 'Name not reported'
+                            ? 'No name'
                             : slot.name,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -1028,7 +1028,7 @@ class _NativeSnapshotsSection extends StatelessWidget {
                 if (slot.slot == current)
                   Icon(Icons.check,
                       color: palette.accent,
-                      semanticLabel: 'Last reported slot',
+                      semanticLabel: 'Last slot',
                       size: AppDesign.iconSize),
                 const SizedBox(width: AppDesign.spaceMd),
               ])),

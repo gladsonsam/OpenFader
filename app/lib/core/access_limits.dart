@@ -3,28 +3,28 @@
 enum AccessFamily {
   inputRouting(
     'Input routing',
-    'Input patches, source selection and source mode controls',
+    'Which input feeds each channel',
   ),
   outputRouting(
     'Output patching',
-    'Physical outputs and USB send patches',
+    'What each output and USB send carries',
   ),
-  micPreamps('Mic preamps', 'Routed input gain and 48V controls'),
+  micPreamps('Mic preamps', 'Input gain and 48V'),
   inputDsp(
     'Input processing',
-    'Input EQ, filters, gate and compressor edits and recalls',
+    'EQ, filters, gate and compressor of inputs, and their presets',
   ),
-  masterDsp('Output processing', 'Output processor controls and recalls'),
+  masterDsp('Output processing', 'EQ and dynamics of outputs, and their presets'),
   channelMute(
     'Channel mute',
-    'Input/return strip mute controls (send and master mutes remain independent)',
+    'Mutes of channels and returns. Mutes of sends and main stay open.',
   ),
   channelSolo('Channel solo', 'Strip solo, clear solo and key listen'),
   pan('Pan', 'Strip pan and send pan'),
   channelId('Names and icons', 'Channel names, colors and icons'),
   fx(
     'Effects',
-    'FX sends and global parameters; returns remain independent',
+    'Effects and the sends to them. Returns stay open.',
   );
 
   const AccessFamily(this.label, this.coverage);

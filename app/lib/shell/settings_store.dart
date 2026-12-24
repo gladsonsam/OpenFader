@@ -254,7 +254,7 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
           ? Future.value('Mute Main LR before changing clock rate.')
           : mixerSetupControlIsCurrent(control)
               ? app.setDestinationControl(control, value)
-              : Future.value('Mixer setting unavailable or read-only.');
+              : Future.value('This cannot be changed now.');
 
   @override
   PrefsService get prefs => PrefsService.instance;
@@ -406,7 +406,8 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
     } catch (error) {
       // What is there already is left out, so trying again is safe.
       throw StateError(
-          'Only a part was added. Import it again. ${plainError(error)}');
+          'Only a part was added. Import it again. ${plainError(error, fallback: '')}'
+              .trim());
     } finally {
       notifyListeners();
     }
@@ -420,7 +421,7 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
     try {
       await _mixes.snapshotBackup();
     } catch (error) {
-      throw StateError('$otherwise ${plainError(error)}');
+      throw StateError(failed(otherwise, error));
     }
   }
 

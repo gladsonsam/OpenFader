@@ -286,14 +286,14 @@ mixin _AppStoreDestinations on _AppStoreContext {
     if (family != null &&
         family != 'link' &&
         (relationship == null || relationship.target != control.target)) {
-      return Future.value('Output relationship changed. Reopen this control.');
+      return Future.value('The mixer changed. Open this again.');
     }
     if (control.readOnly) {
       return Future.value('This mixer setting is read only.');
     }
     if (control.activeIn(engine.destinationControls) != true) {
       return Future.value(
-        'This setting is inactive for the current configuration.',
+        'This has no effect as the mixer is set now.',
       );
     }
     if (!_accessDestinationAllowed(control)) {
@@ -318,7 +318,7 @@ mixin _AppStoreDestinations on _AppStoreContext {
       (edit) =>
           edit.target.target == control.target && edit.target.id == control.id,
     )) {
-      return Future.value('A change to this destination is already pending.');
+      return Future.value('The last change is still on its way.');
     }
     final id = 'destination-${engine.session}-${++_destinationRequestSequence}';
     final edit = _DestinationEdit(
@@ -344,7 +344,7 @@ mixin _AppStoreDestinations on _AppStoreContext {
           if (guard != null) {
             _finishDestinationEdit(
               id,
-              'Could not send output setting. ${plainError(error)} Check the mixer.',
+              failed('Could not send that setting.', error),
             );
           }
           if (!_presetDisposed) _noteTransportError(error);
@@ -375,7 +375,7 @@ mixin _AppStoreDestinations on _AppStoreContext {
   void _pollDestinationEdits(double now) {
     if (!_online || !engine.connected) {
       _interruptDestinationEdits(
-        'Connection lost; the destination setting may have changed.',
+        'The connection was lost. Check the mixer.',
       );
     }
     for (final entry in _destinationEdits.entries.toList()) {

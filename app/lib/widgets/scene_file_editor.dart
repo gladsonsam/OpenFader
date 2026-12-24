@@ -201,7 +201,7 @@ class _SceneFileEditorState extends State<SceneFileEditor> {
     if (!mounted) return;
     if (initial.text != file.text || initial.changes.isNotEmpty) {
       throw const SceneFileException(
-        'The original file could not be verified.',
+        'The file could not be checked. Open it again.',
       );
     }
     _source = file;
@@ -288,7 +288,7 @@ class _SceneFileEditorState extends State<SceneFileEditor> {
               edit['from'] != row['from'] ||
               edit['value'] != row['to'];
         })) {
-      throw const SceneFileException('The edit could not be verified.');
+      throw const SceneFileException('The edit could not be checked. Try again.');
     }
     if (undo) {
       _undo.removeLast();
@@ -422,7 +422,7 @@ class _SceneFileEditorState extends State<SceneFileEditor> {
             if (report != null && report.format.transferFrom.isNotEmpty)
               _fileActions(report)
             else if (report != null && report.format.canCompare)
-              ConsoleIconButton(label: 'Compare with mixer · Read only', onPressed: _busy ? null : () => _compare(report), child: const Icon(Icons.compare_arrows)),
+              ConsoleIconButton(label: 'Compare with mixer', onPressed: _busy ? null : () => _compare(report), child: const Icon(Icons.compare_arrows)),
             if (report != null && _undo.isNotEmpty)
               ConsoleIconButton(label: 'Undo', onPressed: _busy
                     ? null
@@ -1044,7 +1044,7 @@ class _FieldDialogState extends State<_FieldDialog> {
     if (!_numeric) {
       final limit = field['max_bytes'] as int;
       if (utf8.encode(_input.text).length > limit) {
-        setState(() => _error = 'Use at most $limit UTF-8 bytes.');
+        setState(() => _error = 'This text is too long.');
         return;
       }
       Navigator.pop(context, _input.text);

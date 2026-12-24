@@ -122,7 +122,7 @@ class ShellRoutingStore extends ShellStoreAdapter implements RoutingStore {
           DestinationControlVm control, double value) =>
       routingControlIsCurrent(control)
           ? app.setDestinationControl(control, value)
-          : Future.value('Routing changed; reopen the control.');
+          : Future.value('The routing changed. Open this again.');
 
   @override
   DestinationControlVm? get tapControl {
@@ -137,7 +137,7 @@ class ShellRoutingStore extends ShellStoreAdapter implements RoutingStore {
   Future<String?> setTapControl(DestinationControlVm control, double value) =>
       control.id == 'tap'
           ? setRoutingControl(control, value)
-          : Future.value('Routing tap unavailable.');
+          : Future.value('The tap point is not available now.');
 
   Map? _route(Map d) {
     final route = engine.routing

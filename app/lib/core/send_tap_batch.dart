@@ -137,7 +137,7 @@ class SendTapReview {
         if (row['tap'] != input.tap ||
             (row['before']['tap'] as String).trim().toLowerCase() !=
                 input.current.trim().toLowerCase()) {
-          throw const SendTapException.reread('Tap points changed.');
+          throw const SendTapException.reread('The mix changed. Review again.');
         }
         final reason = row['blocked'];
         if (key == lead && reason != null) {

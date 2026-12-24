@@ -105,10 +105,10 @@ extension _ChannelClipboard on _AppStorePresets {
     bool paste = false,
   }) {
     if (!engine.channelProcessingGuard) {
-      return 'Processing copy unavailable on this mixer.';
+      return 'Channel settings cannot be copied on this mixer.';
     }
     if (target.identity.accessEpoch != controlAccessEpoch) {
-      return 'Access changed. Reopen the channel popup.';
+      return 'Your access changed. Open the channel again.';
     }
     if (_channelRecall != null ||
         _presetRecalls.values.any(
@@ -125,7 +125,7 @@ extension _ChannelClipboard on _AppStorePresets {
   }) {
     if (!engine.channelProcessingGuard ||
         target.identity.accessEpoch != controlAccessEpoch) {
-      return 'Channel processing support or access changed. Reopen the popup.';
+      return 'The mixer or your access changed. Open the channel again.';
     }
     for (final block in target.blocks) {
       final error = _presetTargetProblem(block, channel: true);
@@ -154,7 +154,7 @@ extension _ChannelClipboard on _AppStorePresets {
     for (final field in fields) {
       for (final ch in pair ?? [anchor.channel]) {
         if (!_accessParamAllowed(ch, field)) {
-          return 'Channel processing or its partner is limited on this device.';
+          return 'EQ and dynamics of this channel are limited on this device.';
         }
       }
       for (final ch in [anchor.channel, if (reviewed != null) reviewed.channel]) {
@@ -174,8 +174,7 @@ extension _ChannelClipboard on _AppStorePresets {
       if (copy.driver == anchor.driver &&
           copy.family == anchor.family &&
           !setEquals(copy.values.keys.toSet(), fields.toSet())) {
-        return 'The two channels have different processor models. '
-            'Copy EQ, gate or compressor alone.';
+        return 'The two channels use different models. Copy EQ, gate or compressor alone.';
       }
       if (copy.driver != anchor.driver ||
           copy.family != anchor.family ||
@@ -230,7 +229,7 @@ extension _ChannelClipboard on _AppStorePresets {
       );
       return null;
     } catch (error) {
-      return 'Channel processing was not copied. ${plainError(error)}';
+      return failed('Channel processing was not copied.', error);
     } finally {
       if (recall != null) _endChannelProcessing(recall);
     }
@@ -433,7 +432,7 @@ extension _ChannelClipboard on _AppStorePresets {
         preset?.verifyStep(previous, snapshot, field, value);
         final row = (snapshot['rows'] as List).singleWhere((r) => r['id'] == field);
         if (row['value'] != value) {
-          throw StateError('Mixer returned a different value.');
+          throw StateError('The mixer kept its own value.');
         }
         confirmed++;
       }
@@ -443,7 +442,7 @@ extension _ChannelClipboard on _AppStorePresets {
       if (finalError != null) throw StateError(finalError);
       return ProcessorPresetResult(error: null, confirmed: confirmed, total: total);
     } catch (error) {
-      final reason = error is StateError ? error.message : error.toString();
+      final reason = plainError(error, fallback: 'That did not work. Try again.');
       return ProcessorPresetResult(
         error: attempted == 0
             ? reason

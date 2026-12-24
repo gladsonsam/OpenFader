@@ -110,7 +110,7 @@ class PrefsService extends ChangeNotifier {
   }
 
   Future<void> _saveAccess(AccessPolicy next) async {
-    if (_accessSaving) throw StateError('An access change is already saving.');
+    if (_accessSaving) throw StateError('The last change is still being saved.');
     _accessSaving = true;
     // Invalidate captures and queued work even when persistence later fails.
     _accessRevision++;
@@ -884,7 +884,7 @@ class PrefsService extends ChangeNotifier {
   }
 
   List<MonitorGroup> monitorGroups(String scope) {
-    const invalid = MonitorGroupException('Saved groups are unreadable.');
+    const invalid = MonitorGroupException('The saved groups cannot be read.');
     try {
       final raw = _scopes?.readGroups(scope);
       if (raw == null) return const [];

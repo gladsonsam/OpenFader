@@ -49,7 +49,7 @@ class _SceneComparisonState extends State<_SceneComparison> {
         add(item.key, item.label, switch (item.reason) {
           SceneSkip.fileOnly => 'Scene only',
           SceneSkip.mixerOnly => 'Mixer only',
-          SceneSkip.incompatible => 'Different control definition',
+          SceneSkip.incompatible => 'Cannot be compared',
         });
       }
     } else {
