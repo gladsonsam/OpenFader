@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 
 import '../ui/console.dart';
 import 'recorder.dart';
+import 'recorder_keys.dart';
 
 /// A shared time axis for all capture channels. No page-owned ticker: the
 /// shell's recorder store supplies each new transport and meter snapshot.
@@ -18,6 +19,7 @@ class RecorderArrangement extends StatefulWidget {
     required this.store,
     required this.previewTakeId,
     required this.onLoopSelection,
+    required this.onPlayPause,
     this.inputChannels = 0,
     this.inputNames = const {},
     this.inputSampleRate,
@@ -30,6 +32,9 @@ class RecorderArrangement extends StatefulWidget {
 
   /// Null while no part of the take can be marked.
   final void Function(int start, int end, int frames)? onLoopSelection;
+
+  /// Pauses the loaded take or lets it go on. Does nothing at any other time.
+  final VoidCallback onPlayPause;
   // Actual selected audio-interface layout before the first take exists.
   final int inputChannels;
   final Map<int, String> inputNames;
@@ -212,10 +217,34 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     }
   }
 
-  /// [at] and [frames] are frames of the take. With a loop everything beside
-  /// it plays from its start.
-  void _seek(double at, double frames) {
-    if (!widget.store.connected) return;
+  /// What the keys act on, as drawn last.
+  double _frames = 1, _rate = 1, _current = 0;
+  bool _canSeek = false;
+
+  void _onKey(RecorderAction action, {required bool fine}) {
+    switch (action) {
+      case RecorderAction.playPause:
+        widget.onPlayPause();
+      case RecorderAction.back:
+        _step(fine ? -1 : -5);
+      case RecorderAction.forward:
+        _step(fine ? 1 : 5);
+      case RecorderAction.start:
+        _seekEnd(false);
+      case RecorderAction.end:
+        _seekEnd(true);
+    }
+  }
+
+  void _step(double seconds) => _seek((_seekTo ?? _current) + seconds * _rate);
+
+  /// [at] is a frame of the take. With a loop everything beside it plays from
+  /// its start.
+  void _seek(double at) {
+    if (!_canSeek || !widget.store.connected || !widget.store.canOperate) {
+      return;
+    }
+    final frames = _frames;
     var to = at.clamp(0.0, frames);
     if ((widget.loopStartFrame, widget.loopEndFrame)
         case (final start?, final end?) when to < start || to >= end) {
@@ -235,15 +264,14 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
 
   /// Home and End. The end of a loop is its last second, which leads on to its
   /// start.
-  void _seekEnd(bool last, double frames, double rate) {
+  void _seekEnd(bool last) {
     final start = widget.loopStartFrame, end = widget.loopEndFrame;
     _seek(
       !last
           ? 0
           : start == null || end == null
-          ? frames
-          : math.max(start.toDouble(), end - rate),
-      frames,
+          ? _frames
+          : math.max(start.toDouble(), end - _rate),
     );
   }
 
@@ -441,9 +469,16 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     if (_touches.isEmpty && mounted) setState(() {});
   }
 
+  late final RecorderKeys _keys;
+
   @override
   void initState() {
     super.initState();
+    _keys = RecorderKeys(
+      // Not under a menu or a dialog.
+      allowed: () => mounted && ModalRoute.of(context)?.isCurrent != false,
+      onAction: _onKey,
+    );
     _horizontal.addListener(_onScroll);
     widget.store
       ..addListener(_sendMix)
@@ -602,6 +637,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
 
   @override
   void dispose() {
+    _keys.dispose();
     widget.store
       ..removeListener(_sendMix)
       ..removeListener(_sendSeek)
@@ -920,15 +956,17 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     final canLoop = widget.onLoopSelection != null;
     // Kept while the recorder is busy, or a key would lose its place.
     final canSeek = prepared && caps['seek'] == true && !recording;
-    void step(double seconds) =>
-        _seek((_seekTo ?? current) + seconds * rate, frames);
+    _frames = frames;
+    _rate = rate;
+    _current = current;
+    _canSeek = canSeek;
     // On the ruler the mouse marks at once, without holding first.
     double shareAt(double x, double width) =>
         ((_offset + x) / width).clamp(0.0, 1.0);
     void dragged(double width) {
       final from = _marking.value?.$1;
       final marked = _markRange(width, frames, AppDesign.spaceSm);
-      if (!marked && from != null && canSeek) _seek(from * frames, frames);
+      if (!marked && from != null) _seek(from * frames);
     }
 
     return LayoutBuilder(
@@ -1182,7 +1220,6 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                                                         d.localPosition.dx /
                                                             width *
                                                             frames,
-                                                        frames,
                                                       );
                                                     }
                                                   : null,
@@ -1407,9 +1444,10 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                                       math.max(0, current - rate * 5) / rate,
                                     )
                                   : null,
-                              onIncrease: canSeek ? () => step(5) : null,
-                              onDecrease: canSeek ? () => step(-5) : null,
+                              onIncrease: canSeek ? () => _step(5) : null,
+                              onDecrease: canSeek ? () => _step(-5) : null,
                               child: ConsoleFocus(
+                                onTap: canSeek ? widget.onPlayPause : null,
                                 onStep: !canSeek
                                     ? null
                                     : (on) {
@@ -1419,11 +1457,9 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                                                 .isShiftPressed
                                             ? 1.0
                                             : 5.0;
-                                        step(on ? by : -by);
+                                        _step(on ? by : -by);
                                       },
-                                onEnd: !canSeek
-                                    ? null
-                                    : (last) => _seekEnd(last, frames, rate),
+                                onEnd: !canSeek ? null : _seekEnd,
                                 // Clicks and the wheel go on to the tracks
                                 // below.
                                 child: GestureDetector(

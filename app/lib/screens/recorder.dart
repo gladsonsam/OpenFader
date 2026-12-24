@@ -1576,6 +1576,23 @@ class _RecorderPageState extends State<RecorderPage> {
         : recorderOutdated;
   }
 
+  /// For the space bar, which starts nothing: only a take that is loaded, and
+  /// never beside a recording.
+  void _pauseOrResume() {
+    final s = store.state;
+    if (!mounted ||
+        !store.connected ||
+        !store.canOperate ||
+        s['available'] != true ||
+        s['input_mode'] != 'soundcheck' ||
+        s['transport'] == 'recording' ||
+        _startingRecord ||
+        _transferBusy) {
+      return;
+    }
+    _playSelected(null, context);
+  }
+
   /// Plays the take, [throughMixer] if that was asked for.
   Future<void> _playSelected(
     String? takeId,
@@ -3014,6 +3031,7 @@ class _RecorderPageState extends State<RecorderPage> {
                     followRequest: _followTimelineRequest,
                     loopStartFrame: marked?.$1,
                     loopEndFrame: marked?.$2,
+                    onPlayPause: _pauseOrResume,
                     onLoopSelection: enabled && loops && previewId != null
                         ? (start, end, frames) =>
                               _keepRange(previewId, (start, end), frames)

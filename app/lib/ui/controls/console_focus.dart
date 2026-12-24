@@ -175,6 +175,9 @@ class ConsoleFocusRing extends StatefulWidget {
   /// Between two steps of a held arrow. Each step is a change for the mixer.
   static const pace = Duration(milliseconds: 80);
 
+  /// Whether a control that has the keyboard shows the line.
+  static bool get shown => _ConsoleFocusRingState._shown;
+
   @override
   State<ConsoleFocusRing> createState() => _ConsoleFocusRingState();
 }
@@ -191,7 +194,8 @@ class _ConsoleFocusRingState extends State<ConsoleFocusRing> {
   };
   final _place = ValueNotifier<Rect?>(null);
   final _sinceStep = Stopwatch()..start();
-  bool _shown = false, _waits = false;
+  static bool _shown = false;
+  bool _waits = false;
 
   /// Controls that had the line.
   static final _lined = Expando<bool>();
@@ -199,6 +203,7 @@ class _ConsoleFocusRingState extends State<ConsoleFocusRing> {
   @override
   void initState() {
     super.initState();
+    _shown = false;
     FocusManager.instance
       ..addListener(_follow)
       ..addListener(_giveBack)
