@@ -67,11 +67,11 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
   String? _reason(ConsoleControlItem item) {
     if (item.unavailableReason != null) return item.unavailableReason;
     if (item.readOnly) return 'Read only';
-    if (item.revision == null) return 'Waiting for control revision';
+    if (item.revision == null) return 'Wait until the mixer has been read';
     if (item.kind == ConsoleControlKind.action) {
       return item.choices.isEmpty ? 'Action unavailable' : null;
     }
-    if (!item.valueKnown || item.value == null) return 'Waiting for readback';
+    if (!item.valueKnown || item.value == null) return 'Wait until the mixer has been read';
     if ((item.kind == ConsoleControlKind.boolean && item.value is! bool) ||
         (item.kind == ConsoleControlKind.text && item.value is! String) ||
         ((item.kind == ConsoleControlKind.integer ||
@@ -85,12 +85,12 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
             item.choices.any(
               (choice) => choice.value is! int || (choice.value as int) <= 0,
             ))) {
-      return 'Bit choices unavailable';
+      return 'Choices unavailable';
     }
     if (item.kind == ConsoleControlKind.enumeration &&
         (!item.choices.any((choice) => choice.value == item.value) ||
             item.choices.isEmpty)) {
-      return 'Current value or choices unavailable';
+      return 'Value or choices unavailable';
     }
     if ((item.kind == ConsoleControlKind.number ||
             item.kind == ConsoleControlKind.integer) &&

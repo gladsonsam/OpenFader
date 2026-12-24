@@ -41,7 +41,7 @@ mixin _AppStoreNativeLibrary on _AppStoreContext {
     if (!engine.connected || epoch == null) {
       return {
         'status': 'rejected',
-        'message': 'Connect before inspecting a provider library.',
+        'message': 'Connect to a mixer first.',
       };
     }
     final id =
@@ -72,7 +72,7 @@ mixin _AppStoreNativeLibrary on _AppStoreContext {
         _finishNative(id, {
           'status': 'uncertain',
           'message':
-              'Transport/access interrupted. ${plainError(error)} No replay; inspect again.',
+              'The connection or access was interrupted. ${plainError(error)} Check the mixer.',
         });
       }),
     );
@@ -108,7 +108,10 @@ mixin _AppStoreNativeLibrary on _AppStoreContext {
         result['message'] is! String) {
       return;
     }
-    _finishNative(id as String, result);
+    _finishNative(id as String, {
+      ...result,
+      'message': plainMessage(result['message'] as String),
+    });
   }
 
   @override
@@ -132,7 +135,7 @@ mixin _AppStoreNativeLibrary on _AppStoreContext {
       );
       _finishNative(entry.key, {
         'status': 'uncertain',
-        'message': 'Operation interrupted. It may already have taken effect; inspect again. No replay.',
+        'message': 'The connection was interrupted. The change may have been made. Check the mixer.',
       });
     }
   }

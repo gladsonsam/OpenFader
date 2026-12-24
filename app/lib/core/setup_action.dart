@@ -146,7 +146,7 @@ class SetupReview {
   }
 }
 
-const _invalid = SetupException('Invalid mixer review. Try again.');
+const _invalid = SetupException('The mixer review could not be read. Try again.');
 
 List<String> _texts(Object? raw) => raw == null
     ? const []

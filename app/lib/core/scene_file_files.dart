@@ -82,7 +82,7 @@ class SceneFileSource {
   Future<String?> exportCopy(String document, Rect anchor) async {
     final bytes = utf8.encode(document);
     if (bytes.isEmpty || bytes.length > format.maxBytes) {
-      throw const SceneFileException('Invalid file size.');
+      throw const SceneFileException('The file is empty or too large.');
     }
     final stem = path
         .basenameWithoutExtension(name)

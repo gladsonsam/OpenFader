@@ -949,7 +949,7 @@ mixin _AppStoreChannel on _AppStoreContext {
               EqFilterShape.fromValue(type)?.hasResponseModel(
                   cutModel: _eqCutModel, bellModel: _eqBellModel) !=
               true))
-        'EQ curve excludes bands with unavailable response models.',
+        'The EQ curve leaves out bands that cannot be drawn.',
     ];
     return notes.isEmpty ? null : notes.join(' ');
   }

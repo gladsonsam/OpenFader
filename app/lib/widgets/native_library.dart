@@ -284,7 +284,7 @@ mixin _SlotActions {
       ),
       'rename' => ('Rename $label?', 'Replace the current name.'),
       'delete' => ('Delete $label?', policy.deleteDescription(mixer)),
-      _ => throw StateError('Unknown snapshot action'),
+      _ => throw StateError('That snapshot action is not available.'),
     };
     final summary = op == 'recall' ? view.scopeSummary(slot) : null;
     return _slotAction(context, view, slot, op, title,

@@ -61,8 +61,8 @@ mixin _AppStoreSession on _AppStoreContext {
     _interruptMonitorGroup();
     _interruptSendTaps();
     _invalidatePresetOperations('Connection changed. Reopen presets.');
-    _interruptAllLibrary('Engine attachment changed.');
-    _interruptForgetSavedMixers('Engine attachment changed.');
+    _interruptAllLibrary('The connection changed.');
+    _interruptForgetSavedMixers('The connection changed.');
     _libraryRequests.clear();
     _libraryRecalls.clear();
     _libraryGeneration++;
@@ -127,11 +127,11 @@ mixin _AppStoreSession on _AppStoreContext {
     _interruptDestinationEdits(
         'Connection error; the destination setting may have changed.');
     _interruptForgetSavedMixers(
-        'A transport error interrupted address clearing. ${plainError(e)}');
+        'The connection failed while clearing addresses. ${plainError(e)}');
     _interruptAllLibrary(
-        'A transport error interrupted the library operation. ${plainError(e)}');
+        'The connection failed during the library change. ${plainError(e)}');
     _stopPresetRecalls('A connection error interrupted recall. ${plainError(e)} '
-        'The last setting may have changed; its result is uncertain.');
+        'The last setting may have changed. Check the mixer.');
     final s = '$e';
     _errorRevision++;
     _transportError = s;

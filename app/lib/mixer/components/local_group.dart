@@ -152,7 +152,7 @@ class _InputGroupsState extends State<_InputGroups> {
     }
     if (!menu.identities.containsKey(error.pending)) return error.message;
     final input = menu.unit(error.pending!).map((key) => menu.identities[key]).join(' + ');
-    return error.confirmed.isEmpty ? 'Check $input' : '${error.confirmed.length} verified · Check $input';
+    return error.confirmed.isEmpty ? 'Check $input' : '${error.confirmed.length} confirmed · Check $input';
   }
 
   Future<void> _apply(LocalGroupCapture shown, int? choice) async {

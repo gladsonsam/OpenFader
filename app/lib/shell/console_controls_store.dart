@@ -2,6 +2,7 @@ import 'dart:async';
 
 import '../core/access_limits.dart';
 import '../core/console_controls.dart';
+import '../core/plain_error.dart';
 import '../engine.dart';
 import 'store_adapter.dart';
 
@@ -101,14 +102,16 @@ class ShellConsoleControlsStore extends ShellStoreAdapter
       if (node is Map && node['path'] == _path && node['items'] is List) {
         _label = node['label'] as String? ?? _label;
         _reason =
-            response['error'] as String? ??
-            node['unavailable_reason'] as String?;
+            switch (response['error'] ?? node['unavailable_reason']) {
+              final String reason => plainMessage(reason),
+              _ => null,
+            };
         _items = (node['items'] as List)
             .whereType<Map>()
             .map((row) => _item(row))
             .toList(growable: false);
       } else {
-        _reason = 'The provider returned an invalid console descriptor.';
+        _reason = 'These settings could not be read. Refresh them.';
         _items = const [];
       }
     }
@@ -118,12 +121,13 @@ class ShellConsoleControlsStore extends ShellStoreAdapter
       final status = result['status'];
       final write = _writes.remove(id)!;
       _receipt =
-          result['message'] as String? ??
           switch (status) {
-            'verified' => 'Setting verified on the mixer.',
-            'accepted' => 'Command accepted; resulting state is not verified.',
-            'uncertain' => 'The outcome is uncertain. Refresh before retrying.',
-            _ => 'The mixer rejected this change.',
+            'verified' => 'The mixer confirmed the change.',
+            'accepted' || 'uncertain' => '$notConfirmed Refresh to check it.',
+            _ => switch (result['message']) {
+              final String reason => plainMessage(reason),
+              _ => 'The mixer did not accept that change.',
+            },
           };
       final control = result['control'];
       if (status == 'verified' && control is Map) {
@@ -267,7 +271,7 @@ class ShellConsoleControlsStore extends ShellStoreAdapter
       return await pending.done.future.timeout(const Duration(seconds: 30));
     } on TimeoutException {
       _writes.remove(id);
-      _receipt = 'No mixer confirmation; the outcome is uncertain. Refresh before retrying.';
+      _receipt = '$notConfirmed Refresh to check it.';
       pending.finish(_receipt);
       notifyListeners();
       return _receipt;

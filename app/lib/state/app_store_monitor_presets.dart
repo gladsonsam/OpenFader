@@ -188,7 +188,7 @@ mixin _AppStoreMonitorPresets
             : 'Could not read this mix.',
       );
     }
-    const invalid = MixCopyException('Incomplete mix. Read again.');
+    const invalid = MixCopyException('The mix was not read completely. Try again.');
     final target = result['destination'];
     if (target is! Map ||
         target['key'] != menu.source ||

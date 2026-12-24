@@ -178,7 +178,7 @@ class PreparedTransfer extends ChangeNotifier {
       if (!_writing &&
           const {PreparedPage.review, PreparedPage.back}.contains(_page)) {
         _leave();
-        _say('The mixer changed. Compare again.', problem: true);
+        _say('The mixer changed. Open the show again.', problem: true);
       }
       if (_open && !_busy && _page == PreparedPage.shows) {
         unawaited(load(keepNote: true));
@@ -317,7 +317,7 @@ class PreparedTransfer extends ChangeNotifier {
       protected: [for (final strip in strips) ...strip.keys],
     );
     if (session != store.preparedSession) {
-      throw StateError('The mixer changed. Compare again.');
+      throw StateError('The mixer changed. Open the show again.');
     }
     _review = review;
     _page = PreparedPage.review;

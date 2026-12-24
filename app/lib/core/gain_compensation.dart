@@ -1,5 +1,7 @@
 import 'package:flutter/foundation.dart';
 
+import 'plain_error.dart';
+
 enum GainPhase {
   reading,
   preview,
@@ -25,7 +27,10 @@ GainSourceControl? _sourceControl(Object? raw) {
   if (raw is! Map) return null;
   final target = _text(raw['target']), surface = _text(raw['surface']);
   final id = _text(raw['id']), value = _number(raw['value']);
-  final reason = _text(raw['reason']);
+  final reason = switch (_text(raw['reason'])) {
+    final said? => plainMessage(said),
+    _ => null,
+  };
   if (target == null ||
       surface == null ||
       id == null ||

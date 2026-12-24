@@ -260,8 +260,8 @@ class ProcessorPresetReview {
   String get status {
     final result = switch (changes) {
       0 => 'No changes',
-      1 => '1 change verified',
-      _ => '$changes changes verified',
+      1 => '1 change confirmed',
+      _ => '$changes changes confirmed',
     };
     return inactive ? '$result · Inactive Q unchanged' : result;
   }
@@ -538,7 +538,7 @@ String? validateProcessorPresetName(String name) {
         unit == 0x7f ||
         (unit >= 0x80 && unit <= 0x9f) ||
         (unit >= 0xd800 && unit <= 0xdfff)) {
-      return 'Preset names cannot contain control characters or invalid Unicode.';
+      return 'Preset names cannot contain hidden or unusual characters.';
     }
   }
   return null;

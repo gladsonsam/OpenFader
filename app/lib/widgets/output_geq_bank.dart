@@ -131,7 +131,7 @@ class _OutputGeqBankState extends State<OutputGeqBank> {
         InlineFeedbackScope.show(
           context,
           band.step == null
-              ? 'Unsupported gain.'
+              ? 'This gain is not available.'
               : 'Use ${band.step} ${band.unit} steps.',
         );
       }

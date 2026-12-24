@@ -1,3 +1,4 @@
+import 'inner_words.dart';
 import 'plain_key.dart';
 
 /// A failure as one short sentence for the operator. Raw exception text and
@@ -11,7 +12,7 @@ String plainError(Object? error, {String fallback = 'That did not work.'}) {
     _ => '$error',
   }.trim();
   text = text.replaceFirst(
-    RegExp(r'^(Exception|Bad state|StateError|Error): '),
+    RegExp(r'^(Exception|Bad state|StateError|Error|Invalid argument\(s\)|Unsupported operation): '),
     '',
   );
   // Holds the name that the mixer sent, whatever that is.
@@ -63,6 +64,7 @@ String plainError(Object? error, {String fallback = 'That did not work.'}) {
   if (has(const ['formatexception', 'filesystemexception', 'pathnotfound'])) {
     return 'The file could not be read.';
   }
+  if (hasInnerWords(text)) return withoutInnerWords(text) ?? fallback;
   text = plainKeys(text);
   return _readable(text) ? text : fallback;
 }
@@ -100,11 +102,17 @@ final _raw = RegExp(
 );
 
 /// Keeps what the app wrote about a failure and replaces raw error text
-/// after it.
-String plainMessage(String message) {
+/// after it. [engine] is false for a sentence of the app, which may hold a name
+/// that somebody typed.
+String plainMessage(String message, {bool engine = true}) {
   if (_unconfirmed(message.toLowerCase())) return notConfirmed;
   final raw = _raw.firstMatch(message);
-  if (raw == null) return plainKeys(message);
+  if (raw == null) {
+    if (engine && hasInnerWords(message)) {
+      return withoutInnerWords(message) ?? 'That did not work. Try again.';
+    }
+    return plainKeys(message);
+  }
   final cut = message.lastIndexOf(RegExp('[:.] '), raw.start);
   final said = cut > 0 ? message.substring(0, cut) : '';
   return _readable(said)

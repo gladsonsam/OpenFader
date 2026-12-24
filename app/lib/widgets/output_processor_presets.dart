@@ -133,7 +133,7 @@ class _OutputPresetLibraryState extends State<_OutputPresetLibrary> {
                 _completedTarget = completed;
               }
               _message = result.error ??
-                  '${result.confirmed} of ${result.total} settings verified by mixer readback.';
+                  '${result.confirmed} of ${result.total} settings confirmed by the mixer.';
             });
           }
         } finally {

@@ -10,16 +10,16 @@ abstract class NativeLibraryPolicy {
   bool get supportsSnapshotSteps => false;
   bool acceptsStepInventory(NativeLibraryVm view) => false;
 
-  String get refreshTitle => 'Refresh provider reports?';
+  String get refreshTitle => 'Refresh snapshots?';
   String get refreshDescription =>
-      'Request the current provider library reports. Current mixer edits and restoration are not verified.';
+      'Ask the mixer for its snapshot list. Your current edits are not checked.';
   String get recallDescription => 'This can change live levels and routing.';
   String get replaceLabel => 'Replace';
   String replaceDescription(bool mixer) => mixer
-      ? 'Replace this provider snapshot with current mixer settings. Coverage and audio state are not verified. No automatic retry.'
-      : 'Overwrite this memory-only capture with current simulated fader, mute, pan and name values. No native file is created.';
+      ? 'Replace this snapshot with the current mixer settings. What it holds is not checked.'
+      : 'Overwrite this memory-only capture with current simulated fader, mute, pan and name values. No mixer file is made.';
   String deleteDescription(bool mixer) => mixer
-      ? 'Delete this provider snapshot permanently. Refresh before another operation. No automatic retry.'
+      ? 'Delete this snapshot permanently. Refresh the list before the next change.'
       : 'Delete this memory-only simulated strip capture? It cannot be undone.';
 }
 
@@ -54,7 +54,7 @@ class XairNativeLibraryPolicy extends NativeLibraryPolicy {
   String get refreshTitle => 'Read snapshot names and scopes?';
   @override
   String get refreshDescription =>
-      'Read snapshot names and recall scopes reported by the mixer.';
+      'Read the snapshot names and recall scopes from the mixer.';
   @override
   String get recallDescription =>
       'Levels and routing may change. Stored FX paths can’t be checked for feedback.';
@@ -74,14 +74,14 @@ class Dl32sNativeLibraryPolicy extends NativeLibraryPolicy {
   String get refreshTitle => 'Download current show?';
   @override
   String get refreshDescription =>
-      'Download and inspect the stored-show ZIP. This does not save a file or certify current unsaved edits or native restoration. The stored snapshot index is refreshed; current edits remain unverified.';
+      'Download the saved show from the mixer and read its snapshot list. No file is saved here. Edits not saved on the mixer are not included.';
   @override
   String replaceDescription(bool mixer) => mixer
-      ? 'Store current mixer state over this user position. The provider verifies stored files by readback. Current-edit coverage and safes remain unverified. No automatic retry.'
+      ? 'Save the current mixer state over this position. The saved show is read back to check it. Safe channels are not checked.'
       : super.replaceDescription(mixer);
   @override
   String deleteDescription(bool mixer) => mixer
-      ? 'Delete this stored snapshot permanently. Later native positions compact; refresh before another operation. No automatic retry.'
+      ? 'Delete this snapshot permanently. Later positions move up. Refresh the list before the next change.'
       : super.deleteDescription(mixer);
 }
 

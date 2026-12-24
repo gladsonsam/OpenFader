@@ -384,7 +384,7 @@ class AppStore extends _AppStoreContext
       'Connection closed; the destination setting may have changed.',
     );
     _libraryDisposed = true;
-    _interruptAllLibrary('The engine was closed.');
+    _interruptAllLibrary('The connection was closed.');
     _stopNativeLibrary();
     _interruptRouteStep();
     _interruptInputLink();
@@ -401,7 +401,7 @@ class AppStore extends _AppStoreContext
     closeStoredLan();
     closeSetup();
     closeMixerName();
-    _interruptForgetSavedMixers('The engine was closed.');
+    _interruptForgetSavedMixers('The connection was closed.');
     _libraryRequests.clear();
     _libraryRecalls.clear();
     _presetDisposed = true;

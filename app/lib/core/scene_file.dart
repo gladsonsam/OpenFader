@@ -40,7 +40,7 @@ class SceneFileException implements Exception {
   String toString() => message;
 }
 
-const _invalid = SceneFileException('Invalid scene file response.');
+const _invalid = SceneFileException('The scene file could not be read.');
 
 class SceneFileFormat {
   final String provider;

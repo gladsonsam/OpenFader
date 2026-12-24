@@ -35,7 +35,7 @@ enum LanMode {
       values.where((mode) => mode.id == id).firstOrNull;
 }
 
-const _invalid = LanException('Invalid LAN response. Read again.');
+const _invalid = LanException('The LAN answer could not be read. Read again.');
 
 List<int>? _octets(String ip) {
   final parts = ip.split('.');

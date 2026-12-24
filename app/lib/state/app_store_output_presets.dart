@@ -124,10 +124,10 @@ mixin _AppStoreOutputPresets on _AppStoreContext {
     if (kind == null ||
         fields.isEmpty ||
         fields.any((c) => !processorPresetField(kind, c.id))) {
-      return 'This output processor does not advertise a supported preset surface.';
+      return 'This output has no presets.';
     }
     if (fields.any((c) => c.activeIn(target.controls) == null)) {
-      return 'Output processor dependencies are unavailable or invalid.';
+      return 'Some settings of this output are not available.';
     }
     // Include dormant actual values in the witness even though they are not
     // saved as active parameters in the preset.
@@ -224,7 +224,7 @@ mixin _AppStoreOutputPresets on _AppStoreContext {
         closed = true;
         return changed;
       }
-      if (!snapshot[index].allowsValue(value)) return 'Unsupported EQ setting.';
+      if (!snapshot[index].allowsValue(value)) return 'This EQ value is not available.';
       if (snapshot[index].value == value) return null;
       busy = true;
       late DestinationControlVm row;
@@ -254,7 +254,7 @@ mixin _AppStoreOutputPresets on _AppStoreContext {
           confirmed == null ||
           !_sameOutputDomain(row, confirmed!)) {
         closed = true;
-        return error ?? 'EQ readback changed. Check the mixer.';
+        return error ?? 'The mixer shows another EQ value. Check the mixer.';
       }
       snapshot[index] = confirmed!;
       busy = false;
@@ -302,7 +302,7 @@ mixin _AppStoreOutputPresets on _AppStoreContext {
           !c.allowsValue(c.value!),
     )) {
       throw StateError(
-        'Wait for verified mixer readback before saving or copying. Accepted values cannot substantiate a preset.',
+        'Wait until the mixer has been read before saving or copying.',
       );
     }
     final now = DateTime.now();
@@ -462,7 +462,7 @@ mixin _AppStoreOutputPresets on _AppStoreContext {
       for (final entry in (draft ?? preset!.values).entries) {
         final value = entry.value;
         if (value is! num || !value.isFinite) {
-          throw StateError('The proposal contains a non-numeric output value.');
+          throw StateError('This preset holds a value that is not a number.');
         }
         values[entry.key] = value.toDouble();
       }
@@ -471,7 +471,7 @@ mixin _AppStoreOutputPresets on _AppStoreContext {
         final active = field.activeIn(target.controls, proposal: values);
         if (active == null) {
           throw StateError(
-            'The proposal has an unknown or invalid dependency.',
+            'This preset holds a setting this output does not have.',
           );
         }
         if (active) {
@@ -508,7 +508,7 @@ mixin _AppStoreOutputPresets on _AppStoreContext {
                 !c.allowsValue((values[c.id] as num).toDouble()),
           )) {
         throw StateError(
-          'The proposal does not match all advertised settings and domains on this output.',
+          'This preset does not fit this output.',
         );
       }
       // The original block (including bypass states) is held through every
@@ -527,7 +527,7 @@ mixin _AppStoreOutputPresets on _AppStoreContext {
         final index = snapshot.indexWhere((c) => c.id == field.id);
         final control = snapshot[index];
         if (control.activeIn(snapshot) != true) {
-          throw StateError('Output dependency changed; recall stopped.');
+          throw StateError('An output setting changed. The recall stopped.');
         }
         final value = (values[field.id] as num).toDouble();
         if (control.value != value) {
@@ -555,14 +555,14 @@ mixin _AppStoreOutputPresets on _AppStoreContext {
               !result.available ||
               result.authority != 'verified') {
             throw StateError(
-              'Command accepted without matching output state; result uncertain.',
+              'The mixer did not confirm that change. Check the mixer.',
             );
           }
           // Do not replace domains or any sibling from a fresh snapshot.
           // Backend guards recheck this block under the provider write lock.
           if (!_sameOutputDomain(control, result)) {
             throw StateError(
-              'Output descriptor changed while writing; result uncertain.',
+              'The output changed while writing. Check the mixer.',
             );
           }
           snapshot[index] = result;

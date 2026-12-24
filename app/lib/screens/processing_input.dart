@@ -188,7 +188,7 @@ class _InputTab extends StatelessWidget {
             title: current ? 'Turn off 48V?' : 'Turn on 48V?',
             content: ConsoleText(
               !targetCurrent()
-                  ? 'The channel, source, or connection changed. Reopen this confirmation.'
+                  ? 'The channel, source or connection changed. Open this again.'
                   : scope != null
                       ? '${scope.source} · ${scope.consumers.join(', ')}'
                       : '${current ? 'Disable' : 'Enable'} phantom power for $name?',

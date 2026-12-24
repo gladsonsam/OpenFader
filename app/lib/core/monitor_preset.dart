@@ -24,7 +24,7 @@ bool _validCharacters(String value) => !value.runes.any(
 String? validateMonitorPresetName(String name) {
   if (name.trim().isEmpty) return 'Enter a preset name.';
   if (name.trim().length > kMonitorPresetMaxNameLength) return 'Name too long.';
-  if (!_validCharacters(name)) return 'Invalid preset name.';
+  if (!_validCharacters(name)) return 'Use a name without hidden or unusual characters.';
   return null;
 }
 

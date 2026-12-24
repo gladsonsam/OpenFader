@@ -289,7 +289,7 @@ mixin _AppStoreGain on _AppStoreContext, _AppStoreAccess, _AppStoreMixCopy {
       return 'Gain step unavailable';
     }
     if (plan.monitors.length > 1 && (!_gainAll || !input.caps.allMonitors)) {
-      return 'Monitor scope changed';
+      return 'Mix changed';
     }
     final routes = _routes;
     for (final monitor in plan.monitors) {
@@ -572,7 +572,7 @@ mixin _AppStoreGain on _AppStoreContext, _AppStoreAccess, _AppStoreMixCopy {
     _gainOptions = const [];
     _gainInspected = null;
     if (_gainRequest?.operation == 'capabilities') _gainRequest = null;
-    _stopGain('Session or access changed');
+    _stopGain('Connection or access changed');
   }
 
   @override
@@ -629,8 +629,11 @@ mixin _AppStoreGain on _AppStoreContext, _AppStoreAccess, _AppStoreMixCopy {
   }
 
   String _gainReason(Map result) {
-    final message = result['message'];
-    if (message is String &&
+    final message = switch (result['message']) {
+      final String said => plainMessage(said),
+      _ => null,
+    };
+    if (message != null &&
         message.trim().isNotEmpty &&
         message.length <= 56 &&
         !message.contains('/') &&

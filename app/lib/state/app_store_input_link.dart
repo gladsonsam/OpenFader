@@ -211,7 +211,7 @@ mixin _AppStoreInputLink on _AppStoreContext {
     _reviewedPair = null;
     _finishPair(
       _pairRequest?.applying == true
-          ? 'Link uncertain. Check both inputs.'
+          ? 'Link not confirmed. Check both inputs.'
           : 'Pair review unavailable.',
     );
   }

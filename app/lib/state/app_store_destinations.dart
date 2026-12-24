@@ -344,7 +344,7 @@ mixin _AppStoreDestinations on _AppStoreContext {
           if (guard != null) {
             _finishDestinationEdit(
               id,
-              'Could not send output setting. ${plainError(error)} Its result is uncertain.',
+              'Could not send output setting. ${plainError(error)} Check the mixer.',
             );
           }
           if (!_presetDisposed) _noteTransportError(error);
@@ -437,7 +437,7 @@ mixin _AppStoreDestinations on _AppStoreContext {
       if (now >= entry.value.deadline) {
         _finishDestinationEdit(
           entry.key,
-          'Command result or verified state did not arrive. The destination setting may have changed.',
+          'The mixer did not confirm that change. Check the mixer.',
         );
       }
     }
