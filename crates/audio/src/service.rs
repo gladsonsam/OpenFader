@@ -509,6 +509,7 @@ struct PlaybackOutput {
 /// Fills an output stream.
 trait OutputSource: Send + 'static {
     fn fill<T: cpal::SizedSample + cpal::FromSample<f32>>(&mut self, output: &mut [T]);
+    fn note_delay(&mut self, _info: &cpal::OutputCallbackInfo) {}
     /// Counts what the driver reports as lost.
     fn dropouts(&self) -> Arc<AtomicU64> {
         Arc::default()
@@ -528,6 +529,11 @@ impl OutputSource for (PlaybackOutput, Option<Mixdown>) {
 impl OutputSource for crate::live_insert::Engine {
     fn fill<T: cpal::SizedSample + cpal::FromSample<f32>>(&mut self, output: &mut [T]) {
         self.render(output);
+    }
+    fn note_delay(&mut self, info: &cpal::OutputCallbackInfo) {
+        let time = info.timestamp();
+        let delay = time.playback.saturating_duration_since(time.callback);
+        crate::live_insert::Engine::note_delay(self, delay);
     }
 }
 impl PlaybackOutput {
@@ -1633,7 +1639,10 @@ impl RecorderService {
                 device
                     .build_input_stream(
                         config,
-                        move |data: &[$sample], _| callback.process(data),
+                        move |data: &[$sample], info: &cpal::InputCallbackInfo| {
+                            callback.note_delay(info);
+                            callback.process(data);
+                        },
                         move |e| {
                             if err_closing.load(Ordering::Acquire) {
                                 return;
@@ -2256,7 +2265,10 @@ impl RecorderService {
                 device
                     .build_output_stream(
                         config,
-                        move |data: &mut [$sample], _| output.fill(data),
+                        move |data: &mut [$sample], info: &cpal::OutputCallbackInfo| {
+                            output.note_delay(info);
+                            output.fill(data);
+                        },
                         move |e| {
                             if e.kind() == cpal::ErrorKind::Xrun {
                                 dropouts.fetch_add(1, Ordering::Relaxed);

@@ -27,7 +27,7 @@ use std::{
     io,
     path::PathBuf,
     sync::{
-        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering},
         Arc, Mutex, MutexGuard,
     },
     thread::{self, JoinHandle},
@@ -40,12 +40,15 @@ type Frame = [i32; MAX_CHANNELS];
 const CHUNK: usize = 256;
 /// Largest block a device may ask for.
 const LARGEST: usize = 8192;
-/// Late blocks in a row until a chain is given up.
-const MOST_MISSES: u32 = 8;
+/// Late blocks in a row until a chain is given up, and the least time for it as
+/// a part of a second: with small blocks a short hiccup is many of them.
+const MOST_MISSES: usize = 8;
+const LEAST_TIME: usize = 25;
 /// A chain that is late again and again without that is given up too. A late
-/// block costs `LATE`, a good one pays back 1: more than every ninth is too much.
-const LATE: u32 = 8;
-const MOST_LATE: u32 = 32 * LATE;
+/// frame costs `LATE`, a good one pays back 1: more than every ninth is too much.
+const LATE: usize = 8;
+const MOST_LATE: usize = 32;
+const LEAST_LATE_TIME: usize = 6;
 /// A louder sample is a fault of the plugin, +24 dBFS.
 const LOUDEST: f32 = 15.848_932;
 const LOWEST_DB: f64 = -60.0;
@@ -159,6 +162,11 @@ pub struct InsertStatus {
     /// What this adds to the delay of the interface and the plugins.
     pub delay_frames: u32,
     pub delay_ms: f32,
+    /// Delay of the interface itself, as its driver tells; 0 while unknown.
+    #[serde(default)]
+    pub input_frames: u32,
+    #[serde(default)]
+    pub output_frames: u32,
     pub missed_blocks: u64,
     /// How often the signal had to stop and fade in again.
     pub interruptions: u64,
@@ -199,6 +207,11 @@ struct Shared {
     beats: AtomicU64,
     block: AtomicU32,
     delay: AtomicU32,
+    /// Of the interface itself, as its driver tells.
+    input_delay: AtomicU32,
+    output_delay: AtomicU32,
+    /// Thread of the input callback, 0 before the first frame.
+    input_thread: AtomicUsize,
     misses: AtomicU64,
     gaps: AtomicU64,
     slots: [Slot; MAX_CHANNELS],
@@ -279,8 +292,11 @@ struct Chain {
     /// It has the frames for this callback.
     good: bool,
     primed: bool,
-    misses: u32,
-    late: u32,
+    /// It was of use before, so it has no excuse for a slow start.
+    proven: bool,
+    /// Frames it was late for: in a row, and in all.
+    missed: usize,
+    late: usize,
     /// Frames it was waited for before it was of use.
     waited: usize,
     dead: bool,
@@ -308,7 +324,8 @@ impl Chain {
             longest: rate,
             good: false,
             primed: false,
-            misses: 0,
+            proven: false,
+            missed: 0,
             late: 0,
             waited: 0,
             dead: false,
@@ -389,20 +406,26 @@ impl Chain {
             return false;
         }
         self.good = self.from <= play && self.to >= play + frames as u64;
+        let most = (MOST_MISSES * frames).max(rate / LEAST_TIME);
         let mut missed = false;
         if self.good {
-            self.primed = true;
-            self.misses = 0;
-            self.late = self.late.saturating_sub(1);
+            (self.primed, self.proven) = (true, true);
+            self.missed = 0;
+            self.late = self.late.saturating_sub(frames);
             self.waited = self.waited.saturating_sub(frames);
         } else if self.primed {
             missed = true;
-            self.misses += 1;
-            self.late += LATE;
-            self.dead = self.misses >= MOST_MISSES || self.late >= MOST_LATE;
+            self.missed += frames;
+            self.late += LATE * frames;
+            let late = (MOST_LATE * frames).max(rate / LEAST_LATE_TIME);
+            self.dead = self.missed >= most || self.late >= LATE * late;
         } else {
             self.waited += frames;
             self.dead = self.waited > 2 * rate + self.latency;
+        }
+        // All places can be taken before that; then nothing is sent or missed.
+        if let (true, Some(sent)) = (self.proven, self.sent.front()) {
+            self.dead |= play.saturating_sub(sent.start) >= most as u64;
         }
         if !self.dead {
             self.send(at, frames, planes);
@@ -420,6 +443,9 @@ struct Return {
     track: Track,
     guard: Guard,
     latency: usize,
+    /// The delay before the last change, and the way from it to the new one.
+    before: usize,
+    turned: f32,
     patience: usize,
     /// Smoothed level, and the fade from silence.
     gain: f32,
@@ -454,6 +480,8 @@ impl Return {
             track: Track::new(rate as u32),
             guard: Guard::new(rate),
             latency: 0,
+            before: 0,
+            turned: 1.0,
             patience: PATIENCE * rate,
             gain: 0.0,
             fade: 0.0,
@@ -538,17 +566,34 @@ impl Return {
             self.track.presence = f32::from(u8::from(covered));
             self.gain = level;
         }
-        if let Some((chain, _)) = wet {
-            self.latency = chain.latency;
-        } else if !covered && self.track.presence == 0.0 {
-            self.latency = 0;
+        let latency = match wet {
+            Some((chain, _)) => chain.latency,
+            None if !covered && self.track.presence == 0.0 => 0,
+            None => self.latency,
+        };
+        if self.fade == 0.0 {
+            (self.latency, self.turned) = (latency, 1.0);
+        } else if self.turned == 1.0 && latency != self.latency {
+            // Heard already: a jump in time would click.
+            self.before = std::mem::replace(&mut self.latency, latency);
+            self.turned = 0.0;
         }
         slot.latency.store(self.latency as u32, Ordering::Relaxed);
 
         let n = block.len();
         let (mut dry, mut processed) = ([0.0; CHUNK], [0.0; CHUNK]);
         let (dry, processed) = (&mut dry[..n], &mut processed[..n]);
+        let near = 100.0 / now.rate as f32;
         self.dry.read(at - self.latency as u64, dry);
+        if self.turned < 1.0 {
+            let mut old = [0.0; CHUNK];
+            let old = &mut old[..n];
+            self.dry.read(at - self.before as u64, old);
+            for (dry, old) in dry.iter_mut().zip(old.iter()) {
+                self.turned = (self.turned + near).min(1.0);
+                *dry = old * (1.0 - self.turned) + *dry * self.turned;
+            }
+        }
         if let Some((chain, index)) = wet {
             chain.wet[index].read(at, processed);
         }
@@ -556,7 +601,6 @@ impl Return {
         let wet = wet.is_some().then_some(&*processed);
         self.track.render(dry, wet, block, now.rate);
 
-        let near = 100.0 / now.rate as f32;
         let mut reason = 0;
         for (sample, dry) in block.iter_mut().zip(dry.iter()) {
             let signal = if sample.is_finite() { *sample } else { 0.0 };
@@ -594,14 +638,54 @@ enum Retired {
 
 /// Input side. A full ring means that the output does not run; the frames are
 /// dropped then and nothing else happens.
-pub(crate) struct InsertTap(rtrb::Producer<Frame>);
+pub(crate) struct InsertTap {
+    ring: rtrb::Producer<Frame>,
+    shared: Arc<Shared>,
+    rate: u32,
+    known: bool,
+}
+
+/// A number no other living thread has, never 0. Neither locks nor allocates.
+fn this_thread() -> usize {
+    thread_local!(static HERE: u8 = const { 0 });
+    HERE.with(|here| std::ptr::from_ref(here).addr())
+}
+
+fn frames_of(time: Duration, rate: u32) -> u32 {
+    (time.as_secs_f64() * f64::from(rate)).round() as u32
+}
 
 impl InsertTap {
     pub(crate) fn push(&mut self, samples: &[i32]) {
+        if !std::mem::replace(&mut self.known, true) {
+            let thread = &self.shared.input_thread;
+            thread.store(this_thread(), Ordering::Release);
+        }
         let mut frame = [0; MAX_CHANNELS];
         let n = samples.len().min(MAX_CHANNELS);
         frame[..n].copy_from_slice(&samples[..n]);
-        let _ = self.0.push(frame);
+        let _ = self.ring.push(frame);
+    }
+
+    /// How old the frames of this callback are, once for each.
+    pub(crate) fn note_delay(&mut self, delay: Duration) {
+        let frames = frames_of(delay, self.rate);
+        self.shared.input_delay.store(frames, Ordering::Relaxed);
+    }
+}
+
+/// Plugins get real-time priority where the system allows it. A callback of the
+/// interface has to come before them, or they could hold up a recording. Called
+/// once by each callback thread; it does not wait.
+pub(crate) fn above_plugins() {
+    // The other systems give their callback threads such a priority.
+    #[cfg(target_os = "linux")]
+    // SAFETY: valid values for the calling thread. A refusal changes nothing.
+    unsafe {
+        let mut param: libc::sched_param = std::mem::zeroed();
+        param.sched_priority = 20;
+        let policy = libc::SCHED_FIFO | libc::SCHED_RESET_ON_FORK;
+        libc::sched_setscheduler(0, policy, &param);
     }
 }
 
@@ -615,7 +699,13 @@ struct Clock {
     lowest: usize,
     window: usize,
     last_gap: Option<u64>,
+    /// Fewest frames left over since then, without the last second: a gap
+    /// empties the ring before it is one.
+    spare: usize,
 }
+
+/// Seconds without a gap that show how much of a larger cushion is not needed.
+const CALM: u64 = 60;
 
 /// Lives in the output callback.
 pub(crate) struct Engine {
@@ -625,8 +715,11 @@ pub(crate) struct Engine {
     retired: rtrb::Producer<Retired>,
     outputs: usize,
     rate: usize,
-    /// Both callbacks come one after the other from one driver.
+    /// Both callbacks come one after the other on one thread.
     together: bool,
+    /// Whether that is so was looked at.
+    compared: bool,
+    raised: bool,
     /// The new block, `LARGEST` frames for each input.
     planes: Vec<f32>,
     chains: [Option<Box<Chain>>; MAX_CHANNELS],
@@ -639,6 +732,9 @@ pub(crate) struct Engine {
 
 impl Engine {
     pub(crate) fn render<T: cpal::SizedSample + cpal::FromSample<f32>>(&mut self, out: &mut [T]) {
+        if !std::mem::replace(&mut self.raised, true) {
+            above_plugins();
+        }
         out.fill(T::EQUILIBRIUM);
         self.shared.beats.fetch_add(1, Ordering::Relaxed);
         self.obey();
@@ -684,6 +780,12 @@ impl Engine {
             self.at += frames as u64;
         }
         self.clear(closing);
+    }
+
+    /// How long until the frames of this callback are heard.
+    pub(crate) fn note_delay(&mut self, delay: Duration) {
+        let frames = frames_of(delay, self.rate as u32);
+        self.shared.output_delay.store(frames, Ordering::Relaxed);
     }
 
     fn obey(&mut self) {
@@ -733,6 +835,15 @@ impl Engine {
             self.clock.waiting = true;
             self.interrupt();
         }
+        if !self.compared {
+            // Before the first frame, so nothing was heard yet.
+            let input = self.shared.input_thread.load(Ordering::Acquire);
+            self.compared = input != 0;
+            if input == this_thread() {
+                self.together = true;
+                self.clock.cushion = 0;
+            }
+        }
         let ready = self.input.slots();
         let clock = &mut self.clock;
         let wanted = frames + clock.cushion;
@@ -750,14 +861,19 @@ impl Engine {
         } else if ready < frames {
             clock.waiting = true;
             clock.starved = 0;
-            // Once may be chance; twice within 10 s needs a larger cushion.
-            let again = clock
-                .last_gap
-                .is_some_and(|at| self.at - at < 10 * self.rate as u64);
-            if again {
+            // Once may be chance; twice within 10 s needs a larger cushion. What
+            // was never used of it goes again: here the sound stops anyway.
+            let rate = self.rate as u64;
+            let since = clock.last_gap.map_or(u64::MAX, |at| self.at - at);
+            if since < 10 * rate {
                 let more = clock.cushion.max(frames);
                 clock.cushion = (clock.cushion + more).min(LARGEST);
+            } else if since > CALM * rate {
+                let least = if self.together { 0 } else { self.delay };
+                let unused = clock.spare.min(clock.cushion) / 2;
+                clock.cushion = (clock.cushion - unused).max(least);
             }
+            clock.spare = usize::MAX;
             clock.last_gap = Some(self.at);
             self.interrupt();
             return false;
@@ -797,6 +913,7 @@ impl Engine {
         clock.lowest = clock.lowest.min(self.input.slots());
         clock.window += frames;
         if clock.window >= self.rate {
+            clock.spare = clock.spare.min(clock.lowest);
             let extra = clock.lowest.saturating_sub(clock.cushion);
             (clock.lowest, clock.window) = (usize::MAX, 0);
             if extra >= frames {
@@ -1114,6 +1231,8 @@ impl Control {
             block: shared.block.load(Ordering::Relaxed),
             delay_frames: delay,
             delay_ms: delay as f32 * 1000.0 / self.rate as f32,
+            input_frames: shared.input_delay.load(Ordering::Relaxed),
+            output_frames: shared.output_delay.load(Ordering::Relaxed),
             missed_blocks: shared.misses.load(Ordering::Relaxed),
             interruptions: shared.gaps.load(Ordering::Relaxed),
             returns: entries
@@ -1147,8 +1266,8 @@ pub(crate) struct InsertSetup {
     pub(crate) inputs: usize,
     pub(crate) outputs: usize,
     pub(crate) rate: u32,
-    /// Both callbacks come one after the other from one driver, the input
-    /// first. Else the output stays a block behind, against jitter.
+    /// Both callbacks are known to come in turn on one thread. Else the engine
+    /// looks; on two threads the output stays a block behind, against jitter.
     pub(crate) together: bool,
     pub(crate) switch: InsertSwitch,
     pub(crate) input_failed: Arc<AtomicBool>,
@@ -1194,6 +1313,9 @@ impl LiveInserts {
             beats: AtomicU64::new(0),
             block: AtomicU32::new(0),
             delay: AtomicU32::new(0),
+            input_delay: AtomicU32::new(0),
+            output_delay: AtomicU32::new(0),
+            input_thread: AtomicUsize::new(0),
             misses: AtomicU64::new(0),
             gaps: AtomicU64::new(0),
             slots: std::array::from_fn(slot),
@@ -1213,6 +1335,8 @@ impl LiveInserts {
             outputs,
             rate: rate as usize,
             together,
+            compared: together,
+            raised: false,
             planes: vec![1.0; inputs * LARGEST],
             chains: std::array::from_fn(|_| None),
             returns: std::array::from_fn(|_| None),
@@ -1223,11 +1347,18 @@ impl LiveInserts {
                 lowest: usize::MAX,
                 window: 0,
                 last_gap: None,
+                spare: usize::MAX,
             },
             // Far from zero, so that an earlier frame always has a number.
             at: 1 << 40,
             delay: 0,
             silent: 0,
+        };
+        let tap = InsertTap {
+            ring: tap,
+            shared: shared.clone(),
+            rate,
+            known: false,
         };
         let control = Arc::new(Mutex::new(Control {
             shared,
@@ -1258,7 +1389,7 @@ impl LiveInserts {
             done,
             worker: Some(worker),
         };
-        Ok((new, engine, InsertTap(tap)))
+        Ok((new, engine, tap))
     }
 
     pub(crate) fn arm(&self, request: &InsertRequest, stamp: u32) -> io::Result<()> {

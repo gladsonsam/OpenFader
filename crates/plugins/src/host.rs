@@ -5,6 +5,7 @@ use crate::{
     host_loop::{with_pool, EventLoop},
     link::{self, ChainServer, LinkInfo, HUNG_AFTER},
     model::{Format, MAX_BLOCK, MAX_CHAIN_CHANNELS},
+    priority,
     protocol::{ChainStatus, Event, Notice, Op, Reply, Request},
     shm,
     wake::Ringer,
@@ -224,8 +225,8 @@ fn run_audio(
     stop: &AtomicBool,
     signs: &Signs,
 ) -> Runner {
-    raise_priority();
     let info = server.info();
+    priority::raise(info.sample_rate, info.max_block);
     let channel = || vec![0.0; info.max_block as usize];
     let mut audio: Vec<Vec<f32>> = (0..info.channels).map(|_| channel()).collect();
     runner.quiet();
@@ -245,50 +246,6 @@ fn run_audio(
         }
     }
     runner
-}
-
-/// As far as it is allowed without special rights.
-fn raise_priority() {
-    #[cfg(target_os = "linux")]
-    // SAFETY: valid values for the calling thread. A refusal changes nothing.
-    unsafe {
-        let mut param: libc::sched_param = std::mem::zeroed();
-        param.sched_priority = 10;
-        let policy = libc::SCHED_FIFO | libc::SCHED_RESET_ON_FORK;
-        libc::sched_setscheduler(0, policy, &param);
-    }
-    #[cfg(target_os = "macos")]
-    // SAFETY: applies to the calling thread only.
-    unsafe {
-        libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE, 0);
-    }
-    #[cfg(windows)]
-    // SAFETY: the function is taken from the system's own library and called
-    // with its documented signature; the names end with a zero.
-    unsafe {
-        use crate::wake::wide;
-        use windows_sys::Win32::System::{
-            LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32},
-            Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL},
-        };
-        type Set = unsafe extern "system" fn(*const u16, *mut u32) -> *mut std::ffi::c_void;
-        let library = LoadLibraryExW(
-            wide("avrt.dll").as_ptr(),
-            std::ptr::null_mut(),
-            LOAD_LIBRARY_SEARCH_SYSTEM32,
-        );
-        let mut done = false;
-        if !library.is_null() {
-            let name = c"AvSetMmThreadCharacteristicsW".as_ptr();
-            if let Some(set) = GetProcAddress(library, name.cast()) {
-                let set = std::mem::transmute::<unsafe extern "system" fn() -> isize, Set>(set);
-                done = !set(wide("Pro Audio").as_ptr(), &mut 0).is_null();
-            }
-        }
-        if !done {
-            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
-        }
-    }
 }
 
 struct Output(File);

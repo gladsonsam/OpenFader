@@ -23,6 +23,8 @@ mod host_loop;
 #[cfg(all(feature = "host", target_os = "macos"))]
 mod objc;
 #[cfg(feature = "host")]
+mod priority;
+#[cfg(feature = "host")]
 pub mod render;
 pub mod scan;
 #[cfg(feature = "host")]

@@ -359,6 +359,7 @@ impl Runner {
         let k = (time / LOAD_TIME).min(1.0);
         let mut before = Instant::now();
         for unit in &mut self.units {
+            flush_denormals();
             unit.process(audio, frames);
             let now = Instant::now();
             unit.load += ((now - before).as_secs_f32() / time - unit.load) * k;
@@ -571,7 +572,7 @@ fn take_unit(units: &mut Vec<Unit>, key: Key, to: &mut Vec<Unit>) {
 }
 
 /// Very small numbers make some processors a hundred times slower. Plugins may
-/// change this setting, so it is made before every block.
+/// change this setting, so it is made before each of them.
 fn flush_denormals() {
     // SAFETY: sets the two flush bits of this thread's floating point control
     // register and leaves the others alone.
