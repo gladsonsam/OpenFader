@@ -835,6 +835,20 @@ impl OscSession {
         self.renew.notify_one();
     }
 
+    /// Whether this device reaches the mixer from another address now, as after
+    /// a change of the network. The socket keeps the one it was opened with, so
+    /// no answer can come any more. This sends nothing.
+    pub fn address_changed(&self) -> bool {
+        let (Ok(own), Ok(peer)) = (self.socket.local_addr(), self.socket.peer_addr()) else {
+            return false;
+        };
+        let now = std::net::UdpSocket::bind("0.0.0.0:0").and_then(|socket| {
+            socket.connect(peer)?;
+            socket.local_addr()
+        });
+        now.is_ok_and(|now| now.ip() != own.ip())
+    }
+
     /// When this mixer leaves requests unanswered.
     pub fn silence(&self) -> Arc<crate::edit::Silence> {
         self.silence.clone()

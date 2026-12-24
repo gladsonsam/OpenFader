@@ -93,6 +93,14 @@ impl Dl32sDriver {
         self.silence.lock().unwrap().silent_for()
     }
 
+    /// Whether the connection to this mixer is closed. Not known while the
+    /// session is in use.
+    pub fn connection_ended(&self) -> bool {
+        self.session.try_lock().is_ok_and(|session| {
+            session.as_ref().is_some_and(|session| !session.is_alive())
+        })
+    }
+
     /// The live session, locked for the guard's lifetime.
     pub(super) async fn session(&self) -> anyhow::Result<LiveSession<'_>> {
         let guard = self.session.lock().await;

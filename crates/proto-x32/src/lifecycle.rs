@@ -428,6 +428,12 @@ impl X32Driver {
         }
     }
 
+    /// Whether the connection to this mixer cannot work any more.
+    pub fn connection_ended(&self) -> bool {
+        let link = self.link.read().unwrap();
+        link.as_ref().is_some_and(|link| link.session.address_changed())
+    }
+
     pub fn hold_writes(&self, hold: bool) {
         if let Some(link) = self.link.read().unwrap().as_ref() {
             link.session.hold_writes(hold);

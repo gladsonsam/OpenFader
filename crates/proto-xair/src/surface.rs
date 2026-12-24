@@ -298,6 +298,12 @@ impl XAirDriver {
         }
     }
 
+    /// Whether the connection to this mixer cannot work any more.
+    pub fn connection_ended(&self) -> bool {
+        let session = self.health_session.lock().unwrap().1.upgrade();
+        session.is_some_and(|session| session.address_changed())
+    }
+
     pub fn hold_writes(&self, hold: bool) {
         if let Some(session) = self.health_session.lock().unwrap().1.upgrade() {
             session.hold_writes(hold);
