@@ -17,8 +17,9 @@ mod groups;
 mod presets;
 pub(super) use groups::{group_capabilities, group_capture, group_move};
 
-/// Channels that are read at the same time.
-const AT_ONCE: usize = 4;
+/// Channels that are read at the same time. The session limits how many of
+/// their reads are under way, by what the network and the mixer carry.
+const AT_ONCE: usize = 16;
 /// How often a setting is sent before the mixer counts as not taking it.
 const TRIES: usize = 3;
 
@@ -224,10 +225,14 @@ async fn contribution<D: DynDriver + ?Sized>(
             None => Ok(None),
         }
     };
-    let ((level, on), pan, tap) = tokio::try_join!(side(&mix.members[0]), pan, tap)?;
-    let mut same = true;
+    let mut rest = Vec::new();
     for key in &mix.members[1..] {
-        let (other, other_on) = side(key).await?;
+        rest.push(side(key));
+    }
+    let ((level, on), others, pan, tap) =
+        tokio::try_join!(side(&mix.members[0]), try_join_all(rest), pan, tap)?;
+    let mut same = true;
+    for (other, other_on) in others {
         let levels = (ParamValue::Float(other), ParamValue::Float(level));
         same &= other_on == on && agrees(drv, &lead.level, &levels.0, &levels.1);
     }
