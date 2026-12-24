@@ -310,11 +310,16 @@ class ShellJoinHostStore extends ChangeNotifier implements JoinHostStore {
         await _host.remoteAdminRequest('clients'),
       );
       if (_disposed || !_open || turn != _turn) return;
+      if (view == null) {
+        // The part that runs in the background is from before an update.
+        throw const HostRequestException(
+          'Quit OpenFader on this computer and open it again.',
+        );
+      }
       _seen(status);
       final before = access;
       access = view;
       if (before != null &&
-          view != null &&
           (before.driver != view.driver || before.epoch != view.epoch)) {
         // Other channels and mixes now.
         strips = role == RemoteRole.musician ? _allSources : const {};
