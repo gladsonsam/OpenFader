@@ -74,6 +74,9 @@ pub fn root(strip: StripId) -> anyhow::Result<(String, StripKind)> {
 
 // This is OpenFader's lossless normalized representation, NOT WING's raw OSC
 // position. All wire writes use dB. Dart wingLaw must use these same endpoints.
+/// Tenths of a dB from the bottom of a fader to its top.
+pub const FADER_TENTHS: u16 = 1540;
+
 pub fn fader_db(v: f32) -> anyhow::Result<f32> {
     anyhow::ensure!(
         v.is_finite() && (0.0..=1.0).contains(&v),

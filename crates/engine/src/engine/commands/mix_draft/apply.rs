@@ -370,7 +370,7 @@ impl Engine {
                         self.draft_receipts_current(&receipts)
                             && driver.topology() == original.topology
                             && driver
-                                .fader_grid()
+                                .mix_draft_grid()
                                 .is_some_and(|g| {
                                     g.intervals == original.intervals
                                         && g.scale_bits() == original.scale_bits
@@ -484,6 +484,17 @@ impl Engine {
     }
 
     fn draft_receipts_current(&self, receipts: &[ParamUpdate]) -> bool {
+        let grid = self.active_drv().mix_draft_grid();
+        // A mixer without steps returns a level with a tiny error.
+        let same = |cached: &Value, sent: &ParamValue| {
+            let step = |value: f64| grid.map(|grid| grid.readback(value as f32));
+            match (cached.as_f64(), sent) {
+                (Some(cached), ParamValue::Float(sent)) if grid.is_some() => {
+                    step(cached) == step(f64::from(*sent))
+                }
+                _ => *cached == param_value_json(sent),
+            }
+        };
         let sync = self.sync_state.lock().unwrap();
         let cache = self.param_cache.read().unwrap();
         receipts.iter().all(|r| {
@@ -492,8 +503,10 @@ impl Engine {
                     .received
                     .get(&(r.strip.0, r.param.clone()))
                     .is_some_and(|(at, _)| *at >= r.received_at)
-                && cache.get(&r.strip.0).and_then(|row| row.get(&r.param))
-                    == Some(&param_value_json(&r.value))
+                && cache
+                    .get(&r.strip.0)
+                    .and_then(|row| row.get(&r.param))
+                    .is_some_and(|cached| same(cached, &r.value))
         })
     }
 }

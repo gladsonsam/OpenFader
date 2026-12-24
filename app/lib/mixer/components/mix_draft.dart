@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/mix_draft.dart';
 import '../../core/plain_key.dart';
+import '../../u4law.dart' show dbToPos, faderDb;
 import '../../ui/console.dart';
 import '../design.dart';
 
@@ -19,6 +20,16 @@ Future<void> showMixDraft(BuildContext context, MixDraftStore store) async {
     store.cancelMixDraft();
   }
 }
+
+/// Where a step is on the slider. Steps that are even in dB are laid out like
+/// the faders of the mixer page.
+double _positionOf(MixDraft draft, int tick) => draft.grid.evenDb
+    ? dbToPos(draft.dbAt(tick))
+    : tick / draft.intervals;
+
+int _tickAt(MixDraft draft, double position) => draft.grid.evenDb
+    ? draft.grid.tickOf(faderDb(position))
+    : (position * draft.intervals).round();
 
 class _DraftView extends StatefulWidget {
   final MixDraftStore store;
@@ -454,7 +465,7 @@ class _DraftViewState extends State<_DraftView> {
                         if (!open) ...[
                           const SizedBox(height: 9),
                           LinearProgressIndicator(
-                            value: tick / draft.intervals,
+                            value: _positionOf(draft, tick),
                             minHeight: 2,
                             color: row.levelChanged ? p.accent : p.bus,
                             backgroundColor: p.control,
@@ -480,8 +491,8 @@ class _DraftViewState extends State<_DraftView> {
         active == row.key &&
         current.draft?.captureId == draft.captureId &&
         current.canEdit;
-    void move(double next) {
-      if (currentInput()) store.editMixDraftFader(row.key, next.round());
+    void move(int next) {
+      if (currentInput()) store.editMixDraftFader(row.key, next);
     }
 
     Widget step(int by) => ConsoleKey(
@@ -490,7 +501,7 @@ class _DraftViewState extends State<_DraftView> {
       semanticLabel: by < 0 ? 'Lower one step' : 'Raise one step',
       onPressed: state.canEdit && draft.grid.valid(tick + by)
           ? () {
-              if (identical(current.draft, draft)) move((tick + by).toDouble());
+              if (identical(current.draft, draft)) move(tick + by);
             }
           : null,
     );
@@ -511,16 +522,17 @@ class _DraftViewState extends State<_DraftView> {
             headed: true,
             label: row.source,
             text: draft.labelAt(tick),
-            spoken: (v) => draft.labelAt(v.round()),
+            spoken: (v) => draft.labelAt(_tickAt(draft, v)),
             showValue: false,
-            value: tick.toDouble(),
+            value: _positionOf(draft, tick),
             min: 0,
-            max: draft.intervals.toDouble(),
-            increment: 1 / draft.intervals,
+            max: 1,
+            // At least one step of the draft everywhere.
+            increment: draft.grid.evenDb ? .0025 : 1 / draft.intervals,
             fillFromStart: true,
             resetEnabled: false,
             enabled: state.canEdit,
-            onChanged: move,
+            onChanged: (v) => move(_tickAt(draft, v)),
           ),
           ConsoleKeys(
             fill: true,

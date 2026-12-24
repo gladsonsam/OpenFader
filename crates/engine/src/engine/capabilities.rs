@@ -128,7 +128,17 @@ impl Engine {
                     frame.presentations.insert(0, json!({ "detents": runs }));
                 }
                 if def.id == "fader" {
-                    if let Some(grid) = self.drv(&driver).fader_grid().filter(|g| g.valid()) {
+                    let drv = self.drv(&driver);
+                    let steps = drv.fader_grid();
+                    let own = drv.mix_draft_grid().filter(|_| drv.mix_draft_connection().is_some());
+                    for (name, grid) in [
+                        ("fader_quantization", steps),
+                        // Only where a draft has steps of its own.
+                        ("draft_quantization", own.filter(|_| own != steps)),
+                    ] {
+                        let Some(grid) = grid.filter(|g| g.valid()) else {
+                            continue;
+                        };
                         let rule = match grid.rounding {
                             FaderRounding::Truncate(scale) => json!({
                                 "intervals": grid.intervals, "truncate_scale": scale
@@ -137,7 +147,7 @@ impl Engine {
                                 "intervals": grid.intervals, "nearest": true
                             }),
                         };
-                        frame.presentations.insert(0, json!({ "fader_quantization": rule }));
+                        frame.presentations.insert(0, json!({ name: rule }));
                     }
                 }
                 if let Some((intervals, logarithmic)) = self.drv(&driver).param_grid(def.id) {

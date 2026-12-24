@@ -190,7 +190,8 @@ mixin _AppStoreMixDrafts
 
   _DraftOwner? get _draftOwner {
     final prefs = PrefsService.instance;
-    final epoch = engine.syncEpoch, grid = _faderGrid;
+    final epoch = engine.syncEpoch,
+        grid = FaderQuantization.forDrafts(engine.parameterMetadata['fader']);
     if (_draftDisposed ||
         !engine.connected ||
         !engine.capsReady ||
@@ -293,7 +294,7 @@ mixin _AppStoreMixDrafts
         return false;
       }
       if (!applying &&
-          (draft.grid.tick(strip.fader) != row.originalTick ||
+          (!draft.grid.shows(strip.fader, row.originalTick!) ||
               strip.muted != row.originalMuted)) {
         return false;
       }

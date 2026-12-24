@@ -150,12 +150,19 @@ class FaderQuantization {
   final double? _scale;
   const FaderQuantization._(this.intervals, this._scale);
 
-  static FaderQuantization? fromMetadata(Map<String, dynamic>? metadata) {
+  static FaderQuantization? fromMetadata(Map<String, dynamic>? metadata) =>
+      _named(metadata, 'fader_quantization');
+
+  /// The steps of a mix draft. A mixer can have them only there.
+  static FaderQuantization? forDrafts(Map<String, dynamic>? metadata) =>
+      _named(metadata, 'draft_quantization') ?? fromMetadata(metadata);
+
+  static FaderQuantization? _named(Map<String, dynamic>? metadata, String name) {
     final rows = metadata?['presentations'];
     if (rows is! List) return null;
     final rule = rows.whereType<Map>()
-        .where((row) => row.containsKey('fader_quantization'))
-        .singleOrNull?['fader_quantization'];
+        .where((row) => row.containsKey(name))
+        .singleOrNull?[name];
     return fromRule(rule);
   }
 

@@ -1606,6 +1606,16 @@ pub trait DynDriver: Send + Sync {
     fn mix_draft_revision(&self, _strip: StripId) -> Option<u64> {
         None
     }
+    /// The steps that a draft uses. A mixer that takes any level can still
+    /// have them, without steps on its ordinary faders. A level between two
+    /// of them is shown as the nearer one, and only sent when it is changed.
+    fn mix_draft_grid(&self) -> Option<openfader_core::FaderGrid> {
+        self.fader_grid()
+    }
+    /// A position of a draft, only when it is one of those steps.
+    fn mix_draft_level(&self, value: f32) -> Option<openfader_core::layer_action::Number> {
+        self.layer_scene_number(openfader_core::layer_action::Control::Fader, value)
+    }
     async fn mix_draft_input(
         &self,
         _strip: StripId,

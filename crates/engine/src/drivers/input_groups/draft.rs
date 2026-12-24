@@ -14,6 +14,22 @@ const CHANGED: &str = "Input changed";
 /// How long to wait between reads while the mixer still has the old value.
 const WAITS: [u64; 3] = [40, 120, 300];
 
+/// The step of a draft that is nearest to a level.
+fn on_step<D: GroupedInputs>(drv: &D, value: f32) -> Result<Number> {
+    let steps = f32::from(drv.draft_steps().context("Drafts unavailable")?);
+    number(drv, (value * steps).round() / steps)
+}
+
+/// The same, only for a level that is on a step.
+pub(in crate::drivers) fn step<D: GroupedInputs>(drv: &D, value: f32) -> Option<Number> {
+    openfader_core::validate_fader(value).ok()?;
+    let at = value * f32::from(drv.draft_steps()?);
+    if (at - at.round()).abs() > steps::OFF_STEP {
+        return None;
+    }
+    on_step(drv, value).ok()
+}
+
 pub(in crate::drivers) async fn input<D: GroupedInputs>(
     drv: &D,
     strip: StripId,
@@ -46,7 +62,7 @@ pub(in crate::drivers) async fn input<D: GroupedInputs>(
         source,
         identity: Value::String(witness.clone()),
         source_witness: Some(witness),
-        fader: steps::clean_level(drv, fader).map_err(|_| UNAVAILABLE)?,
+        fader: on_step(drv, fader).map_err(|_| UNAVAILABLE)?,
         mute,
     })
 }
@@ -102,7 +118,7 @@ impl<D: GroupedInputs> DraftReview<D> {
             Control::Mute => Setting::Mute(flag(&*self.drv, strip, "mute").await?),
             _ => {
                 let now = level(&*self.drv, strip).await?;
-                Setting::Fader(steps::clean_level(&*self.drv, now)?)
+                Setting::Fader(on_step(&*self.drv, now)?)
             }
         })
     }
@@ -125,7 +141,7 @@ impl<D: GroupedInputs> PreparedMixDraft for DraftReview<D> {
         let was = match desired {
             Setting::Mute(_) => Setting::Mute(self.rows[at].1.mute),
             Setting::Fader(to) => {
-                let known = steps::saved(&*self.drv, Control::Fader, to.value);
+                let known = step(&*self.drv, to.value);
                 ensure!(known.as_ref() == Some(to), "Level unavailable");
                 Setting::Fader(self.rows[at].1.fader.clone())
             }

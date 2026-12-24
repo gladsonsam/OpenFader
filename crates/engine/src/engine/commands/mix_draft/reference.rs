@@ -44,7 +44,7 @@ pub(super) fn validate(
             let value = f32::from(tick) / f32::from(profile.intervals);
             if tick > profile.intervals
                 || !driver
-                    .layer_scene_number(Control::Fader, value)
+                    .mix_draft_level(value)
                     .is_some_and(|n| n.value == value)
             {
                 return Err(INVALID);

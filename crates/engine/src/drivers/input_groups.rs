@@ -36,6 +36,10 @@ pub(super) trait GroupedInputs: DynDriver {
     fn sourced(&self) -> &'static [&'static str];
     /// The equal steps of the whole fader travel, where they are known.
     fn level_steps(&self) -> Option<u16>;
+    /// The steps of a mix draft, where the fader itself has none.
+    fn draft_steps(&self) -> Option<u16> {
+        self.level_steps()
+    }
     /// The level at a position above the lowest one.
     fn level_db(&self, position: f32) -> Result<f32>;
     fn level_position(&self, db: f32) -> Result<f32>;
