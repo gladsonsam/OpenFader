@@ -7,6 +7,7 @@ use mixdown::{Mixdown, Mixed};
 use crate::{
     live_insert::{InsertRequest, InsertSetup, InsertStatus, InsertSwitch, LiveInserts},
     monitor::{MonitorConfig, MonitorRuntime, MonitorStatus},
+    plugin_links::PLUGIN_LINKS,
     plugin_playback::PluginPlayback,
     read_manifest, recover, ChannelLayout, DeviceInfo, TakeManifest, TakeWriter, MAX_CHANNELS,
 };
@@ -740,7 +741,8 @@ fn playback_worker(
     done: Arc<AtomicBool>,
     ready: Arc<AtomicBool>,
 ) -> io::Result<()> {
-    playback_worker_inner(producer, dir, manifest, (at, looping), done, ready, None)
+    let place = (dir, None);
+    playback_worker_inner(producer, place, manifest, (at, looping), done, ready, None)
 }
 
 /// Fade the end of a region before wrapping, and the end of the take before
@@ -759,9 +761,10 @@ pub(crate) fn edge_gain(at: u64, looping: Option<(u64, u64)>, frames: u64) -> f3
     outgoing.min(incoming)
 }
 
+/// `links` is the file that names the running plugins.
 pub(crate) fn playback_worker_inner(
     mut producer: rtrb::Producer<PlaybackPacket>,
-    dir: PathBuf,
+    (dir, links): (PathBuf, Option<PathBuf>),
     manifest: TakeManifest,
     initial: (u64, Option<(u64, u64)>),
     done: Arc<AtomicBool>,
@@ -770,7 +773,7 @@ pub(crate) fn playback_worker_inner(
 ) -> io::Result<()> {
     let audio_gain = crate::take_gain::linear(&manifest)? as f32;
     let capacity = producer.buffer().capacity();
-    let mut plugins = PluginPlayback::new(&dir, &manifest, audio_gain, capacity);
+    let mut plugins = PluginPlayback::new(&dir, links, &manifest, audio_gain, capacity);
     let (mut at, mut looping) = initial;
     let mut buffered = 0usize;
     let mut epoch = 0;
@@ -1338,7 +1341,7 @@ impl RecorderService {
             self.open_session_with(|_| {})?;
         }
         let selected = self.selected_info()?.id.clone();
-        let list = self.root.join("plugins/links.json");
+        let list = self.root.join(PLUGIN_LINKS);
         let switch = self.insert_switch.clone();
         let session = self
             .session
@@ -2421,10 +2424,12 @@ impl RecorderService {
         let at = self.position;
         let looping = self.loop_range;
         let worker_ready_epoch = ready_epoch.clone();
+        // Beside the take only when it is in the data folder.
+        let links = Some(self.root.join(PLUGIN_LINKS));
         let worker = thread::spawn(move || {
             playback_worker_inner(
                 producer,
-                dir,
+                (dir, links),
                 manifest,
                 (at, looping),
                 worker_done,
@@ -2751,7 +2756,7 @@ mod tests {
         let worker = thread::spawn(move || {
             playback_worker_inner(
                 producer,
-                dir,
+                (dir, None),
                 manifest,
                 (3, None),
                 worker_done,

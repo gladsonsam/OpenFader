@@ -2852,7 +2852,7 @@ async fn worker_with_config(
                                         let prep = crate::capture_client::CaptureClient::prepare(
                                             path,
                                             device,
-                                            root.clone(),
+                                            (root.clone(), folders.current().to_owned()),
                                             generation,
                                             Instant::now() + Duration::from_secs(30),
                                         );
@@ -3015,7 +3015,7 @@ async fn worker_with_config(
                                                     crate::capture_client::CaptureClient::prepare(
                                                         path,
                                                         device,
-                                                        folders.current().to_owned(),
+                                                        (root.clone(), folders.current().to_owned()),
                                                         generation,
                                                         Instant::now() + Duration::from_secs(30),
                                                     );
@@ -3297,7 +3297,7 @@ async fn worker_with_config(
                                                         let prep = crate::capture_client::CaptureClient::prepare(
                                                             path,
                                                             device,
-                                                            folders.current().to_owned(),
+                                                            (root.clone(), folders.current().to_owned()),
                                                             gen,
                                                             Instant::now() + Duration::from_secs(30),
                                                         );
@@ -3873,7 +3873,7 @@ async fn worker_with_config(
                                                     crate::capture_client::CaptureClient::prepare(
                                                         path,
                                                         device,
-                                                        folders.current().to_owned(),
+                                                        (root.clone(), folders.current().to_owned()),
                                                         generation,
                                                         asked + Duration::from_secs(30),
                                                     );

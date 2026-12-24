@@ -85,10 +85,11 @@ pub struct CaptureClient {
     cancelled: Arc<AtomicBool>,
 }
 impl CaptureClient {
+    /// `root` is the data folder, and takes are made in `folder`.
     pub fn prepare(
         helper: PathBuf,
         device: DeviceInfo,
-        root: PathBuf,
+        (root, folder): (PathBuf, PathBuf),
         generation: u64,
         deadline: Instant,
     ) -> CapturePreparation {
@@ -105,7 +106,7 @@ impl CaptureClient {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .push(child.line());
-                let prepare = json!({"op":"prepare", "device":device, "root":root, "generation":generation, "request_seq":0u64});
+                let prepare = json!({"op":"prepare", "device":device, "root":root, "take_folder":folder, "generation":generation, "request_seq":0u64});
                 let result = exchange(
                     &mut child, &prepare, "READY", generation, deadline, &flag, true,
                 );
@@ -529,7 +530,8 @@ mod tests {
         }
     }
     fn prepare(path: PathBuf, deadline: Instant) -> CapturePreparation {
-        CaptureClient::prepare(path, device(), PathBuf::from("/tmp"), 7, deadline)
+        let root = PathBuf::from("/tmp");
+        CaptureClient::prepare(path, device(), (root.clone(), root), 7, deadline)
     }
     #[tokio::test]
     async fn protocol_and_stale_generation() {
