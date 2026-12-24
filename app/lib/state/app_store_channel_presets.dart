@@ -244,14 +244,18 @@ mixin _AppStoreChannelPresets
   }
 
   @override
-  Future<List<SavedChannelPreset>> channelPresets(
+  Future<PresetList<SavedChannelPreset>> channelPresets(
     ChannelPresetMenu menu,
   ) async {
     final ticket = _channelPresetTicket;
     _requireMenu(menu, ticket);
     final items = await _channelStorage(_channelPresets.load);
     final read = _requireMenu(menu, ticket);
-    return List.unmodifiable(items.reversed.where(read.scope.fits));
+    return presetsThatFit(
+      items.reversed,
+      fits: read.scope.fits,
+      sameMixer: (item) => item.driver == read.scope.driver,
+    );
   }
 
   int _beginChannelOperation(

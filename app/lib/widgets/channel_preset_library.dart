@@ -29,6 +29,7 @@ class ChannelPresetPanelState extends State<ChannelPresetPanel> {
   final _chosen = <ChannelSegment>{};
   ChannelPresetMenu? _menu;
   List<SavedChannelPreset> _items = const [];
+  String? _others;
   SavedChannelPreset? _item;
   SavedChannelPreset? _managing;
   ChannelProcessingPaste? _review;
@@ -87,7 +88,8 @@ class ChannelPresetPanelState extends State<ChannelPresetPanel> {
   Future<void> _reload() async {
     final items = await _store.channelPresets(_menu!);
     if (!mounted) return;
-    _items = items;
+    _items = items.fit;
+    _others = items.others;
     _managing = null;
     _page = _Page.library;
     _item = null;
@@ -332,6 +334,9 @@ class ChannelPresetPanelState extends State<ChannelPresetPanel> {
     final menu = _menu;
     final valid = menu != null && _store.channelPresetsCurrent(menu);
     final feedback = _error ?? _message;
+    final others = valid && _page == _Page.library && _items.isEmpty
+        ? _others
+        : null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
@@ -340,9 +345,12 @@ class ChannelPresetPanelState extends State<ChannelPresetPanel> {
         ConsoleStatusLine(
           _busy
               ? null
-              : feedback ?? (valid ? null : 'Channel changed. Reopen presets.'),
+              : feedback ??
+                    (valid ? others : 'Channel changed. Reopen presets.'),
           tone: _error != null || !valid
               ? ConsoleTextTone.danger
+              : feedback == null
+              ? ConsoleTextTone.muted
               : ConsoleTextTone.accent,
           padding: const EdgeInsets.symmetric(vertical: AppDesign.spaceXs),
         ),

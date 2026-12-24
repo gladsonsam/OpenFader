@@ -517,7 +517,7 @@ mixin _AppStorePresets on _AppStoreContext {
       preset.kind == target.kind;
 
   @override
-  Future<List<ProcessorPreset>> loadProcessorPresets(
+  Future<PresetList<ProcessorPreset>> loadProcessorPresets(
       ProcessorPresetTarget target) async {
     final error = presetTargetError(target);
     if (error != null) throw StateError(error);
@@ -552,10 +552,15 @@ mixin _AppStorePresets on _AppStoreContext {
         ),
       );
     }
-    return List<ProcessorPreset>.unmodifiable([
-      ...factory,
-      ...presets.where((preset) => _presetCompatible(target, preset)),
-    ]);
+    final own = presetsThatFit(
+      presets.where((preset) => preset.kind == target.kind),
+      fits: (preset) => _presetCompatible(target, preset),
+      sameMixer: (preset) => preset.driver == target.driver,
+    );
+    return (
+      fit: List<ProcessorPreset>.unmodifiable([...factory, ...own.fit]),
+      others: own.others,
+    );
   }
 
   @override
@@ -652,7 +657,7 @@ mixin _AppStorePresets on _AppStoreContext {
 
   Future<ProcessorPreset> _findProcessorPreset(
       ProcessorPresetTarget target, String id) async {
-    final presets = await loadProcessorPresets(target);
+    final presets = (await loadProcessorPresets(target)).fit;
     for (final preset in presets) {
       if (preset.id == id) return preset;
     }

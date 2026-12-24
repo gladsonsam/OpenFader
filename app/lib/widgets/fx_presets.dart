@@ -91,7 +91,7 @@ Future<void> _openPresets(
     case 'store':
       final List<FxPreset> rows;
       try {
-        rows = await store.loadFxPresets(captured);
+        rows = (await store.loadFxPresets(captured)).fit;
       } catch (failure) {
         // Without the names it could replace one unseen.
         if (anchor.mounted) {
@@ -203,6 +203,7 @@ class _FxPresetLibrary extends StatefulWidget {
 
 class _FxPresetLibraryState extends State<_FxPresetLibrary> {
   List<FxPreset> _rows = const [];
+  String? _others;
   bool _busy = false;
   String? _message;
   bool _failed = false;
@@ -215,7 +216,12 @@ class _FxPresetLibraryState extends State<_FxPresetLibrary> {
   Future<void> _load() async {
     try {
       final rows = await widget.store.loadFxPresets(widget.target);
-      if (mounted) setState(() => _rows = rows);
+      if (mounted) {
+        setState(() {
+          _rows = rows.fit;
+          _others = rows.others;
+        });
+      }
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -330,8 +336,8 @@ class _FxPresetLibraryState extends State<_FxPresetLibrary> {
                             role: ConsoleTextRole.controlLabel,
                           ),
                           if (!_rows.any((r) => r.factory == factory))
-                            const ConsoleText(
-                              'No presets',
+                            ConsoleText(
+                              factory ? 'No presets' : _others ?? 'No presets',
                               tone: ConsoleTextTone.muted,
                             ),
                           for (final row in _rows.where(

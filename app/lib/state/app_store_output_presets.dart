@@ -272,7 +272,7 @@ mixin _AppStoreOutputPresets on _AppStoreContext {
       preset.kind == target.kind;
 
   @override
-  Future<List<ProcessorPreset>> loadOutputPresets(
+  Future<PresetList<ProcessorPreset>> loadOutputPresets(
     OutputPresetTarget target,
   ) async {
     final error = outputPresetTargetError(target);
@@ -280,8 +280,10 @@ mixin _AppStoreOutputPresets on _AppStoreContext {
     final presets = await _processorPresets.load();
     final changed = outputPresetTargetError(target);
     if (changed != null) throw StateError(changed);
-    return List.unmodifiable(
-      presets.where((p) => _outputCompatible(target, p)),
+    return presetsThatFit(
+      presets.where((preset) => preset.kind == target.kind),
+      fits: (preset) => _outputCompatible(target, preset),
+      sameMixer: (preset) => preset.driver == target.driver,
     );
   }
 
@@ -337,7 +339,7 @@ mixin _AppStoreOutputPresets on _AppStoreContext {
     OutputPresetTarget target,
     String id,
   ) async {
-    final presets = await loadOutputPresets(target);
+    final presets = (await loadOutputPresets(target)).fit;
     return presets.firstWhere(
       (p) => p.id == id,
       orElse: () =>

@@ -11,6 +11,8 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import 'preset_list.dart';
+
 import 'plain_error.dart';
 
 /// DSP block a processor preset captures.
@@ -295,7 +297,7 @@ abstract class ProcessorPresetStore implements Listenable {
   String? presetTargetError(ProcessorPresetTarget target);
 
   /// Presets for the target scope, newest last (library order).
-  Future<List<ProcessorPreset>> loadProcessorPresets(
+  Future<PresetList<ProcessorPreset>> loadProcessorPresets(
     ProcessorPresetTarget target,
   );
 
