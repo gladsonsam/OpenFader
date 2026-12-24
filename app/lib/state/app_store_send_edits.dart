@@ -323,11 +323,12 @@ mixin _AppStoreSendEdits on _AppStoreContext {
           if (now - edit.leftAt >= ps.lateMoveMs) {
             _finishSend(key, 'Send unconfirmed. Check the mixer.');
           }
-        } else if (has == pending.value) {
+        } else if (ps.valuesEqual(has, pending.value)) {
           _finishSend(key);
-        } else if (has != edit.before &&
-            has != edit.sent.value &&
-            has != edit.verified) {
+        } else if (!ps.valuesEqual(edit.before, has) &&
+            // The mixer has fewer digits than the slider.
+            !ps.valuesEqual(has, edit.sent.value) &&
+            !ps.valuesEqual(edit.verified, has)) {
           _finishSend(key, 'Send changed. Check its current value.');
         } else if (!_accessParamAllowed(edit.ch, edit.field)) {
           _finishSend(key, 'Send unavailable');
