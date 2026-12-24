@@ -268,12 +268,7 @@ impl XAirDriver {
         let _dispatch = self.bus_dispatch.read().await;
         let _group = self.mute_group_write.lock().await;
         let addr = addrs::mute_group(group)?;
-        let guard = self.session().await?;
-        guard
-            .as_ref()
-            .unwrap()
-            .send_checked(&addr, vec![OscType::Int(i32::from(muted))], check)
-            .await
+        self.write_scene_mute_group(&addr, muted, check).await
     }
 
     /// XR18 1.20, overlapping groups 3 and 4. A master value of 1 mutes.
