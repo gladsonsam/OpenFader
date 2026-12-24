@@ -1144,6 +1144,10 @@ mixin _AppStoreChannel on _AppStoreContext {
           ),
           slot: slot,
           destName: name,
+          destRgb: switch (_sendStrip(slot)) {
+            final strip? => channelColorChoice(strip.ch)?.rgb,
+            null => null,
+          },
           inactiveMode: _inactiveSendMode(slot),
           level: paramNum('send${slot}_level') == null
               ? double.nan
@@ -1188,24 +1192,15 @@ mixin _AppStoreChannel on _AppStoreContext {
     return slot <= auxCount ? 'aux${slot}_mute' : 'fx${slot - auxCount}_mute';
   }
 
-  String _sendName(int slot) {
-    for (final control in engine.destinationControls) {
-      final reported = control.targetName?.trim();
-      if (control.sendSlot == slot && reported != null && reported.isNotEmpty) {
-        return reported;
-      }
-    }
+  /// The strip of the bus that send [slot] goes to.
+  Strip? _sendStrip(int slot) {
     final destination = paramMetadata('send${slot}_level')?['destination'];
     if (destination is Map && destination['key'] is String) {
       final key = destination['master_key'] ?? destination['key'];
-      for (final strip in engine.strips) {
-        if (strip.key == key && strip.name.isNotEmpty) return strip.name;
-      }
-      if (destination['label'] is String) return destination['label'] as String;
+      return engine.strips.where((strip) => strip.key == key).firstOrNull;
     }
-
     final auxCount = mixerProviderPolicy(engine.driver).legacyAuxCount;
-    if (auxCount == 0) return 'Send $slot';
+    if (auxCount == 0) return null;
     final kind = slot <= auxCount ? 'bus' : 'fxsnd';
     final index = slot <= auxCount ? slot - 1 : slot - auxCount - 1;
     for (final family in engine.topology) {
@@ -1214,9 +1209,29 @@ mixin _AppStoreChannel on _AppStoreContext {
       }
       final ch = (family['first'] as num).toInt() + index;
       for (final strip in engine.strips) {
-        if (strip.ch == ch) return strip.name;
+        if (strip.ch == ch) return strip;
       }
     }
+    return null;
+  }
+
+  String _sendName(int slot) {
+    for (final control in engine.destinationControls) {
+      final reported = control.targetName?.trim();
+      if (control.sendSlot == slot && reported != null && reported.isNotEmpty) {
+        return reported;
+      }
+    }
+    final strip = _sendStrip(slot);
+    final destination = paramMetadata('send${slot}_level')?['destination'];
+    if (destination is Map && destination['key'] is String) {
+      if (strip != null && strip.name.isNotEmpty) return strip.name;
+      if (destination['label'] is String) return destination['label'] as String;
+    }
+
+    final auxCount = mixerProviderPolicy(engine.driver).legacyAuxCount;
+    if (auxCount == 0) return 'Send $slot';
+    if (strip != null && strip.name.isNotEmpty) return strip.name;
     return slot <= auxCount ? 'Aux $slot' : 'FX ${slot - auxCount}';
   }
 

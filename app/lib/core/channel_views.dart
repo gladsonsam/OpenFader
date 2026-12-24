@@ -1050,6 +1050,9 @@ class ChannelSendVm {
   final List<DestinationControlVm> destinationControls;
   final int slot; // Provider-defined 1-based send slot
   final String destName;
+
+  /// The colour of the destination on the mixer, if it has one.
+  final int? destRgb;
   // The provider's current destination mode, if it disables this send.
   final String? inactiveMode;
   final double level; // 0..1 fader pos
@@ -1064,6 +1067,7 @@ class ChannelSendVm {
     this.destinationControls = const [],
     required this.slot,
     required this.destName,
+    this.destRgb,
     this.inactiveMode,
     this.level = 0.75,
     this.muted = false,

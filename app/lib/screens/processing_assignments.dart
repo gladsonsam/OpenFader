@@ -11,24 +11,6 @@ class _InputGroups extends StatelessWidget {
       store.dcaCount > 0 ||
       store.muteGroupCount > 0;
 
-  /// What it is in now, for the row that opens this.
-  static String summary(ChannelStore store) {
-    String numbers(int count, bool? Function(int) value) => [
-          for (var g = 0; g < count; g++)
-            if (value(g) == true) '${g + 1}',
-        ].join(', ');
-    final subs = numbers(store.subgroupCount, store.subgroupAssigned);
-    final groups = numbers(store.dcaCount, store.dcaAssigned);
-    final mutes = numbers(store.muteGroupCount, store.muteGroupAssigned);
-    final all = [
-      if (store.paramApplies('lr_assign') && store.mainAssigned == true) 'Main',
-      if (subs.isNotEmpty) 'Sub $subs',
-      if (groups.isNotEmpty) '${_family(store)} $groups',
-      if (mutes.isNotEmpty) 'Mute $mutes',
-    ];
-    return all.isEmpty ? 'None' : all.join(', ');
-  }
-
   static String _family(ChannelStore store) => store.dcaCount > 0 &&
           store.dcaGroupLabel(0).toUpperCase().startsWith('DCA')
       ? 'DCA'
@@ -101,21 +83,22 @@ class _InputGroups extends StatelessWidget {
 
     final rows = <Widget>[];
     if (store.paramApplies('lr_assign')) {
-      rows.add(Row(children: [
-        Expanded(
-            child: _ProcessingButton(
-                fill: true,
-                fontSize: assignmentFont,
-                label: 'Main',
-                semanticsLabel:
-                    link?.paired == true ? 'Main, linked inputs' : 'Main',
-                active: main == true,
-                onTap: main == null ? null : toggleMain)),
-        if (link?.paired == true) ...[
-          const SizedBox(width: 8),
-          const _LinkedEditIcon(),
+      rows.add(_AssignmentRow(
+        title: 'Main',
+        linked: link?.paired == true,
+        numbered: true,
+        buttons: [
+          _ProcessingButton(
+            fill: true,
+            fontSize: assignmentFont,
+            label: 'LR',
+            semanticsLabel:
+                link?.paired == true ? 'Main, linked inputs' : 'Main',
+            active: main == true,
+            onTap: main == null ? null : toggleMain,
+          ),
         ],
-      ]));
+      ));
     }
 
     void family(
@@ -154,7 +137,7 @@ class _InputGroups extends StatelessWidget {
         store.muteGroupLabel, store.muteGroupAssigned);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: AppDesign.spaceMd,
+      spacing: AppDesign.spaceSm,
       children: rows,
     );
   }
@@ -238,18 +221,25 @@ class _AssignmentRow extends StatelessWidget {
       ],
     );
     return LayoutBuilder(builder: (context, box) {
-      const gap = 6.0;
+      const gap = AppDesign.spaceSm;
       final scale = MediaQuery.textScalerOf(context);
       final minWidth = numbered
           ? math.max(AppDesign.touchTarget, scale.scale(14) * 1.4 + 24)
           : 108.0;
       final labelWidth = math.max(58.0, scale.scale(14) * 4.2);
       final inline = box.maxWidth >=
-          labelWidth + (minWidth + gap) * buttons.length;
+          labelWidth +
+              (minWidth + gap) * (numbered ? math.min(4, buttons.length) : buttons.length);
       final space = box.maxWidth - (inline ? labelWidth + gap : 0);
-      final count = ((space + gap) / (minWidth + gap))
+      final most = ((space + gap) / (minWidth + gap))
           .floor()
           .clamp(1, buttons.length);
+      // Full rows, if that does not make many of them.
+      final count = [
+        for (var n = most; n >= 3; n--)
+          if (buttons.length % n == 0) n,
+        most,
+      ].first;
       final width = (space - (count - 1) * gap) / count;
       final controls = Wrap(spacing: gap, runSpacing: gap, children: [
         for (final button in buttons) SizedBox(width: width, child: button),
@@ -648,10 +638,19 @@ class _ProcessingSend extends StatefulWidget {
 
   /// Where the send is taken from, instead of its level.
   final bool taps;
+
+  /// Shared by a list of sends, so that their bars stand in line.
+  final double nameWidth;
+  final double height;
+  final bool panRoom, keyRoom;
   const _ProcessingSend(
       {required this.store,
       required this.send,
       required this.onFocus,
+      this.nameWidth = AppDesign.inlineLabelWidth,
+      this.height = AppDesign.touchTarget,
+      this.panRoom = false,
+      this.keyRoom = false,
       this.taps = false});
 
   static bool hasTaps(ChannelStore store, ChannelSendVm send) =>
@@ -723,7 +722,8 @@ class _ProcessingSendState extends State<_ProcessingSend> {
             toggle: true,
             on: send.muted,
             tone: ConsoleKeyTone.mute,
-            width: AppDesign.touchTarget,
+            expand: true,
+            height: ConsoleSlider.barHeight(widget.height),
             horizontalPadding: 0,
             semanticLabel: '${send.destName} mute',
             onPressed: () {
@@ -826,20 +826,8 @@ class _ProcessingSendState extends State<_ProcessingSend> {
         ],
       );
     }
-    // The key at the end of the row.
-    Widget? end() => mute ?? (linked ? const _LinkedEditIcon() : null);
-    // The same room without the key, so that pan and level end in line.
-    Widget? endRoom() => switch (end()) {
-          final key? => Visibility(
-              visible: false,
-              maintainState: true,
-              maintainAnimation: true,
-              maintainSize: true,
-              child: key),
-          null => null,
-        };
-    return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    final color = ConsolePalette.of(context).busFill(send.destRgb);
+    final level =
       ValueListenableBuilder<double?>(
           valueListenable: store.sendParamNote(send.slot, 'level'),
           builder: (context, db, _) {
@@ -854,30 +842,27 @@ class _ProcessingSendState extends State<_ProcessingSend> {
               return ConsoleSlider(
                   label: send.destName,
                   semanticLabel: 'Send to ${send.destName}',
-                  headed: true,
-                  oneLine: true,
+                  bar: true,
+                  nameWidth: widget.nameWidth,
                   enabled: false,
                   value: 0,
                   min: 0,
                   max: 1,
                   text: '–',
-                  onChanged: (_) {},
-                  trailing: end());
+                  onChanged: (_) {});
             }
             if (db == null || range == null) {
-              final disabled =
-                  consoleTextStyle(context, ConsoleTextRole.body).copyWith(color: ConsolePalette.of(context).mutedText);
-              return ConstrainedBox(
-                  constraints: const BoxConstraints(minHeight: 44),
-                  child: Row(children: [
-                    Expanded(child: Text(send.destName, style: disabled)),
-                    const SizedBox(width: 8),
-                    Expanded(
-                          child: Text(send.inactiveMode ?? '–',
-                              textAlign: TextAlign.end, style: disabled)),
-                    ?assignment,
-                    if (mute != null) ...[const SizedBox(width: AppDesign.spaceSm), mute],
-                  ]));
+              return ConsoleSlider(
+                  label: send.destName,
+                  semanticLabel: 'Send to ${send.destName}',
+                  bar: true,
+                  nameWidth: widget.nameWidth,
+                  enabled: false,
+                  value: 0,
+                  min: 0,
+                  max: 1,
+                  text: send.inactiveMode ?? '–',
+                  onChanged: (_) {});
             }
             final minDb = range.first;
             final maxDb = range.last;
@@ -917,8 +902,10 @@ class _ProcessingSendState extends State<_ProcessingSend> {
                 key: ValueKey((rowKey, levelField)),
                 label: send.destName,
                 semanticLabel: 'Send to ${send.destName}',
-                headed: true,
-                oneLine: true,
+                bar: true,
+                nameWidth: widget.nameWidth,
+                color: color,
+                dim: send.muted,
                 value: dbToPos(db),
                 resetEnabled: canResetLevelToUnity(db,
                     muted: send.muted, min: minDb, max: maxDb),
@@ -932,11 +919,11 @@ class _ProcessingSendState extends State<_ProcessingSend> {
                   if (!current()) return;
                   store.setSendLevel(send.slot, v);
                   focusSend();
-                },
-                trailing: end());
-          }),
-      if (store.supports(panField))
-        ValueListenableBuilder<double?>(
+                });
+          });
+    final pan = !store.supports(panField)
+        ? null
+        : ValueListenableBuilder<double?>(
             valueListenable: store.sendParamNote(send.slot, 'pan'),
             builder: (context, value, _) {
               if (value == null) return const SizedBox.shrink();
@@ -988,24 +975,30 @@ class _ProcessingSendState extends State<_ProcessingSend> {
                       max: maxPan / 100,
                       text: panText(pan),
                       spoken: panText,
-                      headed: true,
-                      oneLine: true,
-                      trailing: endRoom(),
+                      bar: true,
+                      nameWidth: 0,
+                      pan: true,
                       onFocus: focusPan,
                       onChanged: (v) {
                         if (!current()) return;
                         store.setSendPan(send.slot, v);
                         focusPan();
                       });
-            }),
-      if (assignment != null && _sendLevelRange(store, send.slot) != null)
-        Row(children: [
-          Expanded(
-              child: Text('Group',
-                  style: consoleTextStyle(context, ConsoleTextRole.body).copyWith(color: ConsolePalette.of(context).mutedText))),
-          assignment,
-        ]),
-    ]);
+            });
+    final key = mute ?? (linked ? const _LinkedEditIcon() : null);
+    return SizedBox(
+      height: widget.height,
+      child: Row(
+        spacing: AppDesign.spaceSm,
+        children: [
+          Expanded(flex: 3, child: level),
+          if (widget.panRoom) Expanded(child: pan ?? const SizedBox.shrink()),
+          ?assignment,
+          if (widget.keyRoom)
+            SizedBox(width: AppDesign.touchTarget, child: key),
+        ],
+      ),
+    );
   }
 }
 

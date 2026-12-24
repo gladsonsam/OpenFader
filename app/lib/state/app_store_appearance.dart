@@ -161,6 +161,7 @@ mixin _AppStoreAppearance on _AppStoreContext {
     return value is num && value.isFinite ? value.toDouble() : null;
   }
 
+  @override
   ChannelColorChoice? channelColorChoice(int channel) {
     final value = ps.optimisticValue(_maps, channel, 'color');
     return channelColorChoices(engine.parameterMetadata['color'])

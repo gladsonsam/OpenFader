@@ -211,6 +211,7 @@ abstract interface class _AppStoreCoreContract {
   List<BridgeGroup>? get _groupsCache;
   set _groupsCache(List<BridgeGroup>? value);
   List<ChannelSendVm>? get _sendsCache;
+  ChannelColorChoice? channelColorChoice(int channel);
   set _sendsCache(List<ChannelSendVm>? value);
   void _invalidateDerived();
 

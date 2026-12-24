@@ -279,6 +279,13 @@ class ConsolePalette extends ThemeExtension<ConsolePalette> {
   /// Text on a key filled with a colour that is not the accent.
   Color onFill(Color fill) => isLight ? inkOn(fill) : onAccent;
 
+  /// The colour of a bus in a bar. Null where it would not show there.
+  Color? busFill(int? rgb) {
+    if (rgb == null) return null;
+    final color = Color(0xff000000 | rgb);
+    return color.computeLuminance() < .04 ? null : color;
+  }
+
   /// Around a filled key and a switch, as a bright fill is close to the grey.
   Color? keyEdge(Color fill) =>
       isLight ? Color.lerp(fill, const Color(0xff000000), .67) : null;

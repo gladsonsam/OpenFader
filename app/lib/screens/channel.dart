@@ -774,8 +774,12 @@ class StripProcessorPanel extends StatelessWidget {
       : _TypedValues(onFocus: onFocus, builder: _page);
 
   Widget _page(ValueChanged<ChannelFocus> onFocus) {
-    final tabContent = switch (selectedTab) {
-      ChannelTab.input => _InputTab(store: store, onFocus: onFocus),
+    Widget tabContent(double height) => switch (selectedTab) {
+      ChannelTab.input => _InputTab(
+        store: store,
+        onFocus: onFocus,
+        height: height - AppDesign.spaceMd * (besideStrip ? 2 : 1),
+      ),
       ChannelTab.eq => _EqTab(store: store, onFocus: onFocus, more: eqMore),
       ChannelTab.gate =>
         _DynTab(store: store, onFocus: onFocus, kind: DynKind.gate),
@@ -805,7 +809,7 @@ class StripProcessorPanel extends StatelessWidget {
                 AppDesign.spaceMd - (besideStrip ? AppDesign.spaceXs : 0),
                 AppDesign.spaceMd,
               ),
-              child: tabContent,
+              child: tabContent(viewport.maxHeight),
             ),
           ),
         ),
