@@ -202,8 +202,9 @@ extension StripParts on AppStore {
       [for (var g = 0; g < engine.muteGroupCount; g++) g]
           .any((g) => engine.muteGroupAssign.containsKey('$ch:$g'));
 
-  /// The channels that the DCA [key] moves, as far as the mixer has reported
-  /// them. Null for a strip that is not a DCA.
+  /// The channels that the DCA [key] moves and that have a fader in the open
+  /// mix, as far as the mixer has reported them. Null for a strip that is not
+  /// a DCA.
   List<String>? controlGroupMembers(String key) {
     final master = engine.strips.where((s) => s.key == key).firstOrNull;
     if (master == null) return null;
@@ -216,7 +217,7 @@ extension StripParts on AppStore {
         return [
           for (final strip in engine.strips)
             if (strip.ch != master.ch &&
-                engine.hasConnector(strip.ch) &&
+                isMixerStripVisible(strip) &&
                 accessTargetAllowed(strip.key) &&
                 _stripParamApplies(strip.ch, field) &&
                 ps.optimisticValue(_maps, strip.ch, field) == true)
