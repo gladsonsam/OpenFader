@@ -450,17 +450,29 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
         ?key,
       ]);
 
+  /// Why nothing is listed, while it is not known yet what there is.
+  String? get _unread {
+    final store = widget.store;
+    return store.busy || store.shows.isNotEmpty || store.entries.isNotEmpty
+        ? null
+        : store.heldReason;
+  }
+
   /// The open show. A tap offers the others and a new one.
   Widget _showKey() {
     final store = widget.store;
     final shows = store.shows;
-    final name = store.show ?? (shows.isEmpty ? 'No shows' : 'Choose show');
+    final name = store.show ?? (shows.isNotEmpty
+            ? 'Choose show'
+            : _unread == null
+            ? 'No shows'
+            : 'Shows');
     final choose = store.canBrowseShows && (_ready || shows.length > 1);
     return Builder(
         builder: (anchor) => ConsoleTitleChoice(
             label: 'Show',
             value: name,
-            unavailableReason: shows.isEmpty ? null : store.heldReason,
+            unavailableReason: store.heldReason,
             onTap: choose ? () => _chooseShow(anchor) : null));
   }
 
@@ -470,27 +482,31 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
     final closed = store.show == null && store.shows.isNotEmpty;
     if (scenes.isEmpty) {
       return ConsoleStatus(
-          label: closed ? 'No show is open' : 'No scenes yet',
+          label: closed ? 'No show is open' : _unread ?? 'No scenes yet',
           icon: Icons.bookmarks_outlined,
           framed: false,
           action: !store.showLibraryActions
               ? null
               : Builder(
-                  builder: (anchor) => ConsoleButton(
-                      label: closed
-                          ? 'Choose show'
-                          : store.show == null
-                          ? 'New show'
-                          : 'Save scene',
-                      variant: ConsoleButtonVariant.primary,
-                      size: ConsoleButtonSize.large,
-                      onPressed: closed
-                          ? store.canBrowseShows
-                                ? () => _chooseShow(anchor)
-                                : null
-                          : _ready
-                          ? _capture
-                          : null)));
+                  builder: (anchor) => ConsoleReasonTap(
+                      reason: (closed ? store.canBrowseShows : _ready)
+                          ? null
+                          : store.heldReason,
+                      child: ConsoleButton(
+                          label: closed
+                              ? 'Choose show'
+                              : store.show == null
+                              ? 'New show'
+                              : 'Save scene',
+                          variant: ConsoleButtonVariant.primary,
+                          size: ConsoleButtonSize.large,
+                          onPressed: closed
+                              ? store.canBrowseShows
+                                    ? () => _chooseShow(anchor)
+                                    : null
+                              : _ready
+                              ? _capture
+                              : null))));
     }
     final ordered = store.showOrderSupported;
     final captured = store.actionContext;
@@ -551,7 +567,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                   ],
                   children: [
                     if (entries.isEmpty)
-                      const ConsolePanelNote('No snapshots yet')
+                      ConsolePanelNote(_unread ?? 'No snapshots yet')
                     else
                       Flexible(
                           child: _list(
