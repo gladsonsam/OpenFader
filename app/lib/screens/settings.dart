@@ -30,6 +30,7 @@ import 'connection.dart' show MixerType;
 import '../mixer/components/layout_pictures.dart' show PagePicture;
 import '../mixer/layout_setups.dart';
 import '../mixer/start_layout.dart';
+import '../core/prepared_show.dart';
 import '../settings/backup.dart';
 import '../settings/mixes.dart';
 import '../settings/prefs.dart';
@@ -158,8 +159,16 @@ abstract class SettingsStore extends ChangeNotifier {
   /// Null when nothing was chosen. Changes nothing.
   Future<BackupFile?> pickBackup();
 
-  /// Adds [parts] beside what is here.
-  Future<void> addBackup(BackupFile file, Set<BackupPart> parts);
+  /// What the prepared shows of a backup meet here. Changes nothing.
+  Future<PreparedMeeting> meetPrepared(BackupFile file);
+
+  /// Adds [parts] beside what is here. Only the prepared shows in [replacing]
+  /// take the place of another one.
+  Future<void> addBackup(
+    BackupFile file,
+    Set<BackupPart> parts, {
+    Set<PreparedCopy> replacing,
+  });
   Future<void> clearCache();
   Future<void> forgetMixers();
   Future<void> resetPrefs();

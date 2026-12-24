@@ -7,6 +7,7 @@ import '../core/channel_preset.dart';
 import '../core/file_dialog.dart';
 import '../core/fx_presets.dart';
 import '../core/monitor_preset.dart';
+import '../core/prepared_show.dart';
 import '../core/processor_presets.dart';
 import '../mixer/layout_setups.dart';
 import 'channel_presets.dart';
@@ -19,6 +20,7 @@ import 'processor_presets.dart';
 enum BackupPart {
   mixes('Mixes'),
   shows('Shows'),
+  prepared('Prepared shows'),
   snapshots('Snapshots'),
   layouts('Layouts'),
   presets('Presets');
@@ -101,12 +103,16 @@ class BackupFile {
 
   /// The shows and snapshots as the engine wrote them.
   final Map<String, dynamic>? library;
+
+  /// The shows that were made without a mixer.
+  final List<PreparedCopy> prepared;
   final List<LayoutSetup> layouts;
   final BackupPresets presets;
   const BackupFile({
     this.createdAt,
     this.mixes = const [],
     this.library,
+    this.prepared = const [],
     this.layouts = const [],
     this.presets = const BackupPresets(),
   });
@@ -114,6 +120,7 @@ class BackupFile {
   int count(BackupPart part) => switch (part) {
     BackupPart.mixes => mixes.length,
     BackupPart.shows => (library?['shows'] as List?)?.length ?? 0,
+    BackupPart.prepared => prepared.length,
     BackupPart.snapshots => (library?['scenes'] as List?)?.length ?? 0,
     BackupPart.layouts => layouts.length,
     BackupPart.presets => presets.count,
@@ -145,6 +152,7 @@ class BackupFile {
       'createdAt': DateTime.now().toIso8601String(),
       'mixes': _withoutPrivate(mixes),
       'library': ?library,
+      'prepared': prepared,
       'layouts': layouts,
       'presets': presets,
     }),
@@ -191,6 +199,9 @@ class BackupFile {
         createdAt: DateTime.tryParse('${data['createdAt']}')?.toLocal(),
         mixes: mixes,
         library: library as Map<String, dynamic>?,
+        prepared: [
+          for (final row in _list(data['prepared'])) PreparedCopy.fromJson(row),
+        ],
         layouts: layouts,
         presets: BackupPresets._read(data['presets']),
       );

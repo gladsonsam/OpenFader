@@ -20,7 +20,7 @@ Up to 64 channels. Takes are saved as 24-bit WAV.
 ## Set up your audio interface
 
 1. Tap **Tools**, then **Recorder**.
-2. Under **Interface**, tap **Choose**. **More**, **Recording setup** opens the same page.
+2. Under **Interface**, tap **Choose**.
 3. Pick your interface. If it is missing, tap **Refresh**.
 
 OpenFader remembers the interface on the recorder computer.
@@ -39,13 +39,13 @@ To choose a name before you record, tap **More**, then **New take**.
 
 ### Track names
 
-Tracks take their names from the mixer when OpenFader can read which channel feeds which USB input. To change a name, open **Recording setup**, **Inputs**, and tap or hold an input. Tap **Save name** to keep it. **Use mixer name** and **Use automatic names** go back to the names from the mixer. Names in existing recordings stay as they were.
+Tracks take their names from the mixer when OpenFader can read which channel feeds which USB input. To change a name, tap **Change** beside the audio interface, open **Inputs**, and tap or hold an input. Tap **Save name** to keep it. **Use mixer name** and **Use automatic names** go back to the names from the mixer. Names in existing recordings stay as they were.
 
 Naming does not change the routing of the mixer.
 
 ### Listen to the inputs
 
-**Monitor** in **Recording setup** plays the inputs you choose through an output of the recorder computer.
+**Monitor** under **Interface** plays the inputs you choose through an output of the recorder computer.
 
 ## Play back and move around
 
@@ -70,7 +70,7 @@ On mixers with snapshots, **More** also has **Link mixer snapshot**. The snapsho
 1. If a soundcheck is running, tap **Return to live**.
 2. Open **Takes**, tap the take and tap **Export**.
 3. Choose **Separate tracks** for one WAV file per channel, or **Stereo mix** for one stereo WAV file.
-4. Pick a folder and wait for the message that the take is exported. Long takes can take several minutes.
+4. Pick a folder and wait for the message that the take is exported. Long takes can take several minutes. **Cancel** beside the progress ends the export and removes what was written.
 
 Stereo mix combines every recorded track at equal level, centered. If the combined signal would clip, OpenFader reduces the level of the entire mix to prevent clipping. It does not include the mixer's live fader settings, EQ, dynamics or effects. It does not assume any recorded channel is a master output.
 

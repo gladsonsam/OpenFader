@@ -58,6 +58,7 @@ impl Engine {
             guarded_recall: true,
             document: true,
             protect: true,
+            prepared: true,
         }
     }
 

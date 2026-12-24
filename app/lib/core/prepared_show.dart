@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 
 /// A model a show can be made for without a mixer, and what was done so far.
@@ -12,6 +14,67 @@ typedef PreparedModel = ({
   /// What is wrong with the saved show, in plain words.
   String? problem,
 });
+
+/// A prepared show as the engine wrote it, for a backup.
+class PreparedCopy {
+  final String driver, model, label;
+  final int edits;
+  final Map<String, dynamic> show;
+  const PreparedCopy({
+    required this.driver,
+    required this.model,
+    required this.label,
+    required this.edits,
+    required this.show,
+  });
+
+  /// Throws a [FormatException] where it is not one.
+  factory PreparedCopy.fromJson(Map<String, dynamic> json) => switch (json) {
+    {
+      'driver': final String driver,
+      'model': final String model,
+      'label': final String label,
+      'show': final Map<String, dynamic> show,
+    } =>
+      PreparedCopy(
+        driver: driver,
+        model: model,
+        label: label,
+        edits: switch (json['edits']) {
+          final int edits => edits,
+          _ => 0,
+        },
+        show: show,
+      ),
+    _ => throw const FormatException(),
+  };
+
+  Map<String, Object> toJson() => {
+    'driver': driver,
+    'model': model,
+    'label': label,
+    'edits': edits,
+    'show': show,
+  };
+
+  bool sameModel(PreparedCopy other) =>
+      driver == other.driver && model == other.model;
+
+  /// Both were written by the engine, which keeps one order.
+  bool sameShow(PreparedCopy other) =>
+      jsonEncode(show) == jsonEncode(other.show);
+}
+
+/// What the prepared shows of a backup meet on this device. There is one show
+/// for each model.
+class PreparedMeeting {
+  /// Another show of the model is here already, and which one is meant.
+  final List<({PreparedCopy here, PreparedCopy backup, bool open})> both;
+
+  /// Models that this version does not know.
+  final List<PreparedCopy> unknown;
+  const PreparedMeeting({this.both = const [], this.unknown = const []});
+}
 
 /// The parts of a show that go to a mixer together.
 enum PreparedPart {

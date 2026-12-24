@@ -69,6 +69,10 @@ abstract class RecorderStore extends ChangeNotifier {
   /// Null when it is done, and why not otherwise.
   Future<String?> transferTake(String action, Map<String, dynamic> args);
 
+  /// Ends the running transfer, which then says [transferCancelled]. False when
+  /// the recorder could not be told.
+  Future<bool> cancelTransfer();
+
   /// Asks the host for live input levels in `state['live_peaks']` while a
   /// setup view shows them. Best effort: never sets [error] or [pending].
   void setInputMeter(bool wanted);
@@ -560,21 +564,20 @@ class _LoopDialogState extends State<_LoopDialog> {
   }
 }
 
+/// Ends a copy that this app makes itself.
+class _TransferStopped implements Exception {
+  const _TransferStopped();
+}
+
 class RecorderPage extends StatefulWidget {
   const RecorderPage({
     super.key,
     required this.store,
     required this.nativeStore,
     required this.onMixer,
-    required this.onFx,
-    required this.onSettings,
-    required this.onTools,
     required this.mixerName,
   });
-  final VoidCallback onMixer, onSettings, onTools;
-
-  /// Opens the effects; null while the mixer has none for this device.
-  final VoidCallback? onFx;
+  final VoidCallback onMixer;
   final String mixerName;
   final RecorderStore store;
   final NativeLibraryStore nativeStore;
@@ -597,9 +600,25 @@ class _RecorderPageState extends State<RecorderPage> {
   String? _previewTakeId;
   bool _startingPlay = false;
   bool _enlargeWaveforms = false;
-  int _fitTimelineRequest = 0,
-      _zoomTimelineRequest = 0,
-      _followTimelineRequest = 0;
+  int _fitTimelineRequest = 0, _followTimelineRequest = 0;
+
+  RecorderTakeGain? _gainOf(Map<String, dynamic>? take) {
+    if (take == null || take['complete'] != true) return null;
+    final manifest = take['manifest'];
+    final s = store.state;
+    return RecorderTakeGain(
+      takeId: take['id'] as String,
+      db: manifest is Map ? manifest['audio_gain_db'] as num? ?? 0 : 0,
+      onAdjust:
+          store.connected &&
+              s['input_mode'] == 'live' &&
+              s['transport'] == 'stopped' &&
+              !store.pending &&
+              !_transferBusy
+          ? () => _adjustGain(take)
+          : null,
+    );
+  }
 
   /// Raises or lowers the selected take's playback and WAV export gain. The
   /// raw recording is unchanged; high gain can clip.
@@ -787,6 +806,7 @@ class _RecorderPageState extends State<RecorderPage> {
   }
 
   bool _transferring = false;
+  bool _transferStopped = false;
   String? _transferLabel;
 
   /// The copy may have been started before this page was opened.
@@ -794,7 +814,17 @@ class _RecorderPageState extends State<RecorderPage> {
       _transferring ||
       _localTransferAvailable && store.state['transfer'] is Map;
 
+  Future<void> _cancelTransfer() async {
+    // The parts that this app copies itself look at this.
+    if (_transferring) setState(() => _transferStopped = true);
+    if (await store.cancelTransfer()) return;
+    if (mounted && store.state['transfer'] is Map) {
+      _fail('The recorder did not answer. Tap Cancel again.');
+    }
+  }
+
   String _transferText() {
+    if (_transferStopped) return 'Cancelling…';
     final transfer = store.state['transfer'];
     if (transfer is! Map) return _transferLabel ?? 'Transferring take…';
     final importing = transfer['action'] == 'import_take';
@@ -917,9 +947,12 @@ class _RecorderPageState extends State<RecorderPage> {
         try {
           await for (final part in File(source).openRead()) {
             // A recording and playback have the disk to themselves.
-            while (mounted && store.state['transport'] != 'stopped') {
+            while (mounted &&
+                !_transferStopped &&
+                store.state['transport'] != 'stopped') {
               await Future<void>.delayed(const Duration(milliseconds: 200));
             }
+            if (_transferStopped) throw const _TransferStopped();
             await output.writeFrom(part);
             copied(part.length);
           }
@@ -1023,11 +1056,13 @@ class _RecorderPageState extends State<RecorderPage> {
     if (!mounted || selected == null) return;
     setState(() {
       _transferring = true;
+      _transferStopped = false;
       _transferLabel = importing ? 'Importing take…' : 'Exporting take…';
     });
     String? staged;
     String? exportDestination;
     var safeToClean = false, failed = false;
+    final cancelled = importing ? 'Import cancelled' : 'Export cancelled';
     try {
       final hostRoot = store.state['transfer_directory'];
       if (hostRoot is! String || !path.isAbsolute(hostRoot)) {
@@ -1084,6 +1119,7 @@ class _RecorderPageState extends State<RecorderPage> {
               : 'Recorder computer disconnected. Reconnect, then try again.',
         );
       }
+      if (_transferStopped) throw const _TransferStopped();
       safeToClean = false;
       final problem = await store.transferTake(
         importing ? 'import_take' : 'export_take',
@@ -1094,13 +1130,16 @@ class _RecorderPageState extends State<RecorderPage> {
         // Once the recorder is heard again and copies nothing, it is done with
         // this file. What it was made from stays.
         safeToClean = store.connected && store.state['transfer'] == null;
-        _fail(problem);
+        problem == transferCancelled
+            ? _snapshotMessage(cancelled)
+            : _fail(problem);
         return;
       }
       // The host acknowledged the transfer. A failed destination copy can
       // discard staging; the source take and import source remain intact.
       safeToClean = true;
       if (!importing) {
+        if (_transferStopped) throw const _TransferStopped();
         final destination = exportDestination!;
         if (mounted) {
           setState(() => _transferLabel = 'Saving export to destination…');
@@ -1110,6 +1149,9 @@ class _RecorderPageState extends State<RecorderPage> {
       } else {
         await _selectImportedTake(id, selected, format);
       }
+    } on _TransferStopped {
+      failed = true;
+      _snapshotMessage(cancelled);
     } catch (e) {
       failed = true;
       debugPrint('Take transfer failed: $e; staging: $staged');
@@ -1142,7 +1184,7 @@ class _RecorderPageState extends State<RecorderPage> {
       }
       if (mounted) {
         setState(() {
-          _transferring = false;
+          _transferring = _transferStopped = false;
           _transferLabel = null;
         });
       }
@@ -1900,20 +1942,7 @@ class _RecorderPageState extends State<RecorderPage> {
         enabled: _canPrepare,
         reason: 'Return to live inputs and stop first.',
       ),
-      _menuItem(
-        'setup',
-        'Recording setup',
-        enabled: !recording,
-        reason: 'Stop recording first.',
-      ),
       if (store.canShareMixer) _menuItem('web_access', 'Web access'),
-      if (recorderMonitorSupported(s0))
-        _menuItem(
-          'monitor',
-          'Input monitor',
-          enabled: store.connected,
-          reason: 'Reconnect the recorder computer first.',
-        ),
       if (recording || take != null || recorderChannelCount(s0) > 0) ...[
         const PopupMenuDivider(),
         _menuItem(
@@ -1921,15 +1950,13 @@ class _RecorderPageState extends State<RecorderPage> {
           recording || take == null ? 'Fit timeline' : 'Show whole take',
         ),
         if (recording) _menuItem('follow', 'Follow recording'),
-        _menuItem('zoom_in', 'Zoom in'),
-        _menuItem('zoom_out', 'Zoom out'),
         _menuItem(
           'waveforms',
           _enlargeWaveforms ? 'Normal waveforms' : 'Enlarge quiet waveforms',
         ),
-        const PopupMenuDivider(),
       ],
       if (take != null && !recording) ...[
+        const PopupMenuDivider(),
         if (complete) _menuItem('details', 'Take details'),
         if (prepared) ...[
           if (caps['seek'] == true)
@@ -1975,38 +2002,15 @@ class _RecorderPageState extends State<RecorderPage> {
         ),
       ],
       // A soundcheck has its own key for this.
-      if (recovery && !manualRestore)
+      if (recovery && !manualRestore) ...[
+        const PopupMenuDivider(),
         _menuItem('return', 'Return to live', enabled: enabled),
-      const PopupMenuDivider(),
-      if (widget.onFx != null) _menuItem('fx', 'Effects'),
-      _menuItem('settings', 'Settings'),
-      _menuItem('tools', 'Tools'),
+      ],
     ]);
     if (!mounted || action == null) return;
     switch (action) {
       case 'new':
         await _newTake();
-      case 'setup':
-        await showRecorderSetup(
-          context,
-          store,
-          takeGain: take?['complete'] == true
-              ? RecorderTakeGain(
-                  takeId: take!['id'] as String,
-                  db: take['manifest'] is Map
-                      ? (take['manifest'] as Map)['audio_gain_db'] as num? ?? 0
-                      : 0,
-                  onAdjust:
-                      store.connected &&
-                          s0['input_mode'] == 'live' &&
-                          s0['transport'] == 'stopped' &&
-                          !store.pending &&
-                          !_transferBusy
-                      ? () => _adjustGain(take)
-                      : null,
-                )
-              : null,
-        );
       case 'web_access':
         await showConsoleDialog<void>(
           context,
@@ -2018,14 +2022,8 @@ class _RecorderPageState extends State<RecorderPage> {
             ),
           ),
         );
-      case 'monitor':
-        await showRecorderSetup(context, store, tab: RecorderSetupTab.monitor);
       case 'fit':
         setState(() => _fitTimelineRequest++);
-      case 'zoom_in':
-        setState(() => _zoomTimelineRequest++);
-      case 'zoom_out':
-        setState(() => _zoomTimelineRequest--);
       case 'waveforms':
         setState(() => _enlargeWaveforms = !_enlargeWaveforms);
       case 'follow':
@@ -2056,12 +2054,6 @@ class _RecorderPageState extends State<RecorderPage> {
         }
       case 'return':
         await _returnLive();
-      case 'fx':
-        widget.onFx?.call();
-      case 'settings':
-        widget.onSettings();
-      case 'tools':
-        widget.onTools();
     }
   }
 
@@ -2255,6 +2247,7 @@ class _RecorderPageState extends State<RecorderPage> {
               context,
               store,
               tab: RecorderSetupTab.interface,
+              takeGain: _gainOf(take),
             )
           : null;
       final openMonitor = store.connected
@@ -2714,7 +2707,6 @@ class _RecorderPageState extends State<RecorderPage> {
                         : (device?['sample_rate'] as num?)?.toDouble(),
                     enlargeWaveforms: _enlargeWaveforms,
                     fitRequest: _fitTimelineRequest,
-                    zoomRequest: _zoomTimelineRequest,
                     followRequest: _followTimelineRequest,
                     loopStartFrame: playbackView && _loopTake == previewId
                         ? _loopStart
@@ -2817,6 +2809,11 @@ class _RecorderPageState extends State<RecorderPage> {
                     listenable: store.live,
                     builder: (_, _) => ConsoleText(_transferText()),
                   ),
+                ),
+                ConsoleKey(
+                  label: 'Cancel',
+                  semanticLabel: 'Cancel transfer',
+                  onPressed: _cancelTransfer,
                 ),
               ],
             ),

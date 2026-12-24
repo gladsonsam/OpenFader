@@ -80,6 +80,12 @@ fn write_work(file: &Path, raw: &[u8]) -> anyhow::Result<()> {
     Ok(())
 }
 
+pub(super) fn ensure_size(work: &SavedWork) -> anyhow::Result<()> {
+    let raw = serde_json::to_vec(work)?;
+    ensure!(raw.len() <= MOST_BYTES, "The show is too large");
+    Ok(())
+}
+
 impl Engine {
     fn prepared_file(&self, driver: &str, model: &str) -> Option<PathBuf> {
         let plain = |name: &str| {
@@ -180,6 +186,40 @@ impl Engine {
             Err(_) => unsaved.insert(key),
         };
         stored
+    }
+
+    /// Put a show from a backup in its place. One that is there stays, unless
+    /// somebody chose to `replace` it. Its file is then kept under another name.
+    pub(super) fn restore_work(
+        &self,
+        driver: &str,
+        model: &str,
+        show: SavedWork,
+        replace: bool,
+    ) -> anyhow::Result<()> {
+        let key = (driver.to_string(), model.to_string());
+        let mut works = self.prepared.works.lock().unwrap();
+        let before = self.load_work(&mut works, driver, model)?;
+        if before.same(&show) || !(before.is_empty() || replace) {
+            return Ok(());
+        }
+        let file = self.prepared_file(driver, model);
+        let file = file.filter(|file| !before.is_empty() && file.exists());
+        let aside = match &file {
+            Some(file) => Some((file, set_aside(file, "replaced")?)),
+            None => None,
+        };
+        let stored = self.store_work(&mut works, &key, show);
+        if stored.is_err() {
+            if let Some((file, name)) = aside {
+                let _ = std::fs::rename(file.with_file_name(name), file);
+            }
+            works.insert(key, before);
+            return stored;
+        }
+        self.prepared.unsaved.lock().unwrap().remove(&key);
+        self.prepared.aside.lock().unwrap().remove(&key);
+        Ok(())
     }
 
     /// Remove what was prepared for a model, because somebody asked for it.

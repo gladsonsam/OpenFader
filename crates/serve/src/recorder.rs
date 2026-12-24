@@ -773,6 +773,18 @@ async fn worker(
     backend: Option<Box<dyn soundcheck_backend::SoundcheckBackend>>,
     tx: tokio::sync::mpsc::WeakUnboundedSender<Message>,
 ) {
+    // Can be tens of gigabytes, so the recorder does not wait for it.
+    let recordings = root.clone();
+    std::thread::spawn(move || {
+        for directory in [recordings.join("transfers"), recordings] {
+            match openfader_audio::transfer::clear_leftovers(&directory) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    eprintln!("half copies remain in {}: {e}", directory.display());
+                }
+                _ => {}
+            }
+        }
+    });
     worker_with_config(root, rx, None, Some(engine), backend, Some(tx)).await;
 }
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
@@ -2090,6 +2102,19 @@ async fn worker_with_config(
                         } else {
                             let args = &cmd["args"];
                             let action = cmd["action"].as_str().unwrap_or("");
+                            if action == "cancel_transfer" {
+                                // The transfer ends by itself and answers
+                                // whoever started it. One that is over by now
+                                // needs nothing.
+                                if let Some(transfer) = transfer.as_ref().filter(|t| {
+                                    args["take_id"].is_null()
+                                        || args["take_id"] == t.cmd["args"]["take_id"]
+                                }) {
+                                    transfer.progress.stop();
+                                }
+                                let _ = reply.send(json!({"ok":true,"request_id":id,"error":null}));
+                                continue;
+                            }
                             if backend_task.is_some() {
                                 if action == "stop" {
                                     if let Some(handle) = &backend_cancel {

@@ -10,6 +10,7 @@ import '../core/talkback_gesture.dart';
 import '../core/mixer_name.dart';
 import '../core/setup_action.dart';
 import '../core/stored_lan.dart';
+import '../core/prepared_show.dart';
 import '../settings/backup.dart';
 import '../settings/mixes.dart';
 import '../settings/prefs.dart';
@@ -289,6 +290,8 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
         BackupPart.layouts => layouts.unavailable,
         BackupPart.shows || BackupPart.snapshots =>
           app.libraryInBackup ? null : 'Not available now',
+        BackupPart.prepared =>
+          app.preparedInBackup ? null : 'Not available now',
       };
 
   @override
@@ -320,6 +323,9 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
         library: parts.contains(BackupPart.shows)
             ? await app.readLocalLibrary()
             : null,
+        prepared: parts.contains(BackupPart.prepared)
+            ? await app.readPrepared()
+            : const [],
         layouts: parts.contains(BackupPart.layouts)
             ? layouts.backupSetups
             : const [],
@@ -333,10 +339,21 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
   Future<BackupFile?> pickBackup() => BackupFile.pick();
 
   @override
-  Future<void> addBackup(BackupFile file, Set<BackupPart> parts) =>
-      _alone(() => _addBackup(file, parts));
+  Future<PreparedMeeting> meetPrepared(BackupFile file) async =>
+      file.prepared.isEmpty || !app.preparedInBackup
+          ? const PreparedMeeting()
+          : await app.meetPrepared(file.prepared);
 
-  Future<void> _addBackup(BackupFile file, Set<BackupPart> parts) async {
+  @override
+  Future<void> addBackup(
+    BackupFile file,
+    Set<BackupPart> parts, {
+    Set<PreparedCopy> replacing = const {},
+  }) =>
+      _alone(() => _addBackup(file, parts, replacing));
+
+  Future<void> _addBackup(BackupFile file, Set<BackupPart> parts,
+      Set<PreparedCopy> replacing) async {
     for (final part in parts) {
       if (backupPartClosed(part) case final reason?) {
         throw StateError('${part.label}: $reason. Nothing was changed.');
@@ -349,6 +366,9 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
       await app.addToLocalLibrary(library);
     }
     try {
+      if (parts.contains(BackupPart.prepared)) {
+        await app.restorePrepared(file.prepared, replacing: replacing);
+      }
       if (presets) await app.addPresets(file.presets);
       if (parts.contains(BackupPart.layouts)) {
         await layouts.addSetups(file.layouts);

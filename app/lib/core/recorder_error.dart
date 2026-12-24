@@ -1,5 +1,8 @@
 import 'plain_error.dart';
 
+/// What a transfer that was cancelled answers.
+const transferCancelled = 'Cancelled.';
+
 /// Why something in the recorder failed, as one short sentence. [action] is
 /// the command that failed; it says what happened when the reason is unknown.
 String recorderError(Object? error, String action) {
@@ -171,6 +174,7 @@ const _reasons = [
   ),
   (['channel count'], 'A take holds 1 to 64 tracks.'),
   (['insufficient playback outputs'], 'The interface has too few outputs.'),
+  (['transfer cancelled'], transferCancelled),
   (['cancelled'], 'Stopped before it started.'),
 ];
 
