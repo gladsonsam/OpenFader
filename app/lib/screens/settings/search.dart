@@ -80,7 +80,7 @@ const _settingsRows = <(SettingsSection, List<(String, String)>)>[
       ('Find mixers automatically', 'discover search network'),
       ('Reconnect to the last mixer', 'automatic connect'),
       ('Close to tray', 'desktop window'),
-      ('Start at sign-in in the tray', 'desktop login startup'),
+      ('Start in tray at sign-in', 'desktop login startup'),
     ],
   ),
   (
@@ -139,7 +139,7 @@ List<_Found> _findSettings(
 ) {
   final words = query.toLowerCase().split(' ').where((w) => w.isNotEmpty);
   if (words.isEmpty) return const [];
-  const onDesktop = {'Close to tray', 'Start at sign-in in the tray'};
+  const onDesktop = {'Close to tray', 'Start in tray at sign-in'};
   // Without files of its own a browser has none of these.
   const withFiles = {
     'Export backup',
