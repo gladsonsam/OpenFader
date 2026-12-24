@@ -75,6 +75,22 @@ fn same_origin(headers: &axum::http::HeaderMap) -> bool {
             .is_some_and(|a| a.as_str().eq_ignore_ascii_case(host))
         && origin.path_and_query().is_none_or(|p| p.as_str() == "/")
 }
+/// Whether the page was opened with an address or a name of the local network.
+/// The owner of any other name can let it point to this computer, and a page of
+/// theirs then counts as one of this host.
+fn local_name(headers: &axum::http::HeaderMap) -> bool {
+    let host = headers.get(header::HOST).and_then(|h| h.to_str().ok());
+    let Some(host) = host.and_then(|h| h.parse::<axum::http::uri::Authority>().ok()) else {
+        return false;
+    };
+    let name = host.host().trim_end_matches('.').to_ascii_lowercase();
+    let address = name.trim_start_matches('[').trim_end_matches(']');
+    address.parse::<std::net::IpAddr>().is_ok()
+        || !name.contains('.')
+        || [".local", ".lan", ".home", ".internal", ".home.arpa", ".localdomain"]
+            .iter()
+            .any(|end| name.ends_with(end))
+}
 async fn origin_guard(
     AxumState(app): AxumState<AppState>,
     request: Request,
@@ -192,6 +208,15 @@ async fn connect(
     headers: axum::http::HeaderMap,
     Json(body): Json<serde_json::Value>,
 ) -> axum::response::Response {
+    // Another website does not know a password. Without one nothing else would
+    // keep it out.
+    if !app.remote.access.password_required() && !local_name(&headers) {
+        return error_reply(
+            StatusCode::FORBIDDEN,
+            "Open this page with the IP address of the computer, or set a password",
+        )
+        .into_response();
+    }
     let kept = token(&headers).unwrap_or_default().to_owned();
     let kept = Some((remote_access::Keeper::Browser, kept));
     match sign_in(app.remote.clone(), peer, body, kept).await {
