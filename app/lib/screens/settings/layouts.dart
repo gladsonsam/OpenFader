@@ -69,11 +69,12 @@ class _LayoutDetail extends StatelessWidget {
               onTap: (_) async {
                 final picked = await layouts.pick();
                 if (picked == null || !context.mounted) return;
+                final fit = layouts.fitOf(picked.file);
                 final open = await showConsoleConfirmation(
                   context,
                   title: 'Open this layout?',
                   message:
-                      '“${picked.name}” replaces the pages, strips, buttons and colors of this mixer. You can go back to the present layout.',
+                      '“${picked.name}” replaces the pages, strips, buttons and colors of this mixer. ${fit == null ? '' : '$fit '}You can go back to the present layout.',
                   confirmLabel: 'Open layout',
                 );
                 if (open == true) toast(await layouts.open(picked.file));
@@ -149,11 +150,12 @@ class _LayoutDetail extends StatelessWidget {
         ),
     ]);
     if (chosen == null || !context.mounted) return;
+    final fit = store.layouts.fitOf(chosen.file);
     final open = await showConsoleConfirmation(
       context,
       title: 'Open this layout?',
       message:
-          'The layout from ${when(chosen.at)} replaces the present one. You can go back to the present layout.',
+          'The layout from ${when(chosen.at)} replaces the present one. ${fit == null ? '' : '$fit '}You can go back to the present layout.',
       confirmLabel: 'Open layout',
     );
     if (open == true) toast(await store.layouts.open(chosen.file));
@@ -193,6 +195,20 @@ class _LayoutDetail extends StatelessWidget {
       if (!used)
         PopupMenuItem(
           value: () async {
+            // Only one of another mixer has something to say.
+            final fit = switch (setup.file) {
+              final file? when file.from != null => layouts.fitOf(file),
+              _ => null,
+            };
+            if (fit != null) {
+              final use = await showConsoleConfirmation(
+                context,
+                title: 'Use this setup?',
+                message: '“${setup.name}” was made on another mixer. $fit',
+                confirmLabel: 'Use setup',
+              );
+              if (use != true) return;
+            }
             await layouts.useSetup(setup);
             toast('“${setup.name}” is in use');
           },

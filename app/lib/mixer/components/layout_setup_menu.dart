@@ -29,7 +29,22 @@ Future<void> showLayoutSetups(
   }
   ConsoleNotice notice;
   try {
-    await prefs.useLayoutSetup(scope, chosen.id);
+    final fit = controller.setupFit(chosen);
+    if (fit?.note case final note?) {
+      if (!anchor.mounted) return;
+      final use = await showConsoleConfirmation(
+        anchor,
+        title: 'Use this setup?',
+        message: '“${chosen.name}” was made on another mixer. $note',
+        confirmLabel: 'Use setup',
+      );
+      if (use != true ||
+          controller.edit.active ||
+          controller.mixerScope != scope) {
+        return;
+      }
+    }
+    await prefs.useLayoutSetup(scope, chosen.id, fit: fit);
     notice = ConsoleNotice('“${chosen.name}” is in use', icon: Icons.check);
   } catch (error) {
     notice = ConsoleNotice(

@@ -1,10 +1,11 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'layout_match.dart';
 import 'mixer_setup.dart';
 
-/// One layout as a file: pages, strips, buttons and colors. It names no mixer
-/// and no address, so it opens on another device or another mixer.
+/// One layout as a file: pages, strips, buttons and colors. It has no address
+/// and not the name of a mixer, so it opens on another device or mixer.
 class LayoutFile {
   static const format = 'openfader.layout';
   static const version = 1;
@@ -15,7 +16,14 @@ class LayoutFile {
   /// Null leaves the colors as they are.
   final String? appearance, accent;
 
-  const LayoutFile(this.setup, {this.appearance, this.accent});
+  /// What the mixer had that it was made on. Null for an older file and for
+  /// the layout of the mixer that has it.
+  final LayoutPlace? from;
+
+  const LayoutFile(this.setup, {this.appearance, this.accent, this.from});
+
+  LayoutFile madeOn(LayoutPlace from) =>
+      LayoutFile(setup, appearance: appearance, accent: accent, from: from);
 
   Uint8List encode() => utf8.encode(
     jsonEncode({
@@ -23,6 +31,7 @@ class LayoutFile {
       'version': version,
       'theme': {'appearance': ?appearance, 'accent': ?accent},
       'layout': jsonDecode(setup.encode()),
+      'from': ?from?.toJson(),
     }),
   );
 
@@ -49,6 +58,7 @@ class LayoutFile {
       setup,
       appearance: choice('appearance'),
       accent: choice('accent'),
+      from: LayoutPlace.decode(data['from']),
     );
   }
 }

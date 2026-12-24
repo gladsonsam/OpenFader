@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert' show jsonDecode;
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
@@ -12,6 +13,7 @@ import '../../widgets/inline_feedback.dart';
 import '../../state/app_store.dart' show StripParts;
 import '../controller.dart';
 import '../custom_buttons.dart';
+import '../layout_match.dart' show LayoutPlace;
 import '../mixer_layers.dart';
 import '../page_fit.dart';
 import '../page_layout.dart';

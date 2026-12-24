@@ -23,6 +23,10 @@ abstract interface class LayoutFileStore {
   /// the file cannot be used. Changes nothing.
   Future<PickedLayout?> pick();
 
+  /// How a layout or a setup of another mixer fits this one, to say before it
+  /// is used. Null when all of it is here as it was.
+  String? fitOf(LayoutFile file);
+
   /// Returns what to say: that it is open, and what this mixer does not have.
   Future<String> open(LayoutFile file);
 

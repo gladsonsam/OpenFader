@@ -7,11 +7,9 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import '../core/file_dialog.dart';
 import '../core/layout_file_store.dart';
 import '../mixer/controller.dart';
-import '../mixer/custom_buttons.dart';
 import '../mixer/layout_file.dart';
+import '../mixer/layout_match.dart';
 import '../mixer/layout_setups.dart';
-import '../mixer/mixer_layers.dart';
-import '../mixer/mixer_setup.dart';
 import '../mixer/start_layout.dart';
 import '../settings/prefs.dart';
 
@@ -44,9 +42,24 @@ class ShellLayoutFileStore implements LayoutFileStore {
     if (unavailable case final reason?) throw StateError('$reason.');
   }
 
+  /// With the names of the channels, to find them on another mixer.
+  LayoutFile _named(LayoutFile file) => switch (_mixer.layoutPlace) {
+    final here? when file.from == null => file.madeOn(here),
+    _ => file,
+  };
+
+  LayoutFit _fit(LayoutFile file) {
+    _check();
+    return _mixer.layoutFit(file) ??
+        (throw StateError('Wait until the mixer is read.'));
+  }
+
+  @override
+  String? fitOf(LayoutFile file) => _fit(file).note;
+
   Uint8List _bytes() {
     _check();
-    return _prefs.layoutFile(_mixer.mixerScope).encode();
+    return _named(_prefs.layoutFile(_mixer.mixerScope)).encode();
   }
 
   @override
@@ -82,20 +95,15 @@ class ShellLayoutFileStore implements LayoutFileStore {
 
   @override
   Future<String> open(LayoutFile file) async {
-    _check();
-    final fit = _fit(file.setup);
+    final fit = _fit(file);
     await _prefs.openLayout(
       LayoutFile(fit.setup, appearance: file.appearance, accent: file.accent),
       _mixer.mixerScope,
     );
-    String count(int n, String one, String many) => '$n ${n == 1 ? one : many}';
-    final left = [
-      if (fit.strips > 0) count(fit.strips, 'strip', 'strips'),
-      if (fit.buttons > 0) count(fit.buttons, 'button', 'buttons'),
-    ];
-    return left.isEmpty
-        ? 'Layout opened'
-        : 'Layout opened. ${left.join(' and ')} left out: not on this mixer.';
+    return switch (fit.left) {
+      final left? => 'Layout opened. $left',
+      null => 'Layout opened',
+    };
   }
 
   @override
@@ -121,7 +129,11 @@ class ShellLayoutFileStore implements LayoutFileStore {
   @override
   Future<void> useSetup(LayoutSetup setup) async {
     _check();
-    await _prefs.useLayoutSetup(_mixer.mixerScope, setup.id);
+    await _prefs.useLayoutSetup(
+      _mixer.mixerScope,
+      setup.id,
+      fit: _mixer.setupFit(setup),
+    );
   }
 
   @override
@@ -143,84 +155,26 @@ class ShellLayoutFileStore implements LayoutFileStore {
   }
 
   @override
-  List<LayoutSetup> get backupSetups =>
-      _prefs.fullLayoutSetups(_mixer.mixerScope);
+  List<LayoutSetup> get backupSetups => [
+    for (final setup in _prefs.fullLayoutSetups(_mixer.mixerScope))
+      LayoutSetup(setup.id, setup.name, _named(setup.file!)),
+  ];
 
   @override
   Future<void> addSetups(List<LayoutSetup> setups) async {
     _check();
-    // They can be for a mixer that is not open now, so nothing is taken out. A
-    // strip that this one does not have is not shown.
+    // They can be for a mixer that is not open now, so nothing is taken out.
+    // One of another mixer is made to fit when it is used.
     await _prefs.addLayouts(_mixer.mixerScope, [
       for (final setup in setups)
-        LayoutSetup(setup.id, setup.name, LayoutFile(setup.file!.setup)),
+        LayoutSetup(
+          setup.id,
+          setup.name,
+          LayoutFile(setup.file!.setup, from: setup.file!.from),
+        ),
     ]);
   }
 
   @override
   List<LayoutBackup> get backups => _prefs.layoutBackups(_mixer.mixerScope);
-
-  /// Takes out the strips and buttons for what this mixer does not have.
-  ({MixerSetup setup, int strips, int buttons}) _fit(MixerSetup setup) {
-    final store = _mixer.store;
-    final known = {for (final strip in store.engine.strips) strip.key};
-    final mixes = {for (final row in store.busRows) row.id};
-    final others = _mixer.buttonTargets?.targets ?? const <ButtonTarget>[];
-    // What cannot be told now stays. The button itself says what is wrong.
-    bool has(ButtonAction action) => switch (action.kind) {
-      ButtonKind.mute || ButtonKind.solo =>
-        action.target == 'main' || known.contains(action.target),
-      ButtonKind.muteGroup =>
-        (int.tryParse(action.target) ?? -1) < _mixer.muteGroupCount,
-      ButtonKind.mix => mixes.contains(action.target),
-      ButtonKind.effect || ButtonKind.tap =>
-        !others.any((target) => target.kind == ButtonKind.effect) ||
-            others.any(
-              (target) =>
-                  target.kind == action.kind && target.key == action.target,
-            ),
-      ButtonKind.page ||
-      ButtonKind.scene ||
-      ButtonKind.sceneStep ||
-      ButtonKind.snapshot ||
-      ButtonKind.undo => true,
-    };
-    final strips = <String>{};
-    var buttons = 0;
-    List<CustomButton> kept(List<CustomButton> all) {
-      final fit = [
-        for (final button in all)
-          if (has(button.action)) button,
-      ];
-      buttons += all.length - fit.length;
-      return fit;
-    }
-
-    MixerLayer page(MixerLayer page) {
-      final keys = <String>[];
-      for (final key in page.channelKeys) {
-        key == 'main' || isSpace(key) || known.contains(key)
-            ? keys.add(key)
-            : strips.add(key);
-      }
-      final fit = {
-        for (final MapEntry(:key, :value) in page.buttons.entries)
-          if (key == pageButtons || key == 'main' || known.contains(key))
-            if (kept(value) case final fit when fit.isNotEmpty) key: fit,
-      };
-      // A page for every mixer keeps what the other ones may have.
-      return page.scope == null
-          ? page
-          : page.copyWith(channelKeys: keys, buttons: fit);
-    }
-
-    final fit = setup.copyWith(
-      pages: [for (final entry in setup.pages) page(entry)],
-      surfaces: {
-        for (final MapEntry(:key, :value) in setup.surfaces.entries)
-          key: value.copyWith(buttons: kept(value.buttons)),
-      },
-    );
-    return (setup: fit, strips: strips.length, buttons: buttons);
-  }
 }
