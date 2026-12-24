@@ -60,6 +60,8 @@ Each device shows what it can do, and whether it is connected or when it was las
 
 A device that has joined before gets the same rights when it comes back, also after the computer has restarted. It does not need another code.
 
+A device that signed in with a password, or without any code, stays signed in for a day after it was last here, also when the computer restarts OpenFader. If a page in the browser shows **Signed out**, tap **Sign in**.
+
 If a new password is set on the computer, every device has to join again.
 
 If a musician's device has locked a channel, a device with full access can tap **Take over lock**.
