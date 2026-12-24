@@ -118,9 +118,13 @@ class _EqValueTileState extends State<_EqValueTile> {
     super.didUpdateWidget(oldWidget);
     // The rest of the drag no longer comes in.
     if (_drag != null && !widget.enabled) {
-      _motion?.cancel();
+      final motion = _motion;
       _motion = null;
       _drag = null;
+      // Not while the page around it is being built.
+      if (motion != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => motion.cancel());
+      }
     }
   }
 
