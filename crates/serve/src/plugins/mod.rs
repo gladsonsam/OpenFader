@@ -6,8 +6,8 @@ mod rack;
 mod store;
 
 use crate::{
-    error_reply, part_reply, recorder::Recorder, recorder_authorized, remote_token, sees_part,
-    AppState, AxumState,
+    error_reply, part_reply, recorder::Recorder, recorder_authorized, sees_part, AppState,
+    AxumState,
 };
 use axum::{
     http::{HeaderMap, StatusCode},
@@ -254,6 +254,9 @@ fn nothing(reason: &str) -> Value {
 
 // HTTP
 
+/// A plugin is a program, and its files name the user.
+const ONLY_HERE: &str = "Plugins are only available on the recorder computer.";
+
 pub(crate) async fn state(
     AxumState(app): AxumState<AppState>,
     headers: HeaderMap,
@@ -263,6 +266,9 @@ pub(crate) async fn state(
     }
     if sees_part(&app, &headers) {
         return part_reply();
+    }
+    if app.remote_audience {
+        return (StatusCode::OK, Json(nothing(ONLY_HERE)));
     }
     match &app.plugins {
         Some(plugins) => (StatusCode::OK, Json(plugins.state())),
@@ -281,30 +287,13 @@ pub(crate) async fn command(
     if sees_part(&app, &headers) {
         return part_reply();
     }
+    if app.remote_audience {
+        let reply = json!({ "ok": false, "error": ONLY_HERE });
+        return (StatusCode::FORBIDDEN, Json(reply));
+    }
     let Some(plugins) = app.plugins.clone() else {
         return error_reply(StatusCode::SERVICE_UNAVAILABLE, "recorder unavailable");
     };
-    if app.remote_audience {
-        let refuse = |error| {
-            let reply = json!({ "ok": false, "error": error });
-            (StatusCode::FORBIDDEN, Json(reply))
-        };
-        match command["action"].as_str() {
-            Some("catalog" | "params" | "presets") => {}
-            Some("scan" | "open_window" | "close_window") => {
-                return refuse("This is only possible on the computer with the plugins.");
-            }
-            _ => {
-                let token = remote_token(&app, &headers);
-                if token
-                    .and_then(|token| app.remote.access.recorder_permit(token))
-                    .is_none()
-                {
-                    return refuse("Recording controls require full access");
-                }
-            }
-        }
-    }
     let answer = plugins.ask(ANSWER_LIMIT, |answer| Msg::Command(command, answer));
     let answer = answer.await.unwrap_or_else(
         || json!({ "ok": false, "error": "The plugins do not answer.", "state": plugins.state() }),
