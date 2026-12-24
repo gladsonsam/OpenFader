@@ -489,9 +489,13 @@ impl ScopedSceneFade<'_> {
         if !self.recall_mutes {
             return Ok(());
         }
+        let halves = self.halves_of_closed(strips).await;
+        for &index in &halves {
+            self.presses.leave(index);
+        }
         let strips: Vec<(u16, Option<f32>)> = strips
             .iter()
-            .filter(|(saved, _)| !saved.mute)
+            .filter(|(saved, index)| !saved.mute && !halves.contains(index))
             .map(|(saved, index)| (*index, want_fader.then_some(saved.fader)))
             .collect();
         for group in strips.chunks(OPEN_AT_ONCE) {
@@ -509,6 +513,45 @@ impl ScopedSceneFade<'_> {
             }
         }
         Ok(())
+    }
+
+    /// Strips of the scene whose open would open their linked other half too,
+    /// although that one is to stay muted. The two cannot differ, so both stay
+    /// closed and the recall names these. An answer that is missing counts as
+    /// linked.
+    async fn halves_of_closed(&self, strips: &[(&StoredStrip, u16)]) -> BTreeSet<u16> {
+        let wanted: BTreeMap<u16, bool> = strips
+            .iter()
+            .map(|(saved, index)| (*index, saved.mute))
+            .collect();
+        let mut looks = Vec::new();
+        for [left, right] in self.driver.stereo_pairs() {
+            for (index, other) in [(left, right), (right, left)] {
+                let known = wanted.get(&other).copied();
+                // One that is open already gets no open.
+                let open = self.before.get(&index).is_some_and(|(_, muted)| !muted);
+                if open || wanted.get(&index) != Some(&false) || known == Some(false) {
+                    continue;
+                }
+                looks.push(async move {
+                    // One outside the recall stays as it is.
+                    let closed = known.is_some()
+                        || self.driver.get_mute(StripId(other)).await.unwrap_or(true);
+                    let linked = closed
+                        && self
+                            .driver
+                            .mute_members(StripId(index))
+                            .await
+                            .map_or(true, |members| members.contains(&StripId(other)));
+                    linked.then_some(index)
+                });
+            }
+        }
+        futures::future::join_all(looks)
+            .await
+            .into_iter()
+            .flatten()
+            .collect()
     }
 
     /// Returns the level that the strip was lowered to.

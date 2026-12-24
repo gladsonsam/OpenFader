@@ -731,6 +731,9 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
     async fn scene_link_state(&self) -> anyhow::Result<Option<openfader_core::link_settings::SceneLinkState>> {
         self.read_scene_link_state().await.map(Some)
     }
+    async fn mute_members(&self, strip: StripId) -> anyhow::Result<Vec<StripId>> {
+        openfader_proto_x32::X32Driver::mute_members(self, strip).await
+    }
     async fn log_scene_writes(&self, on: bool) -> anyhow::Result<()> {
         openfader_proto_x32::X32Driver::log_scene_writes(self, on).await
     }

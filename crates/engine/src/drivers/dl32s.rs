@@ -37,6 +37,10 @@ impl_dyn_driver!(openfader_proto_dl32s::Dl32sDriver {
         id.starts_with("dl32s-") || m.contains("dl32s") || m.contains("dl ")
     }
 
+    async fn mute_members(&self, strip: StripId) -> anyhow::Result<Vec<StripId>> {
+        MixerDriver::control_members(self, strip, "mute").await
+    }
+
     // ---- Polling and readback proof ----
     /// DL32S `get_param` reads the same push cache its writes populate and
     /// the desk never echoes own writes: no readback can confirm a write.
