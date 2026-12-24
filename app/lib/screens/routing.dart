@@ -934,6 +934,13 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                     MediaQuery.textScalerOf(context).scale(AppDesign.space2xl) +
                         AppDesign.spaceXl,
                   );
+                  // Fewer beside each other with large text.
+                  final least = MediaQuery.textScalerOf(
+                    context,
+                  ).scale(AppDesign.touchTarget * 1.6);
+                  final columns = (MediaQuery.sizeOf(context).width / least)
+                      .floor()
+                      .clamp(2, 4);
                   final tiles = store.allSrcTiles;
                   final valid =
                       store.target == target &&
@@ -1014,44 +1021,6 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                           ],
                         ),
                       ),
-                      if (store.canClear ||
-                          store.routingControls.isNotEmpty) ...[
-                        const ConsoleSectionLine(),
-                        ConsoleSectionBody(
-                          children: [
-                            for (final control in store.routingControls)
-                              if (!control.readOnly)
-                                ConsoleChoiceRow(
-                                  label: control.label,
-                                  value: control.valueLabel ?? '–',
-                                  onTap:
-                                      valid &&
-                                          control.value != null &&
-                                          store.routingControlIsCurrent(
-                                            control,
-                                          )
-                                      ? () => Navigator.pop(
-                                          sheetContext,
-                                          control,
-                                        )
-                                      : null,
-                                ),
-                            if (store.canClear)
-                              ConsoleKey(
-                                expand: true,
-                                icon: Icons.link_off,
-                                onPressed: valid
-                                    ? () => Navigator.pop(
-                                        sheetContext,
-                                        _SourceAction.unpatch,
-                                      )
-                                    : null,
-                                label: 'Unpatch',
-                              ),
-                          ],
-                        ),
-                        const ConsoleSectionLine(),
-                      ],
                       if (!valid)
                         const Padding(
                           padding: AppDesign.panelPadding,
@@ -1080,6 +1049,56 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                             key: gridKey,
                             controller: scroll,
                             slivers: [
+                              // Scrolls with the sources, which would have no
+                              // room under it with large text.
+                              if (store.canClear ||
+                                  store.routingControls.any(
+                                    (control) => !control.readOnly,
+                                  ))
+                                SliverToBoxAdapter(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      const ConsoleSectionLine(),
+                                      ConsoleSectionBody(
+                                        children: [
+                                          for (final control
+                                              in store.routingControls)
+                                            if (!control.readOnly)
+                                              ConsoleChoiceRow(
+                                                label: control.label,
+                                                value: control.valueLabel ?? '–',
+                                                onTap:
+                                                    valid &&
+                                                        control.value != null &&
+                                                        store.routingControlIsCurrent(
+                                                          control,
+                                                        )
+                                                    ? () => Navigator.pop(
+                                                        sheetContext,
+                                                        control,
+                                                      )
+                                                    : null,
+                                              ),
+                                          if (store.canClear)
+                                            ConsoleKey(
+                                              expand: true,
+                                              icon: Icons.link_off,
+                                              onPressed: valid
+                                                  ? () => Navigator.pop(
+                                                      sheetContext,
+                                                      _SourceAction.unpatch,
+                                                    )
+                                                  : null,
+                                              label: 'Unpatch',
+                                            ),
+                                        ],
+                                      ),
+                                      const ConsoleSectionLine(),
+                                    ],
+                                  ),
+                                ),
                               for (final (i, group) in _sourceGroups(
                                 store,
                                 tiles,
@@ -1094,7 +1113,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                                   sliver: SliverGrid.builder(
                                     gridDelegate:
                                         SliverGridDelegateWithFixedCrossAxisCount(
-                                          crossAxisCount: 4,
+                                          crossAxisCount: columns,
                                           mainAxisExtent: tileHeight,
                                         ),
                                     itemCount: group.tiles.length,
