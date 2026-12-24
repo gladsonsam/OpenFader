@@ -213,6 +213,13 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
     }
     fn layer_actions_available(&self) -> bool { true }
     fn layer_action_target(&self, strip: StripId) -> bool { input_groups::steps::is_input(self, strip) }
+    fn scene_controls_available(&self) -> bool { true }
+    fn scene_controls_by_name(&self) -> bool { true }
+    fn layer_remap_available(&self) -> bool { true }
+    async fn layer_remap_scope(&self, _strip: StripId) -> anyhow::Result<openfader_core::layer_action::SceneInput> {
+        Ok(input_groups::steps::scene_input())
+    }
+    fn layer_scene_number(&self, field: openfader_core::layer_action::Control, value: f32) -> Option<openfader_core::layer_action::Number> { input_groups::steps::saved(self, field, value) }
     fn layer_level_presets(&self, strip: StripId) -> Vec<openfader_core::layer_action::Number> { input_groups::steps::levels(self, strip) }
     async fn layer_controls(&self, fields: &[openfader_core::layer_action::Control], strips: &[StripId], scene: Option<&[openfader_core::layer_action::SceneInput]>, step: Option<openfader_core::layer_action::Step<'_>>, check: openfader_core::layer_action::Check<'_>) -> anyhow::Result<Vec<openfader_core::layer_action::Readback>> {
         input_groups::steps::controls(self, fields, strips, scene, step, check).await
@@ -351,6 +358,10 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
         topo: &[StripFamily],
     ) -> anyhow::Result<Option<FittedScene>> {
         crate::engine::providers::wing_scene_fit::fit(self, scene, scope, topo).await
+    }
+    fn scene_strip_context(&self, kind: StripKind) -> &'static [&'static str] {
+        // Tells later whether the channel still plays the same.
+        if kind == StripKind::In { &["source"] } else { &[] }
     }
     fn scene_reads_first(&self) -> bool { true }
     fn fades_scene_levels(&self) -> bool { true }

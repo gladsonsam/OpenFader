@@ -322,7 +322,8 @@ impl Engine {
                     driver.layer_remap_scope(strip).await?
                 };
                 ensure!(
-                    scope.pair.is_none() && !scope.selectors.is_empty(),
+                    scope.pair.is_none()
+                        && (driver.scene_controls_by_name() || !scope.selectors.is_empty()),
                     "Independent input unavailable"
                 );
                 scopes.push(scope);
