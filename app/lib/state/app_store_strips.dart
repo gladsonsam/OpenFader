@@ -16,6 +16,8 @@ abstract interface class _AppStoreStripsContract {
   bool controlLocked(int ch, String field);
   bool get exclusiveSoloEnabled;
   void _soloStateChanged();
+  bool _pollSolos(double now);
+  bool _takeBackSolos(int? ch);
   Map<String, DestinationControlVm> get _ownedManualSolos;
   Map<String, double> get _soloWanted;
   DestinationControlVm? get _ownedSolo;
@@ -156,6 +158,9 @@ mixin _AppStoreStrips on _AppStoreContext {
   /// What the last tap asked for while the mixer still switched that solo.
   @override
   final Map<String, double> _soloWanted = {};
+
+  /// Until when a solo may show as pressed before the mixer has answered.
+  final _soloAsked = <int, double>{};
   @override
   DestinationControlVm? _ownedSolo;
   bool _lastSoloMode = false;
@@ -2046,6 +2051,7 @@ mixin _AppStoreStrips on _AppStoreContext {
     _ensureStripNotes(ch);
     final n = _soloNotes[ch]!;
     if (n.value != on) n.value = on;
+    _soloAsked[ch] = _nowMs() + ps.confirmTimeoutMs;
     final session = engine.session;
     _coalescer.offer('solo:$ch', () {
       if (session == engine.session &&
@@ -2057,6 +2063,37 @@ mixin _AppStoreStrips on _AppStoreContext {
     // Solo stays global: the page solo banner reads hasSolo.
     _invalidateDerived();
     notifyListeners();
+  }
+
+  /// Shows what the mixer has where it did not take a solo.
+  @override
+  bool _pollSolos(double now) {
+    final overdue = [
+      for (final MapEntry(key: ch, value: until) in _soloAsked.entries)
+        if (now >= until) ch,
+    ];
+    var changed = false;
+    for (final ch in overdue) {
+      if (_takeBackSolos(ch)) changed = true;
+    }
+    if (changed && engine.connected) {
+      _reportControlNotice('The mixer did not confirm that solo.');
+    }
+    return changed;
+  }
+
+  /// All that wait, without a channel.
+  @override
+  bool _takeBackSolos(int? ch) {
+    var changed = false;
+    for (final at in ch == null ? _soloAsked.keys.toList() : [ch]) {
+      if (_soloAsked.remove(at) == null) continue;
+      final on = engine.observedSolo(at) == true;
+      if (engine.solos.contains(at) == on) continue;
+      on ? engine.solos.add(at) : engine.solos.remove(at);
+      changed = true;
+    }
+    return changed;
   }
 
   @override
