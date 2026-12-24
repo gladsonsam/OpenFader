@@ -11,6 +11,7 @@ import 'core/mixer_check.dart';
 import 'core/monitor_page.dart';
 import 'core/plain_key.dart';
 import 'core/provider_diagnostics.dart';
+import 'core/steady_clock.dart';
 
 import 'core/output_meters.dart';
 import 'core/local_library.dart';
@@ -234,7 +235,7 @@ class AudioSpectrumFrame {
   static const maxBins = 1024;
   static const expiry = Duration(milliseconds: 1500);
   bool get isShared => ch == null || position == 'shared';
-  bool get isFresh => DateTime.now().difference(receivedAt) < expiry;
+  bool get isFresh => steadyNow().difference(receivedAt) < expiry;
 
   /// Provider human text supplies the source name; no selector mapping here.
   String get label {
@@ -292,7 +293,7 @@ class AudioSpectrumFrame {
         source: source.trim(),
         position: position,
         epoch: epoch,
-        receivedAt: DateTime.now());
+        receivedAt: steadyNow());
   }
 }
 
@@ -864,7 +865,7 @@ class EngineState {
   /// scanning the topology and allocating a mono OutputMeterVm for every strip.
   List<double> stripMeterPeaks() {
     final targets = _outputMeterTargetSet;
-    final now = connected && targets.isNotEmpty ? DateTime.now() : null;
+    final now = connected && targets.isNotEmpty ? steadyNow() : null;
     final peaks = List<double>.filled(strips.length, double.nan);
     for (var i = 0; i < strips.length; i++) {
       if (now != null && targets.contains(strips[i].key)) {
@@ -1088,7 +1089,7 @@ class EngineState {
     final at = _automixGainAt[ch];
     if (!connected ||
         at == null ||
-        DateTime.now().difference(at).inMilliseconds >= 500) {
+        steadyNow().difference(at).inMilliseconds >= 500) {
       return null;
     }
     return automixGain[ch];
@@ -2124,7 +2125,7 @@ class EngineState {
         final a = e['db'];
         if (a is num && a.isFinite) {
           automixGain[ch] = a.toDouble();
-          _automixGainAt[ch] = DateTime.now();
+          _automixGainAt[ch] = steadyNow();
         } else {
           automixGain.remove(ch);
           _automixGainAt.remove(ch);
@@ -2134,7 +2135,7 @@ class EngineState {
         if (e['epoch'] is! int || e['epoch'] != _syncEpoch) return false;
         automixGain.clear();
         _automixGainAt.clear();
-        final now = DateTime.now();
+        final now = steadyNow();
         for (final row in e['rows'] as List? ?? const []) {
           if (row case [final int ch, final num db]
               when ch >= 0 && db.isFinite) {

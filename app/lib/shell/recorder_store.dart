@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:io';
 import '../core/plain_error.dart';
 import '../core/recorder_error.dart';
+import '../core/steady_clock.dart';
 import '../boot/desktop_host.dart';
 import 'dart:math';
 import 'dart:typed_data';
@@ -212,7 +213,7 @@ class ShellRecorderStore extends RecorderStore {
     }
     final mutation = _remoteMutation;
     _remoteRefreshing = true;
-    _remoteLastRefresh = DateTime.now();
+    _remoteLastRefresh = steadyNow();
     try {
       await _microphonePermission();
       if (permissionOnly || _disposed) return;
@@ -327,7 +328,7 @@ class ShellRecorderStore extends RecorderStore {
   }
 
   Future<void> _sendInputMeter(bool enabled) async {
-    _meterSentAt = DateTime.now();
+    _meterSentAt = steadyNow();
     final id = List.generate(
             16, (_) => _random.nextInt(256).toRadixString(16).padLeft(2, '0'))
         .join();
@@ -388,7 +389,7 @@ class ShellRecorderStore extends RecorderStore {
       _takesDue = true;
     }
     _workspaceOpen = workspaceOpen;
-    final now = DateTime.now();
+    final now = steadyNow();
     // Paired clients depend on the host's current macOS microphone grant
     // even while the desktop operator is on another page.
     if (canAdminRemote &&
@@ -507,7 +508,7 @@ class ShellRecorderStore extends RecorderStore {
     // The recorder answers in order. What it says after a command that got no
     // answer in time is the outcome of that command.
     final overdue = _uncertain && !_uncertainAutomatic;
-    _lastRefresh = DateTime.now();
+    _lastRefresh = steadyNow();
     Future<(Map<String, dynamic>?, String?)> read(String path) async {
       try {
         final result = await _request(path);
