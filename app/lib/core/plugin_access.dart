@@ -70,6 +70,9 @@ abstract class InsertStop {
 
   /// Some stopped by themselves. The same key says why, quietly.
   ValueListenable<bool> get ended;
+
+  /// Stops them. Says why and returns false when that is not confirmed.
+  Future<bool> stop(BuildContext context);
   Widget stopKey();
   Widget stopBar();
 }

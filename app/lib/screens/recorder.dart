@@ -26,6 +26,7 @@ import '../core/remote_access.dart';
 
 import '../ui/console.dart';
 import '../widgets/remote_client_access.dart';
+import '../mixer/components/stop_inserts.dart' show insertsStopped;
 import 'recorder_arrangement.dart';
 import 'recorder_header.dart';
 import 'recorder_keys.dart';
@@ -199,6 +200,9 @@ abstract class RecorderStore extends ChangeNotifier {
   /// recorder goes on meanwhile and tells how far it is in `state['transfer']`.
   /// Null when it is done, and why not otherwise.
   Future<String?> transferTake(String action, Map<String, dynamic> args);
+
+  /// What is not as expected in the last one that is done.
+  String? get transferNote;
 
   /// Ends the running transfer, which then says [transferCancelled]. False when
   /// the recorder could not be told.
@@ -1773,10 +1777,14 @@ class _RecorderPageState extends State<RecorderPage> {
         final roomy =
             size.width >= AppDesign.phoneBreakpoint &&
             !AppDesign.landscapePhone(size);
+        final note = store.transferNote;
         _tellCopy(
-          roomy
+          note != null
+              ? note
+              : roomy
               ? 'Exported $name to ${path.dirname(destination)}'
               : 'Exported $name',
+          problem: note != null,
         );
       } else {
         await _selectImportedTake(id, selected, format);
@@ -2132,6 +2140,8 @@ class _RecorderPageState extends State<RecorderPage> {
       _fail('This take has $takeChannels tracks. Playback supports 1 to 64.');
       return;
     }
+    if (!await insertsStopped(context, widget.insertStop) || !mounted) return;
+    if (_startingPlay || store.pending) return;
     final offered = store.state['capabilities'];
     final listens =
         !throughMixer && offered is Map && offered['listen'] == true;
@@ -2460,7 +2470,7 @@ class _RecorderPageState extends State<RecorderPage> {
     if (!_canPrepare || _startingRecord) return;
     final deviceId = store.state['selected_device_id'] as String?;
     if (deviceId == null) {
-      showRecorderSetup(context, store);
+      showRecorderSetup(context, store, insertStop: widget.insertStop);
       _snapshotMessage('Choose an audio interface, then tap Record.');
       return;
     }
@@ -3379,12 +3389,18 @@ class _RecorderPageState extends State<RecorderPage> {
               context,
               store,
               tab: RecorderSetupTab.interface,
+              insertStop: widget.insertStop,
               takeGain: _gainOf(take),
             )
           : null;
       final openMonitor = store.connected
           ? () =>
-                showRecorderSetup(context, store, tab: RecorderSetupTab.monitor)
+                showRecorderSetup(
+                  context,
+                  store,
+                  tab: RecorderSetupTab.monitor,
+                  insertStop: widget.insertStop,
+                )
           : null;
       final dropouts = (s['xruns'] as num?)?.toInt() ?? 0;
       final monitorState = !playbackView && recorderMonitorSupported(s)
@@ -4323,6 +4339,7 @@ class _RecorderPageState extends State<RecorderPage> {
     );
     final name = entered?.trim() ?? '';
     if (name.isEmpty || name == old || !mounted) return;
+    if (!await insertsStopped(context, widget.insertStop) || !mounted) return;
     await _send('rename_take', {'take_id': id, 'name': name});
   }
 
