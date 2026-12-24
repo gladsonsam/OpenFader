@@ -43,7 +43,10 @@ impl Engine {
                 self.policy_of(writer).allow_shared_change()?;
                 self.invalidate_connection();
                 self.reads_suspended.store(false, Ordering::Release);
-                if let Some(desk) = self.offline_desk.write().unwrap().take() {
+                // Not in the condition: that would hold the lock while the file
+                // is written, and every reading of the mixer waits for it.
+                let closed = self.offline_desk.write().unwrap().take();
+                if let Some(desk) = closed {
                     self.keep_desk(&desk);
                 }
                 self.activate_driver(editor.name());
