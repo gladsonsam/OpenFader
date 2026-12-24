@@ -1465,10 +1465,13 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
     required bool columnActive,
   }) {
     final connected = strip.isRoutedFrom(source);
-    final planned = _dragPending.any(
-      (m) => m.$1 == strip.strip && _sameSource(m.$2, source),
-    );
-    final highlighted = rowActive && columnActive || planned;
+    // While a series is marked only the cells that will change have the mark,
+    // not another one under the finger. Within one row it is that one.
+    final highlighted = _dragPending.length < 2
+        ? rowActive && columnActive
+        : _dragPending.any(
+            (m) => m.$1 == strip.strip && _sameSource(m.$2, source),
+          );
     return MouseRegion(
       onEnter: (_) => _preview(strip, source),
       onExit: (_) {
