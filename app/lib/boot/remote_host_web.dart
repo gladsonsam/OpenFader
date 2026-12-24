@@ -40,6 +40,8 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
   String get fingerprint => '';
   String? get deviceToken => null;
   String? get signInToken => null;
+
+  /// The computer does not know this sign-in any more. Only a new one helps.
   final ValueNotifier<bool> removed = ValueNotifier(false);
 
   /// The name in the code it was joined with, or empty.
@@ -172,6 +174,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
         _socket = null;
         resetMailbox();
         unawaited(socket?.sink.close().then<void>((_) {}, onError: (Object _) {}));
+        removed.value = true;
       }
       rethrow;
     }

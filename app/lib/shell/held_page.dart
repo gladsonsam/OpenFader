@@ -302,20 +302,28 @@ class LinkLostBar extends StatelessWidget {
   /// For someone who has no Connections. The only key then, also while
   /// something still looks for the mixer.
   final VoidCallback? onTryAgain;
+
+  /// The computer has ended the sign-in of this browser. The only key then.
+  final VoidCallback? onSignIn;
   const LinkLostBar({
     super.key,
     required this.stopped,
     this.onReconnect,
     this.onConnections,
     this.onTryAgain,
+    this.onSignIn,
   });
 
   @override
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
-    final text = stopped ? 'Mixer disconnected' : 'Reconnecting…';
+    final text = onSignIn != null
+        ? 'Signed out'
+        : stopped
+        ? 'Mixer disconnected'
+        : 'Reconnecting…';
     final again = stopped ? onReconnect : null;
-    final onPressed = onTryAgain ?? again ?? onConnections;
+    final onPressed = onSignIn ?? onTryAgain ?? again ?? onConnections;
     Widget words(TextAlign align) => Semantics(
       liveRegion: true,
       label: text,
@@ -338,7 +346,9 @@ class LinkLostBar extends StatelessWidget {
       ),
     );
     final key = ConsoleButton(
-      label: onTryAgain != null
+      label: onSignIn != null
+          ? 'Sign in'
+          : onTryAgain != null
           ? 'Try again'
           : again == null
           ? 'Connections'

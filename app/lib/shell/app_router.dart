@@ -353,6 +353,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _updateDesktopStatus();
     WidgetsBinding.instance.addObserver(this);
     WifiNet.watch(_checkConnection);
+    if (widget.api case final RemoteHost host) {
+      host.removed.addListener(_onSignedOut);
+    }
     _tab = widget.initialTab;
     _showStart =
         widget.api is! RemoteHost &&
@@ -1035,6 +1038,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   /// nothing to show says it itself.
   Widget? _linkLost() {
     final engine = widget.store.engine;
+    if (_signedOut) {
+      return _atConnections ||
+              _needsMixer(_tab) && !_hold.has(context, _placeOf(_tab))
+          ? null
+          : const LinkLostBar(stopped: true, onSignIn: reloadBrowserSession);
+    }
     if (_atConnections ||
         engine.driver == 'sim' ||
         engine.linkState == 'offline') {
@@ -1059,6 +1068,23 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       onConnections: () => _go(AppTab.connect),
     );
   }
+
+  /// The computer has ended the sign-in of this browser, so the page cannot
+  /// connect again without a new one.
+  bool get _signedOut => switch (widget.api) {
+    final RemoteHost host => kIsWeb && host.removed.value,
+    _ => false,
+  };
+
+  void _onSignedOut() {
+    if (mounted) setState(() {});
+  }
+
+  Widget _signedOutStatus() => const ConsoleStatus(
+    label: 'Signed out',
+    icon: Icons.login,
+    action: ConsoleButton(label: 'Sign in', onPressed: reloadBrowserSession),
+  );
 
   /// Nobody looks for the mixer any more.
   bool get _linkStopped {
@@ -1703,6 +1729,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _undoKeys.dispose();
     _pointers.dispose();
     WifiNet.unwatch(_checkConnection);
+    if (widget.api case final RemoteHost host) {
+      host.removed.removeListener(_onSignedOut);
+    }
     widget.store.removeListener(_watchColdReconnect);
     _shellLoop?.cancel();
     PrefsService.instance.removeListener(_onPrefs);
@@ -2804,6 +2833,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   /// Instead of a mix that is away and was not on the screen before.
   Widget _mixAway() {
+    if (_signedOut) return _signedOutStatus();
     final reading = widget.store.engine.connected && !widget.store.hostLost;
     final stopped = _linkStopped;
     final again = _tryAgain;
@@ -3593,6 +3623,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       );
     }
     if (_needsMixer(t)) {
+      if (_signedOut) return _signedOutStatus();
       final recovering = _conn.recovering;
       final unavailable = _conn.viewUnavailable && store.engine.connected;
       final loading =
