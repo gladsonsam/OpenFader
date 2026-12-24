@@ -115,6 +115,9 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
   String? _pickedTarget;
   (int, int)? _dragStart;
   List<(int, RouteSrcTile)> _dragPending = [];
+
+  /// The cell under the finger. Within it nothing has to be built again.
+  (int, int)? _dragAt;
   bool _confirming = false;
   ({int applied, int total})? _progress;
   bool _stopping = false;
@@ -170,6 +173,8 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
         row >= strips.length ||
         column < 0 ||
         column >= sources.length) {
+      _dragAt = null;
+      if (_previewStrip == null && _dragPending.isEmpty) return;
       setState(() {
         _previewStrip = null;
         _previewSource = null;
@@ -177,6 +182,8 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
       });
       return;
     }
+    if (_dragAt == (row, column) && _previewStrip != null) return;
+    _dragAt = (row, column);
     _dragStart ??= (row, column);
     final (firstRow, firstColumn) = _dragStart!;
     final rowStep = row >= firstRow ? 1 : -1;
@@ -388,6 +395,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
       _pickedStrip = null;
       _pickedSource = null;
       _dragStart = null;
+      _dragAt = null;
       _dragPending = [];
     });
     store.selectTarget(key);
@@ -965,6 +973,11 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                         break;
                       }
                     }
+                    if (under == null
+                        ? preview == null
+                        : _sameSource(preview, under)) {
+                      return;
+                    }
                     update(() => preview = under);
                   }
 
@@ -1347,6 +1360,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
           child: GestureDetector(
             onLongPressStart: (d) {
               _dragStart = null;
+              _dragAt = null;
               _dragPending = [];
               _drag(d.globalPosition);
             },

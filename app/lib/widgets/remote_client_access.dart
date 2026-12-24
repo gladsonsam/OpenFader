@@ -355,8 +355,11 @@ class _RoleEditorState extends State<_RoleEditor> {
             ),
             const SizedBox(height: AppDesign.spaceMd),
             // Stays in place for the other roles, so nothing moves.
-            Visibility.maintain(
+            Visibility(
               visible: musician,
+              maintainState: true,
+              maintainAnimation: true,
+              maintainSize: true,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 spacing: AppDesign.spaceMd,

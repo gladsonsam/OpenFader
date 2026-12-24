@@ -208,6 +208,7 @@ class PreparedTransfer extends ChangeNotifier {
   }
 
   Future<void> _finish(Future<void> Function() work) async {
+    final session = _session;
     try {
       await work();
     } catch (error) {
@@ -216,6 +217,13 @@ class PreparedTransfer extends ChangeNotifier {
     if (_writing) _unseen = !_open;
     _busy = _writing = _stopping = false;
     _changed();
+    // The mixer changed meanwhile, and the list went with it.
+    if (_open &&
+        _shows == null &&
+        _page == PreparedPage.shows &&
+        session != _session) {
+      unawaited(load(keepNote: true));
+    }
   }
 
   /// The panel opens. With [undo] it shows what an undo brings back.
