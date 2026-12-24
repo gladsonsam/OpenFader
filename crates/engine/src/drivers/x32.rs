@@ -606,16 +606,25 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
         let live = futures::future::join_all(reads).await;
         let mut live = live.into_iter();
         values.retain(|(_, value, _)| !matches!(live.next(), Some(Ok(now)) if now == *value));
+        // The recall sets all slots at the same time, and they share its limit.
+        use futures::stream::StreamExt;
+        let at_once = (self.scene_strips_at_once() / self.fx_slot_count()).max(1);
         let total = values.len();
-        for (applied, (param, value, arg)) in values.into_iter().enumerate() {
-            if let Err(error) = self
-                .write_fx_par_encoded(slot, param, code, index, value, arg)
-                .await
-            {
+        let writes: Vec<_> = values
+            .into_iter()
+            .map(|(param, value, arg)| {
+                self.write_fx_par_encoded(slot, param, code, index, value, arg)
+            })
+            .collect();
+        let mut writes = futures::stream::iter(writes).buffer_unordered(at_once);
+        let mut applied = 0;
+        while let Some(written) = writes.next().await {
+            if let Err(error) = written {
                 anyhow::bail!(
                     "x32: FX slot {slot} {code} recall partial ({applied}/{total} params applied): {error:#}"
                 );
             }
+            applied += 1;
         }
         Ok(())
     }
@@ -764,7 +773,10 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
     fn scene_shared_preamp(&self, params: &std::collections::HashMap<String, serde_json::Value>) -> Option<i64> {
         crate::engine::providers::x32_scene_fit::saved_headamp(params)
     }
-    fn scene_strips_at_once(&self) -> usize { 8 }
+    /// A long round trip allows more of them, for the same number of packets
+    /// per second.
+    fn scene_strips_at_once(&self) -> usize { (self.load_window() / 2).clamp(8, 64) }
+    fn scene_route_group<'a>(&self, target: &'a str) -> &'a str { x32_routing::route_group(target) }
     async fn scene_link_state(&self) -> anyhow::Result<Option<openfader_core::link_settings::SceneLinkState>> {
         self.read_scene_link_state().await.map(Some)
     }
