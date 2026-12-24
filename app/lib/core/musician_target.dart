@@ -52,8 +52,8 @@ final class MusicianTargetProfile {
     this.levels,
     this._byDb, {
     this.anyLevel = false,
-    FaderQuantization? grid,
-  }) : _grid = grid;
+    this._grid,
+  });
 
   static Set<String>? _keys(Object? raw) {
     if (raw is! List ||

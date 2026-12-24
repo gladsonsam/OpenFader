@@ -11,7 +11,7 @@ const LOWEST_DB: f32 = -90.;
 const HALVES: f32 = 2.;
 
 /// Finds the changes that are offered for the sends that were read.
-pub(super) type Moves<D: ?Sized> = fn(&D, &Sends, &[Member]) -> Result<Vec<Move>>;
+pub(super) type Moves<D> = fn(&D, &Sends, &[Member]) -> Result<Vec<Move>>;
 
 /// What a change was chosen from.
 pub(super) struct Reviewed<'a, D: ?Sized> {
