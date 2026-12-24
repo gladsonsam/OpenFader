@@ -224,11 +224,13 @@ class _PagesTab extends StatelessWidget {
     );
     final pages = text == null ? null : MixerLayer.tryDecodeList(text);
     if (pages == null || !context.mounted) return;
-    final added = edit.importPages(pages);
+    final fit = edit.fitPages(pages, LayoutPlace.ofPages(jsonDecode(text!)));
+    final added = edit.importPages(fit?.pages ?? pages, onlyHere: fit != null);
     InlineFeedbackScope.show(
       context,
       added > 0
           ? 'Added ${added == 1 ? '1 page' : '$added pages'}'
+                '${fit == null ? '' : '. ${fit.fit.note}'}'
           : pages.isEmpty
           ? 'No pages in this text'
           : 'These pages are already here',

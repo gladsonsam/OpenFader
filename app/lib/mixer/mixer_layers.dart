@@ -373,7 +373,12 @@ class MixerLayer {
     );
   }
 
-  static String encodeList(List<MixerLayer> layers) => jsonEncode(layers);
+  /// [from] is what the mixer has that they were made on.
+  static String encodeList(List<MixerLayer> layers, {Object? from}) =>
+      jsonEncode([
+        ...layers,
+        if (from != null) {'from': from},
+      ]);
 
   /// Reads shared text. Null means it is not a list of pages.
   static List<MixerLayer>? tryDecodeList(String raw) {

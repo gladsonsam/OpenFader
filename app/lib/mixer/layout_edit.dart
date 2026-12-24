@@ -1083,7 +1083,36 @@ class LayoutEdit {
   /// Text with every own page, for another device.
   String get sharedPages => MixerLayer.encodeList([
     for (final page in _ownPages) page.shared(_mixer.layerEndpoint),
-  ]);
+  ], from: _mixer.layoutPlace?.toJson());
+
+  /// Pages that were made on [from], for the strips of this mixer. Null when
+  /// they fit as they are.
+  ({List<MixerLayer> pages, LayoutFit fit})? fitPages(
+    List<MixerLayer> pages,
+    LayoutPlace? from,
+  ) {
+    final here = _mixer.layoutPlace, endpoint = _mixer.layerEndpoint;
+    if (from == null || here == null) return null;
+    final fit = LayoutFit(
+      MixerSetup(
+        pages: [
+          for (final page in pages)
+            page.copyWith(
+              // Its keys are only right here.
+              scope: _mixer.mixerScope,
+              arrangements: {
+                endpoint ?? _mixer.mixerScope: ?page.arrangementFor(
+                  '${from.driver}:${from.model}:',
+                ),
+              },
+            ),
+        ],
+      ),
+      from,
+      here,
+    );
+    return fit.note == null ? null : (pages: fit.setup.pages, fit: fit);
+  }
 
   /// Buttons that open a page follow it to its new key.
   static List<MixerLayer> _moved(
@@ -1098,8 +1127,8 @@ class LayoutEdit {
 
   /// Add shared pages. Nothing here is replaced: a page that differs from the
   /// one with its ID or name becomes another page. Pages of another mixer are
-  /// not here.
-  int importPages(List<MixerLayer> incoming) {
+  /// not here. [onlyHere] keeps them on this mixer.
+  int importPages(List<MixerLayer> incoming, {bool onlyHere = false}) {
     final pages = [..._setup.pages], here = [..._ownPages];
     const prefix = MixerController._layerSelectionPrefix;
     final moved = <String, String>{};
@@ -1116,7 +1145,8 @@ class LayoutEdit {
             ? '${MixerLayer.newId()}_$index'
             : page.id,
         name: name,
-        clearScope: true,
+        scope: onlyHere ? _mixer.mixerScope : null,
+        clearScope: !onlyHere,
       );
       if (added.id != page.id) {
         moved['$prefix${page.id}'] = '$prefix${added.id}';

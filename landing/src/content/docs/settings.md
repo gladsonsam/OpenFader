@@ -41,7 +41,7 @@ Things to know:
 - **Edit mixer** changes the layout itself. See [Edit mixer](/docs/mixing#edit-mixer).
 - **Setups:** keep several layouts by name, for example one per person or venue.
 - **Starting layouts:** begin again from **Front of house**, **Monitors** or **Broadcast**.
-- **Layout file:** **Save to a file**, **Share** and **Open a file** take a layout to another device.
+- **Layout file:** **Save to a file**, **Share** and **Open a file** take a layout to another device. On another mixer model, channels, mixes and effects are matched by name first, then by number. You see how many match and what is left out before the layout opens.
 - **Earlier:** **Go back to previous layout** and **Earlier layouts** undo a change you do not like.
 
 ## Look and controls

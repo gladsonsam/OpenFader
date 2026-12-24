@@ -92,7 +92,7 @@ To make a page:
 
 In **Pages** you can also rename a page, give it a color, hide it or delete it. **More** has the rest, such as **Copy page** and **Show on every mixer**.
 
-To take pages to another device, tap **More**, then **Copy pages as text**. On the other device, use **Import pages** and paste the text.
+To take pages to another device, tap **More**, then **Copy pages as text**. On the other device, use **Import pages** and paste the text. On another mixer model, channels are matched by name first, then by number.
 
 If a page has a channel the connected mixer does not have, that channel is left out.
 

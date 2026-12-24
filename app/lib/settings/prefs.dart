@@ -17,6 +17,7 @@ import '../core/name_action.dart';
 import '../core/screen_awake.dart';
 import '../core/support_folder.dart';
 import '../mixer/layout_file.dart';
+import '../mixer/layout_match.dart';
 import '../palette.dart';
 import '../mixer/layout_setups.dart';
 import '../mixer/start_layout.dart';
@@ -720,14 +721,37 @@ class PrefsService extends ChangeNotifier {
     await _saveOwn(scope, OwnLayout(id, present.file), present);
   }
 
-  /// The setup that was in use keeps its layout first.
-  Future<void> useLayoutSetup(String scope, String id) async {
+  /// The setup that was in use keeps its layout first. With [fit] the setup
+  /// came from another mixer, and is used as it fits here.
+  Future<void> useLayoutSetup(
+    String scope,
+    String id, {
+    LayoutFit? fit,
+  }) async {
     if (id == layoutSetup(scope)) return;
     final setups = layoutSetups(scope);
     final file = setups.where((setup) => setup.id == id).firstOrNull?.file;
     if (file == null) throw StateError('This setup could not be read.');
     await _saveSetups(scope, setups);
-    await _saveOwn(scope, OwnLayout(id, file), _present(scope));
+    if (fit?.note != null) {
+      // The whole one stays in the earlier layouts.
+      final name = setups.firstWhere((setup) => setup.id == id).name;
+      await _backUpLayout(scope, file, name: name);
+    }
+    await _saveOwn(
+      scope,
+      OwnLayout(
+        id,
+        fit == null
+            ? file
+            : LayoutFile(
+                fit.setup,
+                appearance: file.appearance,
+                accent: file.accent,
+              ),
+      ),
+      _present(scope),
+    );
   }
 
   Future<void> renameLayoutSetup(String scope, String id, String name) =>
