@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../design.dart';
 import '../../palette.dart';
+import '../controls/console_switch.dart';
 import '../overlays/console_more.dart';
 import '../text/console_text.dart';
 import 'console_sections.dart';
@@ -41,6 +42,18 @@ class ConsoleLinkRow extends StatelessWidget {
 
   /// A key at the right end instead of the arrow, such as a switch.
   final Widget? end;
+
+  /// Instead of the arrow, for a row that does something at once.
+  final IconData arrow;
+
+  /// In a list beside the open page: whether this is the one.
+  final bool? selected;
+
+  /// It deletes something.
+  final bool danger;
+
+  /// What a screen reader calls it, where [label] needs its surroundings.
+  final String? semanticLabel;
   const ConsoleLinkRow({
     super.key,
     required this.label,
@@ -48,6 +61,10 @@ class ConsoleLinkRow extends StatelessWidget {
     this.icon,
     required this.onPressed,
     this.end,
+    this.arrow = Icons.chevron_right,
+    this.selected,
+    this.danger = false,
+    this.semanticLabel,
   });
 
   static double heightOf(BuildContext context) =>
@@ -57,7 +74,13 @@ class ConsoleLinkRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
     final off = onPressed == null;
-    final tone = off ? ConsoleTextTone.subtle : ConsoleTextTone.normal;
+    final tone = off
+        ? ConsoleTextTone.subtle
+        : danger
+        ? ConsoleTextTone.danger
+        : selected == false
+        ? ConsoleTextTone.muted
+        : ConsoleTextTone.normal;
     final body = Row(
       spacing: AppDesign.spaceMd,
       children: [
@@ -95,9 +118,10 @@ class ConsoleLinkRow extends StatelessWidget {
             ],
           ),
         ),
-        if (end == null)
+        // Beside the open page it leads nowhere else.
+        if (end == null && selected == null)
           Icon(
-            Icons.chevron_right,
+            arrow,
             size: AppDesign.iconSize,
             color: off ? p.disabledText : p.mutedText,
           ),
@@ -114,12 +138,16 @@ class ConsoleLinkRow extends StatelessWidget {
                 return Semantics(
                   button: true,
                   enabled: !off,
-                  label: label,
+                  selected: selected,
+                  label: semanticLabel ?? label,
                   value: value.isEmpty ? null : value,
                   onTap: open,
                   excludeSemantics: true,
                   child: Material(
-                    type: MaterialType.transparency,
+                    type: selected == true
+                        ? MaterialType.canvas
+                        : MaterialType.transparency,
+                    color: selected == true ? p.selected : null,
                     child: InkWell(
                       onTap: open,
                       child: Padding(
@@ -140,6 +168,65 @@ class ConsoleLinkRow extends StatelessWidget {
               child: end,
             ),
         ],
+      ),
+    );
+  }
+}
+
+/// A row as large as [ConsoleLinkRow] with a switch at its end. A tap anywhere
+/// on it turns the switch, which alone is read out.
+class ConsoleSwitchLine extends StatelessWidget {
+  final String label;
+  final String? semanticLabel;
+  final bool value;
+  final ValueChanged<bool>? onChanged;
+  const ConsoleSwitchLine({
+    super.key,
+    required this.label,
+    this.semanticLabel,
+    required this.value,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final change = onChanged;
+    return SizedBox(
+      height: ConsoleLinkRow.heightOf(context),
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          excludeFromSemantics: true,
+          canRequestFocus: false,
+          onTap: change == null ? null : () => change(!value),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceLg),
+            child: Row(
+              spacing: AppDesign.spaceMd,
+              children: [
+                Expanded(
+                  child: ExcludeSemantics(
+                    child: ConsoleText(
+                      label,
+                      role: ConsoleTextRole.rowLabel,
+                      weight: FontWeight.w500,
+                      tone: change == null
+                          ? ConsoleTextTone.subtle
+                          : ConsoleTextTone.normal,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+                ConsoleSwitch(
+                  label: semanticLabel ?? label,
+                  value: value,
+                  onChanged: change,
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

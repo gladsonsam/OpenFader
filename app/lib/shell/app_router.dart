@@ -2372,7 +2372,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             store: _settings,
             displayOnly: true,
             onClose: close,
-            onHome: close,
             onOpenMixer: close,
           );
         },
@@ -2541,7 +2540,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           onOpenBrowser: _openServerBrowser,
           onAddDevice: _onAddDevice,
           onSettings: () => _openSettings(null),
-          onHelp: () => _openSettings(SettingsSection.about),
+          onHelp: () => _openSettings(SettingsSection.help),
           onOpenSceneFile: _openSceneFile,
           onPrepare: widget.api is LocalSceneFileEngine
               ? (anchor) => unawaited(_prepareShow(anchor))
@@ -3269,7 +3268,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           'Console controls',
           Icons.account_tree_outlined,
           words: 'mixer all parameters',
-          row: SettingsLinkPlace.last,
+          row: SettingsLinkPlace.mixer,
           onOpen: () => to(AppTab.consoleControls),
         ),
       if (_mixer.midi.supported)
@@ -3286,7 +3285,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         'Diagnostics',
         Icons.monitor_heart_outlined,
         words: 'log network messages support',
-        row: SettingsLinkPlace.last,
+        row: SettingsLinkPlace.help,
         onOpen: () => to(AppTab.debug),
       ),
       if (widget.api is RemoteHost) ...[
@@ -3294,13 +3293,13 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           SettingsLink(
             'Sign in',
             Icons.login,
-            row: SettingsLinkPlace.last,
+            row: SettingsLinkPlace.more,
             onOpen: reloadBrowserSession,
           ),
         SettingsLink(
           kIsWeb ? 'Sign out' : 'Disconnect computer',
           Icons.logout,
-          row: SettingsLinkPlace.last,
+          row: SettingsLinkPlace.more,
           onOpen: () => unawaited(_leaveServer()),
         ),
       ],
@@ -3674,10 +3673,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           } else {
             _go(_prevTab);
           }
-        },
-        onHome: () {
-          _settingsSection = null;
-          _openConnectionsHome();
         },
         onEditLayout: _showStart || store.engine.strips.isEmpty
             ? null

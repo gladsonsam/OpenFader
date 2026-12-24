@@ -62,7 +62,7 @@ If your mixer does not show up, add it by its address. The mixer shows its IP ad
 
 ![The Add mixer window](/screenshots/ipad-2026-11-07/connect-add-detail.png)
 
-> A Mackie DL32S can take up to 90 seconds to load. **Search** can also miss a DL32S the first time, so adding it by IP address is the reliable way in.
+> A Mackie DL32S can take up to 90 seconds to load. **Discover** can also miss a DL32S the first time, so adding it by IP address is the reliable way in.
 
 The **Type** list includes Behringer X32 and WING. Support for those is still being tested. See [Supported mixers](/docs/mixers).
 
@@ -81,7 +81,7 @@ To use an address and a password instead:
 
 Then connect from the other device:
 
-- In another OpenFader app, tap **Search** on **Connections**. Then tap **Connect**, or **Browser** to use the browser. You can also tap **Add mixer** and enter the computer's address and app port.
+- In another OpenFader app, tap **Discover** on **Connections**. Then tap **Connect**, or **Browser** to use the browser. You can also tap **Add manually** and enter the computer's address and app port.
 - In a browser, open the address shown on the computer, such as `http://<computer address>:8846`.
 
 The browser loads the same OpenFader app and connects to the same mixer session.
@@ -111,9 +111,9 @@ Open `http://localhost:8080` on the host, or use the host's address from another
 
 ## Next time
 
-Mixers you connect to are saved and listed under **Your mixers** on the Connections screen. With **Reconnect to the last mixer** turned on, which is the default, the app reconnects at launch.
+Mixers you connect to are saved and listed under **Recent connections** on the start screen. With **Reconnect to the last mixer** turned on, which is the default, the app reconnects at launch.
 
-To skip the Connections screen entirely, go to **Settings**, **Startup & saved mixers** and set **Start on** to **Last mixer**.
+To skip the Connections screen entirely, go to **Settings**, **Look and controls**, **Startup** and set **Start on** to **Last mixer**.
 
 If the connection drops, the page you were on stays, dimmed and with its last values, and the top bar shows **Reconnecting…**. You cannot change anything on it until the mixer is back. Then you go on where you were. If the bar shows **Mixer disconnected**, tap **Reconnect**.
 
@@ -135,4 +135,4 @@ To set up a show at home and put it on your mixer later, tap **More** on the sta
 - Check the mixer's IP address has not changed, then add it by address.
 - On Android, check that OpenFader has the Nearby Wi-Fi devices (or Location) permission.
 - "No supported mixer answered. Check the address." means nothing answered there. Check the address and the mixer type.
-- "Searching is not allowed" means the app has no permission to look for mixers. Tap **Open app settings**, allow it and tap **Search** again.
+- "Searching is not allowed" means the app has no permission to look for mixers. Tap **Allow network access**, allow it and tap **Discover** again.

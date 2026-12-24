@@ -105,6 +105,6 @@ What gets louder is sent last. Faders and mutes work meanwhile and stay as you s
 - **X Air, XR, X32 and M32:** a fader that somebody moves during a recall stays where they put it. On an X Air or XR, a muted channel whose fader still moves at the end stays muted, and OpenFader names it.
 - **X32 and M32:** if a scene has one half of a linked pair open and the other muted, both can end up muted, and OpenFader names the channel.
 - Recall safes on the mixer are separate from **Protected channels**. OpenFader does not read them.
-- Shows, prepared shows and local snapshots stay on this device. To keep a copy or move them to another device, use **Export backup** in **Settings**, **Backup**.
+- Shows, prepared shows and local snapshots stay on this device. To keep a copy or move them to another device, use **Export backup** in **Settings**, **Files**.
 - Scenes cannot be used while an access limit is on, because a recall could change controls you locked.
 - **Not saved after the app closes.** means the device could not store the library.

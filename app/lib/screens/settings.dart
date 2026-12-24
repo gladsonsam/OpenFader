@@ -1,4 +1,5 @@
-// Settings: tablet sidebar and detail split with a phone overview list and subpages.
+// Settings: a few large rows that each open a page. Where there is room the rows
+// stay at the left and the open page is at the right.
 // All preferences and mixes use the real services.
 // Screens stay constructor-injected so Area A can implement the store.
 library;
@@ -11,7 +12,6 @@ import '../widgets/inline_feedback.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/access_limits.dart';
@@ -25,7 +25,6 @@ import '../widgets/mixer_name.dart';
 import '../widgets/setup_action_dialog.dart';
 import '../widgets/stored_lan.dart';
 import 'settings_access.dart';
-import 'connection.dart' show MixerType;
 
 import '../mixer/components/layout_pictures.dart' show PagePicture;
 import '../mixer/layout_setups.dart';
@@ -42,29 +41,52 @@ part 'settings/navigation.dart';
 part 'settings/search.dart';
 part 'settings/section_widgets.dart';
 part 'settings/controls.dart';
-part 'settings/connections.dart';
 part 'settings/mixer_setup.dart';
-part 'settings/mixes.dart';
+part 'settings/layouts.dart';
+part 'settings/files.dart';
 part 'settings/data.dart';
 part 'settings/appearance.dart';
 part 'settings/colors.dart';
-part 'settings/about.dart';
+part 'settings/help.dart';
 
+/// The pages. One with a [parent] opens from a row of that page.
 enum SettingsSection {
-  connections('Startup & saved mixers', Icons.history),
-  layout('Edit mixer', Icons.dashboard_customize_outlined),
-  mixer('Mixer setup', Icons.tune),
-  mixes('Mixes & layouts', Icons.library_music_outlined),
-  backup('Backup', Icons.save_alt),
-  access('Access limits', Icons.lock_outline),
-  data('App data', Icons.storage_outlined),
-  appearance('Appearance & controls', Icons.palette_outlined),
-  about('About & Support', Icons.info_outline);
+  mixer('This mixer', Icons.tune),
+  access('Access limits', Icons.lock_outline, mixer),
 
-  const SettingsSection(this.label, this.icon);
+  /// Settings of the mixer that belong together. There is one for each group.
+  setup('Mixer setup', Icons.tune, mixer),
+
+  layout('Mixer page', Icons.dashboard_customize_outlined),
+  setups('Setups', Icons.view_carousel_outlined, layout),
+  layoutFiles('Layout files', Icons.folder_open_outlined, layout),
+
+  look('Look and controls', Icons.palette_outlined),
+  theme('Appearance', Icons.contrast, look),
+  meters('Meters', Icons.equalizer, look),
+  names('Touching a channel name', Icons.touch_app_outlined, look),
+  faders('Faders and selecting', Icons.tune, look),
+  startup('Startup', Icons.power_settings_new, look),
+
+  files('Files', Icons.folder_outlined),
+  mixes('Local mixes', Icons.library_music_outlined, files),
+  saved('Saved mixers', Icons.history, files),
+  data('App data', Icons.storage_outlined, files),
+
+  help('Help', Icons.help_outline),
+  connectionHelp('Connection help', Icons.wifi_find, help),
+  keyboard('Keyboard', Icons.keyboard_outlined, help),
+  about('About OpenFader', Icons.info_outline, help);
+
+  const SettingsSection(this.label, this.icon, [this.parent]);
   final String label;
   final IconData icon;
+  final SettingsSection? parent;
+  SettingsSection get top => parent ?? this;
 }
+
+/// Opens a page, and one [group] of [SettingsSection.setup].
+typedef _OpenPage = void Function(SettingsSection section, [String group]);
 
 /// A page or an action elsewhere in the app that Settings leads to.
 class SettingsLink {
@@ -77,7 +99,7 @@ class SettingsLink {
   /// Where it is in the app, under its name in the results.
   final String? place;
 
-  /// Among the sections: before them, after them, or only for search.
+  /// Where its row is, or that only search knows it.
   final SettingsLinkPlace row;
   final VoidCallback onOpen;
   const SettingsLink(
@@ -90,7 +112,23 @@ class SettingsLink {
   });
 }
 
-enum SettingsLinkPlace { first, last, search }
+enum SettingsLinkPlace {
+  /// Above the pages.
+  first,
+
+  /// Under the pages, before Help.
+  last,
+
+  /// On the page of the mixer.
+  mixer,
+
+  /// On the help page.
+  help,
+
+  /// In the menu of the three dots.
+  more,
+  search,
+}
 
 typedef _SettingsConfirm = Future<void> Function({
   required String title,
@@ -198,7 +236,6 @@ class U4SettingsPage extends StatefulWidget {
 
   /// What went wrong with the server this app belongs to.
   final String serverError;
-  final VoidCallback onHome;
 
   const U4SettingsPage({
     super.key,
@@ -211,7 +248,6 @@ class U4SettingsPage extends StatefulWidget {
     this.onEditLayout,
     this.links = const [],
     this.serverError = '',
-    required this.onHome,
     this.embedded = false,
     this.displayOnly = false,
   });
@@ -220,44 +256,40 @@ class U4SettingsPage extends StatefulWidget {
   State<U4SettingsPage> createState() => _U4SettingsPageState();
 }
 
-/// The sections stand beside the open one.
+/// The pages stand beside the open one.
 bool _hasSidebar(Size size) =>
     size.width >= AppDesign.twoColumnBreakpoint ||
     AppDesign.landscapePhone(size);
 
 class _U4SettingsPageState extends State<U4SettingsPage> {
   late final _place = widget.place ?? SettingsPlace();
+
+  /// The open page. Without a sidebar there may be none.
   SettingsSection get _sel => _place._section;
   SettingsSection? get _page => _place._page;
 
   final _query = TextEditingController();
   final _target = ValueNotifier<String?>(null);
 
-  /// Sections that were in the list. They stay while the mixer is away, so
-  /// that nothing moves under a finger.
-  final _listed = <SettingsSection>{};
+  /// The layouts were in the list. They stay while the mixer is away, so that
+  /// nothing moves under a finger. So does the setup of the mixer.
+  bool _layoutSeen = false, _setupSeen = false;
 
-  /// The sections with something in them, and the open one.
-  List<SettingsSection> _sections({required bool wide}) {
-    _listed.addAll(SettingsSection.values.where(_offered));
-    if (widget.store.mixerSetupOpen == false) {
-      _listed.remove(SettingsSection.mixer);
-    }
-    return [
-      for (final section in SettingsSection.values)
-        if (section == (wide ? _sel : _page) || _listed.contains(section))
-          section,
-    ];
-  }
+  bool get _setupOpen => _setupSeen = widget.store.mixerSetupOpen ?? _setupSeen;
 
   bool _offered(SettingsSection section) => switch (section) {
-    SettingsSection.layout => widget.onEditLayout != null,
-    SettingsSection.mixer => widget.store.mixerSetupOpen == true,
-    SettingsSection.mixes =>
-      widget.store.mixes.unavailableReason == null ||
-          widget.store.layouts.unavailable == null ||
+    SettingsSection.layout =>
+      _layoutSeen =
+          _layoutSeen ||
+          widget.onEditLayout != null ||
+          _offered(SettingsSection.layoutFiles),
+    SettingsSection.setup => _setupOpen,
+    SettingsSection.setups => widget.store.layouts.unavailable == null,
+    SettingsSection.layoutFiles =>
+      widget.store.layouts.unavailable == null ||
           widget.store.layouts.hasPrevious,
-    SettingsSection.backup => widget.store.mixes.unavailableReason == null,
+    SettingsSection.mixes => widget.store.mixes.unavailableReason == null,
+    SettingsSection.keyboard => _KeyboardKeys.useful,
     _ => true,
   };
 
@@ -268,43 +300,64 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
       widget.desktop != null,
       widget.links,
     ))
-      if (found.link != null || _offered(found.section)) found,
+      if (found.link != null ||
+          _offered(found.section) &&
+              (found.row != 'Edit mixer' || widget.onEditLayout != null) &&
+              (!found.ofMixer || _setupOpen))
+        found,
   ];
 
-  /// The sections, with the links of their kind before and after them.
+  /// The pages, with the links of their kind among them.
   List<Widget> _rows({required bool wide}) {
     List<Widget> links(SettingsLinkPlace place) => [
       for (final link in widget.links)
         if (link.row == place)
-          _SectionRow(
+          ConsoleLinkRow(
             icon: link.icon,
             label: link.label,
-            quiet: wide,
-            chevron: true,
-            onTap: link.onOpen,
+            selected: wide ? false : null,
+            onPressed: (_) => link.onOpen(),
           ),
     ];
+    Widget page(SettingsSection section) => ConsoleLinkRow(
+      icon: section.icon,
+      label: section.label,
+      selected: wide ? section == _sel.top : null,
+      onPressed: (_) => _select(section),
+    );
     return [
       ...links(SettingsLinkPlace.first),
-      for (final section in _sections(wide: wide))
-        _SectionRow(
-          icon: section.icon,
-          label: section.label,
-          quiet: wide,
-          selected: wide && section == _sel,
-          // Leaves Settings, or opens a page over this one.
-          chevron: !wide || section == SettingsSection.layout,
-          onTap: () => _select(section),
-        ),
+      for (final section in SettingsSection.values)
+        if (section.parent == null &&
+            section != SettingsSection.help &&
+            _offered(section))
+          page(section),
       ...links(SettingsLinkPlace.last),
+      page(SettingsSection.help),
     ];
   }
+
+  /// The first row of the list: the search, and what is rarely needed.
+  Widget get _searchRow => ConsolePageRow(
+    more: [
+      for (final link in widget.links)
+        if (link.row == SettingsLinkPlace.more)
+          ConsoleMoreAction(link.label, link.icon, (_) => link.onOpen()),
+      if (widget.desktop case final desktop?)
+        ConsoleMoreAction(
+          'Quit OpenFader',
+          Icons.power_settings_new,
+          (anchor) => _runSettingsAction(anchor, desktop.requestQuit),
+        ),
+    ],
+    child: _SettingsSearchField(query: _query, onOpen: _openFirst),
+  );
 
   void _openFound(_Found found) {
     _query.clear();
     if (found.link case final link?) return link.onOpen();
     _target.value = found.row;
-    _select(found.section);
+    _select(found.section, found.group);
     // A row that is not there now must not light up on a later visit.
     WidgetsBinding.instance.addPostFrameCallback(
       (_) => WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -317,29 +370,31 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
     if (_found.firstOrNull case final found?) _openFound(found);
   }
 
-  Widget get _search => _SettingsSearchField(query: _query, onOpen: _openFirst);
   Widget? get _results => _query.text.trim().isEmpty
       ? null
       : _SettingsResults(found: _found, onOpen: _openFound);
 
-  void _select(SettingsSection? section) {
+  void _select(SettingsSection? section, [String group = '']) {
     FocusScope.of(context).unfocus();
-    if (section == SettingsSection.layout) {
-      if (widget.onEditLayout case final edit?) return edit();
-    }
     setState(() {
       _place._page = section;
+      _place._group = group;
       if (section != null) _place._section = section;
     });
   }
 
-  void _back() {
+  void _back({required bool wide}) {
+    final open = wide ? _sel : _page;
     if (_query.text.isNotEmpty) {
       _query.clear();
-    } else if (_page == null) {
+    } else if (widget.displayOnly) {
+      open == null || open.parent == null
+          ? widget.onClose()
+          : _select(open.parent);
+    } else if (open == null || wide && open.parent == null) {
       widget.onClose();
     } else {
-      _select(null);
+      _select(open.parent);
     }
   }
 
@@ -357,12 +412,11 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
     super.initState();
     if (widget.initialSection case final section?) {
       _place._page = _place._section = section;
+      _place._group = '';
     }
-    // Opened with a mixer this one goes to the mixer itself.
-    if (_page == SettingsSection.layout) _place._page = null;
-    if (_sel == SettingsSection.layout || !_offered(_sel)) {
+    if (!_offered(_sel)) {
       if (_page == _sel) _place._page = null;
-      _place._section = SettingsSection.connections;
+      _place._section = SettingsSection.mixer;
     }
     _query.addListener(() => setState(() {}));
   }
@@ -420,22 +474,18 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
           builder: (context) => ListenableBuilder(
             listenable: widget.store,
             builder: (context, _) {
-              if (widget.displayOnly) {
-                return _subpage(SettingsSection.appearance);
-              }
+              final only = widget.displayOnly;
+              final open = only ? _page ?? SettingsSection.look : _page;
               return PopScope(
-                canPop: false,
+                canPop: only && open!.parent == null,
                 onPopInvokedWithResult: (didPop, result) {
-                  if (didPop) return;
-                  if (wide && _query.text.isEmpty) return widget.onClose();
-                  if (wide) return _query.clear();
-                  _back();
+                  if (!didPop) _back(wide: wide && !only);
                 },
-                child: wide
+                child: wide && !only
                     ? _tablet()
                     : _paged(
-                        _page,
-                        _page == null ? _overviewList() : _subpage(_page!),
+                        open,
+                        open == null ? _overviewList() : _subpage(open),
                       ),
               );
             },
@@ -446,40 +496,59 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
   }
 
   /// Each section has a scroll position of its own.
-  Widget _paged(SettingsSection? section, Widget child) =>
-      SizedBox.expand(key: ValueKey<SettingsSection?>(section), child: child);
+  Widget _paged(SettingsSection? section, Widget child) => SizedBox.expand(
+    key: ValueKey<(SettingsSection?, String)>((section, _place._group)),
+    child: child,
+  );
 
-  Widget _topbar({required String title, required bool showBack}) {
-    if (widget.embedded) {
-      if (title == 'Settings') return const SizedBox.shrink();
-      return SizedBox(
-        height: 52,
+  String _titleOf(SettingsSection section) =>
+      section == SettingsSection.setup ? _place._group : section.label;
+
+  /// The first row of a page. It does not scroll away.
+  Widget _head(
+    SettingsSection section,
+    List<ConsoleMoreAction> more, {
+    required bool wide,
+  }) {
+    final back = !wide || section.parent != null;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
+      child: ConsolePageRow(
+        more: more,
         child: Row(
+          spacing: AppDesign.spaceXs,
           children: [
-            // Brings the arrow in line with the text in the panels.
-            const SizedBox(width: AppDesign.spaceMd / 2),
-            ConsoleIconButton(
-              label: 'Settings',
-              onPressed: _back,
-              child: const Icon(Icons.chevron_left),
-            ),
+            if (back)
+              ConsoleIconButton(
+                label: section.parent?.label ?? 'Settings',
+                onPressed: () => _back(wide: wide),
+                child: const Icon(Icons.chevron_left),
+              ),
             Expanded(
-              child: ConsoleShrink(
-                child: Text(
-                  title,
+              child: Semantics(
+                header: true,
+                child: ConsoleText(
+                  _titleOf(section),
+                  role: ConsoleTextRole.dialogTitle,
+                  weight: FontWeight.w500,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: AppDesign.text(
-                    size: AppDesign.sectionTitle,
-                    weight: FontWeight.w600,
-                  ),
                 ),
               ),
             ),
           ],
         ),
-      );
-    }
+      ),
+    );
+  }
+
+  /// Before a mixer is open there is no bar of the app over this page.
+  Widget _topbar({
+    required String title,
+    required bool showBack,
+    List<ConsoleMoreAction> more = const [],
+  }) {
+    if (widget.embedded) return const SizedBox.shrink();
     final wide = _hasSidebar(MediaQuery.sizeOf(context));
     final sideways = AppDesign.landscapePhone(MediaQuery.sizeOf(context));
     final palette = ConsolePalette.of(context);
@@ -505,15 +574,15 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
       ),
       child: Row(
         children: [
-          if (!wide && showBack) ...[
+          if (showBack) ...[
             _IconBtn(
               tooltip: _page == null
                   ? 'Back to previous screen'
-                  : 'Back to Settings',
-              onTap: _back,
-              child: _SettingsIcon(
+                  : 'Back to ${_page!.parent?.label ?? 'Settings'}',
+              onTap: () => _back(wide: false),
+              child: Icon(
                 Icons.arrow_back,
-                size: 22,
+                size: AppDesign.iconSize,
                 color: palette.mutedText,
               ),
             ),
@@ -534,12 +603,13 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
               ),
             ),
           ),
+          ConsoleMoreKey(actions: more),
           _IconBtn(
             tooltip: 'Close Settings',
             onTap: widget.onClose,
-            child: _SettingsIcon(
+            child: Icon(
               Icons.close,
-              size: 22,
+              size: AppDesign.iconSize,
               color: palette.mutedText,
             ),
           ),
@@ -560,12 +630,10 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
             children: [
               _Sidebar(
                 rows: _rows(wide: true),
-                onHome: widget.onHome,
-                search: _search,
+                search: _searchRow,
                 results: _results,
-                onQuit: widget.desktop?.requestQuit,
               ),
-              Expanded(child: _paged(_sel, _detailScroll(_sel, wide: true))),
+              Expanded(child: _paged(_sel, _open(_sel, wide: true))),
             ],
           ),
         ),
@@ -580,8 +648,13 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
         _topbar(title: 'Settings', showBack: true),
         ConsoleFeedback(message: widget.serverError),
         Padding(
-          padding: const EdgeInsets.all(AppDesign.spaceMd),
-          child: _search,
+          padding: const EdgeInsets.fromLTRB(
+            AppDesign.spaceMd,
+            AppDesign.spaceXs,
+            AppDesign.spaceMd,
+            AppDesign.spaceSm,
+          ),
+          child: _searchRow,
         ),
         Expanded(
           child: _results != null
@@ -599,119 +672,140 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
                     AppDesign.spaceMd,
                     AppDesign.spaceXl,
                   ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (!widget.embedded) ...[
-                        _OverviewBrand(onHome: widget.onHome),
-                        const SizedBox(height: AppDesign.spaceXl),
-                      ],
-                      ConsoleSections(
-                        children: _rows(wide: false),
-                      ),
-                      if (widget.desktop != null) ...[
-                        const SizedBox(height: AppDesign.spaceMd),
-                        _SettingsQuit(onQuit: widget.desktop!.requestQuit),
-                      ],
-                    ],
-                  ),
+                  child: ConsoleSections(children: _rows(wide: false)),
                 ),
         ),
       ],
     );
   }
 
-  Widget _subpage(SettingsSection s) {
+  Widget _subpage(SettingsSection section) => _open(section, wide: false);
+
+  /// One page: its first row, and what it is for.
+  Widget _open(SettingsSection section, {required bool wide}) {
+    if (section == SettingsSection.access) {
+      return AccessLimitsDetail(
+        store: widget.store.accessLimits,
+        page: (more, children) =>
+            _pageOf(section, children, more: more, wide: wide),
+      );
+    }
+    return _pageOf(section, [_detail(section)], wide: wide);
+  }
+
+  /// Wide enough for a name and its value, which stay near each other.
+  static const _pageWidth =
+      AppDesign.dialogMaxWidth + AppDesign.touchTarget * 4;
+
+  Widget _pageOf(
+    SettingsSection section,
+    List<Widget> children, {
+    List<ConsoleMoreAction> more = const [],
+    required bool wide,
+  }) {
+    final only = widget.displayOnly && section.parent == null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _topbar(
-          title: widget.displayOnly ? 'Settings' : s.label,
-          // There is only one page, and it has a key to close it.
-          showBack: !widget.displayOnly,
-        ),
-        Expanded(child: _detailScroll(s, wide: false)),
-      ],
-    );
-  }
-
-  Widget _detailScroll(SettingsSection section, {required bool wide}) {
-    final about = section == SettingsSection.about;
-    const padding = EdgeInsets.all(AppDesign.spaceMd);
-    return LayoutBuilder(
-      builder: (context, viewport) {
-        final detail = ConstrainedBox(
-          constraints: BoxConstraints(
-            maxWidth: wide ? 1200 : double.infinity,
-            minHeight: about
-                ? (viewport.maxHeight - padding.vertical).clamp(
-                    0.0,
-                    double.infinity,
-                  )
-                : 0,
+        if (wide || widget.embedded)
+          _head(section, more, wide: wide)
+        else
+          _topbar(
+            title: only ? 'Settings' : _titleOf(section),
+            // There is only one page, and it has a key to close it.
+            showBack: !only,
+            more: more,
           ),
-          child: about
-              ? IntrinsicHeight(child: _detail(section))
-              : _detail(section),
-        );
-        return SingleChildScrollView(
-          key: PageStorageKey(section),
-          padding: padding,
-          child: Align(alignment: Alignment.topLeft, child: detail),
-        );
-      },
-    );
-  }
-
-  Widget _detail(SettingsSection s) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        switch (s) {
-          SettingsSection.layout => const ConsoleStatus(
-            label: 'Open a mixer first',
-            icon: Icons.view_column_outlined,
-          ),
-          SettingsSection.mixer => _MixerSetupDetail(store: widget.store),
-          SettingsSection.connections => _ConnectionsDetail(
-            store: widget.store,
-            toast: _showFeedback,
-            confirm: _confirm,
-          ),
-          SettingsSection.mixes => _MixesDetail(
-            store: widget.store,
-            toast: _showFeedback,
-            confirm: _confirm,
-            onOpenMixer: widget.onOpenMixer,
-          ),
-          SettingsSection.backup => _BackupDetail(
-            store: widget.store,
-            toast: _showFeedback,
-          ),
-          SettingsSection.access => AccessLimitsDetail(
-            store: widget.store.accessLimits,
-          ),
-          SettingsSection.data => _DataDetail(
-            store: widget.store,
-            toast: _showFeedback,
-            confirm: _confirm,
-          ),
-          SettingsSection.appearance when widget.displayOnly =>
-            _DisplayPreferences(
-              store: widget.store,
-              prefs: widget.store.prefs,
-              ownMix: true,
+        Expanded(
+          child: SingleChildScrollView(
+            key: PageStorageKey((section, _place._group)),
+            padding: EdgeInsets.fromLTRB(
+              AppDesign.spaceMd,
+              wide || widget.embedded ? 0 : AppDesign.spaceMd,
+              AppDesign.spaceMd,
+              AppDesign.spaceXl,
             ),
-          SettingsSection.appearance => _AppearanceDetail(
-            desktop: widget.desktop,
-            store: widget.store,
-            toast: _showFeedback,
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: _pageWidth),
+                child: _Column(children),
+              ),
+            ),
           ),
-          SettingsSection.about => Expanded(
-            child: _AboutDetail(store: widget.store, toast: _showFeedback),
-          ),
-        },
+        ),
       ],
     );
   }
+
+  Widget _detail(SettingsSection section) => switch (section) {
+    SettingsSection.mixer => _MixerDetail(
+      store: widget.store,
+      links: widget.links,
+      setup: _setupOpen,
+      onOpen: _select,
+    ),
+    SettingsSection.setup => _MixerSetupDetail(
+      store: widget.store,
+      group: _place._group,
+    ),
+    // It builds its own page.
+    SettingsSection.access => const SizedBox.shrink(),
+    SettingsSection.layout => _LayoutDetail(
+      store: widget.store,
+      onEdit: widget.onEditLayout,
+      onOpen: _select,
+    ),
+    SettingsSection.setups => _LayoutSetups(
+      store: widget.store,
+      toast: _showFeedback,
+    ),
+    SettingsSection.layoutFiles => _LayoutFiles(
+      store: widget.store,
+      toast: _showFeedback,
+    ),
+    SettingsSection.look => _LookDetail(
+      store: widget.store,
+      ownMix: widget.displayOnly,
+      onOpen: _select,
+    ),
+    SettingsSection.theme => _ThemeDetail(prefs: widget.store.prefs),
+    SettingsSection.meters => _MetersDetail(prefs: widget.store.prefs),
+    SettingsSection.names => _NamesDetail(prefs: widget.store.prefs),
+    SettingsSection.faders => _FadersDetail(store: widget.store),
+    SettingsSection.startup => _StartupDetail(
+      prefs: widget.store.prefs,
+      desktop: widget.desktop,
+    ),
+    SettingsSection.files => _FilesDetail(
+      store: widget.store,
+      toast: _showFeedback,
+      onOpen: _select,
+    ),
+    SettingsSection.mixes => _MixesDetail(
+      store: widget.store,
+      toast: _showFeedback,
+      confirm: _confirm,
+      onOpenMixer: widget.onOpenMixer,
+    ),
+    SettingsSection.saved => _SavedMixers(
+      store: widget.store,
+      toast: _showFeedback,
+      confirm: _confirm,
+    ),
+    SettingsSection.data => _DataDetail(
+      store: widget.store,
+      toast: _showFeedback,
+      confirm: _confirm,
+    ),
+    SettingsSection.help => _HelpDetail(
+      store: widget.store,
+      links: widget.links,
+      toast: _showFeedback,
+      onOpen: _select,
+    ),
+    SettingsSection.connectionHelp => const _ConnectionHelp(),
+    SettingsSection.keyboard => const _KeyboardKeys(),
+    SettingsSection.about => const _AboutDetail(),
+  };
 }

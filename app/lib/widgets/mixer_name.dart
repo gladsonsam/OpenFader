@@ -23,6 +23,8 @@ class MixerIdentityRow extends StatelessWidget {
       label: name.isEmpty ? 'Mixer name' : name,
       description: reason ?? (model.isEmpty || model == name ? null : model),
       endAir: offered ? AppDesign.keyAir : 0,
+      inset: AppDesign.spaceLg,
+      minHeight: ConsoleLinkRow.heightOf(context),
       trailing: !offered ? const SizedBox.shrink() : ConsoleIconButton(
         label: 'Rename mixer',
         onPressed: reason != null || kept != null

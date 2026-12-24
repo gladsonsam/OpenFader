@@ -14,109 +14,170 @@ String _mixerSetupGroup(DestinationControlVm head) => switch (head.surface) {
   _ => 'Automix',
 };
 
-class _MixerSetupDetail extends StatelessWidget {
+/// Settings and reviewed changes with one title.
+class _SetupGroup {
+  final String title;
+  final controls = <DestinationControlVm>[];
+  final actions = <SetupAction>[];
+  _SetupGroup(this.title);
+
+  /// It is one row, so it needs no page of its own.
+  bool get alone =>
+      controls.length + actions.length == 1 &&
+      (actions.isNotEmpty ||
+          !hasNote &&
+              _MixerSetupDetail._name(controls.first, title).toLowerCase() ==
+                  title.toLowerCase());
+
+  bool get hasNote => controls.any((c) => c.surface == 'clock_rate');
+}
+
+/// What the mixer can set, or what the one that is away could.
+Map<String, _SetupGroup> _setupGroups(SettingsStore store) {
+  final kept = store.keptMixerSetup;
+  final groups = <String, _SetupGroup>{};
+  if (!store.mixerConnected && kept == null) return groups;
+  _SetupGroup of(String title) => groups[title] ??= _SetupGroup(title);
+  for (final control in kept?.controls ?? store.mixerSetupControls) {
+    if (_MixerSetupDetail._shownOnly(control) && control.valueLabel == null) {
+      continue;
+    }
+    of(_mixerSetupGroup(control)).controls.add(control);
+  }
+  for (final action in kept?.actions ?? store.setup.setupActions) {
+    // Bus links keep their rows, which open the review.
+    if (action.id != 'bus_link' && action.unavailable == null) {
+      of(action.group).actions.add(action);
+    }
+  }
+  return groups;
+}
+
+/// The mixer that is open, and what this device may do with it.
+class _MixerDetail extends StatelessWidget {
   final SettingsStore store;
-  const _MixerSetupDetail({required this.store});
+  final List<SettingsLink> links;
+
+  /// This device may set up the mixer.
+  final bool setup;
+  final _OpenPage onOpen;
+  const _MixerDetail({
+    required this.store,
+    required this.links,
+    required this.setup,
+    required this.onOpen,
+  });
 
   @override
   Widget build(BuildContext context) {
+    final limits = store.accessLimits;
+    final blocked = limits.blockedAccess.length;
     final kept = store.keptMixerSetup;
-    if (!store.mixerConnected && kept == null) {
-      return const _Note('Connect to a mixer to view its setup.');
-    }
-    final controls = kept?.controls ?? store.mixerSetupControls;
-    final lanBlock = store.storedLan.lanUnavailable;
-    final groups = <(String, String), List<DestinationControlVm>>{};
-    for (final control in controls) {
-      if (_shownOnly(control) && control.valueLabel == null) continue;
-      final key = (
-        control.surface,
-        control.surface == 'global' ? control.target : '',
-      );
-      (groups[key] ??= []).add(control);
-    }
-    final actions = <String, List<SetupAction>>{};
-    for (final action in _actions) {
-      // Bus links keep their rows, which open the review.
-      if (action.id != 'bus_link' && action.unavailable == null) {
-        (actions[action.group] ??= []).add(action);
-      }
-    }
-    final page = _Sections(
-      children: [
+    final known = setup && (store.mixerConnected || kept != null);
+    final groups = known ? _setupGroups(store).values : const <_SetupGroup>[];
+    final lan = known && (kept?.lan ?? store.storedLan.lanOffered);
+    // As it was left, until the mixer is back.
+    Widget ofMixer(Widget child) => Opacity(
+      opacity: kept == null ? 1 : AppDesign.lastKnownOpacity,
+      child: child,
+    );
+    return _Column([
+      ConsoleSections(
+        children: [
+          if (known)
+            ofMixer(
+              MixerIdentityRow(
+                store: store.mixerName,
+                kept: kept == null
+                    ? null
+                    : (
+                        name: kept.name,
+                        model: kept.model,
+                        renames: kept.renames,
+                      ),
+              ),
+            ),
+          _Row(
+            'Access limits',
+            value: limits.accessLocked
+                ? 'Locked'
+                : blocked == 0
+                ? 'Off'
+                : '$blocked on',
+            onTap: (_) => onOpen(SettingsSection.access),
+          ),
+          for (final link in links)
+            if (link.row == SettingsLinkPlace.mixer)
+              _Row(link.label, onTap: (_) => link.onOpen()),
+        ],
+      ),
+      if (groups.isNotEmpty || lan)
+        ofMixer(
+          ConsoleSections(
+            children: [
+              for (final group in groups)
+                if (group.alone)
+                  _MixerSetupDetail(
+                    store: store,
+                    group: group.title,
+                  ).row(context, group)
+                else
+                  _Row(
+                    group.title,
+                    onTap: (_) => onOpen(SettingsSection.setup, group.title),
+                  ),
+              if (lan)
+                _Row(
+                  'Stored LAN settings',
+                  unavailableReason: store.storedLan.lanUnavailable,
+                  onTap: (_) => showStoredLan(context, store.storedLan),
+                ),
+            ],
+          ),
+        ),
+    ]);
+  }
+}
+
+/// One group of settings of the mixer.
+class _MixerSetupDetail extends StatelessWidget {
+  final SettingsStore store;
+  final String group;
+  const _MixerSetupDetail({required this.store, required this.group});
+
+  @override
+  Widget build(BuildContext context) {
+    final group = _setupGroups(store)[this.group];
+    if (group == null) return const _Line('This mixer does not have it');
+    return Opacity(
+      opacity: store.keptMixerSetup == null ? 1 : AppDesign.lastKnownOpacity,
+      child: _Column([
+        if (group.hasNote)
+          const _Line('Mute Main LR before changing the sample rate.'),
         ConsoleSections(
           children: [
-            MixerIdentityRow(
-              store: store.mixerName,
-              kept: kept == null
-                  ? null
-                  : (name: kept.name, model: kept.model, renames: kept.renames),
-            ),
+            for (final control in group.controls)
+              _control(context, control, _name(control, group.title)),
+            for (final action in group.actions) _action(context, action),
           ],
         ),
-        for (final group in groups.values) _section(context, group),
-        for (final MapEntry(key: name, value: group) in actions.entries)
-          _Section(
-            title: name,
-            children: [
-              _Keys(
-                children: [
-                  for (final action in group)
-                    _ActionRow(
-                      label: action.label,
-                      unavailableReason: store.setup.setupUnavailable,
-                      onTap: () =>
-                          showSetupAction(context, store.setup, action),
-                    ),
-                ],
-              ),
-            ],
-          ),
-        if (kept?.lan ?? store.storedLan.lanOffered)
-          _Section(
-            title: 'Network',
-            children: [
-              _ActionRow(
-                label: 'Stored LAN settings',
-                unavailableReason: lanBlock,
-                onTap: () => showStoredLan(context, store.storedLan),
-              ),
-            ],
-          ),
-      ],
-    );
-    // As it was left, until the mixer is back.
-    return Opacity(
-      opacity: kept == null ? 1 : AppDesign.lastKnownOpacity,
-      child: page,
+      ]),
     );
   }
+
+  /// The only row of [group].
+  Widget row(BuildContext context, _SetupGroup group) => group.actions.isEmpty
+      ? _control(context, group.controls.first, group.title)
+      : _action(context, group.actions.first);
+
+  Widget _action(BuildContext context, SetupAction action) => _Row(
+    action.label,
+    unavailableReason: store.setup.setupUnavailable,
+    onTap: (_) => showSetupAction(context, store.setup, action),
+  );
 
   List<SetupAction> get _actions =>
       store.keptMixerSetup?.actions ?? store.setup.setupActions;
-
-  Widget _section(BuildContext context, List<DestinationControlVm> group) {
-    final head = group.first;
-    final title = _mixerSetupGroup(head);
-    // A setting with the name of its group needs no second one.
-    if (group.length == 1 &&
-        _name(head, title).toLowerCase() == title.toLowerCase()) {
-      return _Section(
-        title: title,
-        end: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: AppDesign.selectMaxWidth),
-          child: _control(context, head, title),
-        ),
-      );
-    }
-    return _Section(
-      title: title,
-      note: head.surface == 'clock_rate'
-          ? 'Mute Main LR before changing the sample rate.'
-          : null,
-      children: [for (final control in group) _row(context, control, title)],
-    );
-  }
 
   /// Has a value to read and nothing to set.
   static bool _shownOnly(DestinationControlVm control) =>
@@ -158,35 +219,18 @@ class _MixerSetupDetail extends StatelessWidget {
     }
   }
 
-  Widget _row(
-    BuildContext context,
-    DestinationControlVm control,
-    String title,
-  ) => LayoutBuilder(
-    builder: (context, box) => _PrefRow(
-      label: _name(control, title),
-      trailing: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxWidth:
-              (box.maxWidth -
-                      AppDesign.inlineLabelWidth -
-                      AppDesign.spaceLg * 2)
-                  .clamp(AppDesign.touchTarget, AppDesign.selectMaxWidth),
-        ),
-        child: _control(context, control, title),
-      ),
-    ),
-  );
-
   Widget _control(
     BuildContext context,
     DestinationControlVm control,
-    String title,
+    String label,
   ) {
-    final label = _name(control, title);
     final value = control.valueLabel ?? '–';
-    if (_shownOnly(control)) return _ValueText(value);
+    if (_shownOnly(control)) return _Readout(label, value);
     final enabled = store.mixerSetupControlIsCurrent(control);
+    final reason = enabled
+        ? null
+        : store.setup.setupUnavailable ?? 'Not ready yet.';
+    final name = '$group, $label';
     final binary = _binary(control);
     final review = control.surface == 'bus_link'
         ? _actions
@@ -194,56 +238,40 @@ class _MixerSetupDetail extends StatelessWidget {
               .firstOrNull
         : null;
     if (control.value != null && (binary || review != null)) {
-      final reason = enabled
-          ? null
-          : store.setup.setupUnavailable ?? 'Not ready yet.';
-      return Semantics(
-        hint: reason,
-        child: ConsoleReasonTap(
-          reason: reason,
-          child: ConsoleSwitch(
-            label: '$title, $label',
-            value: binary ? value == 'On' : control.value == 1,
-            onChanged: !enabled
-                ? null
-                : review != null
-                ? (_) => showSetupAction(
-                    context,
-                    store.setup,
-                    review,
-                    values: {
-                      'pair': control.id,
-                      'linked': '${control.value != 1}',
-                    },
-                  )
-                : (on) => _switch(context, control, '$title, $label', on),
-          ),
-        ),
+      return _SwitchRow(
+        label,
+        semanticLabel: name,
+        value: binary ? value == 'On' : control.value == 1,
+        unavailableReason: reason,
+        onChanged: (on) => review != null
+            ? showSetupAction(
+                context,
+                store.setup,
+                review,
+                values: {'pair': control.id, 'linked': '${control.value != 1}'},
+              )
+            : _switch(context, control, name, on),
       );
     }
     final menu =
         control.surface == 'global' && !binary && control.choices.isNotEmpty;
-    return Builder(
-      builder: (anchor) => ConsoleKey(
-        label: value,
-        semanticLabel: '$title, $label, $value',
-        trailing: menu ? const ConsoleSelectArrow() : null,
-        unavailableReason: store.setup.setupUnavailable ?? 'Not ready yet.',
-        onPressed: !enabled
-            ? null
-            : menu
-            ? () => _choose(anchor, control)
-            : () => showConsoleDialog<void>(
-                context,
-                builder: (_) => DestinationControlEditor(
-                  changes: store,
-                  accessEpoch: () => store.controlAccessEpoch,
-                  isCurrent: store.mixerSetupControlIsCurrent,
-                  apply: store.setMixerSetupControl,
-                  control: control,
-                ),
+    return _Row(
+      label,
+      semanticLabel: name,
+      value: value,
+      unavailableReason: reason,
+      onTap: (row) => menu
+          ? _choose(row, control)
+          : showConsoleDialog<void>(
+              context,
+              builder: (_) => DestinationControlEditor(
+                changes: store,
+                accessEpoch: () => store.controlAccessEpoch,
+                isCurrent: store.mixerSetupControlIsCurrent,
+                apply: store.setMixerSetupControl,
+                control: control,
               ),
-      ),
+            ),
     );
   }
 
