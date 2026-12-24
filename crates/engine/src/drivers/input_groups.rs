@@ -14,6 +14,7 @@ use openfader_core::{
 use serde_json::Value;
 use std::{collections::BTreeSet, time::Instant};
 
+pub(super) mod draft;
 pub(super) mod steps;
 
 /// Inputs that are read at the same time. The session limits how many of their
@@ -40,6 +41,11 @@ pub(super) trait GroupedInputs: DynDriver {
     fn level_position(&self, db: f32) -> Result<f32>;
     /// Whether a DCA or mute group also acts on this input.
     async fn grouped(&self, strip: StripId) -> Result<bool>;
+    /// What decides how loud the source of an input is, in a few characters
+    /// that are the same on every connection.
+    async fn source_witness(&self, _strip: StripId) -> Result<String> {
+        anyhow::bail!("Could not read a source")
+    }
     /// Whether nothing told of a change in a block since it was read.
     fn block_unchanged(&self, reviewed: &Value) -> Result<()>;
     /// Write one setting of a reviewed block and read all of it back. `admit`
