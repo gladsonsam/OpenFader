@@ -372,12 +372,15 @@ impl ReadRetry {
 /// One lock per queried address. Same-address queries take turns, because the
 /// pending map holds one reply slot per address. Different addresses never wait
 /// for each other, so a read the desk does not answer costs only its own time.
-///
-/// A session that repeats lost reads shares its few reply slots between all of
-/// them. There, addresses take turns in lanes, so a health check does not queue
-/// behind every read of a fill.
 #[derive(Default)]
-struct QueryLocks(std::sync::Mutex<HashMap<String, Arc<Lane>>>);
+struct QueryLocks(std::sync::Mutex<Lanes>);
+
+#[derive(Default)]
+struct Lanes {
+    by_address: HashMap<String, Arc<Lane>>,
+    /// How many there may be before the idle ones go.
+    tidy_at: usize,
+}
 
 #[derive(Default)]
 struct Lane {
@@ -413,25 +416,27 @@ impl Lane {
 }
 
 impl QueryLocks {
-    /// Idle locks are dropped above this count.
+    /// Below this count, idle lanes stay.
     const IDLE_LIMIT: usize = 512;
-    /// More than the window, or reads would wait for each other by chance.
-    const LANES: u64 = 4096;
 
-    fn of(&self, addr: &str, lanes: bool) -> Arc<Lane> {
-        use std::hash::{Hash, Hasher};
-        let key = if lanes {
-            let mut hash = std::collections::hash_map::DefaultHasher::new();
-            addr.hash(&mut hash);
-            (hash.finish() % Self::LANES).to_string()
-        } else {
-            addr.to_string()
-        };
-        let mut locks = self.0.lock().unwrap();
-        if locks.len() >= Self::IDLE_LIMIT && !locks.contains_key(&key) {
-            locks.retain(|_, lane| Arc::strong_count(lane) > 1 || Arc::strong_count(&lane.turn) > 1);
+    /// Every address has its own lane. In a shared one, an edit would wait for
+    /// a setting that this mixer never answers, and give up.
+    fn of(&self, addr: &str) -> Arc<Lane> {
+        let mut lanes = self.0.lock().unwrap();
+        if let Some(lane) = lanes.by_address.get(addr) {
+            return lane.clone();
         }
-        locks.entry(key).or_default().clone()
+        if lanes.by_address.len() >= lanes.tidy_at.max(Self::IDLE_LIMIT) {
+            lanes
+                .by_address
+                .retain(|_, lane| Arc::strong_count(lane) > 1 || Arc::strong_count(&lane.turn) > 1);
+            // A load can use thousands at a time. Do not look at all of them
+            // again for each one that comes.
+            lanes.tidy_at = lanes.by_address.len() * 2;
+        }
+        let lane = Arc::<Lane>::default();
+        lanes.by_address.insert(addr.to_string(), lane.clone());
+        lane
     }
 }
 
@@ -1201,7 +1206,7 @@ impl OscSession {
             self.socket.traffic().way_is_free().await;
             turn
         } else {
-            let turn = self.query_locks.of(addr, repeats);
+            let turn = self.query_locks.of(addr);
             let turn = turn.urgent();
             let guard = if asks == Asks::Health {
                 self.in_time(begun, timeout, turn).await
@@ -1259,7 +1264,7 @@ impl OscSession {
     /// The address and a place in the window. A read that still waits for its
     /// place gives the address to an edit, and keeps its position.
     async fn background_turn(&self, addr: &str) -> anyhow::Result<Turn<'_>> {
-        let lane = self.query_locks.of(addr, true);
+        let lane = self.query_locks.of(addr);
         let mut guard = lane.turn.clone().lock_owned().await;
         let slot = self.retry.enter();
         tokio::pin!(slot);
