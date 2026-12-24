@@ -2022,6 +2022,9 @@ pub enum Event {
         locked_by: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none", default)]
         ch: Option<u16>,
+        /// The id of the request that was refused, as the client gave it.
+        #[serde(skip_serializing_if = "Option::is_none", default)]
+        request_id: Option<serde_json::Value>,
     },
     /// A control was moved while the mixer did not answer. Sent to the client
     /// that moved it; the value the mixer had follows as `param`.
@@ -2036,6 +2039,9 @@ pub enum Event {
         /// whether it arrived. It is not sent again.
         #[serde(skip_serializing_if = "is_false", default)]
         uncertain: bool,
+        /// The id of the edit, if the client gave it one.
+        #[serde(skip_serializing_if = "Option::is_none", default)]
+        request_id: Option<serde_json::Value>,
     },
     Recalled {
         overrode_locks: Vec<u16>,
@@ -2906,7 +2912,32 @@ pub(crate) fn parse_session_cmd(text: &str) -> Result<(Cmd, Option<u64>), String
     Ok((cmd, epoch.flatten()))
 }
 
+/// The request id in a command that could not be read as one.
+pub(crate) fn request_id_in(text: &str) -> Option<serde_json::Value> {
+    take_request_id(serde_json::from_str(text).ok()?)
+}
+
+fn take_request_id(mut command: serde_json::Value) -> Option<serde_json::Value> {
+    let id = command.get_mut("request_id")?.take();
+    (id.is_string() || id.is_number()).then_some(id)
+}
+
 impl Cmd {
+    /// The id by which the client knows the answer, if it gave one.
+    pub(crate) fn request_id(&self) -> Option<serde_json::Value> {
+        match self {
+            // These can be large, so they are not written out for their id.
+            Self::LocalLibraryMutate { request_id, .. }
+            | Self::Prepare { request_id, .. }
+            | Self::SceneFile { request_id, .. } => Some(request_id.as_str().into()),
+            // A cancel names the request that it ends, not itself.
+            Self::FileUpload { .. } | Self::NativeLibraryCancel { .. } => None,
+            // These have none, and there are many of them.
+            _ if self.live_edit() => None,
+            _ => take_request_id(serde_json::to_value(self).ok()?),
+        }
+    }
+
     /// Moves of one control share a key. Each sets an absolute value, so the
     /// newest one replaces those that still wait.
     pub fn control_key(&self) -> Option<String> {

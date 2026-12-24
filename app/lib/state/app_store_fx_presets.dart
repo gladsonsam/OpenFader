@@ -2,6 +2,7 @@ part of 'app_store.dart';
 
 abstract interface class _AppStoreFxPresetsContract implements FxPresetStore {
   void _receiveFxPresetResult(Map<String, dynamic> event);
+  bool _refuseFxPreset(String id, String message);
   bool fxPresetBusy(String target);
 }
 
@@ -361,5 +362,13 @@ mixin _AppStoreFxPresets on _AppStoreContext {
           : event['message'] as String? ??
                 'FX readback unavailable; result uncertain.',
     );
+  }
+
+  @override
+  bool _refuseFxPreset(String id, String message) {
+    final done = _fxRequests[id];
+    if (done == null) return false;
+    if (!done.isCompleted) done.complete(message);
+    return true;
   }
 }

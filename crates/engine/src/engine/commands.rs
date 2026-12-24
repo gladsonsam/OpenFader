@@ -102,6 +102,7 @@ pub(super) struct Applied {
     group_write: Option<(u16, String)>,
     /// The strip of a guarded edit, so that a client knows which one failed.
     ch: Option<u16>,
+    request_id: Option<serde_json::Value>,
     pub(super) result: anyhow::Result<Option<Event>>,
 }
 
@@ -135,6 +136,7 @@ impl Engine {
                         message,
                         locked_by: None,
                         ch: None,
+                        request_id: crate::protocol::request_id_in(text),
                     },
                 );
             }
@@ -170,12 +172,13 @@ impl Engine {
                     message,
                     locked_by: None,
                     ch: None,
+                    request_id: crate::protocol::request_id_in(text),
                 },
             ),
         }
     }
 
-    fn check_command_epoch(&self, writer: &str, epoch: Option<u64>) -> bool {
+    fn check_command_epoch(&self, writer: &str, cmd: &Cmd, epoch: Option<u64>) -> bool {
         if epoch.is_some_and(|epoch| epoch != self.connection_gen.load(Ordering::Acquire)) {
             self.unicast(
                 writer,
@@ -183,6 +186,7 @@ impl Engine {
                     message: "Mixer session changed before command dispatch".into(),
                     locked_by: None,
                     ch: None,
+                    request_id: cmd.request_id(),
                 },
             );
             return false;
@@ -210,6 +214,7 @@ impl Engine {
                     message: reason.into(),
                     locked_by: None,
                     ch: None,
+                    request_id: cmd.request_id(),
                 },
             );
             return;
@@ -233,14 +238,14 @@ impl Engine {
                 .run_connection_intent(async move {
                     let _session = self.command_session.write().await;
                     drop(leaving);
-                    if !self.check_command_epoch(writer, session) {
+                    if !self.check_command_epoch(writer, &cmd, session) {
                         return;
                     }
                     self.dispatch_cmd(writer, cmd, true).await;
                 })
                 .await;
             if completed.is_none() {
-                self.unicast(writer, Event::Error { message: "Connection command superseded by a newer intent; inspect current connection".into(), locked_by: None, ch: None });
+                self.unicast(writer, Event::Error { message: "Connection command superseded by a newer intent; inspect current connection".into(), locked_by: None, ch: None, request_id: None });
             }
         } else {
             // Cancellation must be able to retire native work even while a
@@ -250,7 +255,7 @@ impl Engine {
             } else {
                 Some(self.command_session.read().await)
             };
-            if !self.check_command_epoch(writer, session) {
+            if !self.check_command_epoch(writer, &cmd, session) {
                 return;
             }
             if cmd.expires() {
@@ -288,12 +293,14 @@ impl Engine {
                 Cmd::ParamGuarded { ch, .. } => Some(*ch),
                 _ => None,
             };
+            let request_id = cmd.request_id();
             let result = self.apply(cmd, writer, &mut out).await;
             let applied = Applied {
                 started,
                 generation,
                 group_write,
                 ch,
+                request_id,
                 result,
             };
             (applied, out)
@@ -312,6 +319,7 @@ impl Engine {
             generation,
             group_write,
             ch,
+            request_id,
             result,
         } = applied;
         let refused = group_write.clone().filter(|_| result.is_err());
@@ -325,7 +333,12 @@ impl Engine {
             }
         }
         match result {
-            Ok(Some(reply)) => self.unicast(writer, reply),
+            Ok(Some(mut reply)) => {
+                if let Event::Error { request_id: id, .. } = &mut reply {
+                    *id = request_id;
+                }
+                self.unicast(writer, reply);
+            }
             Ok(None) => {}
             Err(e) => {
                 self.unicast(
@@ -334,6 +347,7 @@ impl Engine {
                         message: e.to_string(),
                         locked_by: None,
                         ch,
+                        request_id,
                     },
                 );
                 if let Some((index, field)) = refused {

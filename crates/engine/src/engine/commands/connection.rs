@@ -454,6 +454,7 @@ impl Engine {
                                 ),
                                 locked_by: None,
                                 ch: None,
+                                request_id: None,
                             },
                         );
                         Ok(None)

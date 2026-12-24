@@ -243,6 +243,7 @@ impl Engine {
                 message: format!("Check key listen on the mixer. {error}"),
                 locked_by: None,
                 ch: None,
+                request_id: None,
             },
         );
         false

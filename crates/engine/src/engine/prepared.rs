@@ -203,6 +203,7 @@ impl Engine {
                                 message: format!("The prepared show was not saved: {error}"),
                                 locked_by: None,
                                 ch: None,
+                                request_id: None,
                             },
                         );
                     }

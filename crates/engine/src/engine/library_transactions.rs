@@ -246,6 +246,7 @@ impl Engine {
                     message: error,
                     locked_by: None,
                     ch: None,
+                    request_id: Some(rq.as_str().into()),
                 },
             );
         };
@@ -341,6 +342,7 @@ impl Engine {
                         message: format!("local library uncertain: {error}"),
                         locked_by: None,
                         ch: None,
+                        request_id: Some(rq.as_str().into()),
                     },
                 );
                 out.push(self.local_library_status_message());

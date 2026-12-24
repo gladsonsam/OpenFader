@@ -5,6 +5,7 @@ abstract interface class _AppStorePreparedContract
   void _pollPrepared(double now);
   void _receivePrepared(Map<String, dynamic> frame);
   void _interruptPrepared(String message);
+  bool _refusePrepared(String id, String message);
 }
 
 class _PreparedRequest {
@@ -580,6 +581,13 @@ mixin _AppStorePrepared on _AppStoreContext {
     }
     final reason = result is Map ? result['message'] : null;
     _failPrepared(id, reason is String ? reason : _preparedOdd);
+  }
+
+  @override
+  bool _refusePrepared(String id, String message) {
+    if (!_pendingPrepared.containsKey(id)) return false;
+    _failPrepared(id, message);
+    return true;
   }
 
   @override

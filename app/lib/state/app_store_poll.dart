@@ -457,6 +457,10 @@ mixin _AppStorePoll on _AppStoreContext {
             engine.linkIp.isNotEmpty &&
             engine.linkIp == e['ip'];
         if (e['type'] == 'error') {
+          if (_endRefused(e)) {
+            dirty = true;
+            continue;
+          }
           if (_retryLinkedEdit(e)) continue;
           _errorRevision++;
         }
@@ -568,13 +572,17 @@ mixin _AppStorePoll on _AppStoreContext {
               'The mixer reported an error during recall. $reason '
               'The last setting may have changed; its result is uncertain.');
           final ch = (e['ch'] as num?)?.toInt();
+          // Colours, icons and names are sent without an id of their own.
+          final other = e['request_id'] != null;
           for (final key in _appearanceEdits.keys.toList()) {
+            if (other) break;
             if (ch == null || ps.splitKey(key)?.ch == ch) {
               _finishAppearanceEdit(key,
                   'The mixer did not accept the ${_appearanceEdits[key]!.field}. $reason');
             }
           }
           for (final key in _nameEdits.keys.toList()) {
+            if (other) break;
             if (ch == null || ps.splitKey(key)?.ch == ch) {
               _finishNameEdit(key,
                   'The mixer did not accept the name. $reason');
@@ -706,6 +714,19 @@ mixin _AppStorePoll on _AppStoreContext {
   /// No strip shows it, so the strips stay as they are.
   bool _isMeterField(String field) =>
       field == _providerLeaf(engine, 'provider:automix_gain');
+
+  /// Whether an error names a request that waits here. It ends that request
+  /// and says nothing about any other.
+  bool _endRefused(Map<String, dynamic> e) {
+    final id = e['request_id'];
+    if (id is! String) return false;
+    final reason = plainError(e['message']);
+    return _refuseLibrary(id, reason) ||
+        _refusePrepared(id, reason) ||
+        _refuseSceneFile(id, reason) ||
+        _refuseFxPreset(id, reason) ||
+        _refuseDestination(id, reason);
+  }
 
   bool _isFirstReading(Map<String, dynamic> e) {
     final ch = e['ch'], values = e['values'], field = e['field'];

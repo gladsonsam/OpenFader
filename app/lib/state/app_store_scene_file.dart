@@ -3,6 +3,7 @@ part of 'app_store.dart';
 abstract interface class _AppStoreSceneFileContract implements SceneFileStore {
   void _pollSceneFiles(double now);
   void _receiveSceneFile(Map<String, dynamic> frame);
+  bool _refuseSceneFile(String id, String message);
 }
 
 class _SceneFileRequest {
@@ -212,6 +213,13 @@ mixin _AppStoreSceneFiles on _AppStoreContext {
     } else {
       pending.done.complete(result);
     }
+  }
+
+  @override
+  bool _refuseSceneFile(String id, String message) {
+    if (!_pendingSceneFiles.containsKey(id)) return false;
+    _failSceneFile(id, message);
+    return true;
   }
 
   @override

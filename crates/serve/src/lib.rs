@@ -560,6 +560,7 @@ fn sim_only_refusal(cmd: openfader_engine::Cmd) -> Option<openfader_engine::Even
                 message: "Simulation only: hardware connections and discovery are disabled".into(),
                 locked_by: None,
                 ch: None,
+                request_id: None,
             })
         }
     };
