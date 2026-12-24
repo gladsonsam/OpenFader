@@ -180,8 +180,10 @@ class ShellPersonalMixStore implements PersonalMixStore {
     _mixer = null;
     final previous = _previousDestination;
     _previousDestination = null;
-    if (previous != null && _previousSession == _app.connectionEpoch) {
-      _app.selectBus(previous);
+    if (previous != null) {
+      // After a new connection the mix from before can be another one.
+      final same = _previousSession == _app.connectionEpoch;
+      _app.selectBus(same ? previous : 'main');
     }
     _previousSession = null;
   }
