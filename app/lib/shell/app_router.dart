@@ -3173,17 +3173,17 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     void open() => _go(AppTab.recorder);
     final ended = state['capture_error'];
     if (_tab == AppTab.recorder) _seenEnd = ended;
-    if (recorderLastMinutes(state) case final minutes?) {
+    if (recorderTrouble(_recorder) case final trouble?) {
       return (
-        label: 'Recording, $minutes min of disk left',
+        label: trouble,
         icon: Icons.warning_amber_outlined,
         color: palette.amber,
         onOpen: open,
       );
     }
-    if (recorderTrouble(_recorder) case final trouble?) {
+    if (recorderLastMinutes(state) case final minutes?) {
       return (
-        label: trouble,
+        label: 'Recording, $minutes min of disk left',
         icon: Icons.warning_amber_outlined,
         color: palette.amber,
         onOpen: open,
