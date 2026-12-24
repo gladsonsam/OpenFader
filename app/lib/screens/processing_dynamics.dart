@@ -836,6 +836,22 @@ class _DynamicsGraphState extends State<_DynamicsGraph> {
   VoidCallback? _undo;
 
   @override
+  void didUpdateWidget(_DynamicsGraph oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final held = _held.value;
+    if (held == null ||
+        widget.enabled(held) && widget.dyn.ranges[held] != null) {
+      return;
+    }
+    // The handle went away under the finger, which is not heard of again.
+    _undo = null;
+    _pointer = null;
+    _drag = null;
+    _preview = null;
+    _held.value = null;
+  }
+
+  @override
   void dispose() {
     _held.dispose();
     super.dispose();
@@ -902,8 +918,10 @@ class _DynamicsGraphState extends State<_DynamicsGraph> {
                           ConsolePalette.of(context).display,
                           _held,
                           _focused)))),
-              for (final prop in geom.handles(widget.dyn))
+              // One that is held stays, wherever it is dragged to.
+              for (final prop in {...geom.handles(widget.dyn), ?_held.value})
                 Positioned(
+                    key: ValueKey(prop),
                     left: (geom.node(shown, prop).dx - AppDesign.graphNodeHitRadius)
                         .clamp(0, size.width - AppDesign.graphNodeHitRadius * 2),
                     top: (geom.node(shown, prop).dy - AppDesign.graphNodeHitRadius)
@@ -932,10 +950,8 @@ class _DynamicsGraphState extends State<_DynamicsGraph> {
                             ? const SizedBox.expand()
                             : U4GraphTouchSurface(
                                 onDown: (event) {
-                                  if (_pointer != null) {
-                                    _finish();
-                                    return;
-                                  }
+                                  // The first finger keeps what it holds.
+                                  if (_pointer != null) return;
                                   _pointer = event.pointer;
                                   widget.onFocus(prop);
                                   _held.value = prop;
@@ -988,7 +1004,9 @@ class _DynamicsGraphState extends State<_DynamicsGraph> {
                                     _finish(commit: true);
                                   }
                                 },
-                                onCancel: (_) => _finish(),
+                                onCancel: (event) {
+                                  if (_pointer == event.pointer) _finish();
+                                },
                                 child: const SizedBox.expand())))),
             ]);
       });
