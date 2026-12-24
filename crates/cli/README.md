@@ -90,7 +90,9 @@ for locks, focus, subscriptions, cancellation and gestures that depend on one
 client identity. It is an authenticated, persistent WebSocket session: JSON
 commands enter on stdin and engine events leave on stdout. Send `hello` to
 request the full catalogue, just as GUI clients do. EOF or interruption ends
-the session and releases that client's locks.
+the session and releases that client's locks. Give live edits, such as `fader`
+and `mute`, an `epoch` with the value of the last `sync_epoch` event. Without it
+they are refused once the mixer was connected again in the session.
 
 ```sh
 openfader-cli recorder devices
