@@ -65,7 +65,22 @@ impl Refresh {
         );
         self.tx.send_replace(());
     }
+
+    /// Read every value again, after a snapshot recall changed the mix.
+    pub(super) fn everything(&self) {
+        use crate::native_refresh::{GLOBAL_COUNT, PARAMETER_COUNT};
+        self.pending.lock().unwrap().written.extend(
+            (1..=PARAMETER_COUNT)
+                .map(|address| (VALUE_TYPE_PARAM, address))
+                .chain((1..=GLOBAL_COUNT).map(|address| (VALUE_TYPE_MUTE_GROUP, address))),
+        );
+        self.tx.send_replace(());
+    }
 }
+
+/// Words read before the locks are released, so that a complete read does not
+/// hold up a fader.
+const READ_AT_ONCE: usize = 512;
 
 fn processor_ids(table: &ChannelBlock, processor: &str) -> Vec<&'static str> {
     DL32S_CAPABILITIES
@@ -329,7 +344,7 @@ impl Dl32sDriver {
         let gen = self.generation.clone();
         let writes = self.output_write.clone();
         tokio::spawn(async move {
-            while rx.changed().await.is_ok() {
+            'edits: while rx.changed().await.is_ok() {
                 loop {
                     tokio::select! {
                         changed = rx.changed() => {
@@ -338,50 +353,63 @@ impl Dl32sDriver {
                         _ = tokio::time::sleep(std::time::Duration::from_millis(300)) => break,
                     }
                 }
-                // Same lane as manual/preamp and guarded processor writes.
-                // Check again after waiting for both locks: old-session work
-                // must never run on a replacement connection.
-                let _write = writes.lock().await;
-                let Some(sessions) = sessions.upgrade() else {
-                    return;
-                };
-                let guard = sessions.lock().await;
-                if gen.load(Ordering::Acquire) != generation {
-                    return;
-                }
-                if rx.has_changed().unwrap_or(true) {
-                    continue;
-                }
-                let Some(session) = guard.as_ref().filter(|s| s.is_alive()) else {
-                    return;
-                };
-                let Words {
-                    written: mut words,
-                    refused,
-                } = std::mem::take(&mut *pending.lock().unwrap());
-                words.extend(refused.into_iter().filter(|(bank, address)| {
-                    if *bank == VALUE_TYPE_PARAM {
-                        session.cached_verified(*address).is_none()
-                    } else {
-                        session.cached_type2_verified(*address).is_none()
+                loop {
+                    // Same lane as manual/preamp and guarded processor writes.
+                    // Check again after waiting for both locks: old-session work
+                    // must never run on a replacement connection.
+                    let _write = writes.lock().await;
+                    let Some(sessions) = sessions.upgrade() else {
+                        return;
+                    };
+                    let guard = sessions.lock().await;
+                    if gen.load(Ordering::Acquire) != generation {
+                        return;
                     }
-                }));
-                let bank = |wanted: u8| {
-                    words
-                        .iter()
-                        .filter(|(bank, _)| *bank == wanted)
-                        .map(|(_, address)| *address)
-                        .collect::<Vec<_>>()
-                };
-                let read = async {
-                    crate::native_refresh::parameters(session, &bank(VALUE_TYPE_PARAM)).await?;
-                    crate::native_refresh::globals(session, &bank(VALUE_TYPE_MUTE_GROUP)).await
-                };
-                if let Err(error) = read.await {
-                    // No write is repeated and no value is assumed. The words
-                    // stay unconfirmed and are read with the next edit.
-                    openfader_core::diagnostic!("dl32s: readback request failed (edits remain unverified): {error:#}");
-                    pending.lock().unwrap().written.extend(words);
+                    if rx.has_changed().unwrap_or(true) {
+                        continue 'edits;
+                    }
+                    let Some(session) = guard.as_ref().filter(|s| s.is_alive()) else {
+                        return;
+                    };
+                    let words = {
+                        let mut pending = pending.lock().unwrap();
+                        let Words {
+                            written: mut words,
+                            refused,
+                        } = std::mem::take(&mut *pending);
+                        words.extend(refused.into_iter().filter(|(bank, address)| {
+                            if *bank == VALUE_TYPE_PARAM {
+                                session.cached_verified(*address).is_none()
+                            } else {
+                                session.cached_type2_verified(*address).is_none()
+                            }
+                        }));
+                        if let Some(next) = words.iter().nth(READ_AT_ONCE).copied() {
+                            pending.written = words.split_off(&next);
+                        }
+                        words
+                    };
+                    if words.is_empty() {
+                        continue 'edits;
+                    }
+                    let bank = |wanted: u8| {
+                        words
+                            .iter()
+                            .filter(|(bank, _)| *bank == wanted)
+                            .map(|(_, address)| *address)
+                            .collect::<Vec<_>>()
+                    };
+                    let read = async {
+                        crate::native_refresh::parameters(session, &bank(VALUE_TYPE_PARAM)).await?;
+                        crate::native_refresh::globals(session, &bank(VALUE_TYPE_MUTE_GROUP)).await
+                    };
+                    if let Err(error) = read.await {
+                        // No write is repeated and no value is assumed. The words
+                        // stay unconfirmed and are read with the next edit.
+                        openfader_core::diagnostic!("dl32s: readback request failed (edits remain unverified): {error:#}");
+                        pending.lock().unwrap().written.extend(words);
+                        continue 'edits;
+                    }
                 }
             }
         });

@@ -246,6 +246,9 @@ impl Dl32sDriver {
                         refresh.repair(value_type, start, count);
                         continue;
                     }
+                    if matches!(push, PushEvent::SnapshotRecall(_)) {
+                        refresh.everything();
+                    }
                     // Passive shared-source tracking (no writes): a
                     // type-2 push covering addr 22 reselects the source —
                     // clear the cache, bump the epoch, restart the
