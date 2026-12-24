@@ -161,7 +161,7 @@ To let someone join by scanning a code, see [Joining with a code](/docs/joining)
 
 ## Limits
 
-- A take marked **Recovery needed** was interrupted and could not be saved by itself. **Recover** in **Takes** keeps the audio up to the last saved point.
+- A take marked **Cut short** was interrupted and could not be saved by itself. **Recover** in **Takes** keeps the audio up to the last saved point.
 - Recording and playback have not been tested with every interface and mixer.
 
 ## Messages you might see
