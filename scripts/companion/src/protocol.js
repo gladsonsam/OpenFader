@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto'
 
-export function isFresh(state, received, now = Date.now()) {
+// Times are those of performance.now(), which a changed clock does not move.
+export function isFresh(state, received, now = performance.now()) {
   return Boolean(state?.host === 'connected' && !state.stale && state.instance_id && now - received < 3500)
 }
-export function request(state, received, operation, args, now = Date.now()) {
+export function request(state, received, operation, args, now = performance.now()) {
   if (!isFresh(state, received, now)) throw new Error('Host feedback is stale; action was not sent')
   return { instance_id: state.instance_id, request_id: randomUUID(), operation, args }
 }
@@ -18,7 +19,7 @@ export function macroTargets(config, state, muted) {
   }
   return list.map((target) => ({ target, muted }))
 }
-export function feedback(state, received, kind, options, now = Date.now()) {
+export function feedback(state, received, kind, options, now = performance.now()) {
   const fresh = isFresh(state, received, now)
   if (kind === 'unavailable') return !fresh || !state.mixer_connected
   if (kind === 'recording') return fresh && state.recorder?.transport === 'recording'

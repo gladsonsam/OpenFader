@@ -175,7 +175,8 @@ integration tests are skipped. The ordinary module tests still run.
 The module requests only Companion’s child-process runtime permission, required
 to launch the local CLI and read Windows drive capacity. If denied, the
 connection stays editable with Insufficient permissions and does not retry
-automatically. Package tests run the extracted bundle under Node 22 permission
+automatically. A CLI that cannot be started for another reason, for example
+while OpenFader is updated, is tried again every 10 seconds. Package tests run the extracted bundle under Node 22 permission
 mode both without permission and with flags derived from its manifest.
 
 Bridge diagnostics expose PID, lifecycle, received line count, bounded stderr
