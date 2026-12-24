@@ -512,6 +512,19 @@ class ShellRecorderStore extends RecorderStore {
     }
   }
 
+  bool _allWanted = false;
+
+  /// Reads the takes and the interfaces too, which otherwise only the open page
+  /// needs.
+  Future<bool> readAll() async {
+    _allWanted = true;
+    try {
+      return await _freshSnapshot();
+    } finally {
+      _allWanted = false;
+    }
+  }
+
   // A snapshot started before selection, a command response or a device scan
   // cannot establish that operation's outcome.
   Future<bool> _freshSnapshot({bool takes = true}) async {
@@ -548,7 +561,7 @@ class ShellRecorderStore extends RecorderStore {
       // restore scan. Finish that handshake even if Recorder never opens.
       final instance =
           host is DesktopHost ? (host as DesktopHost).instanceId : null;
-      final details = _workspaceOpen;
+      final details = _workspaceOpen || _allWanted;
       final asked = details && _takesDue;
       final results = await Future.wait([
         read('state'),

@@ -193,6 +193,110 @@ String? recorderBusy(RecorderStore store) {
       : null;
 }
 
+/// Why nothing can be recorded now, or null. That a recording runs is no reason.
+/// Without [interface] the list of interfaces, which can be old, does not count.
+String? recordUnavailable(
+  RecorderStore store, {
+  bool starting = false,
+  bool interfaceChanged = false,
+  bool interface = true,
+}) {
+  final s = store.state;
+  final mode = '${s['input_mode'] ?? 'live'}';
+  final caps = s['capabilities'];
+  final device = store.devices
+      .where((d) => d['id'] == s['selected_device_id'])
+      .firstOrNull;
+  return !store.connected
+      ? recorderGone(store)
+      : !store.canOperate
+      ? recorderViewOnly
+      : s['available'] != true
+      ? recorderBusy(store) ?? recorderWaits
+      : mode.toLowerCase().contains('recovery')
+      ? 'Bring back the live inputs first.'
+      : mode == 'soundcheck'
+      ? recorderBusy(store) ?? recorderWaits
+      : starting
+      ? 'Starting…'
+      : store.pending
+      ? recorderWaits
+      : s['transport'] == 'recording'
+      ? null
+      : caps is! Map || caps['recording'] != true
+      ? recorderReason(s['recording_reason']) ??
+            'Recording is not possible. Check the interface.'
+      : store.recordingAccessHint ??
+            (interfaceChanged
+                ? 'The interface changed. Tap New take in More again.'
+                : !interface
+                ? null
+                : device == null
+                ? recorderReason(s['device_restore_reason']) ??
+                      (store.devices.isEmpty
+                          ? noRecorderInterface
+                          : 'Choose an audio interface first.')
+                : (device['input_channels'] as num? ?? 0) <= 0
+                ? 'This interface has no inputs. Choose another.'
+                : null);
+}
+
+String newTakeId() => 'take-${DateTime.now().toUtc().microsecondsSinceEpoch}';
+
+/// Adds a marker to a take: while it is recorded at this moment, and otherwise
+/// at the play position, or [at] another one that a page shows. What went wrong
+/// comes back.
+Future<String?> addRecorderMarker(
+  RecorderStore store,
+  String takeId, [
+  double? at,
+]) async {
+  final s = store.state;
+  if (s['transport'] == 'recording') {
+    return store.changeMarkers('annotate', {'take_id': takeId, 'label': ''});
+  }
+  final loaded =
+      s['input_mode'] == 'soundcheck' && s['selected_take_id'] == takeId;
+  final position = at ?? (loaded ? s['position_frames'] as num? : null) ?? 0;
+  // The place after the last sound belongs to the take, but holds nothing.
+  final frames = store.takes
+      .where((take) => take['id'] == takeId)
+      .firstOrNull?['duration_frames'];
+  final frame = frames is num && frames > 0
+      ? position.round().clamp(0, frames.toInt() - 1)
+      : position.round();
+  // A second tap adds nothing in the same place.
+  if (store.markersOf(takeId).any((marker) => marker.frame == frame)) {
+    return null;
+  }
+  return store.changeMarkers('annotate', {
+    'take_id': takeId,
+    'label': '',
+    'frame': frame,
+  });
+}
+
+/// The marker after or before the frame [now]. Just after a marker the one
+/// before it is meant, not that one again.
+RecorderMarker? markerBeside(
+  List<RecorderMarker> markers,
+  double now,
+  double rate, {
+  required bool next,
+}) {
+  final here = rate / 20;
+  var to = next
+      ? markers.indexWhere((marker) => marker.frame > now + here)
+      : markers.lastIndexWhere((marker) => marker.frame < now - here);
+  if (!next &&
+      to >= 0 &&
+      now - markers[to].frame < rate &&
+      !markers.any((marker) => (marker.frame - now).abs() <= here)) {
+    to--;
+  }
+  return to < 0 ? null : markers[to];
+}
+
 const noRecorderTakes = 'No takes yet. Each recording is a take.';
 
 String? _inputWarning(Object? value) {
@@ -2103,15 +2207,12 @@ class _RecorderPageState extends State<RecorderPage> {
     );
     if (!mounted || draft == null || !_canPrepare) return;
     setState(() {
-      _draftId = _newTakeId();
+      _draftId = newTakeId();
       _draftName = draft.name;
       _draftDeviceId = draft.deviceId;
       _previewTakeId = null;
     });
   }
-
-  static String _newTakeId() =>
-      'take-${DateTime.now().toUtc().microsecondsSinceEpoch}';
 
   Future<void> _record() async {
     if (!_canPrepare || _startingRecord) return;
@@ -2126,7 +2227,7 @@ class _RecorderPageState extends State<RecorderPage> {
       return;
     }
     final named = _draftId != null;
-    final id = _draftId ?? _newTakeId();
+    final id = _draftId ?? newTakeId();
     final name = _draftName ?? nextTakeName(store.takes);
     setState(() {
       _startingRecord = true;
@@ -2149,7 +2250,7 @@ class _RecorderPageState extends State<RecorderPage> {
               store.state['selected_take_id'] != id)) {
         // What was begun of this take may lie on the disk already.
         if (named) {
-          _draftId = _newTakeId();
+          _draftId = newTakeId();
         } else {
           _draftId = _draftName = _draftDeviceId = null;
         }
@@ -2348,35 +2449,14 @@ class _RecorderPageState extends State<RecorderPage> {
 
   bool _addingMarker = false;
 
-  /// While recording at this moment, and otherwise at the play position, or at
-  /// [at] when the page shows another one than the recorder has.
+  /// At [at] when the page shows another position than the recorder has.
   Future<void> _addMarker(String takeId, [double? at]) async {
-    final s = store.state;
-    if (s['transport'] == 'recording') {
-      await _changeMarkers('annotate', {'take_id': takeId, 'label': ''});
-      return;
-    }
-    final position =
-        at ?? (_loaded(takeId) ? s['position_frames'] as num? : null) ?? 0;
-    // The place after the last sound belongs to the take, but holds nothing.
-    final frames = store.takes
-        .where((take) => take['id'] == takeId)
-        .firstOrNull?['duration_frames'];
-    final frame = frames is num && frames > 0
-        ? position.round().clamp(0, frames.toInt() - 1)
-        : position.round();
-    // A second tap adds nothing in the same place.
-    if (_addingMarker ||
-        store.markersOf(takeId).any((marker) => marker.frame == frame)) {
-      return;
-    }
-    _addingMarker = true;
-    await _changeMarkers('annotate', {
-      'take_id': takeId,
-      'label': '',
-      'frame': frame,
-    });
-    _addingMarker = false;
+    final recording = store.state['transport'] == 'recording';
+    if (!recording && _addingMarker) return;
+    if (!recording) _addingMarker = true;
+    final problem = await addRecorderMarker(store, takeId, at);
+    if (!recording) _addingMarker = false;
+    if (problem != null) _fail(problem);
   }
 
   Future<void> _changeMarkers(String action, Map<String, dynamic> args) async {
@@ -2913,36 +2993,12 @@ class _RecorderPageState extends State<RecorderPage> {
       final rate = recording
           ? s['sample_rate']
           : take?['sample_rate'] ?? s['sample_rate'] ?? device?['sample_rate'];
-      final recordReason = !store.connected
-          ? recorderGone(store)
-          : !store.canOperate
-          ? recorderViewOnly
-          : s['available'] != true
-          ? _liveFirst
-          : recovery
-          ? 'Bring back the live inputs first.'
-          : soundcheck
-          ? _liveFirst
-          : _startingRecord
-          ? 'Starting…'
-          : store.pending
-          ? recorderWaits
-          : recording
-          ? null
-          : caps['recording'] != true
-          ? recorderReason(s['recording_reason']) ??
-                'Recording is not possible. Check the interface.'
-          : store.recordingAccessHint ??
-                (_draftId != null && _draftDeviceId != s['selected_device_id']
-                    ? 'The interface changed. Tap New take in More again.'
-                    : device == null
-                    ? recorderReason(s['device_restore_reason']) ??
-                          (store.devices.isEmpty
-                              ? noRecorderInterface
-                              : 'Choose an audio interface first.')
-                    : (device['input_channels'] as num? ?? 0) <= 0
-                    ? 'This interface has no inputs. Choose another.'
-                    : null);
+      final recordReason = recordUnavailable(
+        store,
+        starting: _startingRecord,
+        interfaceChanged:
+            _draftId != null && _draftDeviceId != s['selected_device_id'],
+      );
       final canExport =
           take?['complete'] == true &&
           _localTransferAvailable &&

@@ -325,20 +325,14 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     }
   }
 
-  /// Just after a marker the one before it is meant, not that one again.
   void _toMarker({required bool next}) {
-    final markers = widget.store.markersOf(widget.previewTakeId);
-    final now = _seekTo ?? _current, here = _rate / 20;
-    var to = next
-        ? markers.indexWhere((marker) => marker.frame > now + here)
-        : markers.lastIndexWhere((marker) => marker.frame < now - here);
-    if (!next &&
-        to >= 0 &&
-        now - markers[to].frame < _rate &&
-        !markers.any((marker) => (marker.frame - now).abs() <= here)) {
-      to--;
-    }
-    if (to >= 0) _goTo(markers[to].frame.toDouble());
+    final to = markerBeside(
+      widget.store.markersOf(widget.previewTakeId),
+      _seekTo ?? _current,
+      _rate,
+      next: next,
+    );
+    if (to != null) _goTo(to.frame.toDouble());
   }
 
   /// The first time it takes the first track in view.
