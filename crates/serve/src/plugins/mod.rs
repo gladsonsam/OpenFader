@@ -1080,7 +1080,9 @@ impl Service {
                 }
                 let slots = &self.slots;
                 let loaded = |slot: &str| slots.get(slot).is_some_and(|slot| slot.status.loaded);
-                if let Some(turn) = self.rack.step(action == "undo", loaded)? {
+                // A scan may still find it.
+                let missing = |slot: &str| !self.scan.running && self.missing.contains(slot);
+                if let Some(turn) = self.rack.step(action == "undo", loaded, missing)? {
                     if let Some(known) = self.slots.get_mut(&turn.slot) {
                         known.edited += 1;
                     }
