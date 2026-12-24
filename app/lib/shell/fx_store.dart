@@ -875,7 +875,7 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
   }
 
   @override
-  String get tapLabel => 'TAP';
+  String get tapLabel => 'Tap';
 
   @override
   ValueNotifier<double> meterOf(int slot) {
