@@ -214,6 +214,42 @@ impl MackieSession {
         self.caches.type2_values.lock().ok()?.verified_raw(address)
     }
 
+    /// Everything the mixer has confirmed, as the pushes that would carry it.
+    /// For a consumer that missed some. Own unconfirmed writes are left out.
+    pub fn confirmed_as_pushes(&self) -> Vec<PushEvent> {
+        let mut pushes = Vec::new();
+        for (value_type, store) in [
+            (VALUE_TYPE_PARAM, &self.caches.values),
+            (VALUE_TYPE_MUTE_GROUP, &self.caches.type2_values),
+        ] {
+            let Ok(store) = store.lock() else { continue };
+            let mut words = store
+                .observed
+                .keys()
+                .filter_map(|address| Some((*address, store.verified(address)?.0)))
+                .collect::<Vec<_>>();
+            words.sort_unstable();
+            for run in words.chunk_by(|a, b| a.0 + 1 == b.0) {
+                pushes.push(PushEvent::Values {
+                    value_type,
+                    start: run[0].0,
+                    raws: run.iter().map(|(_, raw)| *raw).collect(),
+                });
+            }
+        }
+        if let Ok(store) = self.caches.names.lock() {
+            pushes.push(PushEvent::Names {
+                pairs: store
+                    .observed
+                    .iter()
+                    .filter(|(slot, _)| !store.pending.contains(slot))
+                    .map(|(slot, name)| (*slot, name.0.clone()))
+                    .collect(),
+            });
+        }
+        pushes
+    }
+
     /// Cached channel name slot (empty/unknown slots report `None`).
     pub fn name(&self, slot: u32) -> Option<String> {
         self.name_slot(slot).filter(|name| !name.is_empty())

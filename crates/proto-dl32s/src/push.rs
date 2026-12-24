@@ -187,6 +187,8 @@ pub(super) fn decode_push(push: PushEvent) -> Vec<ParamUpdate> {
                 })
             })
             .collect(),
-        PushEvent::SnapshotRecall(_) | PushEvent::SnapshotRename { .. } => Vec::new(),
+        PushEvent::SnapshotRecall(_)
+        | PushEvent::SnapshotRename { .. }
+        | PushEvent::Rejected { .. } => Vec::new(),
     }
 }

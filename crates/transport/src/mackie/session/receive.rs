@@ -106,7 +106,19 @@ fn dispatch_values(caches: &Caches, body: &[u8]) {
     let Some(blocks) = parse_value_blocks(body) else {
         return;
     };
-    admit_and_dispatch(caches, blocks);
+    let ranges = blocks
+        .iter()
+        .map(|b| (b.value_type, b.start, b.raws.len() as u32))
+        .collect::<Vec<_>>();
+    if !admit_and_dispatch(caches, blocks) {
+        for (value_type, start, count) in ranges {
+            let _ = caches.push_tx.send(PushEvent::Rejected {
+                value_type,
+                start,
+                count,
+            });
+        }
+    }
 }
 
 fn admit_and_dispatch(caches: &Caches, blocks: Vec<ValueBlock>) -> bool {

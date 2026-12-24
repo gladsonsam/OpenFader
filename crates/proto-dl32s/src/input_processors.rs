@@ -11,11 +11,36 @@ use openfader_transport::mackie::{
 use serde_json::{json, Value};
 use std::sync::atomic::Ordering;
 
+#[derive(Clone)]
 pub(super) struct Refresh {
     generation: u64,
-    tx: tokio::sync::watch::Sender<()>,
-    /// Value bank and address of each word to read back.
-    pending: std::sync::Arc<std::sync::Mutex<std::collections::BTreeSet<(u8, u32)>>>,
+    tx: std::sync::Arc<tokio::sync::watch::Sender<()>>,
+    pending: std::sync::Arc<std::sync::Mutex<Words>>,
+}
+
+/// Value bank and address of each word to read.
+#[derive(Default)]
+struct Words {
+    written: std::collections::BTreeSet<(u8, u32)>,
+    /// From a push that was refused. Read only while still unconfirmed.
+    refused: std::collections::BTreeSet<(u8, u32)>,
+}
+
+impl Refresh {
+    /// Read the words of a refused push, once the mixer pauses.
+    pub(super) fn repair(&self, bank: u8, start: u32, count: u32) {
+        let limit = match bank {
+            VALUE_TYPE_PARAM => crate::native_refresh::PARAMETER_COUNT,
+            VALUE_TYPE_MUTE_GROUP => crate::native_refresh::GLOBAL_COUNT,
+            _ => return,
+        };
+        self.pending.lock().unwrap().refused.extend(
+            (start..start.saturating_add(count))
+                .filter(|address| (1..=limit).contains(address))
+                .map(|address| (bank, address)),
+        );
+        self.tx.send_replace(());
+    }
 }
 
 fn processor_ids(table: &ChannelBlock, processor: &str) -> Vec<&'static str> {
@@ -264,14 +289,15 @@ impl Dl32sDriver {
     /// One worker per live session, one read-only request after a quiet
     /// burst of edits. A continuous drag postpones the bulk read instead of flooding
     /// the desk. No-op writes also need proof: ACK never clears pending words.
-    pub(super) fn start_input_refresh(&self, generation: u64) {
+    pub(super) fn start_input_refresh(&self, generation: u64) -> Refresh {
         let (tx, mut rx) = tokio::sync::watch::channel(());
-        let pending = std::sync::Arc::new(std::sync::Mutex::new(std::collections::BTreeSet::new()));
-        *self.input_refresh.lock().unwrap() = Some(Refresh {
+        let pending = std::sync::Arc::new(std::sync::Mutex::new(Words::default()));
+        let refresh = Refresh {
             generation,
-            tx,
+            tx: std::sync::Arc::new(tx),
             pending: pending.clone(),
-        });
+        };
+        *self.input_refresh.lock().unwrap() = Some(refresh.clone());
         let sessions = std::sync::Arc::downgrade(&self.session);
         let gen = self.generation.clone();
         let writes = self.output_write.clone();
@@ -302,7 +328,17 @@ impl Dl32sDriver {
                 let Some(session) = guard.as_ref().filter(|s| s.is_alive()) else {
                     return;
                 };
-                let words = std::mem::take(&mut *pending.lock().unwrap());
+                let Words {
+                    written: mut words,
+                    refused,
+                } = std::mem::take(&mut *pending.lock().unwrap());
+                words.extend(refused.into_iter().filter(|(bank, address)| {
+                    if *bank == VALUE_TYPE_PARAM {
+                        session.cached_verified(*address).is_none()
+                    } else {
+                        session.cached_type2_verified(*address).is_none()
+                    }
+                }));
                 let bank = |wanted: u8| {
                     words
                         .iter()
@@ -318,10 +354,11 @@ impl Dl32sDriver {
                     // No write is repeated and no value is assumed. The words
                     // stay unconfirmed and are read with the next edit.
                     openfader_core::diagnostic!("dl32s: readback request failed (edits remain unverified): {error:#}");
-                    pending.lock().unwrap().extend(words);
+                    pending.lock().unwrap().written.extend(words);
                 }
             }
         });
+        refresh
     }
 
     /// Read back a strip setting: with its whole processor, or else with the
@@ -350,6 +387,7 @@ impl Dl32sDriver {
                     .pending
                     .lock()
                     .unwrap()
+                    .written
                     .extend(addresses.into_iter().map(|address| (bank, address)));
                 refresh.tx.send_replace(());
             }

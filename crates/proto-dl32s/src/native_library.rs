@@ -384,8 +384,9 @@ impl Dl32sDriver {
                                 slot: n,
                                 name: observed,
                             }) if n == slot && name == Some(observed.as_str()) => return true,
-                            Ok(_) => {}
-                            Err(_) => return false,
+                            // Missed messages prove nothing; wait for the rest.
+                            Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                            Err(tokio::sync::broadcast::error::RecvError::Closed) => return false,
                         }
                     }
                 })

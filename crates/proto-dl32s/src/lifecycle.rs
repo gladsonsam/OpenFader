@@ -8,7 +8,7 @@ use crate::telemetry::{
     rta_selector_from_push, MeterState, RTA_ENABLE_ADDR, RTA_SELECTOR_ADDR,
 };
 use crate::{addrs, Dl32sDriver};
-use openfader_transport::mackie::MackieSession;
+use openfader_transport::mackie::{MackieSession, PushEvent};
 use std::sync::{atomic::Ordering, Arc};
 use tokio::sync::{broadcast, MutexGuard};
 
@@ -189,6 +189,7 @@ impl Dl32sDriver {
         // misattributed.
         // Subscribe before sampling the cache so a selector update cannot
         // land between the initial read and the live subscription.
+        let session = Arc::new(session);
         let mut rx = session.subscribe_pushes();
         let initial_selector = session.cached_type2(RTA_SELECTOR_ADDR);
         if let Ok(mut s) = self.spectrum.lock() {
@@ -201,7 +202,6 @@ impl Dl32sDriver {
             s.bins_db.clear();
         }
         let tx = self.update_tx.clone();
-        let routed_session = Arc::downgrade(&self.session);
         let gen = self.generation.clone();
         let meters = self.meters.clone();
         let spectrum = self.spectrum.clone();
@@ -214,113 +214,126 @@ impl Dl32sDriver {
         if let Ok(mut n) = native.lock() {
             n.seed(generation, &session);
         }
+        *self.session.lock().await = Some(session.clone());
+        *self.silence.lock().unwrap() = session.silence();
+        let live = Arc::downgrade(&session);
+        let refresh = self.start_input_refresh(generation);
         tokio::spawn(async move {
-            loop {
-                match rx.recv().await {
-                    Ok(push) => {
-                        if gen.load(Ordering::Acquire) != generation {
+            'ingest: loop {
+                let pushes = match rx.recv().await {
+                    Ok(push) => vec![push],
+                    Err(broadcast::error::RecvError::Lagged(missed)) => {
+                        // The session keeps every confirmed value. Take them
+                        // all; the pushes that follow are newer or the same.
+                        openfader_core::diagnostic!("dl32s: missed {missed} mixer messages; taking the confirmed state again");
+                        let Some(session) = live.upgrade() else {
                             break;
-                        }
-                        // Passive shared-source tracking (no writes): a
-                        // type-2 push covering addr 22 reselects the source —
-                        // clear the cache, bump the epoch, restart the
-                        // settle window.
-                        let selector = rta_selector_from_push(&push);
-                        let enabled = rta_enable_from_push(&push).map(rta_enabled);
-                        if selector.is_some() || enabled.is_some() {
-                            if let Ok(mut s) = spectrum.lock() {
-                                if s.generation == generation
-                                    && (selector.is_some_and(|sel| s.selector != Some(sel))
-                                        || enabled.is_some_and(|value| s.enabled != value))
-                                {
-                                    if let Some(sel) = selector {
-                                        s.selector = Some(sel);
-                                    }
-                                    if let Some(value) = enabled {
-                                        s.enabled = value;
-                                    }
-                                    s.epoch += 1;
-                                    s.bins_db.clear();
-                                    s.updated_at = None;
-                                    s.switched_at = Some(std::time::Instant::now());
+                        };
+                        session.confirmed_as_pushes()
+                    }
+                    Err(broadcast::error::RecvError::Closed) => break,
+                };
+                for push in pushes {
+                    if gen.load(Ordering::Acquire) != generation {
+                        break 'ingest;
+                    }
+                    if let PushEvent::Rejected {
+                        value_type,
+                        start,
+                        count,
+                    } = push
+                    {
+                        refresh.repair(value_type, start, count);
+                        continue;
+                    }
+                    // Passive shared-source tracking (no writes): a
+                    // type-2 push covering addr 22 reselects the source —
+                    // clear the cache, bump the epoch, restart the
+                    // settle window.
+                    let selector = rta_selector_from_push(&push);
+                    let enabled = rta_enable_from_push(&push).map(rta_enabled);
+                    if selector.is_some() || enabled.is_some() {
+                        if let Ok(mut s) = spectrum.lock() {
+                            if s.generation == generation
+                                && (selector.is_some_and(|sel| s.selector != Some(sel))
+                                    || enabled.is_some_and(|value| s.enabled != value))
+                            {
+                                if let Some(sel) = selector {
+                                    s.selector = Some(sel);
                                 }
-                            }
-                        }
-                        if let Some(levels) = decode_input_meters(&push) {
-                            if let Ok(mut m) = meters.lock() {
-                                m.generation = generation;
-                                m.updated_at = Some(std::time::Instant::now());
-                                m.levels = levels;
-                                // A legacy input-only shape cannot retain output GR,
-                                // and a shorter/invalid frame withdraws previous
-                                // processor data.
-                                let outputs = crate::output_meters::decode(&push);
-                                m.outputs_at = outputs.is_some().then(std::time::Instant::now);
-                                m.outputs = outputs.unwrap_or_default();
-                                let frames = decode_dynamics_meters(&push);
-                                m.dynamics_at = frames.is_some().then(std::time::Instant::now);
-                                m.dynamics = frames.unwrap_or_default();
-                            }
-                            // The explicit frame carries RTA after the 62-word strip
-                            // prefix. Legacy 60-word frames supply input IN only;
-                            // their output aliases must never be labelled DL32S.
-                            // Short shapes and transition/invalid bins withdraw RTA.
-                            let bins = decode_rta_bins(&push);
-                            if let Ok(mut s) = spectrum.lock() {
-                                if s.generation == generation {
-                                    s.updated_at = bins.is_some().then(std::time::Instant::now);
-                                    s.bins_db = bins.unwrap_or_default();
+                                if let Some(value) = enabled {
+                                    s.enabled = value;
                                 }
+                                s.epoch += 1;
+                                s.bins_db.clear();
+                                s.updated_at = None;
+                                s.switched_at = Some(std::time::Instant::now());
                             }
-                            continue;
-                        }
-                        // Read-only native snapshot tracking: genuine desk
-                        // recall/rename pushes update the view (received
-                        // marks PARTIAL observed metadata — even a bare
-                        // recall with no names proves only the last
-                        // reported recall, never a full inventory). No
-                        // param fanout: `decode_push` already maps these to
-                        // nothing, and this view is sampled by the engine
-                        // ticker, never fanned out as strip updates. The
-                        // inside-lock generation check closes the
-                        // seed race: a stale task that passed the outer
-                        // check above must not write into the newer
-                        // session's view.
-                        if !crate::native::ingest_native(&native, generation, &push) {
-                            break;
-                        }
-                        let refresh_preamp = affects_preamp_binding(&push);
-                        let mut updates = Vec::new();
-                        if refresh_preamp {
-                            if let Some(sessions) = routed_session.upgrade() {
-                                let guard = sessions.lock().await;
-                                if gen.load(Ordering::Acquire) != generation {
-                                    break;
-                                }
-                                if let Some(session) = guard.as_ref() {
-                                    updates.extend(routed_preamp_updates(session, &push));
-                                }
-                            }
-                        }
-                        for update in decode_push(push).into_iter().chain(updates) {
-                            let _ = tx.send(update);
                         }
                     }
-                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
-                    Err(broadcast::error::RecvError::Closed) => break,
+                    if let Some(levels) = decode_input_meters(&push) {
+                        if let Ok(mut m) = meters.lock() {
+                            m.generation = generation;
+                            m.updated_at = Some(std::time::Instant::now());
+                            m.levels = levels;
+                            // A legacy input-only shape cannot retain output GR,
+                            // and a shorter/invalid frame withdraws previous
+                            // processor data.
+                            let outputs = crate::output_meters::decode(&push);
+                            m.outputs_at = outputs.is_some().then(std::time::Instant::now);
+                            m.outputs = outputs.unwrap_or_default();
+                            let frames = decode_dynamics_meters(&push);
+                            m.dynamics_at = frames.is_some().then(std::time::Instant::now);
+                            m.dynamics = frames.unwrap_or_default();
+                        }
+                        // The explicit frame carries RTA after the 62-word strip
+                        // prefix. Legacy 60-word frames supply input IN only;
+                        // their output aliases must never be labelled DL32S.
+                        // Short shapes and transition/invalid bins withdraw RTA.
+                        let bins = decode_rta_bins(&push);
+                        if let Ok(mut s) = spectrum.lock() {
+                            if s.generation == generation {
+                                s.updated_at = bins.is_some().then(std::time::Instant::now);
+                                s.bins_db = bins.unwrap_or_default();
+                            }
+                        }
+                        continue;
+                    }
+                    // Read-only native snapshot tracking: genuine desk
+                    // recall/rename pushes update the view (received
+                    // marks PARTIAL observed metadata — even a bare
+                    // recall with no names proves only the last
+                    // reported recall, never a full inventory). No
+                    // param fanout: `decode_push` already maps these to
+                    // nothing, and this view is sampled by the engine
+                    // ticker, never fanned out as strip updates. The
+                    // inside-lock generation check closes the
+                    // seed race: a stale task that passed the outer
+                    // check above must not write into the newer
+                    // session's view.
+                    if !crate::native::ingest_native(&native, generation, &push) {
+                        break 'ingest;
+                    }
+                    let refresh_preamp = affects_preamp_binding(&push);
+                    let mut updates = Vec::new();
+                    if refresh_preamp {
+                        let Some(session) = live.upgrade() else {
+                            break 'ingest;
+                        };
+                        updates.extend(routed_preamp_updates(&session, &push));
+                    }
+                    for update in decode_push(push).into_iter().chain(updates) {
+                        let _ = tx.send(update);
+                    }
                 }
             }
         });
-        let session = Arc::new(session);
-        *self.session.lock().await = Some(session.clone());
-        *self.silence.lock().unwrap() = session.silence();
         crate::native_library::start_inventory_load(
             session,
             self.native.clone(),
             self.generation.clone(),
             generation,
         );
-        self.start_input_refresh(generation);
         *self.addr.lock().await = Some(addr.to_string());
         Ok(())
     }
