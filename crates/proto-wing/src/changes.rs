@@ -80,10 +80,25 @@ impl Part {
 /// The settings in a node text: a leading dot goes up one level, other dots go
 /// down. `None` when a free text, such as a name, makes that ambiguous.
 pub(crate) fn settings(text: &str) -> Option<BTreeMap<String, &str>> {
+    parse(text, false)
+}
+
+/// The same without what looks like no setting. A free text can then hide some
+/// others or give them a wrong value, so what differs has to be read again.
+pub(crate) fn known_settings(text: &str) -> Option<BTreeMap<String, &str>> {
+    parse(text, true)
+}
+
+fn parse(text: &str, skip: bool) -> Option<BTreeMap<String, &str>> {
     let mut at: Vec<&str> = Vec::new();
     let mut found = BTreeMap::new();
     for token in text.split(',').filter(|token| !token.is_empty()) {
-        let (key, value) = token.split_once('=')?;
+        let Some((key, value)) = token.split_once('=') else {
+            if skip {
+                continue;
+            }
+            return None;
+        };
         let down = key.trim_start_matches('.');
         at.truncate(at.len().checked_sub(key.len() - down.len())?);
         at.extend(down.split('.'));
@@ -108,7 +123,7 @@ fn differing(before: &str, after: &str) -> Option<Vec<String>> {
 
 /// A mixer or a network that does not carry these long replies must not hold up
 /// the values, so this uses neither their queues nor their repeats.
-async fn node_text(session: &OscSession, path: &str) -> anyhow::Result<String> {
+pub(crate) async fn node_text(session: &OscSession, path: &str) -> anyhow::Result<String> {
     let mut replies = session.subscribe_updates();
     let node = vec![OscType::String("*".into())];
     session

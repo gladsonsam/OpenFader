@@ -31,6 +31,7 @@ mod presentation;
 mod processors;
 mod routing;
 mod rta;
+mod scene_check;
 mod section_read;
 pub mod sends;
 mod shared;
@@ -67,6 +68,7 @@ pub struct WingDriver {
     lifecycle: tokio::sync::Mutex<()>,
     shared_reads: shared_reads::SharedReads,
     changes: changes::Changes,
+    scene_writes: scene_check::SceneWrites,
     preamp_users: Arc<preamp_users::PreampUsers>,
     observed: Arc<input_processors::Observed>,
     outputs: outputs::Outputs,
@@ -102,6 +104,7 @@ impl WingDriver {
             lifecycle: tokio::sync::Mutex::new(()),
             shared_reads: Default::default(),
             changes: Default::default(),
+            scene_writes: Default::default(),
             preamp_users: Default::default(),
             observed: Default::default(),
             outputs: Default::default(),

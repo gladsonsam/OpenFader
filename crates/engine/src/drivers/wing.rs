@@ -415,6 +415,9 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
     async fn log_scene_writes(&self, on: bool) -> anyhow::Result<()> {
         openfader_proto_wing::WingDriver::log_scene_writes(self, on)
     }
+    async fn confirm_scene_writes(&self, check: &(dyn Fn() -> anyhow::Result<()> + Send + Sync)) -> anyhow::Result<Vec<(Option<StripId>, String)>> {
+        openfader_proto_wing::WingDriver::confirm_scene_writes(self, check).await
+    }
     async fn capture_param_applicable(&self, strip: StripId, param: &str) -> anyhow::Result<bool> {
         self.capture_applicable(strip, param).await
     }

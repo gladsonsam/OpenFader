@@ -1041,7 +1041,7 @@ impl Store {
         f.write_all(&bytes)?;
         f.sync_all()?;
         drop(f);
-        std::fs::rename(&staged, self.root.join(JOURNAL))?;
+        openfader_audio::replace_file(&staged, &self.root.join(JOURNAL))?;
         self.size = bytes.len() as u64;
         self.manual.retain(|id, _| kept.contains(id));
         self.manual_order.retain(|id| kept.contains(id));

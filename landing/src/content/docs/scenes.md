@@ -58,7 +58,7 @@ Open **Local snapshots** in the menu. Tap **Save snapshot** to save the mix in t
 
 Open **Mixer snapshots** in the menu. What you can do here depends on the mixer. Tap **Show snapshots** to read the list, then tap a snapshot to see its actions, such as **Recall**, **Rename** and **Delete**. Every change asks you first.
 
-- **X Air:** 64 slots. **Recall scope** chooses which parts come back.
+- **X Air:** 64 slots. **Recall scope** chooses which parts come back. **Snapshot steps**, in the menu of the page, goes through the named ones in order.
 - **DL32S:** the stored show. **Recall Default** resets the mixer. **Save show file** copies the show to this device, and **Open show file** opens one to look at.
 - **X32 and M32:** scenes, snippets, cues and presets. **Files** saves the current mix or the routing as an OpenFader file and imports one. These are not the files the desk saves to a USB stick. Before an import, OpenFader keeps the present settings on this device. Tap them under **Files** and choose **Put back** to return to them. A channel or effect preset asks which channel or effect it is for.
 
@@ -101,7 +101,7 @@ What gets louder is sent last. Faders and mutes work meanwhile and stay as you s
 
 - A recall changes live levels and routing, also on locked strips. If another device has locked a mix, an effect or a channel with an insert, the recall can stop before it changes anything and say so. Protected channels stay as they are.
 - A recall goes on when you switch to another window, or when a device that uses the mixer of another computer loses its connection. **Stop recall** ends it where it is. It also ends at once when you remove that device or limit what it may do, and the other devices say so.
-- After a recall, OpenFader reads the levels and mutes back and names the strips that are not where the scene has them. On an X Air or XR it also checks most other settings and sends lost ones again. If one still has another value, it names the channel and the setting. It does not check every value. If it says **Partial recall**, it names the channels that are still muted. Check the levels and the routing on the mixer.
+- After a recall, OpenFader reads the levels and mutes back and names the strips that are not where the scene has them. On an X Air, XR or WING it also checks most other settings and sends lost ones again. If one still has another value, it names the channel and the setting. On a WING that can also be one that somebody changed on the console during the recall. It does not check every value. If it says **Partial recall**, it names the channels that are still muted. Check the levels and the routing on the mixer.
 - A recall sets the gains, faders and sends that go down first, and the gains and sends that go up last. If it stops half way, a channel is too quiet rather than too loud.
 - Channels that a scene opens stay muted until the rest of it is set. If a recall stops before that, they are still muted. A channel that somebody mutes during a recall stays muted, and the others open. If the mixer does not confirm that a channel opened, OpenFader leaves it muted and names it.
 - **X Air, XR, X32 and M32:** a fader that somebody moves during a recall stays where they put it. On an X Air or XR, a muted channel whose fader still moves at the end stays muted, and OpenFader names it.

@@ -83,6 +83,8 @@ class RemoteClientAccess extends StatelessWidget {
             : 'Restrict this device?',
         message: full
             ? 'It can then change the whole mixer, scenes and recordings.'
+            : client.unkept
+            ? 'Its app is older and can come back as a new device. Update OpenFader on it.\n\n$_newLook'
             : _newLook,
         confirmLabel: full ? 'Allow full access' : 'Apply',
         danger: full,

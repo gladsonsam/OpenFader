@@ -12,7 +12,7 @@ Tap **Tools**, then **Effects**. On a tablet or computer the **Effects** key in 
 ## Change the effect in a slot
 
 1. Tap a slot card.
-2. Tap the value beside **Effect** and pick one from the list. This can reset the settings of that slot.
+2. Tap the name of the effect and pick another from the list. This can reset the settings of that slot.
 
 Only effects your mixer offers for that slot are listed.
 
@@ -22,7 +22,7 @@ Each setting has a name, a value and a slider. Drag the slider to change it. To 
 
 Some settings are a list of options. Tap one to open the list.
 
-For delays that support it, tap **TAP** or **Tap tempo** in time with the music and the delay time follows. On some effects, such as a chorus, it sets the speed.
+For delays that support it, tap **Tap** in time with the music and the delay time follows. On some effects, such as a chorus, it sets the speed.
 
 ## Presets
 
@@ -30,7 +30,7 @@ Where the mixer supports it, the **More** menu of a slot has **Presets** and, wh
 
 ## On and bypass
 
-The switch on a slot card takes an effect out and brings it back with its settings. The card reads **On**, **Off** or **Bypassed**. Where the mixer has a bypass, the **More** menu of the slot also has **Bypass** with the name of the slot. If a switch cannot be used, the reason is shown.
+Open a slot. The switch beside the name takes the effect out and brings it back with its settings. While it is out, its card reads **Off** or **Bypass**. Where the mixer has a bypass, the **More** menu of the slot also has **Bypass** with the name of the slot. If a switch cannot be used, the reason is shown.
 
 The DL32S has no switch for a whole slot.
 

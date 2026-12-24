@@ -565,7 +565,8 @@ fn write_preference(
         serde_json::to_writer(&mut file, value).map_err(std::io::Error::other)?;
         file.write_all(b"\n")?;
         file.sync_all()?;
-        std::fs::rename(&temp, root.join(format!("{name}.json")))?;
+        drop(file);
+        openfader_audio::replace_file(&temp, &root.join(format!("{name}.json")))?;
         #[cfg(unix)]
         std::fs::File::open(root)?.sync_all()?;
         Ok(())

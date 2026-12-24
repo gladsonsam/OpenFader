@@ -12,7 +12,7 @@ description: Which mixers work and what each one supports.
 | Mackie DL32S | Supported. |
 | Behringer X32, Midas M32 | Testing needed. Not yet tried on a real desk. |
 | Behringer WING | Testing needed. Not yet tried on a real desk. |
-| Mackie DL16S, DL32R | Not supported. The app refuses to connect. |
+| Mackie DL16S, DL32R | Not supported. Do not connect them. |
 
 If you try OpenFader with a mixer marked "testing needed", try it with [Work offline](/docs/getting-started#try-it-without-a-mixer) first, then on the real desk before a service or show, not during one. Reports from real desks help.
 
@@ -62,8 +62,6 @@ Your device and the mixer need to be on the same network and subnet. If your net
 
 ## Notes per mixer
 
-**X Air.** Some setups answer on port 10023 instead of 10024. OpenFader tries both.
-
-**DL32S.** Loading the mixer's state after connecting can take up to 90 seconds. **Discover** can miss it the first time, so add it by IP address. A few control ranges come from Mackie's manual rather than testing.
+**DL32S.** Loading can take up to 90 seconds. A few control ranges come from Mackie's manual rather than testing.
 
 **WING.** Preamp controls only appear when the channel's source is a local or AES50 input.
