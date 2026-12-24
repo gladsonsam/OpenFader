@@ -15,6 +15,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
+import '../core/inner_words.dart';
 import '../core/plain_error.dart';
 import '../core/prepared_show.dart';
 import '../core/access_limits.dart';

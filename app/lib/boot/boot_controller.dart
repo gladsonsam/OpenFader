@@ -44,7 +44,7 @@ class BootController extends ChangeNotifier {
       ? const [
           'Preparing the screen',
           'Connecting to the computer',
-          'Starting the session',
+          'Opening the connection',
           'Reading the mixer',
         ]
       : steps;
@@ -116,7 +116,7 @@ class BootController extends ChangeNotifier {
       if (_api == null) {
         if (kIsWeb) {
           throw StateError(
-              'Connect to the computer before starting the browser app.');
+              'Open the address that the computer shows.');
         }
         if (Platform.isMacOS || Platform.isWindows || Platform.isLinux) {
           _api = await DesktopHost.start();
@@ -148,7 +148,7 @@ class BootController extends ChangeNotifier {
       // AppStore records transport failures instead of throwing so the shell's
       // live poll loop can recover. During boot they must keep Retry visible.
       if (store.transportError.isNotEmpty) {
-        throw StateError('Could not sync mixer state: ${store.transportError}');
+        throw StateError(store.transportError);
       }
       store.setOnline(true);
       // The engine inside this app takes the mixer to connect to before the app
@@ -175,7 +175,7 @@ class BootController extends ChangeNotifier {
       }
       if (_disposed) return;
       if (store.transportError.isNotEmpty) {
-        throw StateError('Could not sync mixer state: ${store.transportError}');
+        throw StateError(store.transportError);
       }
       _store = store;
       pendingStore = null; // The shell owns the successfully synced store.

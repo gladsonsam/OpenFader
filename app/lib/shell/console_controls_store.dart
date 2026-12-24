@@ -2,6 +2,7 @@ import 'dart:async';
 
 import '../core/access_limits.dart';
 import '../core/console_controls.dart';
+import '../core/inner_words.dart';
 import '../core/plain_error.dart';
 import '../engine.dart';
 import 'store_adapter.dart';
@@ -149,9 +150,10 @@ class ShellConsoleControlsStore extends ShellStoreAdapter
         .firstOrNull;
     final choices = raw['choices'];
     final valueKnown = raw.containsKey('value');
-    final reason =
-        raw['unavailable_reason'] as String? ??
-        (kind == null ? 'This control type is unavailable.' : null);
+    final reason = switch (raw['unavailable_reason']) {
+      final String said => hasInnerWords(said) ? 'Not available here.' : said,
+      _ => kind == null ? 'Not available here.' : null,
+    };
     return ConsoleControlItem(
       path: raw['path'] as String? ?? '',
       label: raw['label'] as String? ?? '',

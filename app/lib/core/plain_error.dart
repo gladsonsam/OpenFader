@@ -27,6 +27,10 @@ String plainError(Object? error, {String fallback = 'That did not work.'}) {
     return 'There is no room for another device. Remove one under Joined '
         'devices on the computer.';
   }
+  if (has(const ['remote access disabled'])) return accessOff;
+  if (has(const ['handshakeexception', 'certificate'])) {
+    return 'Something else answered at that address.';
+  }
   if (has(const ['network is unreachable', 'errno = 101', 'network is down'])) {
     return 'This device is not on a network.';
   }
@@ -69,6 +73,10 @@ String plainError(Object? error, {String fallback = 'That did not work.'}) {
   return _readable(text) ? text : fallback;
 }
 
+/// The other computer takes no devices.
+const accessOff =
+    'Access is turned off on that computer. Open Add device there.';
+
 final _unsupported = RegExp(r'^.{1,120} is not a supported .{1,30} model\.$');
 
 /// A change was sent and the mixer still shows another value.
@@ -84,7 +92,7 @@ bool _readable(String text) =>
     text.length <= 160 &&
     RegExp('^[A-Z0-9"“]').hasMatch(text) &&
     !RegExp(
-      r'[{}<>]|::|\w+(Exception|Error)\b|\berrno\b|\bnull\b|\b\w+_\w+\b|\n'
+      r'[{}<>]|::|\w+(Exception|Error)\b|\berrno\b|\bos error\b|\bHTTP \d|\bnull\b|\b\w+_\w+\b|\n'
       r'|(^|\s)/[a-z]+/\d',
     ).hasMatch(text);
 
@@ -97,7 +105,7 @@ bool noAnswer(Object? error) => const {
 
 /// Text of a program, the address of a setting or its field name.
 final _raw = RegExp(
-  r'\w+Exception\b|\berrno\b|::|^Bad state|(?<=^|\s)/[a-z]+/\d'
+  r'\w+Exception\b|\berrno\b|\bos error\b|::|^Bad state|(?<=^|\s)/[a-z]+/\d'
   r'|^[a-z0-9]+_\w+ (is not available offline|cannot be changed|is not a )',
 );
 

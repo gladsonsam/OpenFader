@@ -42,6 +42,9 @@ class ConnectionsStartScreen extends StatefulWidget {
   /// The server that is being connected.
   final String? openingServer;
 
+  /// Gives that up.
+  final VoidCallback? onCancelServer;
+
   const ConnectionsStartScreen({
     super.key,
     required this.store,
@@ -57,6 +60,7 @@ class ConnectionsStartScreen extends StatefulWidget {
     this.onOpenBrowser,
     this.serverError,
     this.openingServer,
+    this.onCancelServer,
   });
 
   @override
@@ -262,7 +266,7 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
     } catch (error) {
       if (mounted) setState(() => _entered = null);
       _showFeedback(
-        'Connected, but this mixer could not be saved: $error. Tap Open mixer to continue.',
+        'Connected, but the mixer could not be saved here. Tap Open mixer.',
       );
     }
   }
@@ -387,6 +391,7 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
                         : null,
                   );
             final failed = _store.connectError != null;
+            final (none, hint) = noMixers(_store);
             return StartFrame(
               corner: _MoreKey(
                 onSettings: widget.onSettings,
@@ -418,9 +423,7 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
                       ? ''
                       : _store.scanning
                       ? 'Scanning for mixers…'
-                      : _store.lastScan == 'never'
-                      ? 'No recent mixers'
-                      : 'No mixers found',
+                      : '$none. $hint.',
                   rows: [for (final row in rows) _mixer(row, aim, busy)],
                   onRefresh: busy || _store.scanning
                       ? null
@@ -430,7 +433,7 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
                   onDiscover: busy || _store.scanning ? null : _discover,
                   onAdd: busy ? null : _showManualAdd,
                 ),
-                if (_store.discoveryPermissionHint != null)
+                if (_store.networkSettingsHelp)
                   ConsoleButton(
                     label: 'Allow network access',
                     size: ConnectionSizes.of(context).button,
@@ -464,8 +467,10 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
         primary: failed,
         onAction: failed
             ? _retryConnection
-            : _entering || widget.openingServer != null
+            : _entering
             ? null
+            : widget.openingServer != null
+            ? widget.onCancelServer
             : _cancelConnection,
       );
     }

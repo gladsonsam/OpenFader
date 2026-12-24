@@ -110,7 +110,10 @@ mixin _AppStoreNativeLibrary on _AppStoreContext {
     }
     _finishNative(id as String, {
       ...result,
-      'message': plainMessage(result['message'] as String),
+      'message': switch (result['message'] as String) {
+        final said when result['status'] != 'confirmed' => plainMessage(said),
+        final said => hasInnerWords(said) ? 'Done.' : said,
+      },
     });
   }
 

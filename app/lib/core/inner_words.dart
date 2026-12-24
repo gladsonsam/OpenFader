@@ -9,7 +9,11 @@ final _inner = RegExp(
   r'|\b(mixer|shared|native|group|capture|snapshot) session\b'
   r'|\b(native|engine) (library|operation|client|inventory|session|request'
   r'|control|node|console|command)\b'
-  r'|^(invalid|missing|duplicate|unexpected|incomplete|extra|unsupported)\b'
+  r'|\b(another|this desk) session\b'
+  r'|\bengine (rejected|not|already)\b|\b(for|a|available|no) verified\b'
+  r'|\b(native|invalid|unverified|authority|inventory|inflated?|CRC)\b'
+  r'|\b(requires?|independently) verified\b|\bnot (been )?certified\b'
+  r'|^(missing|duplicate|unexpected|incomplete|extra|unsupported)\b'
   r'[\w /-]*\b(request|review|operation|ids?|fields?|keys?|path|selector|order'
   r'|baseline|readings?|preview|count|contribution|step|action|selection'
   r'|pair|control|mapping|source|target|response|frame|level)\b',
@@ -18,6 +22,10 @@ final _inner = RegExp(
 
 /// The engine tells its own screens what to press. Here it has other names.
 const _exact = {
+  'browser app is missing from this installation':
+      'The browser app is missing. Install OpenFader again.',
+  'flutter web assets are unavailable. build and bundle the web app first':
+      'The browser app is missing. Install OpenFader again.',
   'pull again': 'Main changed',
   'compare again': 'The mixer changed',
   'the mixer changed since the comparison. compare again':
@@ -48,7 +56,7 @@ String? withoutInnerWords(String text) {
 const _said = [
   (['scene file'], 'That scene file cannot be used here.'),
   (
-    ['partly changed', 'partial'],
+    ['partly changed', 'partial/uncertain'],
     'That did not finish. The mixer may be partly changed.',
   ),
   (['already have taken effect'], 'This was sent before. Check the mixer.'),
@@ -84,11 +92,32 @@ const _said = [
     'This mixer does not offer that.',
   ),
   (
+    [
+      'invalid date',
+      'invalid wi-fi',
+      'invalid lan',
+      'invalid scene name',
+      'invalid group size',
+      'invalid secret',
+      'invalid browser address',
+    ],
+    'That value cannot be used. Check it.',
+  ),
+  (
     ['disconnected', 'client unavailable'],
     'The connection to the mixer was lost.',
   ),
   (
-    ['readback', 'reading', 'roster', 'hydrat'],
+    [
+      'readback',
+      'reading',
+      'roster',
+      'hydrat',
+      'waiting for',
+      'verif',
+      'incomplete',
+      'inventory',
+    ],
     'The mixer was not read completely. Try again.',
   ),
   (

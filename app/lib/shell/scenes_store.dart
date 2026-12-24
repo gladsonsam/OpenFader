@@ -246,7 +246,7 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
         expectedRevision: revision, owner: this);
     if (!isDisposed && run == _runId) {
       _finish(result.committed && result.result?.mode == LocalLibraryMode.memory
-          ? 'Saved for this session only.'
+          ? 'Kept until the app closes.'
           : result.message, warning: !result.committed);
     }
   }

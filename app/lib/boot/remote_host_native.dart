@@ -125,10 +125,13 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
     return client;
   }
 
+  static const _badAddress =
+      'Enter the address in numbers, or the name of the computer.';
+
   static Uri parseAddress(String address) {
     var input = address.trim();
     if (input.isEmpty || RegExp(r'\s').hasMatch(input)) {
-      throw const FormatException('Enter an IP address or hostname.');
+      throw const HostRequestException(_badAddress);
     }
     final numeric = InternetAddress.tryParse(input);
     if (numeric?.type == InternetAddressType.IPv6) input = '[$input]';
@@ -142,8 +145,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
         uri.hasFragment ||
         uri.port < 1 ||
         uri.port > 65535) {
-      throw const FormatException(
-          'Enter an IP address or hostname, optionally with a port. HTTPS is required.');
+      throw const HostRequestException(_badAddress);
     }
     return uri.replace(port: uri.hasPort ? uri.port : 8845, path: '');
   }
@@ -188,7 +190,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
     final challenge = await _request(endpoint, fingerprint, '/connect');
     if (challenge['password_required'] is! bool ||
         challenge['fingerprint'] != fingerprint) {
-      throw const FormatException('Invalid connection response');
+      throw const HostRequestException('No OpenFader answered at that address.');
     }
     return RemoteServer(endpoint, fingerprint, trustedFingerprint,
         challenge['password_required'] as bool);
@@ -240,7 +242,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
         (result['client_id'] as String).isEmpty ||
         result['token'] is! String ||
         (result['token'] as String).isEmpty) {
-      throw const FormatException('Invalid authentication response');
+      throw const HostRequestException('No OpenFader answered at that address.');
     }
     return RemoteHost._(server.endpoint, server.fingerprint,
         result['client_id'] as String, result['token'] as String);
@@ -266,7 +268,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
           '/pair',
           body: {'secret': secret, 'device': name},
           refused: StateError(
-            'Code has ended. Scan a new one.',
+            'This code has ended. Scan a new one.',
           ),
         );
         if (result case {
@@ -276,7 +278,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
           return RemoteHost._(endpoint, fingerprint, id, token)
             .._joined = true;
         }
-        throw const FormatException('Invalid authentication response');
+        throw const HostRequestException('No OpenFader answered at that address.');
       } on TlsException {
         other = true;
       } on StateError {
@@ -285,8 +287,8 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
         failure = error;
       }
     }
-    if (other) throw StateError('Wrong computer. Not joined.');
-    throw failure ?? StateError('This code has no address.');
+    if (other) throw StateError('Another computer answered. Scan a new code.');
+    throw failure ?? StateError('This code has no address. Scan a new one.');
   }
 
   /// Comes back as a device that joined before, or gives null when the host
@@ -308,7 +310,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
       if (result case {'client_id': final String id} when id.isNotEmpty) {
         return RemoteHost._(endpoint, fingerprint, id, token).._joined = true;
       }
-      throw const FormatException('Invalid authentication response');
+      throw const HostRequestException('No OpenFader answered at that address.');
     } on FormatException catch (error) {
       if (identical(error, removed)) return null;
       rethrow;
@@ -365,7 +367,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
           await utf8.decoder.bind(response.timeout(ioTimeout)).join();
       if (response.statusCode == 401 || response.statusCode == 403) {
         throw refused ?? StateError(
-            'Password incorrect, or access denied (HTTP ${response.statusCode})');
+            'Wrong password, or access is turned off on that computer.');
       }
       if (response.statusCode == 429) {
         throw StateError(
@@ -376,7 +378,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
             'The computer returned HTTP ${response.statusCode}: $text');
       }
       final value = jsonDecode(text);
-      if (value is! Map) throw const FormatException('Invalid response');
+      if (value is! Map) throw const HostRequestException('No OpenFader answered at that address.');
       return Map<String, dynamic>.from(value);
     } catch (_) {
       open?.abort();
@@ -402,7 +404,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
   }
 
   String get _credential =>
-      _token ?? (throw StateError('Computer disconnected'));
+      _token ?? (throw StateError('The computer is not connected.'));
   @override
   bool get supportsAdministration => false;
   @override
@@ -457,7 +459,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
           .timeout(const Duration(seconds: 3));
       if (_disposed) {
         await socket.close();
-        throw StateError('Computer disconnected');
+        throw StateError('The computer is not connected.');
       }
       resetMailbox();
       _socket = socket;
@@ -556,7 +558,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
   Future<void> cmd(String clientId, String json) async {
     final socket = _socket;
     if (_disposed || socket == null || socket.readyState != WebSocket.open) {
-      throw StateError('Computer disconnected. No command sent.');
+      throw StateError('The computer is not connected. Nothing was changed.');
     }
     checkHostCommand(json);
     socket.add(json);
