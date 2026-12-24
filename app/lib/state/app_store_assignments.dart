@@ -2,6 +2,8 @@ part of 'app_store.dart';
 
 // Captured-channel membership edits. No selection-dependent setters or timers.
 abstract interface class _AppStoreAssignmentsContract {
+  String _assignmentLabel(String id);
+  bool _groupOpen(String strip, String family, int group);
   void _pollAssignmentEdit(double now);
   void _receiveAssignmentEvent(Map<String, dynamic> event);
   void _interruptAssignmentEdit(String error);
@@ -12,7 +14,14 @@ mixin _AppStoreAssignments on _AppStoreContext {
   static final _membership = RegExp(r'^dca([1-9][0-9]*)_assign$');
   static final _group = RegExp(r'^(subgroup|mute_group):([0-9]+)$');
 
+  @override
   String _assignmentLabel(String id) {
+    if (_group.firstMatch(id) case final group?) {
+      final number = int.parse(group[2]!);
+      if (group[1] == 'subgroup') return 'Subgroup ${number + 1}';
+      final label = engine.muteGroupLabel(number);
+      return int.tryParse(label) == null ? label : 'Mute group $label';
+    }
     if (id == 'lr_assign') return _mainMixName(_primaryMainTarget);
     final member = _membership.firstMatch(id)!;
     final prefix = engine.topology
@@ -69,11 +78,11 @@ mixin _AppStoreAssignments on _AppStoreContext {
       // require its membership snapshot, including false, from the backend.
       for (var g = 0; g < engine.subgroupCount; g++)
         if (engine.subgroupAssign.containsKey('${target.channel}:$g') &&
-            (includeUnknown || _groupOpen(target, 'subgroup', g)))
+            (includeUnknown || _groupOpen(target.key, 'subgroup', g)))
           ChannelAssignmentChoice('subgroup:$g', 'Subgroup ${g + 1}'),
       for (var g = 0; g < engine.muteGroupCount; g++)
         if (engine.muteGroupAssign.containsKey('${target.channel}:$g') &&
-            (includeUnknown || _groupOpen(target, 'mgroup', g)))
+            (includeUnknown || _groupOpen(target.key, 'mgroup', g)))
           ChannelAssignmentChoice('mute_group:$g', engine.muteGroupLabel(g)),
     ];
   }
@@ -101,9 +110,10 @@ mixin _AppStoreAssignments on _AppStoreContext {
     return value is bool ? value : null;
   }
 
-  bool _groupOpen(ChannelNameTarget target, String family, int group) =>
+  @override
+  bool _groupOpen(String strip, String family, int group) =>
       engine.clientPolicy?.allowMain != false &&
-      accessTargetAllowed(target.key) &&
+      accessTargetAllowed(strip) &&
       accessTargetAllowed('$family/${'${group + 1}'.padLeft(2, '0')}');
 
   String? _assignmentUnavailable(ChannelNameTarget target, String id,
@@ -125,7 +135,7 @@ mixin _AppStoreAssignments on _AppStoreContext {
     final group = _group.firstMatch(id);
     if (group != null) {
       final family = group[1] == 'subgroup' ? 'subgroup' : 'mgroup';
-      if (!_groupOpen(target, family, int.parse(group[2]!))) {
+      if (!_groupOpen(target.key, family, int.parse(group[2]!))) {
         return 'Group access limited';
       }
     }

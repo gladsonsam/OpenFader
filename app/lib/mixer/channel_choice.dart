@@ -162,7 +162,8 @@ class ChannelChoice extends ChangeNotifier {
   // --- undo -----------------------------------------------------------------
   /// What was changed since the start, the last one at the end. [mix] is set
   /// for what belongs to the mix on the faders.
-  final _done = <({List<_Changed> changes, Object? mix})>[];
+  /// With a [press] all of it is one change for Undo in Tools as well.
+  final _done = <({List<_Changed> changes, Object? mix, Object? press})>[];
 
   /// Why the last of them cannot be undone here, or null.
   String? get undoReason => _done.isEmpty
@@ -175,9 +176,9 @@ class ChannelChoice extends ChangeNotifier {
   /// Puts every channel back that still is as the change left it.
   Future<String?> undo() async {
     if (!canUndo) return null;
-    final changes = _done.removeLast().changes;
+    final (:changes, mix: _, :press) = _done.removeLast();
     _levels = null;
-    final result = await _each(changes, (change) async {
+    final result = await _each(changes, press: press, (change) async {
       final failed = await change.undo?.call();
       return (name: change.name, undo: null, failed: failed != null);
     });
@@ -192,6 +193,7 @@ class ChannelChoice extends ChangeNotifier {
     Function(T item)
     change, {
     bool keep = false,
+    Object? press,
   }) async {
     final all = items.toList();
     final done = <_Changed>[];
@@ -200,14 +202,16 @@ class ChannelChoice extends ChangeNotifier {
       if (!_active || _session != _sessionNow) return 'The mixer changed.';
       _progress = (done: index, all: all.length);
       notifyListeners();
-      final result = await change(item);
+      final result = await (press == null
+          ? change(item)
+          : _store.asOneChange(press, () => change(item), once: true));
       if (result.failed) failed.add(result.name);
       if (result.undo != null) done.add((name: result.name, undo: result.undo));
     }
     if (!_active) return null;
     _progress = null;
     if (keep && done.isNotEmpty) {
-      _done.add((changes: done, mix: null));
+      _done.add((changes: done, mix: null, press: press));
       _levels = null;
     }
     notifyListeners();
@@ -263,6 +267,7 @@ class ChannelChoice extends ChangeNotifier {
     if (_progress != null) return Future.value();
     return _each(
       keep: true,
+      press: Object(),
       [
         for (final channel in channels)
           for (final target in _targets(channel))
@@ -357,7 +362,7 @@ class ChannelChoice extends ChangeNotifier {
 
   Future<String?> setGroup(String id, bool member) {
     if (_progress != null) return Future.value();
-    return _each(keep: true, channels, (channel) async {
+    return _each(keep: true, press: Object(), channels, (channel) async {
       Future<String?> assign(bool value) async {
         final target = _store.captureNameTarget(channel.channel);
         return target == null
@@ -424,7 +429,11 @@ class ChannelChoice extends ChangeNotifier {
     }
     if (done.isNotEmpty) {
       _levels = null;
-      _done.add((changes: done, mix: _store.mixerFaderDestination));
+      _done.add((
+        changes: done,
+        mix: _store.mixerFaderDestination,
+        press: null,
+      ));
     }
     notifyListeners();
     return _failed(failed);
@@ -632,6 +641,7 @@ class ChannelChoice extends ChangeNotifier {
       if (_levels != null) _done.removeLast();
       _levels = (mix: mix, total: total, moved: moved);
       _done.add((
+        press: null,
         mix: mix,
         changes: [
           for (final (:channel, :back, :set, start: _) in moved.values)

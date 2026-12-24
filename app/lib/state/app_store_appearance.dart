@@ -429,13 +429,14 @@ mixin _AppStoreAppearance on _AppStoreContext {
       return const ChannelIconEditResult(
           false, 'The imported image is missing. Import it again.');
     }
-    final driver = engine.driver;
+    final driver = engine.driver, before = iconForChannel(target);
     try {
       await repository.save(driver, target.key, value,
           isCurrent: () => iconEditError(target) == null);
     } catch (failure) {
       return ChannelIconEditResult(false, 'Could not save the icon. ${plainError(failure)}');
     }
+    if (before != value) _noteUndoIcon(target.channel, before);
     _invalidateDerived();
     notifyListeners();
     if (!syncNative) {
