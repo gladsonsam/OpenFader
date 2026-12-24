@@ -209,6 +209,7 @@ impl Dl32sDriver {
             entry.revision = entry.revision.wrapping_add(1);
             entry.revision
         };
+        let unconfirmed = self.unconfirmed(VALUE_TYPE_MUTE_GROUP, vec![*address]);
         session
             .write_int(*address, raw(spec, value), VALUE_TYPE_MUTE_GROUP)
             .await?;
@@ -279,6 +280,7 @@ impl Dl32sDriver {
                     );
                     // Capture while the native lock and write lane are held;
                     // later cache collection must not attribute a peer edit to us.
+                    unconfirmed.confirmed();
                     return Ok(rows
                         .into_iter()
                         .find(|row| row.target == target && row.id == control));

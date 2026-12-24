@@ -60,7 +60,16 @@ impl_dyn_driver!(openfader_proto_dl32s::Dl32sDriver {
     // ---- Strips and parameter catalogue ----
     fn scope_restrictions(&self) -> Vec<(&'static str, &'static [StripKind])> { openfader_proto_dl32s::strips::scopes() }
 
+    // ---- Local scenes ----
+    async fn capture_param_applicable(&self, strip: StripId, param: &str) -> anyhow::Result<bool> {
+        self.capture_applicable(strip, param).await
+    }
+
     // ---- Parameter reads and writes ----
+    fn param_write_context(&self, param: &str) -> &'static [&'static str] {
+        // A gain belongs to the preamp that the channel uses.
+        if matches!(param, "gain" | "phantom") { &["source_a", "source_b", "source_select"] } else { &[] }
+    }
     fn param_dependents(&self, param: &str) -> &'static [&'static str] {
         if matches!(param, "source_a" | "source_b" | "source_select") { &["gain", "phantom"] } else { &[] }
     }
@@ -93,13 +102,6 @@ impl_dyn_driver!(openfader_proto_dl32s::Dl32sDriver {
     fn guarded_send_writes(&self) -> bool { true }
     fn fades_scene_levels(&self) -> bool { true }
     fn canonical_send_field<'a>(&self, field: &'a str) -> std::borrow::Cow<'a, str> {
-        // Native capability aliases normalize without changing the original
-        // destination; linked right aliases fail closed unless explicitly mapped.
-        if let Some((slot, leaf)) = field.strip_prefix("aux").and_then(|s| s.split_once('_')) {
-            if slot.parse::<u16>().is_ok_and(|n| (1..=8).contains(&n)) && matches!(leaf, "level" | "mute" | "pan" | "tap") {
-                return std::borrow::Cow::Owned(format!("send{slot}_{leaf}"));
-            }
-        }
         let canonical = self.canonical_output_send_field(field);
         if canonical == field { std::borrow::Cow::Borrowed(field) }
         else { std::borrow::Cow::Owned(canonical) }
@@ -108,6 +110,7 @@ impl_dyn_driver!(openfader_proto_dl32s::Dl32sDriver {
         send_destinations::legacy_send_destination(slot, 8, 4)
     }
     fn param_recall_group(&self, param: &str) -> Option<&'static str> {
+        if matches!(param, "source_a" | "source_b" | "source_select") { return Some("source"); }
         send_destinations::legacy_recall_group(param, 8, 4)
     }
 

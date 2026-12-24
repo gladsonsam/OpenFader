@@ -189,6 +189,13 @@ pub enum PushEvent {
     SnapshotRecall(u32),
     /// Snapshot slot rename relay.
     SnapshotRename { slot: u32, name: String },
+    /// A pushed block that the provider schema refused. Its words are
+    /// unconfirmed until they are read again.
+    Rejected {
+        value_type: u8,
+        start: u32,
+        count: u32,
+    },
 }
 
 impl Caches {

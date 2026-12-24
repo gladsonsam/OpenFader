@@ -835,7 +835,7 @@ impl Engine {
                 let stable_send = send_scope.as_ref().is_some_and(|(_, r, _)| r.is_some());
                 let guarded_send = send && self.drv(&driver).guarded_send_writes();
                 anyhow::ensure!(
-                    !guarded_send || !send_members.is_empty() || stable_send,
+                    !guarded_send || !send_members.is_empty() || send_scope.is_some(),
                     "send destination unavailable"
                 );
                 // A destination without a strip is only open to who was given

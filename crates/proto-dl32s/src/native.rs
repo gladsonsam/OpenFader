@@ -237,6 +237,7 @@ pub(super) fn ingest_native(
             v.view.slots.sort_by_key(|s| s.slot);
             v.view.received = true;
         }
+        PushEvent::Rejected { .. } => {}
     }
     true
 }

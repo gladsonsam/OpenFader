@@ -8,6 +8,10 @@ class OutputRelationship {
   final List<String> members;
   final OutputRelationshipState state;
   final Map<String, String> canonical;
+
+  /// Send settings that have no value of their own now, with the reason. They
+  /// change only together with [revision].
+  final Map<String, String> unavailableSends;
   final int generation;
   final int revision;
   final String? unavailableReason;
@@ -19,6 +23,7 @@ class OutputRelationship {
     this.members,
     this.state,
     this.canonical,
+    this.unavailableSends,
     this.generation,
     this.revision,
     this.unavailableReason,
@@ -109,6 +114,14 @@ class OutputRelationship {
       if (state != OutputRelationshipState.linked && canonical.isNotEmpty) {
         throw const FormatException('Unexpected output relationship authority');
       }
+      final rawSends = row['unavailable_sends'] ?? const {};
+      if (rawSends is! Map) {
+        throw const FormatException('Invalid output relationship sends');
+      }
+      final unavailableSends = {
+        for (final entry in rawSends.entries)
+          _text(entry.key, 128): _text(entry.value, 1024),
+      };
       final reason = row['unavailable_reason'];
       relationships.add(
         OutputRelationship._(
@@ -118,6 +131,7 @@ class OutputRelationship {
           List.unmodifiable(members),
           state,
           Map.unmodifiable(canonical),
+          Map.unmodifiable(unavailableSends),
           _revision(row['generation']),
           _revision(row['revision']),
           reason == null ? null : _text(reason, 1024),

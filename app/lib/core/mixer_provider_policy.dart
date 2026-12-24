@@ -419,8 +419,6 @@ class Dl32sProviderPolicy extends MixerProviderPolicy {
   @override
   bool get additiveControlGroups => true;
   @override
-  int get legacyAuxCount => 8;
-  @override
   bool get shelfUsesQ => false;
   @override
   bool get useNativeEqChoices => false;

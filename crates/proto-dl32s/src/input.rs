@@ -47,19 +47,30 @@ fn field_table(table: &'static addrs::ChannelBlock, key: &str) -> &'static addrs
 }
 
 /// Generic send slot -> native table key. `send1-8` ride the aux sends
-/// (level + pan), `send9-12` ride the FX sends (level only — FX sends have
-/// no pan third word). Only confirmed leaves map; tap/grpon/on fall through
-/// to the honest unknown-param error.
+/// (level, mute, pan), `send9-12` ride the FX sends (level and mute, which
+/// have no pan third word). A mute is a plain switch: 1 mutes the send. Only
+/// confirmed leaves map; tap/grpon/on fall through to the honest
+/// unknown-param error.
 pub(super) fn send_table_key(param: &str) -> Option<String> {
     let (slot, leaf) = param.strip_prefix("send")?.split_once('_')?;
     let n: u32 = slot.parse().ok()?;
     let native = match (n, leaf) {
-        (1..=8, "level") => format!("aux{n}_level"),
-        (1..=8, "pan") => format!("aux{n}_pan"),
-        (9..=12, "level") => format!("fx{}_level", n - 8),
+        (1..=8, "level" | "mute" | "pan") => format!("aux{n}_{leaf}"),
+        (9..=12, "level" | "mute") => format!("fx{}_{leaf}", n - 8),
         _ => return None,
     };
     Some(native)
+}
+
+/// The generic id of a native send leaf, the inverse of [`send_table_key`].
+pub(super) fn send_id_for_table_key(key: &str) -> Option<String> {
+    let (first, rest) = match key.strip_prefix("aux") {
+        Some(rest) => (0, rest),
+        None => (8, key.strip_prefix("fx")?),
+    };
+    let (n, leaf) = rest.split_once('_')?;
+    let id = format!("send{}_{leaf}", n.parse::<u32>().ok()?.checked_add(first)?);
+    (send_table_key(&id).as_deref() == Some(key)).then_some(id)
 }
 
 /// Wire pan -1.0..+1.0 back out to canonical -100..+100.
@@ -190,12 +201,16 @@ impl Dl32sDriver {
         };
         let addr = field_table(table, key).address(physical, key)?;
 
-        match out {
+        let sent = match out {
             Out::Int(v) => session.write_int(addr, v, VALUE_TYPE_PARAM).await,
             Out::Float(v) => session.write_float(addr, v).await,
-        }?;
-        self.schedule_input_refresh(strip, key);
-        Ok(())
+        };
+        if route.is_some() {
+            self.schedule_readback(VALUE_TYPE_PARAM, [addr]);
+        } else {
+            self.schedule_input_refresh(strip, key);
+        }
+        sent
     }
 
     /// Read one table field back from the desk-proven push cache.
@@ -336,7 +351,10 @@ impl Dl32sDriver {
         param: &str,
         value: ParamValue,
     ) -> anyhow::Result<()> {
-        if send_table_key(param).is_some() || param.starts_with("aux") || param.starts_with("sub") {
+        if send_table_key(param).is_some()
+            || send_id_for_table_key(param).is_some()
+            || param.starts_with("sub")
+        {
             return self
                 .input_set_param_guarded(strip, param, value, &|_| Ok(()))
                 .await;
@@ -470,7 +488,7 @@ impl Dl32sDriver {
                     "send"
                 };
                 Some((format!("bus/{n:02}"), role))
-            } else if mapped.starts_with("fx") && mapped.ends_with("_level") {
+            } else if mapped.starts_with("fx") && send_id_for_table_key(&mapped).is_some() {
                 None
             } else if let Some(number) = mapped.strip_prefix("sub") {
                 let n = number.parse::<u32>()?;
@@ -485,28 +503,16 @@ impl Dl32sDriver {
         let session = &*guard;
         let (table, channel) = crate::strips::resolve(strip)?;
         let mut addresses = Vec::new();
-        let mut members = vec![strip];
+        let mut source_left = None;
         if table.field("stereo_link").is_ok() {
             let left = channel - (channel - 1) % 2;
             addresses.extend([
                 table.address(left, "stereo_link")?,
                 table.address(left + 1, "stereo_link")?,
             ]);
-            let flags = session
-                .verified_value_snapshot(&addresses)
-                .ok_or_else(|| anyhow::anyhow!("Source stereo-link state unavailable"))?;
-            anyhow::ensure!(
-                flags.iter().all(|v| v.0 <= 1),
-                "Unknown source stereo-link state"
-            );
-            if flags.iter().any(|v| v.0 == 1) {
-                let first = strip.0 - (channel - 1) as u16;
-                members = vec![
-                    StripId(first + left as u16 - 1),
-                    StripId(first + left as u16),
-                ];
-            }
+            source_left = Some(StripId(strip.0 - (channel - left) as u16));
         }
+        let mut use_lr = None;
         let (relationship, native_key) = if let Some((target, role)) = &destination {
             let native = self.native_at(
                 generation,
@@ -547,12 +553,8 @@ impl Dl32sDriver {
                 } else {
                     "mute"
                 };
-                let use_lr = pair.bases[active] + if leaf == "pan" { 2 } else { 1 };
-                anyhow::ensure!(
-                    session.cached_verified(use_lr) == Some(0),
-                    "Send {leaf} follows the input LR {leaf}; independent {leaf} is unavailable"
-                );
-                addresses.push(use_lr);
+                use_lr = Some((addresses.len(), leaf));
+                addresses.push(pair.bases[active] + if leaf == "pan" { 2 } else { 1 });
             }
             (Some(relationship), native_key)
         } else {
@@ -580,6 +582,24 @@ impl Dl32sDriver {
         let observed = session
             .verified_value_snapshot(&addresses)
             .ok_or_else(|| anyhow::anyhow!("Send link state unavailable"))?;
+        // Members and send ownership come from the same words that are compared
+        // again right before the write.
+        let mut members = vec![strip];
+        if let Some(left) = source_left {
+            anyhow::ensure!(
+                observed[..2].iter().all(|v| v.0 <= 1),
+                "Unknown source stereo-link state"
+            );
+            if observed[..2].iter().any(|v| v.0 == 1) {
+                members = vec![left, StripId(left.0 + 1)];
+            }
+        }
+        if let Some((index, leaf)) = use_lr {
+            anyhow::ensure!(
+                observed[index].0 == 0,
+                "Send {leaf} follows the input LR {leaf}; independent {leaf} is unavailable"
+            );
+        }
         let same_relationship = || {
             self.native_holds(generation, |n| {
                 destination.as_ref().is_none_or(|(target, _)| {
@@ -595,14 +615,16 @@ impl Dl32sDriver {
                 && same_relationship()
         };
         anyhow::ensure!(valid(), "Send scope, relationship or policy changed");
-        session
+        let sent = session
             .write_int_guarded(
                 table.address(channel, &native_key)?,
                 raw,
                 VALUE_TYPE_PARAM,
                 &valid,
             )
-            .await?;
+            .await;
+        self.schedule_input_refresh(strip, &native_key);
+        sent?;
         anyhow::ensure!(
             check(&members).is_ok()
                 && session.is_alive()
@@ -644,6 +666,11 @@ impl Dl32sDriver {
     /// Provider mapping for scene capture/recall and generic destination scope.
     /// Missing or unknown authority is rejected by the checked write path.
     pub fn canonical_output_send_field(&self, field: &str) -> String {
+        // A native id keeps its own destination, so that the caller can check
+        // the link of that destination.
+        if let Some(id) = send_id_for_table_key(field) {
+            return id;
+        }
         let Some((slot, leaf)) = field.strip_prefix("send").and_then(|s| s.split_once('_')) else {
             return field.into();
         };

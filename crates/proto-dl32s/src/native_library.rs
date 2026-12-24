@@ -366,6 +366,12 @@ impl Dl32sDriver {
                 } else {
                     session.recall_show_snapshot_guarded(slot, &dispatch).await
                 };
+                if name.is_none() && dispatched.load(Ordering::Acquire) {
+                    // Also without an answer: the mix may have changed.
+                    if let Some(refresh) = self.input_refresh.lock().unwrap().as_ref() {
+                        refresh.everything();
+                    }
+                }
                 let mut pushes = pushes.into_inner().unwrap();
                 if let Err(e) = result {
                     return Ok(receipt(
@@ -384,8 +390,9 @@ impl Dl32sDriver {
                                 slot: n,
                                 name: observed,
                             }) if n == slot && name == Some(observed.as_str()) => return true,
-                            Ok(_) => {}
-                            Err(_) => return false,
+                            // Missed messages prove nothing; wait for the rest.
+                            Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                            Err(tokio::sync::broadcast::error::RecvError::Closed) => return false,
                         }
                     }
                 })

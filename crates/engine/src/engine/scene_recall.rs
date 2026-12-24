@@ -841,6 +841,32 @@ impl Engine {
                 }
             }
         }
+        // A gain belongs to its preamp. If this recall leaves the input as it is,
+        // it must be the saved one; find out before anything is written.
+        for (saved, strip) in &strips {
+            let mut inputs = std::collections::BTreeSet::new();
+            for id in saved.params.keys() {
+                if scope.is_none_or(|sc| sc.allows_param_for(drv.as_ref(), id)) {
+                    inputs.extend(drv.param_write_context(id).iter().copied());
+                }
+            }
+            for &field in &inputs {
+                let kept = scope.is_some_and(|sc| !sc.allows_param_for(drv.as_ref(), field));
+                let Some(wanted) = saved.params.get(field).filter(|_| kept) else {
+                    continue;
+                };
+                if drv.param_read_only(field) {
+                    continue;
+                }
+                let now = drv.get_param(StripId(*strip), field).await?;
+                anyhow::ensure!(
+                    now == json_to_param_value(wanted)?,
+                    "Strip {} has another input than in the scene. Recall the input source too",
+                    strip + 1
+                );
+            }
+        }
+        check()?;
         // Pin the value and physical source before any write. Scoped recalls
         // without routing must retain the current selector, not the saved one.
         let mut route_contexts = BTreeMap::<_, BTreeMap<_, _>>::new();
@@ -940,6 +966,30 @@ impl Engine {
             out,
         )
         .await?;
+        if !drv.guarded_link_writes() {
+            // Undo a stereo link before the levels and mutes. The mixer can
+            // copy one side to the other when the link ends.
+            for pair in drv.stereo_pairs() {
+                let ends = strips.iter().any(|(saved, strip)| {
+                    pair.contains(strip)
+                        && saved.params.get("link").and_then(Value::as_bool) == Some(false)
+                }) && scope.is_none_or(|sc| sc.allows_param_for(drv.as_ref(), "link"))
+                    && !pair.iter().any(|strip| protected.has(*strip));
+                let left = StripId(pair[0]);
+                if !ends
+                    || matches!(
+                        drv.get_param(left, "link").await,
+                        Ok(ParamValue::Bool(false))
+                    )
+                {
+                    continue;
+                }
+                check()?;
+                drv.set_param(left, "link", ParamValue::Bool(false)).await?;
+                late_affected_preamp.lock().unwrap().extend(pair);
+            }
+            check()?;
+        }
         self.restore_scene_inserts(&driver, writer, &inserts.strips, &check)
             .await?;
         if scope.is_none_or(|sc| sc.allows_global("routing")) {
@@ -1301,6 +1351,10 @@ impl Engine {
                                 if relationship.canonical_target(target, family) != Some(target.as_str()) {
                                     continue;
                                 }
+                                // Nor does a setting that the mix takes from the main mix now.
+                                if relationship.unavailable_sends.contains_key(&*drv.canonical_send_field(id)) {
+                                    continue;
+                                }
                             }
                             let id = drv.canonical_send_field(id).into_owned();
                             let pv = json_to_param_value(value)?;
@@ -1345,7 +1399,11 @@ impl Engine {
                                 !stable_send || drv.guarded_send_writes(),
                                 "Guarded scene send dispatch unavailable"
                             );
-                            let has_send_master = !send_members.is_empty() || stable_send;
+                            // A destination can have neither a strip nor a link.
+                            let has_send_master = !send_members.is_empty()
+                                || send_witness
+                                    .as_ref()
+                                    .is_some_and(|(_, r, family)| r.is_some() || family != "assignment");
                             let bus_param = strip_is_kind(&topo, StripKind::Bus, usize::from(r));
                             late_affected_bus.lock().unwrap().extend(send_members.into_iter().map(|m| m.0));
                             let rr = if settled {

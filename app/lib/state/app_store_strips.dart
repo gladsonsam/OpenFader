@@ -225,12 +225,11 @@ mixin _AppStoreStrips on _AppStoreContext {
   }
 
   /// Whether the mix on the faders has its own mute. Some mixers have only a
-  /// level for each send.
+  /// level for each send, and a mix can also follow the mute of the channel.
   bool surfaceMuteOffered(int ch) {
     if (!sendsOnFaders) return true;
     final level = _mixerSendLevel(ch);
-    return level == null ||
-        engine.supportedParams.contains(level.replaceFirst('_level', '_on'));
+    return level == null || _sendMuteField(level) != null;
   }
 
   /// Whether Mute on the strip acts on the send. In a mix without its own mute
@@ -517,7 +516,9 @@ mixin _AppStoreStrips on _AppStoreContext {
     return context != null &&
         route != null &&
         context.target == _canonicalOutput(route.target, 'send') &&
-        (field.endsWith('_on') || parameterRange(metadata) != null);
+        (field.endsWith('_on') ||
+            field.endsWith('_mute') ||
+            parameterRange(metadata) != null);
   }
 
   Map<String, dynamic>? _editableMixParam(int ch, String? field) {
@@ -803,24 +804,23 @@ mixin _AppStoreStrips on _AppStoreContext {
   // A send has its own switch. A missing switch must never fall through to
   // the input's global mute.
   bool? _surfaceMute(int ch, String? level) {
-    if (level == null) return null;
-    final field = level.replaceFirst('_level', '_on');
-    if (!_sendReady(ch, field)) return null;
-    final on = ps.optimisticValue(_maps, ch, field);
-    return on is bool ? !on : null;
+    final field = _sendMuteField(level);
+    if (field == null || !_sendReady(ch, field)) return null;
+    final value = ps.optimisticValue(_maps, ch, field);
+    return value is bool ? value != field.endsWith('_on') : null;
   }
 
   void _writeSurfaceMute(int ch, bool muted, {bool Function()? guard}) {
     final level = _mixerSendLevel(ch);
-    if (level == null || _surfaceMute(ch, level) == null) return;
-    final field = level.replaceFirst('_level', '_on');
+    final field = _sendMuteField(level);
+    if (field == null || _surfaceMute(ch, level) == null) return;
     final context = _paramOutputContext(ch, field);
     final source = engine.strips.where((s) => s.ch == ch).firstOrNull?.key;
     if (context == null || source == null) return;
     final bus = _busId;
     final layer = _mixLayerRevision;
     final access = controlAccessEpoch;
-    final value = !muted;
+    final value = muted != field.endsWith('_on');
     ps.noteOptimistic(_maps, ch, field, value, _nowMs());
     muteOf(ch).value = muted;
     _syncSendParamNotes();
@@ -1365,7 +1365,7 @@ mixin _AppStoreStrips on _AppStoreContext {
     }
     // The mute on the strip is the one of the mix, where it has its own.
     final send = field == 'mute' && _mutesSend(ch)
-        ? _mixerSendLevel(ch)?.replaceFirst('_level', '_on')
+        ? _sendMuteField(_mixerSendLevel(ch))
         : null;
     return !_levelsAllowed(ch) ||
         send != null && !_stripParamApplies(ch, send) ||
@@ -1483,11 +1483,8 @@ mixin _AppStoreStrips on _AppStoreContext {
   @override
   bool muteConfirmed(int ch) {
     final field =
-        (_mutesSend(ch) ? _mixerSendLevel(ch) : null)?.replaceFirst(
-          '_level',
-          '_on',
-        ) ??
-        'mute';
+        (_mutesSend(ch) ? _sendMuteField(_mixerSendLevel(ch)) : null) ??
+            'mute';
     return ![
       ch,
       ?_canonicalParamChannel(ch, field),
@@ -2297,7 +2294,12 @@ mixin _AppStoreStrips on _AppStoreContext {
     _send(Cmds.readFirst([
       for (final send in _routes.values)
         if (targets.contains(send.target))
-          for (final field in [send.level, send.pan, 'send${send.slot}_on'])
+          for (final field in [
+            send.level,
+            send.pan,
+            'send${send.slot}_on',
+            'send${send.slot}_mute',
+          ])
             if (engine.supportedParams.contains(field)) field,
     ]));
   }

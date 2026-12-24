@@ -175,6 +175,14 @@ extension _StripValues on _AppStoreContext {
     if (destination['stereo'] == true) return true;
     final key = destination['key'];
     if (key is! String || key.isEmpty) return null;
+    final relationship = _outputRelationship(key);
+    if (relationship != null) {
+      return switch (relationship.state) {
+        OutputRelationshipState.linked => true,
+        OutputRelationshipState.unlinked => false,
+        OutputRelationshipState.unknown => null,
+      };
+    }
 
     final controls = engine.destinationControls.where((control) =>
         (control.surface == 'bus_link' || control.surface == 'bus_link_state') &&
@@ -200,6 +208,30 @@ extension _StripValues on _AppStoreContext {
     }
     final link = engine.params[strip.ch]?['link'];
     return link is bool ? link : null;
+  }
+
+  /// The switch beside the send level [level]: an on, or a mute on mixers that
+  /// have that instead. Null where the mix has no mute of its own.
+  String? _sendMuteField(String? level) {
+    if (level == null) return null;
+    for (final leaf in const ['_on', '_mute']) {
+      final field = level.replaceFirst('_level', leaf);
+      if (engine.supportedParams.contains(field)) {
+        return _sendUnavailable(field) == null ? field : null;
+      }
+    }
+    return null;
+  }
+
+  /// Why this send setting has no value of its own now.
+  String? _sendUnavailable(String field) {
+    if (engine.outputRelationships.isEmpty || !field.startsWith('send')) {
+      return null;
+    }
+    final target = _paramOutputTarget(-1, field);
+    return target == null
+        ? null
+        : _outputRelationship(target)?.unavailableSends[field];
   }
 
   // Unknown laws cannot safely be converted to or from UI dB positions.

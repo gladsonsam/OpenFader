@@ -292,7 +292,9 @@ impl MixerDriver for Dl32sDriver {
         let level = validate_fader(value)?;
         let addr = crate::strips::address(strip, "fader")?;
         let db = addrs::DL32S_FADER_SCALE.forward(level);
-        self.session().await?.write_float(addr, db).await
+        let sent = self.session().await?.write_float(addr, db).await;
+        self.schedule_input_refresh(strip, "fader");
+        sent
     }
 
     /// DISPLAY continuity read (attach/snapshot/health/state): inclusive —
@@ -305,10 +307,13 @@ impl MixerDriver for Dl32sDriver {
 
     async fn set_solo(&self, strip: StripId, soloed: bool) -> anyhow::Result<()> {
         let address = INPUT_SOLO_FIRST_ADDRESS + Self::channel(strip)? - 1;
-        self.session()
+        let sent = self
+            .session()
             .await?
             .write_int(address, u32::from(soloed), VALUE_TYPE_MUTE_GROUP)
-            .await
+            .await;
+        self.schedule_readback(VALUE_TYPE_MUTE_GROUP, [address]);
+        sent
     }
 
     /// Display continuity only; polling uses `get_solo_verified`.
@@ -324,10 +329,13 @@ impl MixerDriver for Dl32sDriver {
 
     async fn set_mute(&self, strip: StripId, muted: bool) -> anyhow::Result<()> {
         let addr = crate::strips::address(strip, "mute")?;
-        self.session()
+        let sent = self
+            .session()
             .await?
             .write_int(addr, u32::from(muted), VALUE_TYPE_PARAM)
-            .await
+            .await;
+        self.schedule_input_refresh(strip, "mute");
+        sent
     }
     async fn set_name(&self, strip: StripId, name: &str) -> anyhow::Result<()> {
         let ch = crate::strips::name_slot(strip)?;
@@ -488,10 +496,13 @@ impl MixerDriver for Dl32sDriver {
     ) -> anyhow::Result<()> {
         let g = Self::dl_check_mute_group(group)?;
         let addr = crate::strips::address(ch, &format!("mutegroup{g}"))?;
-        self.session()
+        let sent = self
+            .session()
             .await?
             .write_int(addr, u32::from(member), VALUE_TYPE_PARAM)
-            .await
+            .await;
+        self.schedule_input_refresh(ch, &format!("mutegroup{g}"));
+        sent
     }
 
     /// DISPLAY continuity read (inclusive).

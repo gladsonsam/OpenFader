@@ -58,7 +58,8 @@ const PLAIN: ParamPresentation = ParamPresentation {
 ///   Provider-labelled physical/USB routing IDs; unknown IDs remain opaque.
 /// - `source_select` — native A/B selector, 0/1, exposed as a provider row.
 /// - `sendN_tap`/`sendN_grpon`/`sendN_on` — no confirmed leaf (the desk is
-///   silent; the UI collapses them, never faked).
+///   silent; the UI collapses them, never faked). The send switch is
+///   `sendN_mute`.
 /// - `hpf_slope` — reads constant 2, meaning inferred.
 ///
 /// Return/FX-return/VCA applicability is resolved separately by `strips::scopes`
@@ -156,25 +157,37 @@ pub const DL32S_CAPABILITIES: &[&str] = &[
     "fx4_level",
     "fx4_mute",
     "send1_level",
+    "send1_mute",
     "send1_pan",
     "send2_level",
+    "send2_mute",
     "send2_pan",
     "send3_level",
+    "send3_mute",
     "send3_pan",
     "send4_level",
+    "send4_mute",
     "send4_pan",
     "send5_level",
+    "send5_mute",
     "send5_pan",
     "send6_level",
+    "send6_mute",
     "send6_pan",
     "send7_level",
+    "send7_mute",
     "send7_pan",
     "send8_level",
+    "send8_mute",
     "send8_pan",
     "send9_level",
+    "send9_mute",
     "send10_level",
+    "send10_mute",
     "send11_level",
+    "send11_mute",
     "send12_level",
+    "send12_mute",
 ];
 
 // Native row-major stock table. Clear is separate from the crossed-circle
@@ -491,6 +504,17 @@ impl Dl32sDriver {
                 default: openfader_core::params::ParamDefault::Float(0.0),
                 label,
             };
+            let switch = |id, label, scopes| openfader_core::params::ParamDef {
+                id,
+                label,
+                kind: openfader_core::params::ParamKind::Bool,
+                scope: openfader_core::params::ParamScope::Channel,
+                scopes,
+                min: 0.0,
+                max: 1.0,
+                unit: "",
+                default: openfader_core::params::ParamDefault::Bool(false),
+            };
             let mut defs = vec![
                 openfader_core::params::ParamDef {
                     id: "eq_mode",
@@ -519,17 +543,23 @@ impl Dl32sDriver {
                 ("view5_assign", "View E"),
                 ("view6_assign", "View F"),
             ] {
-                defs.push(openfader_core::params::ParamDef {
-                    id,
-                    label,
-                    kind: openfader_core::params::ParamKind::Bool,
-                    scope: openfader_core::params::ParamScope::Channel,
-                    scopes: openfader_core::params::SCOPES_INPUT,
-                    min: 0.0,
-                    max: 1.0,
-                    unit: "",
-                    default: openfader_core::params::ParamDefault::Bool(false),
-                });
+                defs.push(switch(id, label, openfader_core::params::SCOPES_INPUT));
+            }
+            for (id, label) in [
+                ("send1_mute", "send1 mute"),
+                ("send2_mute", "send2 mute"),
+                ("send3_mute", "send3 mute"),
+                ("send4_mute", "send4 mute"),
+                ("send5_mute", "send5 mute"),
+                ("send6_mute", "send6 mute"),
+                ("send7_mute", "send7 mute"),
+                ("send8_mute", "send8 mute"),
+                ("send9_mute", "send9 mute"),
+                ("send10_mute", "send10 mute"),
+                ("send11_mute", "send11 mute"),
+                ("send12_mute", "send12 mute"),
+            ] {
+                defs.push(switch(id, label, openfader_core::params::SCOPES_SEND));
             }
             defs
         })
@@ -558,7 +588,20 @@ impl Dl32sDriver {
     /// the finite wire value 101, labelled through presentation metadata.
     /// EQ mode labels and curve semantics remain unverified.
     pub(super) fn metadata_param_range_overrides(&self) -> &'static [(&'static str, f32, f32)] {
-        DL32S_RANGE_OVERRIDES
+        static RANGES: std::sync::OnceLock<Vec<(&'static str, f32, f32)>> =
+            std::sync::OnceLock::new();
+        RANGES.get_or_init(|| {
+            // Send levels take the bounds that the mixer's own fields have, so
+            // that a send can be turned off and not only down to -90 dB.
+            let levels = DL32S_CAPABILITIES.iter().filter_map(|&id| {
+                id.strip_suffix("_level")?;
+                let native = crate::input::send_table_key(id);
+                let field = crate::addrs::dl32s_inputs().field(native.as_deref().unwrap_or(id));
+                let (min, max) = field.ok()?.limits?;
+                Some((id, min, max))
+            });
+            DL32S_RANGE_OVERRIDES.iter().copied().chain(levels).collect()
+        })
     }
 
     pub(super) fn metadata_param_symbols(&self, param: &str) -> &'static [ParamSymbol] {

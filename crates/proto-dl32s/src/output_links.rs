@@ -92,29 +92,27 @@ impl OutputLinks {
     }
 
     pub(super) fn relationship(&self, pair: &Pair, generation: u64) -> OutputRelationship {
-        let flags = self.flags(pair);
+        // One snapshot, so that links and policies belong together while
+        // another client changes them.
+        let words = self
+            .values
+            .as_ref()
+            .and_then(|v| v.verified_snapshot(&pair.relationship_addresses()));
+        let (flags, policies) = words
+            .as_deref()
+            .map_or((None, None), |words| {
+                let (flags, policies) = words.split_at(2);
+                (Some(flags), Some(policies))
+            });
         let reserved = self.reservations.lock().ok();
         let pending = reserved
             .as_ref()
             .is_none_or(|r| r.pending.contains(&pair.members[0]));
-        let policies = if pair.subgroup {
-            Some(Vec::new())
-        } else {
-            self.values
-                .as_ref()
-                .and_then(|v| v.verified_snapshot(&pair.policy_addresses()))
-        };
-        let policy_ready = policies
-            .as_ref()
-            .is_some_and(|rows| rows.iter().all(|v| v.0 <= 1));
-        let revision = flags
-            .as_ref()
-            .map_or(0, |v| v.iter().fold(0u64, |r, v| r.wrapping_add(v.1)))
-            .wrapping_add(
-                policies
-                    .as_ref()
-                    .map_or(0, |rows| rows.iter().fold(0u64, |r, v| r.wrapping_add(v.1))),
-            )
+        let policy_ready = policies.is_some_and(|rows| rows.iter().all(|v| v.0 <= 1));
+        let revision = words
+            .iter()
+            .flatten()
+            .fold(0u64, |r, v| r.wrapping_add(v.1))
             .wrapping_add(
                 reserved
                     .as_ref()
@@ -125,7 +123,7 @@ impl OutputLinks {
         let state = if pending || !policy_ready {
             OutputRelationshipState::Unknown
         } else {
-            match flags.as_deref().map(|v| [v[0].0, v[1].0]) {
+            match flags.map(|v| [v[0].0, v[1].0]) {
                 Some([0, 0]) => OutputRelationshipState::Unlinked,
                 Some([1, 0 | 1]) => OutputRelationshipState::Linked,
                 _ => OutputRelationshipState::Unknown,
@@ -142,12 +140,39 @@ impl OutputLinks {
                 canonical.insert((*role).into(), pair.members[0].clone());
             }
         }
+        // A linked pair uses the policy of its left member for both sends.
+        let mut unavailable_sends = BTreeMap::new();
+        if let Some(policies) =
+            policies.filter(|_| !pair.subgroup && state != OutputRelationshipState::Unknown)
+        {
+            for (index, member) in pair.members.iter().enumerate() {
+                let Some(slot) = member
+                    .strip_prefix("bus/")
+                    .and_then(|n| n.parse::<u16>().ok())
+                else {
+                    continue;
+                };
+                let owner = match state {
+                    OutputRelationshipState::Linked => 0,
+                    _ => index,
+                };
+                for (offset, leaf) in ["mute", "pan"].into_iter().enumerate() {
+                    if policies[2 * owner + offset].0 != 0 {
+                        unavailable_sends.insert(
+                            format!("send{slot}_{leaf}"),
+                            format!("This mix uses the main {leaf} of the channel."),
+                        );
+                    }
+                }
+            }
+        }
         OutputRelationship {
             id: format!("output-pair/{}", pair.members[0]),
             label: pair.label.clone(),
             members: pair.members.to_vec(),
             state,
             canonical,
+            unavailable_sends,
             generation,
             revision,
             unavailable_reason: (state == OutputRelationshipState::Unknown).then(|| {

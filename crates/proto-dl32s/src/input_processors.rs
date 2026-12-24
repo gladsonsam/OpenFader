@@ -5,15 +5,82 @@ use openfader_core::{
     input_processors::{member, segmented_domain, writable},
     ParamValue, StripId,
 };
-use openfader_transport::mackie::{MackieSession, REQUEST_TIMEOUT, VALUE_TYPE_PARAM};
+use openfader_transport::mackie::{
+    MackieSession, REQUEST_TIMEOUT, VALUE_TYPE_MUTE_GROUP, VALUE_TYPE_PARAM,
+};
 use serde_json::{json, Value};
 use std::sync::atomic::Ordering;
 
+#[derive(Clone)]
 pub(super) struct Refresh {
     generation: u64,
-    tx: tokio::sync::watch::Sender<()>,
-    pending: std::sync::Arc<std::sync::Mutex<std::collections::BTreeSet<u32>>>,
+    tx: std::sync::Arc<tokio::sync::watch::Sender<()>>,
+    pending: std::sync::Arc<std::sync::Mutex<Words>>,
 }
+
+/// Reads the words of a write again unless it was confirmed, also when the
+/// write was cancelled. Otherwise one lost answer leaves its control unknown
+/// until somebody else changes the same setting.
+pub(super) struct Unconfirmed<'a> {
+    driver: &'a Dl32sDriver,
+    bank: u8,
+    addresses: Vec<u32>,
+}
+
+impl Unconfirmed<'_> {
+    pub(super) fn confirmed(mut self) {
+        self.addresses.clear();
+    }
+}
+
+impl Drop for Unconfirmed<'_> {
+    fn drop(&mut self) {
+        if !self.addresses.is_empty() {
+            self.driver
+                .schedule_readback(self.bank, std::mem::take(&mut self.addresses));
+        }
+    }
+}
+
+/// Value bank and address of each word to read.
+#[derive(Default)]
+struct Words {
+    written: std::collections::BTreeSet<(u8, u32)>,
+    /// From a push that was refused. Read only while still unconfirmed.
+    refused: std::collections::BTreeSet<(u8, u32)>,
+}
+
+impl Refresh {
+    /// Read the words of a refused push, once the mixer pauses.
+    pub(super) fn repair(&self, bank: u8, start: u32, count: u32) {
+        let limit = match bank {
+            VALUE_TYPE_PARAM => crate::native_refresh::PARAMETER_COUNT,
+            VALUE_TYPE_MUTE_GROUP => crate::native_refresh::GLOBAL_COUNT,
+            _ => return,
+        };
+        self.pending.lock().unwrap().refused.extend(
+            (start..start.saturating_add(count))
+                .filter(|address| (1..=limit).contains(address))
+                .map(|address| (bank, address)),
+        );
+        self.tx.send_replace(());
+    }
+
+    /// Read every value again, after a snapshot recall changed the mix.
+    pub(super) fn everything(&self) {
+        use crate::native_refresh::{GLOBAL_COUNT, PARAMETER_COUNT};
+        self.pending.lock().unwrap().written.extend(
+            (1..=PARAMETER_COUNT)
+                .map(|address| (VALUE_TYPE_PARAM, address))
+                .chain((1..=GLOBAL_COUNT).map(|address| (VALUE_TYPE_MUTE_GROUP, address))),
+        );
+        self.tx.send_replace(());
+    }
+}
+
+/// Words read before the locks are released, so that a complete read does not
+/// hold up a fader.
+const READ_AT_ONCE: usize = 512;
 
 fn processor_ids(table: &ChannelBlock, processor: &str) -> Vec<&'static str> {
     DL32S_CAPABILITIES
@@ -43,6 +110,19 @@ fn native_addresses(table: &ChannelBlock, channel: u32, ids: &[&str]) -> anyhow:
 fn processor_addresses(strip: StripId, processor: &str) -> anyhow::Result<Vec<u32>> {
     let (table, channel) = crate::strips::resolve(strip)?;
     native_addresses(table, channel, &processor_ids(table, processor))
+}
+
+/// One setting on the strip and on the strip it can be linked to.
+fn pair_addresses(strip: StripId, native: &str) -> anyhow::Result<Vec<u32>> {
+    let (table, channel) = crate::strips::resolve(strip)?;
+    if table.field("stereo_link").is_err() {
+        return Ok(vec![table.address(channel, native)?]);
+    }
+    let left = channel - (channel - 1) % 2;
+    [left, left + 1]
+        .into_iter()
+        .map(|member| table.address(member, native))
+        .collect()
 }
 
 fn capture(
@@ -176,6 +256,8 @@ impl Dl32sDriver {
             "Input processor changed before dispatch"
         );
         let address = table.address(channel, native)?;
+        let unconfirmed =
+            self.unconfirmed(VALUE_TYPE_PARAM, processor_addresses(strip, processor)?);
         session.write_int(address, raw, VALUE_TYPE_PARAM).await?;
         // Accepted is not verified. Baseline the receipt counter after ACK;
         // only a subsequent independent push may complete this command.
@@ -232,6 +314,7 @@ impl Dl32sDriver {
                     );
                     connected()?;
                     check()?;
+                    unconfirmed.confirmed();
                     return Ok(current);
                 }
             }
@@ -245,22 +328,23 @@ impl Dl32sDriver {
 }
 
 impl Dl32sDriver {
-    /// One worker per live session, one read-only request after a quiet DSP
-    /// burst. A continuous drag postpones the bulk read instead of flooding
+    /// One worker per live session, one read-only request after a quiet
+    /// burst of edits. A continuous drag postpones the bulk read instead of flooding
     /// the desk. No-op writes also need proof: ACK never clears pending words.
-    pub(super) fn start_input_refresh(&self, generation: u64) {
+    pub(super) fn start_input_refresh(&self, generation: u64) -> Refresh {
         let (tx, mut rx) = tokio::sync::watch::channel(());
-        let pending = std::sync::Arc::new(std::sync::Mutex::new(std::collections::BTreeSet::new()));
-        *self.input_refresh.lock().unwrap() = Some(Refresh {
+        let pending = std::sync::Arc::new(std::sync::Mutex::new(Words::default()));
+        let refresh = Refresh {
             generation,
-            tx,
+            tx: std::sync::Arc::new(tx),
             pending: pending.clone(),
-        });
+        };
+        *self.input_refresh.lock().unwrap() = Some(refresh.clone());
         let sessions = std::sync::Arc::downgrade(&self.session);
         let gen = self.generation.clone();
         let writes = self.output_write.clone();
         tokio::spawn(async move {
-            while rx.changed().await.is_ok() {
+            'edits: while rx.changed().await.is_ok() {
                 loop {
                     tokio::select! {
                         changed = rx.changed() => {
@@ -269,49 +353,106 @@ impl Dl32sDriver {
                         _ = tokio::time::sleep(std::time::Duration::from_millis(300)) => break,
                     }
                 }
-                // Same lane as manual/preamp and guarded processor writes.
-                // Check again after waiting for both locks: old-session work
-                // must never run on a replacement connection.
-                let _write = writes.lock().await;
-                let Some(sessions) = sessions.upgrade() else {
-                    return;
-                };
-                let guard = sessions.lock().await;
-                if gen.load(Ordering::Acquire) != generation {
-                    return;
-                }
-                if rx.has_changed().unwrap_or(true) {
-                    continue;
-                }
-                let Some(session) = guard.as_ref().filter(|s| s.is_alive()) else {
-                    return;
-                };
-                let addresses = std::mem::take(&mut *pending.lock().unwrap())
-                    .into_iter()
-                    .collect::<Vec<_>>();
-                if let Err(error) = crate::native_refresh::parameters(session, &addresses).await {
-                    // No replay/retry and no fabricated evidence. UI continues
-                    // to report waiting for verified readback if this fails.
-                    openfader_core::diagnostic!("dl32s: input DSP readback request failed (edits remain unverified): {error:#}");
+                loop {
+                    // Same lane as manual/preamp and guarded processor writes.
+                    // Check again after waiting for both locks: old-session work
+                    // must never run on a replacement connection.
+                    let _write = writes.lock().await;
+                    let Some(sessions) = sessions.upgrade() else {
+                        return;
+                    };
+                    let guard = sessions.lock().await;
+                    if gen.load(Ordering::Acquire) != generation {
+                        return;
+                    }
+                    if rx.has_changed().unwrap_or(true) {
+                        continue 'edits;
+                    }
+                    let Some(session) = guard.as_ref().filter(|s| s.is_alive()) else {
+                        return;
+                    };
+                    let words = {
+                        let mut pending = pending.lock().unwrap();
+                        let Words {
+                            written: mut words,
+                            refused,
+                        } = std::mem::take(&mut *pending);
+                        words.extend(refused.into_iter().filter(|(bank, address)| {
+                            if *bank == VALUE_TYPE_PARAM {
+                                session.cached_verified(*address).is_none()
+                            } else {
+                                session.cached_type2_verified(*address).is_none()
+                            }
+                        }));
+                        if let Some(next) = words.iter().nth(READ_AT_ONCE).copied() {
+                            pending.written = words.split_off(&next);
+                        }
+                        words
+                    };
+                    if words.is_empty() {
+                        continue 'edits;
+                    }
+                    let bank = |wanted: u8| {
+                        words
+                            .iter()
+                            .filter(|(bank, _)| *bank == wanted)
+                            .map(|(_, address)| *address)
+                            .collect::<Vec<_>>()
+                    };
+                    let read = async {
+                        crate::native_refresh::parameters(session, &bank(VALUE_TYPE_PARAM)).await?;
+                        crate::native_refresh::globals(session, &bank(VALUE_TYPE_MUTE_GROUP)).await
+                    };
+                    if let Err(error) = read.await {
+                        // No write is repeated and no value is assumed. The words
+                        // stay unconfirmed and are read with the next edit.
+                        openfader_core::diagnostic!("dl32s: readback request failed (edits remain unverified): {error:#}");
+                        pending.lock().unwrap().written.extend(words);
+                        continue 'edits;
+                    }
                 }
             }
         });
+        refresh
     }
 
+    /// Read back a strip setting: with its whole processor, or else with the
+    /// same setting of the strip it can be linked to.
     pub(super) fn schedule_input_refresh(&self, strip: StripId, native: &str) {
         let id = crate::input::canonical_for_table_key(native).unwrap_or(native);
-        let Some(processor) = ["eq", "gate", "compressor"]
+        let processor = ["eq", "gate", "compressor"]
             .into_iter()
-            .find(|p| member(p, id))
-        else {
-            return;
+            .find(|p| member(p, id));
+        let addresses = match processor {
+            Some(processor) => processor_addresses(strip, processor),
+            None => pair_addresses(strip, native),
         };
-        let Ok(addresses) = processor_addresses(strip, processor) else {
-            return;
-        };
+        if let Ok(addresses) = addresses {
+            self.schedule_readback(VALUE_TYPE_PARAM, addresses);
+        }
+    }
+
+    /// Hold this from before a write until its readback has arrived.
+    pub(super) fn unconfirmed(&self, bank: u8, addresses: Vec<u32>) -> Unconfirmed<'_> {
+        Unconfirmed {
+            driver: self,
+            bank,
+            addresses,
+        }
+    }
+
+    /// Ask for these words once the edits pause. The mixer never reports a
+    /// change to the client that made it. Also after a write without an
+    /// answer, which may have arrived.
+    pub(super) fn schedule_readback(&self, bank: u8, addresses: impl IntoIterator<Item = u32>) {
         if let Some(refresh) = self.input_refresh.lock().unwrap().as_ref() {
             if refresh.generation == self.generation.load(Ordering::Acquire) {
-                refresh.pending.lock().unwrap().extend(addresses);
+                refresh
+                    .pending
+                    .lock()
+                    .unwrap()
+                    .written
+                    .extend(addresses.into_iter().map(|address| (bank, address)));
                 refresh.tx.send_replace(());
             }
         }
