@@ -24,6 +24,7 @@ const REMAINING: &str = "/-stat/tape/rtime";
 const PLAY_NEXT: &str = "/-prefs/playnext";
 const FOLDER: &str = "/-stat/usb/path";
 const COUNT: &str = "/-stat/usb/count";
+// A longer folder shows its first files.
 const MAX_FILES: i32 = 200;
 const MAX_PATH: usize = 256;
 
@@ -305,7 +306,7 @@ impl XAirDriver {
             remaining: int(msg(4), i32::MIN..=i32::MAX)?,
             play_next: int(msg(5), 0..=1)? == 1,
             folder: text(msg(6))?,
-            count: int(msg(7), 0..=MAX_FILES)?,
+            count: int(msg(7), 0..=i32::MAX)?.min(MAX_FILES),
         })
     }
 
@@ -344,7 +345,8 @@ impl XAirDriver {
         // Another client can open a folder halfway through the list.
         let end = session.query_all(&[FOLDER, COUNT], TIMEOUT).await?;
         anyhow::ensure!(
-            text(&end[0].1)? == seen.folder && int(&end[1].1, 0..=MAX_FILES)? == seen.count,
+            text(&end[0].1)? == seen.folder
+                && int(&end[1].1, 0..=i32::MAX)?.min(MAX_FILES) == seen.count,
             "The folder changed while it was read"
         );
         *self.usb_recorder.listing.lock().unwrap() = Some(Listing {
