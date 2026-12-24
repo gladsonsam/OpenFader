@@ -1026,6 +1026,39 @@ class _RecorderPageState extends State<RecorderPage> {
     ].where((part) => part.isNotEmpty).join(' ');
   }
 
+  /// The tracks of a take that are not muted, counted from zero, and what to
+  /// say when these are not all of them.
+  (List<int>, String?) _heardTracks(String id) {
+    final all = store.state['track_mix'];
+    final mix = all is Map ? all[id] : null;
+    List<Object?> of(String kind) => switch (mix is Map ? mix[kind] : null) {
+      final List<Object?> tracks => tracks,
+      _ => const [],
+    };
+    final muted = of('muted'), solo = of('solo');
+    final count = recorderChannelCount(
+      store.takes.where((take) => take['id'] == id).firstOrNull,
+    );
+    final heard = [
+      for (var track = 0; track < count; track++)
+        if (!muted.contains(track) && (solo.isEmpty || solo.contains(track)))
+          track,
+    ];
+    final silent = count - heard.length;
+    return (
+      heard,
+      silent == 0
+          ? null
+          : heard.isEmpty
+          ? 'All tracks are muted.'
+          : solo.isNotEmpty
+          ? 'Only ${heard.length} soloed track${heard.length == 1 ? '' : 's'}, '
+                'at equal level.'
+          : 'Without $silent muted track${silent == 1 ? '' : 's'}, '
+                'at equal level.',
+    );
+  }
+
   Future<void> _transferTake({required bool importing, String? takeId}) async {
     if (_transferBusy || store.pending) return;
     if (store.state['input_mode'] != 'live' ||
@@ -1037,9 +1070,40 @@ class _RecorderPageState extends State<RecorderPage> {
       _fail('Import and export are available only on the recorder computer.');
       return;
     }
+    final caps = store.state['capabilities'];
+    final exportsPart =
+        !importing && caps is Map && caps['export_part'] == true;
+    final (heard, unheard) = exportsPart
+        ? _heardTracks(takeId!)
+        : (const <int>[], null);
+    final marked = exportsPart ? store.ranges[takeId] : null;
+    var range = marked;
+    String? times;
+    if (marked != null) {
+      final take = store.takes.where((t) => t['id'] == takeId).firstOrNull;
+      final rate = (take?['sample_rate'] as num?)?.toDouble() ?? 0;
+      if (rate > 0) {
+        times =
+            '${_formatTime(marked.$1 / rate, decimals: 0)} to '
+            '${_formatTime(marked.$2 / rate, decimals: 0)}';
+      } else {
+        range = null;
+      }
+    }
     final format = await showConsoleSelection<String>(
       context,
       title: importing ? 'Import take' : 'Export take',
+      header: times == null
+          ? null
+          : StatefulBuilder(
+              builder: (context, setPart) => ConsoleChoicesRow<bool>(
+                label: 'Part',
+                options: [(true, times!), (false, 'Whole take')],
+                selected: range != null,
+                onSelected: (part) =>
+                    setPart(() => range = part ? marked : null),
+              ),
+            ),
       options: importing
           ? const [
               ConsoleSelectionOption(
@@ -1055,16 +1119,22 @@ class _RecorderPageState extends State<RecorderPage> {
                 value: 'tracks',
               ),
             ]
-          : const [
+          : [
               ConsoleSelectionOption(
                 label: 'Separate tracks',
-                detail: 'One WAV file per track.',
+                // Mute and solo are for the mix.
+                detail: unheard == null
+                    ? 'One WAV file per track.'
+                    : 'All tracks, one WAV file each.',
                 value: 'tracks',
               ),
               ConsoleSelectionOption(
                 label: 'Stereo mix',
-                detail: 'All tracks at equal level, without mixer processing.',
+                detail:
+                    unheard ??
+                    'All tracks at equal level, without mixer processing.',
                 value: 'mix',
+                enabled: unheard == null || heard.isNotEmpty,
               ),
             ],
     );
@@ -1116,7 +1186,10 @@ class _RecorderPageState extends State<RecorderPage> {
         );
       }
       if (!importing) {
-        final stem = _exportStem(takeId!);
+        final stem = [
+          _exportStem(takeId!),
+          if (range != null) times!.replaceAll(':', '-'),
+        ].join(' ');
         final filename = switch (format) {
           'wav' => '$stem.wav',
           'mix' => '$stem mix.wav',
@@ -1170,7 +1243,16 @@ class _RecorderPageState extends State<RecorderPage> {
       safeToClean = false;
       final problem = await store.transferTake(
         importing ? 'import_take' : 'export_take',
-        {'take_id': id, 'transfer_name': name, 'format': format},
+        {
+          'take_id': id,
+          'transfer_name': name,
+          'format': format,
+          if (range case (final start, final end)?) ...{
+            'start_frame': start,
+            'end_frame': end,
+          },
+          if (format == 'mix' && unheard != null) 'tracks': heard,
+        },
       );
       if (problem != null) {
         failed = true;
