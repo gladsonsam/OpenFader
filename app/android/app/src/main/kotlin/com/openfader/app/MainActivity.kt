@@ -244,13 +244,14 @@ class MainActivity : FlutterActivity() {
         super.onDestroy()
     }
 
-    override fun onPause() {
-        // Never hold the multicast lock while backgrounded.
+    override fun onStop() {
+        // Never hold the multicast lock while backgrounded. In split screen a
+        // paused app still shows and can be searching.
         try {
             val lock = multicastLock
             if (lock != null && lock.isHeld) lock.release()
         } catch (_: Exception) {
         }
-        super.onPause()
+        super.onStop()
     }
 }
