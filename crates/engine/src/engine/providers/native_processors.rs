@@ -50,6 +50,10 @@ impl Drop for ProcessorAttempt<'_> {
 }
 
 fn domain_of(field: &str) -> Option<NativeProcessorDomain> {
+    // The key input and its filter are settings beside the processor.
+    if field.contains("_key_") || field.contains("_filter_") {
+        return None;
+    }
     if field.starts_with("gate_") {
         Some(NativeProcessorDomain::Gate)
     } else if field.starts_with("comp_") {
