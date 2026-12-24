@@ -2001,9 +2001,7 @@ class _WavesPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final wave = Paint()
-      ..color = palette.meter
-      ..strokeWidth = 1;
+    final wave = Paint()..color = palette.meter;
     final amp = laneHeight / 2 - AppDesign.spaceSm;
     final pixels = size.width / (end - start);
     for (final chunk in peaks) {
@@ -2021,12 +2019,15 @@ class _WavesPainter extends CustomPainter {
         wave.color = colors[channel];
         final values = channels[channel];
         if (values is! Float32List || values.isEmpty) continue;
+        final step = (to - from) / (values.length / 2) * pixels;
+        // No gaps where the steps are wider than a pixel, as while recording.
+        wave.strokeWidth = math.max(1, step);
         canvas.drawRawPoints(
           PointMode.lines,
           _waveLines(
             values,
             left: (from - start) * pixels,
-            step: (to - from) / (values.length / 2) * pixels,
+            step: step,
             middle:
                 _RecorderArrangementState.rulerHeight +
                 channel * laneHeight +
