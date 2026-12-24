@@ -375,6 +375,18 @@ impl OpeningTake {
         }
     }
 }
+/// The commands that begin to play a take.
+fn enters_playback(action: &str) -> bool {
+    matches!(
+        action,
+        "enter_soundcheck" | "enter_manual_soundcheck" | "listen_take"
+    )
+}
+/// Whether an operation leaves the mixer as it is, so that nothing has to be
+/// recovered when it is given up.
+fn leaves_routing(action: &Value) -> bool {
+    action == "prepare_soundcheck" || action == "listen_take"
+}
 async fn release_monitor_for_playback(c: crate::capture_client::CaptureClient) -> MonitorHandoff {
     let result: Result<Value, String> = async {
         let status = c.status().await?;
@@ -1022,6 +1034,8 @@ async fn worker_with_config(
     let mut queued_stops: Vec<(Value, oneshot::Sender<Value>)> = Vec::new();
     let mut backend_cancel: Option<soundcheck_backend::CancellationHandle> = None;
     let mut quarantined = false;
+    // A take is played for listening only.
+    let mut listening = false;
     let mut quarantine_handle: Option<soundcheck_backend::CancellationHandle> = None;
     let mut backend_deadline: Option<tokio::time::Instant> = None;
     let mut backend_overdue = false;
@@ -1196,7 +1210,7 @@ async fn worker_with_config(
                 backend_overdue = true;
                 if let Some(handle) = &backend_cancel {
                     handle.cancel();
-                    if !backend_task.as_ref().is_some_and(|pending| pending.1["action"] == "prepare_soundcheck") {
+                    if !backend_task.as_ref().is_some_and(|pending| leaves_routing(&pending.1["action"])) {
                         quarantine_handle = Some(handle.clone());
                         quarantined = true;
                     }
@@ -1214,13 +1228,17 @@ async fn worker_with_config(
                     handle.finish_remote_start();
                 }
                 let cancelled = stale || handle.as_ref().is_some_and(|h| h.cancellation_requested());
-                let read_only = cmd["action"] == "prepare_soundcheck";
+                let read_only = leaves_routing(&cmd["action"]);
                 if cancelled && !read_only {
                     quarantined = true;
                     if quarantine_handle.is_none() { quarantine_handle = handle.clone(); }
                 }
                 let response = match completion {
-                    Ok((returned, result, handoff, started)) => {
+                    Ok((mut returned, result, handoff, started)) => {
+                        if cancelled && returned.listening() {
+                            let _ = returned.command("return_live", &json!({})).await;
+                        }
+                        listening = returned.listening();
                         if let Some(handoff) = handoff {
                             client = handoff.client;
                             if let Some(stopped) = handoff.stopped {
@@ -1260,7 +1278,7 @@ async fn worker_with_config(
                     Err(e) => json!({"ok":false,"request_id":id,"error":format!("backend task failed: {e}")}),
                 };
                 if response["ok"] == true
-                    && matches!(cmd["action"].as_str(), Some("enter_soundcheck" | "enter_manual_soundcheck"))
+                    && cmd["action"].as_str().is_some_and(enters_playback)
                 {
                     playing_take = cmd["args"]["take_id"].as_str().map(str::to_owned);
                 }
@@ -1864,6 +1882,17 @@ async fn worker_with_config(
                                 "manual_routing".into(),
                                 json!(root.join("manual-routing-pending").exists()),
                             );
+                            o.insert(
+                                "listening".into(),
+                                json!(
+                                    listening
+                                        && cached_backend
+                                            .as_ref()
+                                            .is_some_and(|(state, _)| state.input_mode != "live")
+                                ),
+                            );
+                            // Without its driver no interface is found there.
+                            o.insert("needs_asio".into(), json!(cfg!(windows)));
                             let mixes: serde_json::Map<_, _> = track_mix
                                 .iter()
                                 .map(|(take, mix)| (take.clone(), mix.to_json()))
@@ -1950,7 +1979,7 @@ async fn worker_with_config(
                             o.insert("recording_reason".into(), json!(recording_reason));
                             o.insert(
                                 "capabilities".into(),
-                                json!({"recording":recording_reason.is_none(),"soundcheck":cached_backend.as_ref().is_some_and(|(_, available)| *available), "prepare_playback":backend.is_some() || backend_task.is_some(), "play": backend.is_some(), "pause": backend.is_some(), "seek": backend.is_some(), "loop": backend.is_some(), "track_mix": backend.is_some() || backend_task.is_some(), "monitor": cfg!(windows)}),
+                                json!({"recording":recording_reason.is_none(),"soundcheck":cached_backend.as_ref().is_some_and(|(_, available)| *available), "prepare_playback":backend.is_some() || backend_task.is_some(), "listen":backend.is_some() || backend_task.is_some(), "play": backend.is_some(), "pause": backend.is_some(), "seek": backend.is_some(), "loop": backend.is_some(), "track_mix": backend.is_some() || backend_task.is_some(), "monitor": cfg!(windows)}),
                             );
                         }
                         v
@@ -2187,7 +2216,7 @@ async fn worker_with_config(
                                         .checked_add(1)
                                         .expect("backend operation id exhausted");
                                     let read_only = backend_task.as_ref().is_some_and(|pending| {
-                                        pending.1["action"] == "prepare_soundcheck"
+                                        leaves_routing(&pending.1["action"])
                                     });
                                     let response = if read_only {
                                         json!({"ok":true,"request_id":id,"error":null})
@@ -2724,8 +2753,15 @@ async fn worker_with_config(
                                 let _ = reply.send(response);
                                 continue;
                             }
-                            let playback_entry =
-                                matches!(action, "enter_soundcheck" | "enter_manual_soundcheck");
+                            // Listening changed nothing, so a recording just ends it.
+                            if action == "start_recording" && listening {
+                                if let Some(b) = backend.as_mut() {
+                                    let _ = b.command("return_live", args).await;
+                                    listening = b.listening();
+                                    cached_backend = Some((b.state(), b.available()));
+                                }
+                            }
+                            let playback_entry = enters_playback(action);
                             if action == "prepare_soundcheck" || playback_entry {
                                 let recording_active = pending.is_some()
                                     || s.status().transport == "recording"
@@ -2799,7 +2835,8 @@ async fn worker_with_config(
                                     "set_track_mix" => audible.is_some(),
                                     "prepare_soundcheck"
                                     | "enter_soundcheck"
-                                    | "enter_manual_soundcheck" => true,
+                                    | "enter_manual_soundcheck"
+                                    | "listen_take" => true,
                                     "accept_current_routing" => !capture_active,
                                     "play" | "pause" | "seek" | "set_loop" | "rebind_recovery"
                                     | "stop_manual_output" | "return_manual_live"
@@ -2837,6 +2874,7 @@ async fn worker_with_config(
                                     "prepare_soundcheck"
                                         | "enter_soundcheck"
                                         | "enter_manual_soundcheck"
+                                        | "listen_take"
                                         | "play"
                                 ) {
                                     owned.configure(helper.clone(), selected.clone());

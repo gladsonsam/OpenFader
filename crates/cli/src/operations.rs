@@ -33,6 +33,7 @@ pub const RECORDER_ACTIONS: &[&str] = &[
     "accept_current_routing",
     "prepare_soundcheck",
     "enter_manual_soundcheck",
+    "listen_take",
     "stop_manual_output",
     "return_manual_live",
     "probe_output",

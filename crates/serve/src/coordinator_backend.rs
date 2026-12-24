@@ -136,6 +136,8 @@ pub struct CoordinatorBackend {
     telemetry: Option<Value>,
     manual: Option<PlaybackClient>,
     manual_transport: String,
+    /// `manual` plays for listening only: no mixer, no marker.
+    listening: bool,
     cancellation: Mutex<CancellationSlot>,
     probe_key: Option<(u64, String, u16, u16, u32)>,
     probe: Option<tokio::task::JoinHandle<Result<SoundcheckProfile, String>>>,
@@ -171,6 +173,7 @@ impl CoordinatorBackend {
             telemetry: None,
             manual: None,
             manual_transport: "stopped".into(),
+            listening: false,
             cancellation: Mutex::new(CancellationSlot::default()),
             probe_key: None,
             probe: None,
@@ -205,7 +208,7 @@ impl CoordinatorBackend {
     async fn run(&mut self, action: &str, args: &Value) -> anyhow::Result<()> {
         if !matches!(
             action,
-            "enter_soundcheck" | "enter_manual_soundcheck" | "prepare_soundcheck"
+            "enter_soundcheck" | "enter_manual_soundcheck" | "listen_take" | "prepare_soundcheck"
         ) {
             return self.run_inner(action, args, None).await;
         }
@@ -243,6 +246,80 @@ impl CoordinatorBackend {
             self.mapping_profile = None;
         }
         result
+    }
+    /// Ends listening. Nothing was changed for it, so nothing has to be put
+    /// back and it cannot fail: the process ends with its client.
+    async fn close_listening(&mut self) {
+        if let Some(c) = self.manual.take() {
+            let _ = c.stop(Instant::now() + Duration::from_secs(3)).await;
+        }
+        self.listening = false;
+        self.manual_transport = "stopped".into();
+        self.telemetry = None;
+    }
+    async fn listen(
+        &mut self,
+        args: &Value,
+        audible: Option<Vec<bool>>,
+        operation: Option<(CancellationHandle, Arc<AtomicBool>)>,
+    ) -> anyhow::Result<()> {
+        let device = self
+            .config
+            .device
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("select an audio interface"))?;
+        anyhow::ensure!(
+            args["expected_device_id"].as_str() == Some(device.id.as_str()),
+            "selected interface changed; try playback again"
+        );
+        anyhow::ensure!(device.output_channels > 0, "insufficient playback outputs");
+        let helper = self
+            .config
+            .helper
+            .clone()
+            .filter(|p| p.is_file())
+            .ok_or_else(|| anyhow::anyhow!("playback helper unavailable"))?;
+        let take = args["take_id"]
+            .as_str()
+            .ok_or_else(|| anyhow::anyhow!("take_id required"))?;
+        anyhow::ensure!(
+            !take.is_empty() && take != "." && take != ".." && !take.contains(['/', '\\']),
+            "invalid take ID"
+        );
+        let manifest = openfader_audio::read_manifest(self.config.root.join(take))?;
+        // Its rate is converted, so the one of the interface does not matter.
+        let at_take_rate = DeviceInfo {
+            sample_rate: manifest.sample_rate,
+            ..device.clone()
+        };
+        validate_take(&self.config.root, take, &at_take_rate, manifest.channels)?;
+        let (cancellation, started) = operation.expect("listening has an operation");
+        anyhow::ensure!(!cancellation.cancellation_requested(), "playback cancelled");
+        self.generation = self.generation.wrapping_add(1);
+        let generation = self.generation;
+        started.store(true, Ordering::Release);
+        let c = PlaybackClient::prepare_listen(
+            helper,
+            device,
+            self.config.root.clone(),
+            take.into(),
+            generation,
+            Instant::now() + Duration::from_secs(10),
+            cancellation,
+        )
+        .ready()
+        .await
+        .map_err(anyhow::Error::msg)?;
+        if let Some(tracks) = &audible {
+            c.set_audible(generation, tracks)
+                .await
+                .map_err(anyhow::Error::msg)?;
+        }
+        c.play(generation).await.map_err(anyhow::Error::msg)?;
+        self.manual = Some(c);
+        self.listening = true;
+        self.manual_transport = "playing".into();
+        Ok(())
     }
     async fn run_inner(
         &mut self,
@@ -309,6 +386,16 @@ impl CoordinatorBackend {
                 }
             }
             return Ok(());
+        }
+        if action == "listen_take" {
+            anyhow::ensure!(
+                !marker.exists()
+                    && !self.config.journal.exists()
+                    && self.coordinator.is_none()
+                    && self.manual.is_none(),
+                "Return to live before starting another playback"
+            );
+            return self.listen(args, audible, operation).await;
         }
         if action == "enter_manual_soundcheck" {
             anyhow::ensure!(
@@ -409,7 +496,16 @@ impl CoordinatorBackend {
             self.manual_transport = "playing".into();
             return Ok(());
         }
-        if marker.exists() {
+        if self.listening
+            && matches!(
+                action,
+                "return_live" | "stop_manual_output" | "return_manual_live"
+            )
+        {
+            self.close_listening().await;
+            return Ok(());
+        }
+        if marker.exists() || self.listening {
             anyhow::ensure!(
                 !self.config.journal.exists(),
                 "automatic routing recovery must be resolved separately"
@@ -777,6 +873,9 @@ impl Drop for CoordinatorBackend {
     }
 }
 impl SoundcheckBackend for CoordinatorBackend {
+    fn listening(&self) -> bool {
+        self.listening
+    }
     fn active_playback_guard(&self) -> Option<CancellationHandle> {
         let coordinator = self.coordinator.as_ref()?;
         if coordinator.mode() != InputMode::Soundcheck || !coordinator.output_may_be_active() {
@@ -887,6 +986,12 @@ impl SoundcheckBackend for CoordinatorBackend {
                 },
             };
         }
+        if self.listening {
+            return SoundcheckState {
+                input_mode: "soundcheck".into(),
+                transport: self.manual_transport.clone(),
+            };
+        }
         let mode = self
             .coordinator
             .as_ref()
@@ -924,7 +1029,7 @@ impl SoundcheckBackend for CoordinatorBackend {
                 match c.status().await {
                     Ok(v) if valid_playback_status(&v["status"]) => {
                         let mut status = v["status"].clone();
-                        status["manual_routing"] = Value::Bool(true);
+                        status["manual_routing"] = Value::Bool(!self.listening);
                         if self.manual_transport == "stopped" {
                             status["transport"] = Value::String("stopped".into());
                         }
@@ -935,7 +1040,7 @@ impl SoundcheckBackend for CoordinatorBackend {
                     Ok(_) => {
                         self.manual_transport = "unknown".into();
                         self.telemetry = Some(serde_json::json!({
-                            "manual_routing": true,
+                            "manual_routing": !self.listening,
                             "playback_error": "invalid playback status",
                             "transport": "unknown"
                         }));
@@ -943,7 +1048,7 @@ impl SoundcheckBackend for CoordinatorBackend {
                     Err(e) => {
                         self.manual_transport = "unknown".into();
                         self.telemetry = Some(
-                            serde_json::json!({"manual_routing":true,"playback_error":e,"transport":"unknown"}),
+                            serde_json::json!({"manual_routing":!self.listening,"playback_error":e,"transport":"unknown"}),
                         );
                     }
                 }

@@ -27,6 +27,7 @@ String? _namesReason(RecorderStore store) {
   if (!store.connected) return 'Reconnect the recorder computer first.';
   if (s['available'] != true) return 'The recorder is unavailable.';
   if (s['transport'] != 'stopped') return 'Stop recording or playback first.';
+  if (s['listening'] == true) return 'Close playback first.';
   if (s['input_mode'] != 'live') return 'Return to live inputs first.';
   if (store.pending) return 'Wait for the current operation.';
   return null;

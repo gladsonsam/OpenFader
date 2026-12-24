@@ -12,6 +12,7 @@ import 'package:flutter/services.dart';
 import '../screens/recorder.dart';
 import '../core/remote_access.dart';
 import '../boot/host_transport.dart';
+import '../boot/remote_host.dart';
 import 'recorder_command_gate.dart';
 
 class ShellRecorderStore extends RecorderStore {
@@ -30,6 +31,12 @@ class ShellRecorderStore extends RecorderStore {
   @override
   Object? get automaticOwner =>
       !_disposed && canOperate ? automaticContext() : null;
+  @override
+  String? get recorderComputer => switch (host) {
+    RemoteHost(name: '') => 'the recorder computer',
+    RemoteHost(:final name) => name,
+    _ => null,
+  };
   int _playbackEpoch = 0;
   @override
   int get playbackEpoch => _playbackEpoch;

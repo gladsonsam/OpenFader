@@ -547,6 +547,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                 : 'Stop recorder and quit?',
             message: transport == 'recording'
                 ? 'The recording will be stopped and the take finalized before OpenFader quits.'
+                : state['listening'] == true
+                ? 'Playback will stop before OpenFader quits.'
                 : 'Playback will stop and the mixer will return to live inputs before OpenFader quits.',
             confirmLabel: 'Stop and quit',
             danger: true,
