@@ -6,164 +6,178 @@ import '../core/fx_presets.dart';
 import '../ui/console.dart';
 import 'inline_feedback.dart';
 
-class FxPresetActions extends StatelessWidget {
-  final FxPresetStore store;
-  final String target;
-  const FxPresetActions({
-    super.key,
-    required this.store,
-    required this.target,
-  });
-
-  Future<void> _open(BuildContext anchor) async {
-    final captured = store.captureFxPresetTarget(target);
-    if (captured == null) {
-      InlineFeedbackScope.show(
-        anchor,
-        'Complete verified FX values are unavailable for presets.',
-      );
-      return;
-    }
-    // An effect without values has nothing to keep.
-    final keeps = captured.slot?.fields.isEmpty != true;
-    // Not every algorithm has a known start.
-    final resets =
-        captured.canReset &&
-        (captured.slot != null ? keeps : store.resetFxError(captured) == null);
-    final action = await showAnchoredMenu<String>(anchor, [
-      if (keeps)
-        PopupMenuItem(
-          value: 'store',
-          enabled: store.fxPresetCaptureError(captured) == null,
-          child: Tooltip(
-            message: store.fxPresetCaptureError(captured) ?? '',
-            child: const Text('Store'),
-          ),
-        ),
-      const PopupMenuItem(value: 'library', child: Text('Recall / Manage')),
-      if (keeps)
-        PopupMenuItem(
-          value: 'copy',
-          enabled: store.fxPresetCaptureError(captured) == null,
-          child: Tooltip(
-            message: store.fxPresetCaptureError(captured) ?? '',
-            child: const Text('Copy'),
-          ),
-        ),
-      PopupMenuItem(
-        value: 'paste',
-        enabled: store.canPasteFxPreset(captured),
-        child: const Text('Paste'),
-      ),
-      if (resets)
-        PopupMenuItem<String>(
-          value: 'reset',
-          enabled: store.resetFxError(captured) == null,
-          child: Tooltip(
-            message: store.resetFxError(captured) ?? 'Reset this FX slot.',
-            child: const Text('Reset'),
-          ),
-        ),
-    ]);
-    if (!anchor.mounted || action == null) return;
-    final changed = store.fxPresetTargetError(captured);
-    if (changed != null) {
-      InlineFeedbackScope.show(anchor, changed);
-      return;
-    }
-    String? error;
-    switch (action) {
-      case 'store':
-        final rows = await store
-            .loadFxPresets(captured)
-            .catchError((Object _) => const <FxPreset>[]);
-        if (!anchor.mounted) return;
-        final name = await showConsoleNameDialog(
-          anchor,
-          taken: _names(rows),
-          title: 'Store FX preset',
-          confirmLabel: 'Store',
-          maxLength: 64,
-        );
-        if (name == null) return;
-        error = await store.saveFxPreset(captured, name);
-      case 'library':
-        await showAnchoredPopover<void>(label: 'Effect presets', 
-          anchor,
-          (_) => _FxPresetLibrary(store: store, target: captured),
-          width: AppDesign.dialogMaxWidth,
-        );
-        return;
-      case 'copy':
-        error = store.copyFxPreset(captured);
-      case 'paste':
-        error = await store.pasteFxPreset(captured);
-      case 'reset':
-        final confirmed = await showAnchoredPopover<bool>(
-          anchor,
-          (context) => ConsolePanel(
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const ConsoleText(
-                    'Reset FX',
-                    role: ConsoleTextRole.sectionTitle,
-                  ),
-                  const SizedBox(height: AppDesign.spaceSm),
-                  ConsoleText(
-                    captured.slot == null
-                        ? 'Restore native reset values and select None for this FX slot?'
-                        : 'Load the default settings of this effect? Power, '
-                              'freeze, solo and link controls do not change.',
-                  ),
-                  const SizedBox(height: AppDesign.spaceSm),
-                  ConsoleActionGroup(
-                    children: [
-                      ConsoleButton(
-                        label: 'Cancel',
-                        onPressed: () => Navigator.of(context).pop(false),
-                      ),
-                      ConsoleButton(
-                        label: 'Reset',
-                        icon: Icons.restore,
-                        onPressed: () => Navigator.of(context).pop(true),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-          width: AppDesign.dialogMaxWidth,
-        );
-        if (confirmed != true || !anchor.mounted) return;
-        error = await store.resetFx(captured);
-    }
-    if (anchor.mounted) {
-      InlineFeedbackScope.show(
-        anchor,
-        error ??
-            switch (action) {
-              'copy' => 'FX copied.',
-              'store' => 'FX preset stored.',
-              _ => 'FX settings verified.',
-            },
-      );
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) => Builder(
-    builder: (anchor) => ConsoleKey(
-      label: 'Presets',
-      icon: Icons.folder_open,
-      expand: true,
-      horizontalPadding: AppDesign.spaceSm,
-      onPressed: () => _open(anchor),
+/// What the menu of an effect has for its presets and its default values.
+List<ConsoleMoreAction> fxPresetActions(FxPresetStore store, String target) {
+  final captured = store.captureFxPresetTarget(target);
+  // Not every algorithm has a known start.
+  final resets =
+      captured != null &&
+      captured.canReset &&
+      captured.slot?.fields.isEmpty != true &&
+      store.resetFxError(captured) == null;
+  return [
+    ConsoleMoreAction(
+      'Presets',
+      Icons.folder_outlined,
+      (anchor) => _openPresets(anchor, store, target),
     ),
+    if (resets)
+      ConsoleMoreAction(
+        'Reset',
+        Icons.restore,
+        (anchor) => _reset(anchor, store, target),
+      ),
+  ];
+}
+
+FxPresetTarget? _capture(
+  BuildContext anchor,
+  FxPresetStore store,
+  String target,
+) {
+  final captured = store.captureFxPresetTarget(target);
+  if (captured == null) {
+    InlineFeedbackScope.show(
+      anchor,
+      'Complete verified FX values are unavailable for presets.',
+    );
+  }
+  return captured;
+}
+
+Future<void> _openPresets(
+  BuildContext anchor,
+  FxPresetStore store,
+  String target,
+) async {
+  final captured = _capture(anchor, store, target);
+  if (captured == null) return;
+  // An effect without values has nothing to keep.
+  final keeps = captured.slot?.fields.isEmpty != true;
+  final action = await showAnchoredMenu<String>(anchor, [
+    if (keeps)
+      PopupMenuItem(
+        value: 'store',
+        enabled: store.fxPresetCaptureError(captured) == null,
+        child: Tooltip(
+          message: store.fxPresetCaptureError(captured) ?? '',
+          child: const Text('Store'),
+        ),
+      ),
+    const PopupMenuItem(value: 'library', child: Text('Recall / Manage')),
+    if (keeps)
+      PopupMenuItem(
+        value: 'copy',
+        enabled: store.fxPresetCaptureError(captured) == null,
+        child: Tooltip(
+          message: store.fxPresetCaptureError(captured) ?? '',
+          child: const Text('Copy'),
+        ),
+      ),
+    PopupMenuItem(
+      value: 'paste',
+      enabled: store.canPasteFxPreset(captured),
+      child: const Text('Paste'),
+    ),
+  ]);
+  if (!anchor.mounted || action == null) return;
+  final changed = store.fxPresetTargetError(captured);
+  if (changed != null) {
+    InlineFeedbackScope.show(anchor, changed);
+    return;
+  }
+  String? error;
+  switch (action) {
+    case 'store':
+      final rows = await store
+          .loadFxPresets(captured)
+          .catchError((Object _) => const <FxPreset>[]);
+      if (!anchor.mounted) return;
+      final name = await showConsoleNameDialog(
+        anchor,
+        taken: _names(rows),
+        title: 'Store FX preset',
+        confirmLabel: 'Store',
+        maxLength: 64,
+      );
+      if (name == null) return;
+      error = await store.saveFxPreset(captured, name);
+    case 'library':
+      await showAnchoredPopover<void>(label: 'Effect presets', 
+        anchor,
+        (_) => _FxPresetLibrary(store: store, target: captured),
+        width: AppDesign.dialogMaxWidth,
+      );
+      return;
+    case 'copy':
+      error = store.copyFxPreset(captured);
+    case 'paste':
+      error = await store.pasteFxPreset(captured);
+  }
+  if (anchor.mounted) {
+    InlineFeedbackScope.show(
+      anchor,
+      error ??
+          switch (action) {
+            'copy' => 'FX copied.',
+            'store' => 'FX preset stored.',
+            _ => 'FX settings verified.',
+          },
+    );
+  }
+}
+
+Future<void> _reset(
+  BuildContext anchor,
+  FxPresetStore store,
+  String target,
+) async {
+  final captured = _capture(anchor, store, target);
+  if (captured == null) return;
+  final confirmed = await showAnchoredPopover<bool>(
+    anchor,
+    (context) => ConsolePanel(
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const ConsoleText(
+              'Reset FX',
+              role: ConsoleTextRole.sectionTitle,
+            ),
+            const SizedBox(height: AppDesign.spaceSm),
+            ConsoleText(
+              captured.slot == null
+                  ? 'Restore native reset values and select None for this FX slot?'
+                  : 'Load the default settings of this effect? Power, '
+                        'freeze, solo and link controls do not change.',
+            ),
+            const SizedBox(height: AppDesign.spaceSm),
+            ConsoleActionGroup(
+              children: [
+                ConsoleButton(
+                  label: 'Cancel',
+                  onPressed: () => Navigator.of(context).pop(false),
+                ),
+                ConsoleButton(
+                  label: 'Reset',
+                  icon: Icons.restore,
+                  onPressed: () => Navigator.of(context).pop(true),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    ),
+    width: AppDesign.dialogMaxWidth,
   );
+  if (confirmed != true || !anchor.mounted) return;
+  final error = await store.resetFx(captured);
+  if (anchor.mounted) {
+    InlineFeedbackScope.show(anchor, error ?? 'FX settings verified.');
+  }
 }
 
 Iterable<String> _names(List<FxPreset> rows) => [

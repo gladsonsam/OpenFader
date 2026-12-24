@@ -1,4 +1,4 @@
-// FX rack: slot cards, type choices and rotary parameter controls.
+// Effects: a key for each slot, and the open effect with its settings below.
 // Screens stay constructor-injected so Area A can implement the store.
 import '../widgets/inline_feedback.dart';
 
@@ -17,15 +17,15 @@ import '../core/control_reset.dart';
 import '../core/fx_preset_store.dart';
 import '../widgets/fx_presets.dart';
 
-/// Meter label thresholds, in logical pixels.
-const _tinyMeterWidth = 86.0;
-const _narrowMeterWidth = 132.0;
+/// The least a setting gets where several stand side by side.
+const _settingWidth = 300.0;
 
-/// The least a value row gets where several stand side by side.
-const _valueColumnWidth = 150.0;
+/// The least width of a slot key in one row, and in two.
+const _slotKeyWidth = 84.0;
+const _slotKeyNarrow = 72.0;
 
-/// More columns than this make a row hard to follow.
-const _widestValueColumn = 300.0;
+/// The least height of the open effect. Below it the page scrolls.
+const _leastEffect = AppDesign.touchTarget * 6;
 
 class FxKnobVm {
   final String id;
@@ -258,111 +258,113 @@ class _U4FxPageState extends State<U4FxPage> {
                 store.showSlot(selected?.slot?.slot);
               }
             });
-            return LayoutBuilder(
-              builder: (context, bounds) {
-                final width = math.max(
-                  0.0,
-                  bounds.maxWidth - 2 * AppDesign.spaceMd,
-                );
-                final scale = MediaQuery.textScalerOf(context);
-                final minWidth = math.max(80.0, 7 * scale.scale(12));
-                const gap = AppDesign.spaceSm;
-                final fit = math.max(
-                  1,
-                  ((width + gap) / (minWidth + gap)).floor(),
-                );
-                final cardHeight = math.max(94.0, 30 + 5 * scale.scale(13));
-                // Types the value of the control in use.
-                void typeValue() {
-                  if (selected == null || _focusedId == null) return;
-                  _selectedReadout(context, selected).onEdit?.call();
-                }
+            if (targets.isEmpty) {
+              return const ConsoleStatus(label: 'No effects on this mixer');
+            }
+            // Types the value of the control in use.
+            void typeValue() {
+              if (selected == null || _focusedId == null) return;
+              _selectedReadout(context, selected).onEdit?.call();
+            }
 
-                Widget card(_FxTarget target) => _FxCard(
-                  store: store,
-                  target: target,
-                  selected: target == selected,
-                  onSelect: () {
-                    setState(() => _selection = target.key);
-                    _focusedId = null;
-                    _focusedTarget = null;
-                    if (target.slot case final slot?) {
-                      store.selectSlot(slot.slot);
-                    }
-                  },
-                );
-                final detail = switch (selected) {
-                  _FxTarget(:final slot?) => _LegacyFxDetail(
-                    store: store,
-                    slot: slot,
-                    onFocus: focusOn,
-                    onType: typeValue,
+            // What one effect has keeps its place for the others.
+            final frame = _FxFrame(
+              switches:
+                  store.stateControlsSupported ||
+                  targets.any(
+                    (t) =>
+                        t.slot?.effect != null ||
+                        _headSwitch(t.controls) != null,
                   ),
-                  final target? => _NativeFxDetail(
-                    store: store,
-                    controls: target.controls,
-                    onFocus: focusOn,
-                  ),
-                  null => null,
-                };
-                if (targets.length > 1 &&
-                    AppDesign.landscapePhone(MediaQuery.sizeOf(context))) {
-                  return ValueEntry(
-                    type: typeValue,
-                    child: _SidewaysFx(
-                      height: bounds.maxHeight - 2 * AppDesign.spaceMd,
-                      cards: [for (final target in targets) card(target)],
-                      detailKey: ValueKey(selected?.key),
-                      detail: detail,
-                    ),
+              levels: store.slots.any((s) => s.processorMeters.isNotEmpty),
+              contentKey: ValueKey((selected?.key, selected?.slot?.type)),
+            );
+            Widget detail(double height) => switch (selected) {
+              _FxTarget(:final slot?) => _SlotDetail(
+                store: store,
+                slot: slot,
+                frame: frame,
+                height: height,
+                onFocus: focusOn,
+                onType: typeValue,
+              ),
+              final target? => _NativeFxDetail(
+                store: store,
+                controls: target.controls,
+                frame: frame,
+                height: height,
+                onFocus: focusOn,
+              ),
+              null => const SizedBox.shrink(),
+            };
+            final keys = _FxKeys(
+              store: store,
+              targets: targets,
+              selected: selected,
+              onSelect: (target) {
+                setState(() => _selection = target.key);
+                _focusedId = null;
+                _focusedTarget = null;
+                if (target.slot case final slot?) {
+                  store.selectSlot(slot.slot);
+                }
+              },
+            );
+            return ValueEntry(
+              type: typeValue,
+              child: LayoutBuilder(
+                builder: (context, bounds) {
+                  final height = bounds.maxHeight - 2 * AppDesign.spaceMd;
+                  if (targets.length > 1 &&
+                      AppDesign.landscapePhone(MediaQuery.sizeOf(context))) {
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppDesign.spaceMd,
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        spacing: AppDesign.spaceSm,
+                        children: [
+                          SizedBox(
+                            width: AppDesign.touchTarget * 3.5,
+                            height: bounds.maxHeight,
+                            child: keys.column(context, height),
+                          ),
+                          Expanded(
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                vertical: AppDesign.spaceMd,
+                              ),
+                              child: detail(math.max(0, height)),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  }
+                  final width = math.max(
+                    0.0,
+                    bounds.maxWidth - 2 * AppDesign.spaceMd,
                   );
-                }
-                if (targets.isEmpty) {
-                  return const ConsoleStatus(label: 'No effects on this mixer');
-                }
-                return ValueEntry(
-                  type: typeValue,
-                  child: SingleChildScrollView(
+                  final rows = keys.rows(context, width);
+                  return SingleChildScrollView(
                     padding: const EdgeInsets.all(AppDesign.spaceMd),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       spacing: AppDesign.spaceMd,
                       children: [
-                        // All of them are seen, unless they would take the
-                        // place of what is set below.
-                        if (targets.length <= 2 * fit)
-                          _FxCards(
-                            columns: (targets.length / fit).ceil() == 1
-                                ? targets.length
-                                : (targets.length / 2).ceil(),
-                            height: cardHeight,
-                            children: [
-                              for (final target in targets) card(target),
-                            ],
-                          )
-                        else
-                          SingleChildScrollView(
-                            scrollDirection: Axis.horizontal,
-                            child: SizedBox(
-                              width:
-                                  (targets.length / 2).ceil() *
-                                      (minWidth + gap) -
-                                  gap,
-                              child: _FxCards(
-                                columns: (targets.length / 2).ceil(),
-                                height: cardHeight,
-                                children: [
-                                  for (final target in targets) card(target),
-                                ],
-                              ),
-                            ),
+                        SizedBox(height: rows.height, child: rows.child),
+                        detail(
+                          math.max(
+                            _leastEffect,
+                            height - rows.height - AppDesign.spaceMd,
                           ),
-                        ?detail,
+                        ),
                       ],
                     ),
-                  ),
-                );
-              },
+                  );
+                },
+              ),
             );
           },
         ),
@@ -512,121 +514,187 @@ class _U4FxPageState extends State<U4FxPage> {
   }
 }
 
-/// The effects in one or two rows, each on a surface of its own.
-class _FxCards extends StatelessWidget {
-  final int columns;
-  final double height;
-  final List<Widget> children;
-  const _FxCards({
-    required this.columns,
-    required this.height,
-    required this.children,
+/// The switch of an effect the mixer describes itself.
+DestinationControlVm? _headSwitch(List<DestinationControlVm> controls) =>
+    controls
+        .where((c) => c.isSwitch && !c.isMute && !c.readOnly)
+        .firstOrNull;
+
+/// A key for each effect, always in the same place.
+class _FxKeys {
+  final FxStore store;
+  final List<_FxTarget> targets;
+  final _FxTarget? selected;
+  final ValueChanged<_FxTarget> onSelect;
+  const _FxKeys({
+    required this.store,
+    required this.targets,
+    required this.selected,
+    required this.onSelect,
   });
 
-  @override
-  Widget build(BuildContext context) => Column(
-    mainAxisSize: MainAxisSize.min,
-    spacing: AppDesign.spaceSm,
-    children: [
-      for (var from = 0; from < children.length; from += columns)
-        SizedBox(
-          height: height,
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: AppDesign.spaceSm,
+  static const _gap = AppDesign.spaceSm;
+
+  bool get _metered => targets.any((t) => t.slot?.meter != null);
+
+  double _height(BuildContext context) {
+    final scale = MediaQuery.textScalerOf(context);
+    return 2 * AppDesign.spaceSm +
+        scale.scale(AppDesign.smallLabel) * AppDesign.fullHeight +
+        AppDesign.spaceXs +
+        2 * scale.scale(AppDesign.controlLabel) * AppDesign.textHeight +
+        (_metered ? AppDesign.spaceSm + _FxMeter.heightOf(_keyBar) : 0);
+  }
+
+  /// In one row or two. Only where even two are too long, they scroll.
+  ({double height, Widget child}) rows(BuildContext context, double width) {
+    final large = MediaQuery.textScalerOf(context).scale(10) / 10;
+    bool fits(int columns, double least) =>
+        columns * (least * large + _gap) - _gap <= width;
+    final one = fits(targets.length, _slotKeyWidth);
+    final columns = one ? targets.length : (targets.length / 2).ceil();
+    final scrolls = !one && !fits(columns, _slotKeyNarrow);
+    final key = scrolls
+        ? _slotKeyWidth * large
+        : (width - _gap * (columns - 1)) / columns;
+    final height = _height(context);
+    final size = _sharedSize(context, key);
+    final grid = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: _gap,
+      children: [
+        for (var from = 0; from < targets.length; from += columns)
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            spacing: _gap,
             children: [
-              for (var i = from; i < from + columns; i++)
-                Expanded(
-                  child: i < children.length
-                      ? children[i]
-                      : const SizedBox.shrink(),
+              for (final target in targets.skip(from).take(columns))
+                SizedBox(
+                  width: key,
+                  height: height,
+                  child: _key(target, size),
                 ),
             ],
           ),
-        ),
-    ],
-  );
-}
-
-/// The effects under each other and the open one beside them, for a phone on
-/// its side.
-class _SidewaysFx extends StatelessWidget {
-  final double height;
-  final List<Widget> cards;
-  final Key detailKey;
-  final Widget? detail;
-  const _SidewaysFx({
-    required this.height,
-    required this.cards,
-    required this.detailKey,
-    required this.detail,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final least = MediaQuery.textScalerOf(context).scale(AppDesign.smallLabel);
-    final card = math.max(
-      AppDesign.touchTarget + least * 2,
-      (height - AppDesign.spaceSm * (cards.length - 1)) / cards.length,
+      ],
     );
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
-      child: Row(
+    final lines = (targets.length / columns).ceil();
+    return (
+      height: lines * (height + _gap) - _gap,
+      child: scrolls
+          ? SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: grid,
+            )
+          : grid,
+    );
+  }
+
+  /// Under each other, for a phone on its side.
+  Widget column(BuildContext context, double height) {
+    final key = math.max(
+      _height(context),
+      (height - _gap * (targets.length - 1)) / targets.length,
+    );
+    final size = _sharedSize(context, AppDesign.touchTarget * 3.5);
+    return SingleChildScrollView(
+      padding: const EdgeInsets.symmetric(vertical: AppDesign.spaceMd),
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: AppDesign.spaceSm,
+        spacing: _gap,
         children: [
-          SizedBox(
-            width: AppDesign.touchTarget * 3.5,
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(vertical: AppDesign.spaceMd),
-              child: Column(
-                spacing: AppDesign.spaceSm,
-                children: [
-                  for (final child in cards) SizedBox(height: card, child: child),
-                ],
-              ),
-            ),
-          ),
-          Expanded(
-            child: SingleChildScrollView(
-              key: detailKey,
-              padding: const EdgeInsets.symmetric(vertical: AppDesign.spaceMd),
-              child: detail,
-            ),
-          ),
+          for (final target in targets)
+            SizedBox(height: key, child: _key(target, size)),
         ],
       ),
     );
   }
+
+  Widget _key(_FxTarget target, double size) => _FxKey(
+    store: store,
+    target: target,
+    selected: target == selected,
+    size: size,
+    onSelect: () => onSelect(target),
+  );
+
+  /// One size for all names. Only a very long one is smaller.
+  double _sharedSize(BuildContext context, double key) => math.max(
+    AppDesign.smallLabel,
+    targets.fold(
+      AppDesign.controlLabel,
+      (size, target) => math.min(
+        size,
+        _FxKey.nameSize(
+          context,
+          _FxKey.typeOf(store, target),
+          key - 2 * AppDesign.spaceSm,
+          AppDesign.controlLabel,
+        ),
+      ),
+    ),
+  );
 }
 
-class _FxCard extends StatelessWidget {
+/// The number of a slot, the name of its effect and what comes back from it.
+class _FxKey extends StatelessWidget {
   final FxStore store;
   final _FxTarget target;
   final bool selected;
+
+  /// Of the name, where it fits.
+  final double size;
   final VoidCallback onSelect;
-  const _FxCard({
+  const _FxKey({
     required this.store,
     required this.target,
     required this.selected,
+    required this.size,
     required this.onSelect,
   });
+
+  static String typeOf(FxStore store, _FxTarget target) {
+    final control = target.controls.firstOrNull;
+    return switch (target.slot) {
+      final slot? => store.typeLabel(slot.type),
+      null => control!.targetName ?? control.targetLabel,
+    };
+  }
+
+  static TextStyle _style(double size) => AppDesign.text(
+    size: size,
+    height: AppDesign.textHeight,
+    weight: FontWeight.w600,
+  );
+
+  /// The largest size up to [most] at which [name] fits on two lines.
+  static double nameSize(
+    BuildContext context,
+    String name,
+    double width,
+    double most,
+  ) {
+    var size = most;
+    while (size > AppDesign.microText &&
+        consoleTextHeight(context, name, _style(size), width, lines: 2) ==
+            null) {
+      size--;
+    }
+    return size;
+  }
 
   @override
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
     final slot = target.slot;
-    final control = target.controls.firstOrNull;
-    final title = slot?.name ?? control!.targetLabel;
-    final type = slot == null
-        ? control!.targetName ?? control.targetLabel
-        : store.typeLabel(slot.type);
-    final mode = slot?.mode?.valueLabel ?? '';
+    final title = slot?.name ?? target.controls.first.targetLabel;
+    final type = typeOf(store, target);
     final status = slot != null
         ? !store.stateControlsSupported
               ? slot.effect?.on == false
                     ? 'Bypassed'
-                    : mode
+                    : slot.mode?.valueLabel ?? ''
               : slot.bypass
               ? 'Bypassed'
               : slot.on
@@ -639,6 +707,12 @@ class _FxCard extends StatelessWidget {
         : target.controls.any((c) => c.isMute && c.value == 1)
         ? 'Muted'
         : 'Live';
+    // Only what is out of the sound is worth a word on the key.
+    final out = switch (status) {
+      'Bypassed' => slot!.bypass ? 'Bypass' : 'Off',
+      'Off' || 'Muted' => status,
+      _ => '',
+    };
     return Semantics(
       container: true,
       button: true,
@@ -650,69 +724,74 @@ class _FxCard extends StatelessWidget {
         if (type != title) type,
         if (status.isNotEmpty) status,
       ].join(', '),
-      child: _CardSurface(
+      child: _KeySurface(
         selected: selected,
         onTap: onSelect,
         child: Padding(
           padding: const EdgeInsets.all(AppDesign.spaceSm),
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: ConsoleShrink(child: Text(
-                      // The name below is enough when it is the same.
-                      title == type ? '' : title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppDesign.text(
-                        size: AppDesign.minorText,
-                        color: palette.mutedText,
+              SizedBox(
+                height:
+                    MediaQuery.textScalerOf(
+                      context,
+                    ).scale(AppDesign.smallLabel) *
+                    AppDesign.fullHeight,
+                child: Row(
+                  spacing: AppDesign.spaceXs,
+                  children: [
+                    Expanded(
+                      child: ConsoleShrink(
+                        child: ConsoleText(
+                          // The name below is enough when it is the same.
+                          title == type ? '' : title,
+                          role: ConsoleTextRole.smallLabel,
+                          tone: ConsoleTextTone.muted,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
-                    )),
-                  ),
-                  Expanded(
-                    child: ConsoleShrink(child: Text(
-                      status,
-                      textAlign: TextAlign.right,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: consoleTextStyle(context, ConsoleTextRole.micro)
-                          .copyWith(
-                            // Amber is for what is out of the sound.
-                            color: status == 'On' || status == 'Live'
-                                ? palette.success
-                                : status == mode
-                                ? palette.mutedText
-                                : palette.warningInk,
-                          ),
-                    )),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 2),
-              Expanded(
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: _RackTitle(type),
+                    ),
+                    if (out.isNotEmpty)
+                      Text(
+                        out,
+                        maxLines: 1,
+                        style: consoleTextStyle(
+                          context,
+                          ConsoleTextRole.minor,
+                        ).copyWith(color: palette.warningInk),
+                      ),
+                  ],
                 ),
               ),
-              if (slot != null)
-                _FxMeter(
-                  label: slot.ret.isEmpty ? 'Return' : slot.ret,
-                  meter: slot.meter,
-                )
-              else
-                ConsoleShrink(child: Text(
-                  control!.valueLabel ?? '–',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppDesign.text(
-                    size: AppDesign.minorText,
-                    color: palette.mutedText,
+              const SizedBox(height: AppDesign.spaceXs),
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (context, box) => Align(
+                    alignment: Alignment.topLeft,
+                    child: Text(
+                      type,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: _style(
+                        nameSize(context, type, box.maxWidth, size),
+                      ).copyWith(color: palette.text),
+                    ),
                   ),
-                )),
+                ),
+              ),
+              if (slot?.meter case final meter?) ...[
+                const SizedBox(height: AppDesign.spaceSm),
+                SizedBox(
+                  height: _FxMeter.heightOf(_keyBar),
+                  child: _FxMeter(
+                    label: slot!.ret.isEmpty ? 'Return' : slot.ret,
+                    meter: meter,
+                    bar: _keyBar,
+                  ),
+                ),
+              ],
             ],
           ),
         ),
@@ -722,11 +801,11 @@ class _FxCard extends StatelessWidget {
 }
 
 /// As tall as its place, unlike the surface of a panel.
-class _CardSurface extends StatelessWidget {
+class _KeySurface extends StatelessWidget {
   final bool selected;
   final VoidCallback onTap;
   final Widget child;
-  const _CardSurface({
+  const _KeySurface({
     required this.selected,
     required this.onTap,
     required this.child,
@@ -748,7 +827,7 @@ class _CardSurface extends StatelessWidget {
         animationDuration: Duration.zero,
         color: selected ? p.selected : p.well,
         borderRadius: ConsoleSections.corners,
-        // The card has room around its text and its meter, so only the ink
+        // The key has room around its text and its meter, so only the ink
         // needs the corners.
         child: InkWell(
           onTap: onTap,
@@ -760,61 +839,28 @@ class _CardSurface extends StatelessWidget {
   }
 }
 
-class _RackTitle extends StatelessWidget {
-  const _RackTitle(this.text);
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    final color = ConsolePalette.of(context).text;
-    return LayoutBuilder(
-      builder: (context, bounds) {
-        // A short card should wrap between words. Fit an unusually long
-        // algorithm name to the card.
-        final size = bounds.maxWidth < _tinyMeterWidth
-            ? 12.0
-            : bounds.maxWidth < _narrowMeterWidth
-            ? 13.0
-            : 16.0;
-        final width = math.max(
-          bounds.maxWidth,
-          6.5 * MediaQuery.textScalerOf(context).scale(size),
-        );
-        return FittedBox(
-          fit: BoxFit.scaleDown,
-          alignment: Alignment.centerLeft,
-          child: SizedBox(
-            width: width,
-            child: Text(
-              text,
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis,
-              style: AppDesign.text(
-                height: 1.12,
-                size: size,
-                weight: FontWeight.w700,
-                color: color,
-              ),
-            ),
-          ),
-        );
-      },
-    );
-  }
-}
+/// The height of one level bar, on a slot key and in the open effect.
+const _keyBar = 4.0;
+const _levelBar = 6.0;
 
 class _FxMeter extends StatelessWidget {
-  const _FxMeter({required this.label, required this.meter});
+  const _FxMeter({required this.label, required this.meter, required this.bar});
   final String label;
-  final ValueListenable<OutputMeterVm>? meter;
+  final ValueListenable<OutputMeterVm> meter;
+
+  /// The height of one side.
+  final double bar;
+
+  static const _gap = 2.0;
+
+  /// Of both sides. One alone stands in the middle.
+  static double heightOf(double bar) => 2 * bar + _gap;
 
   @override
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
-    final source = meter;
-    if (source == null) return const SizedBox.shrink();
     return RepaintBoundary(child: ValueListenableBuilder<OutputMeterVm>(
-      valueListenable: source,
+      valueListenable: meter,
       builder: (context, sample, _) {
         // Empty meters stand where the levels will be.
         final levels = sample.available ? sample.levels : const [0.0, 0.0];
@@ -829,11 +875,11 @@ class _FxMeter extends StatelessWidget {
               ? '$label · Order unverified'
               : '$label · ${sample.levels.map(db).join(" / ")} dBFS',
           child: Column(
-            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               for (final (i, level) in levels.indexed) ...[
-                const SizedBox(height: 2),
+                if (i > 0) const SizedBox(height: _gap),
                 // This is a signal level. A progress bar's semantics
                 // accept only a number or percentage, never dBFS.
                 Semantics(
@@ -843,7 +889,7 @@ class _FxMeter extends StatelessWidget {
                   value: sample.available ? '${db(level)} dBFS' : 'No level',
                   child: LinearProgressIndicator(
                     value: _meterFraction(level),
-                    minHeight: 3,
+                    minHeight: bar,
                     color: level >= 1
                         ? palette.meterRed
                         : level >= .5
@@ -866,65 +912,270 @@ class _FxMeter extends StatelessWidget {
   }
 }
 
-class _FxSignalPath extends StatelessWidget {
-  const _FxSignalPath(this.slot);
+/// What goes into the effect and what comes out. The key of the slot shows what
+/// returns to the mix.
+class _FxLevels extends StatelessWidget {
+  const _FxLevels(this.slot);
   final FxSlotVm slot;
 
   @override
-  Widget build(BuildContext context) {
-    final palette = ConsolePalette.of(context);
-    final taps = <String, ValueListenable<OutputMeterVm>>{
-      for (final entry in slot.processorMeters.entries)
-        switch (entry.key) {
-          FxMeterTap.input => 'In',
-          FxMeterTap.output => 'Out',
-        }: entry.value,
-      // Some mixers report what comes back and what goes out as one level.
-      if (!slot.processorMeters.containsValue(slot.meter))
-        'Return': ?slot.meter,
-    };
-    return Row(
-      children: [
-        for (final tap in taps.entries) ...[
-          if (tap.key != taps.keys.first)
-            const SizedBox(width: AppDesign.spaceMd),
-          Expanded(
-            child: Row(
-              children: [
-                // The meter tells it.
-                ExcludeSemantics(
-                  child: Text(
-                    tap.key,
-                    style: consoleTextStyle(context, ConsoleTextRole.minor)
-                        .copyWith(
-                          color: palette.mutedText,
-                          fontWeight: FontWeight.w600,
-                        ),
-                  ),
+  Widget build(BuildContext context) => Row(
+    spacing: AppDesign.spaceLg,
+    children: [
+      for (final MapEntry(key: tap, value: meter)
+          in slot.processorMeters.entries)
+        Expanded(
+          child: Row(
+            spacing: AppDesign.spaceSm,
+            children: [
+              // The meter tells it.
+              ExcludeSemantics(
+                child: ConsoleText(
+                  _name(tap),
+                  role: ConsoleTextRole.smallLabel,
+                  tone: ConsoleTextTone.muted,
                 ),
-                const SizedBox(width: AppDesign.spaceSm),
-                Expanded(
+              ),
+              Expanded(
+                child: SizedBox(
+                  height: _FxMeter.heightOf(_levelBar),
                   child: _FxMeter(
-                    label: '${slot.name} ${tap.key}',
-                    meter: tap.value,
+                    label: '${slot.name} ${_name(tap)}',
+                    meter: meter,
+                    bar: _levelBar,
                   ),
                 ),
+              ),
+            ],
+          ),
+        ),
+    ],
+  );
+
+  static String _name(FxMeterTap tap) => switch (tap) {
+    FxMeterTap.input => 'In',
+    FxMeterTap.output => 'Out',
+  };
+}
+
+/// What every effect of a mixer keeps a place for, so that nothing moves from
+/// one to the next.
+class _FxFrame {
+  final bool switches, levels;
+
+  /// Of the open effect. Another one starts at its first setting.
+  final Key contentKey;
+  const _FxFrame({
+    required this.switches,
+    required this.levels,
+    required this.contentKey,
+  });
+}
+
+/// The open effect: its name, switch and menu in one row, and its settings
+/// below. It is as tall for a few settings as for many.
+class _FxSurface extends StatelessWidget {
+  final _FxFrame frame;
+  final double height;
+
+  /// A key that opens the effects, or only the name.
+  final Widget name;
+  final Widget? power;
+  final List<ConsoleMoreAction> more;
+  final Widget? levels;
+
+  /// Stays above the settings, such as the choice of a side.
+  final Widget? side;
+  final List<Widget> settings;
+  const _FxSurface({
+    required this.frame,
+    required this.height,
+    required this.name,
+    this.power,
+    this.more = const [],
+    this.levels,
+    this.side,
+    required this.settings,
+  });
+
+  @override
+  Widget build(BuildContext context) => ConsoleSections(
+    children: [
+      SizedBox(
+        height: height,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                AppDesign.spaceMd,
+                AppDesign.spaceXs,
+                AppDesign.spaceXs,
+                0,
+              ),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(
+                  minHeight: ConsolePageRow.height,
+                ),
+                child: Row(
+                  spacing: AppDesign.spaceSm,
+                  children: [
+                    Expanded(child: name),
+                    if (frame.switches)
+                      SizedBox(
+                        width: AppDesign.toggleWidth,
+                        child: power == null ? null : Center(child: power),
+                      ),
+                    SizedBox(
+                      width: AppDesign.touchTarget,
+                      child: ConsoleMoreKey(actions: more),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            if (frame.levels)
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppDesign.spaceMd,
+                ),
+                child: SizedBox(
+                  height:
+                      MediaQuery.textScalerOf(
+                            context,
+                          ).scale(AppDesign.smallLabel) *
+                          AppDesign.fullHeight +
+                      AppDesign.spaceSm,
+                  child: levels,
+                ),
+              ),
+            if (side case final side?)
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppDesign.spaceMd,
+                ),
+                child: side,
+              ),
+            Expanded(
+              child: ConsoleMoreBelow(
+                surface: ConsolePalette.of(context).well,
+                child: SingleChildScrollView(
+                  key: frame.contentKey,
+                  primary: false,
+                  padding: AppDesign.panelPadding,
+                  child: _FxSettings(children: settings),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ],
+  );
+}
+
+/// The name of an effect that cannot be changed.
+class _FxName extends StatelessWidget {
+  final String name;
+  const _FxName(this.name);
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    header: true,
+    child: ConsoleText(
+      name,
+      role: ConsoleTextRole.dialogTitle,
+      weight: FontWeight.w500,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    ),
+  );
+}
+
+/// The name of an effect as the key that opens the others.
+class _FxNameKey extends StatelessWidget {
+  final String name;
+  final VoidCallback? onTap;
+  const _FxNameKey({required this.name, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) => ConsoleKey(
+    expand: true,
+    label: name,
+    semanticLabel: 'Effect type, $name',
+    glyph: ConsoleSelectFace(name),
+    onPressed: onTap,
+  );
+}
+
+/// Settings under each other, all with the same height. A wide page has more
+/// than one column.
+class _FxSettings extends StatelessWidget {
+  final List<Widget> children;
+  const _FxSettings({required this.children});
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      const gap = AppDesign.spaceXl;
+      final large = MediaQuery.textScalerOf(context).scale(10) / 10;
+      final columns = math.max(
+        1,
+        ((box.maxWidth + gap) / (_settingWidth * large + gap)).floor(),
+      );
+      final height = math.max(
+        AppDesign.controlHeight,
+        ConsoleSlider.rowHeight(context),
+      );
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        spacing: AppDesign.spaceXs,
+        children: [
+          for (var from = 0; from < children.length; from += columns)
+            Row(
+              spacing: gap,
+              children: [
+                for (var i = from; i < from + columns; i++)
+                  Expanded(
+                    child: i < children.length
+                        ? ConstrainedBox(
+                            constraints: BoxConstraints(minHeight: height),
+                            child: Align(heightFactor: 1, child: children[i]),
+                          )
+                        : const SizedBox.shrink(),
+                  ),
               ],
             ),
-          ),
         ],
-      ],
-    );
-  }
+      );
+    },
+  );
+}
+
+/// A setting with a key at its right end, such as the tap of a delay time.
+class _WithTap extends StatelessWidget {
+  final Widget child;
+  final Widget tap;
+  const _WithTap({required this.child, required this.tap});
+
+  @override
+  Widget build(BuildContext context) => Row(
+    spacing: AppDesign.spaceMd,
+    children: [Expanded(child: child), tap],
+  );
 }
 
 class _NativeFxDetail extends StatelessWidget {
   final FxStore store;
   final List<DestinationControlVm> controls;
+  final _FxFrame frame;
+  final double height;
   final ValueChanged<String> onFocus;
   const _NativeFxDetail({
     required this.store,
     required this.controls,
+    required this.frame,
+    required this.height,
     required this.onFocus,
   });
 
@@ -982,148 +1233,120 @@ class _NativeFxDetail extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // The card already says a type that is fixed.
     final selector = controls
         .where((control) => control.id == 'algorithm')
         .firstOrNull;
     final chooses = selector != null && !selector.readOnly;
     final presets =
         selector != null && controls.any((control) => control.preset);
-    final tapControls = controls
-        .where((control) => control.canTapTempo)
-        .toList();
+    final power = _headSwitch(controls);
+    final taps = controls.where((control) => control.canTapTempo).length;
     bool binary(DestinationControlVm control) =>
         !control.readOnly && !control.numeric && control.choices.length == 2;
-    final switches = [
-      for (final control in controls)
-        if (control != selector && binary(control)) control,
-    ];
-    final values = [
-      for (final control in controls)
-        if (control != selector && !binary(control)) control,
-    ];
     String name(DestinationControlVm control) =>
         '${control.label}'
         '${control.authority == 'accepted' ? ' (unconfirmed)' : ''}';
-    final low = _low(context);
-    final preset = [
-      if (presets) FxPresetActions(store: store, target: selector.target),
-    ];
-    final taps = [
-      for (final control in tapControls)
-        Tooltip(
-          message: 'Tap tempo for ${control.destinationName}',
-          child: ConsoleKey(
-            expand: true,
-            label: tapControls.length == 1
-                ? 'Tap tempo'
-                : 'Tap ${control.label}',
-            onPressed: store.destinationControlIsCurrent(control)
-                ? () => _report(
-                    context,
-                    store.tapDestinationControl(control),
-                  )
-                : null,
-          ),
+    ValueChanged<bool>? turn(DestinationControlVm control) =>
+        store.destinationControlIsCurrent(control)
+        ? (on) => _report(
+            context,
+            store.setDestinationControl(
+              control,
+              on ? control.choices.last.value : control.choices.first.value,
+            ),
+          )
+        : null;
+    bool isOn(DestinationControlVm control) =>
+        control.value == control.choices.last.value;
+
+    Widget state(DestinationControlVm control) => Tooltip(
+      message: control.description,
+      child: control.isOffOn
+          ? ConsoleSwitchRow(
+              label: name(control),
+              value: isOn(control),
+              onChanged: turn(control),
+            )
+          : ConsoleChoicesRow<double>(
+              label: name(control),
+              options: [
+                for (final choice in control.choices)
+                  (choice.value, choice.label),
+              ],
+              selected: control.value,
+              onSelected: store.destinationControlIsCurrent(control)
+                  ? (value) => _report(
+                      context,
+                      store.setDestinationControl(control, value),
+                    )
+                  : null,
+            ),
+    );
+    Widget value(DestinationControlVm control) =>
+        control.readOnly || !control.numeric && control.choices.isEmpty
+        ? ConsoleReadoutRow(
+            label: control.label,
+            value: control.valueLabel ?? '–',
+          )
+        : control.choices.isNotEmpty
+        ? Builder(
+            builder: (anchor) => ConsoleChoiceRow(
+              label: name(control),
+              value: control.valueLabel ?? '–',
+              onTap: store.destinationControlIsCurrent(control)
+                  ? () => _choose(anchor, control)
+                  : null,
+            ),
+          )
+        : _parameter(context, control, name(control));
+    Widget tapped(DestinationControlVm control) => _WithTap(
+      tap: Tooltip(
+        message: 'Tap tempo for ${control.destinationName}',
+        child: ConsoleKey(
+          label: 'Tap',
+          semanticLabel: taps == 1 ? 'Tap tempo' : 'Tap ${control.label}',
+          onPressed: store.destinationControlIsCurrent(control)
+              ? () => _report(context, store.tapDestinationControl(control))
+              : null,
         ),
+      ),
+      child: value(control),
+    );
+    final rest = [
+      for (final control in controls)
+        if (control != selector && control != power) control,
     ];
-    final choice = [
-      if (chooses)
-        Builder(
-          builder: (anchor) => ConsoleChoiceRow(
-            label: 'Effect',
-            semanticLabel: 'Effect type',
-            value: selector.valueLabel ?? 'Choose effect',
-            onTap: store.destinationControlIsCurrent(selector)
-                ? () => _choose(anchor, selector)
-                : null,
-          ),
-        ),
-    ];
-    final state = [
-      for (final control in switches)
-        Tooltip(
-          message: control.description,
-          child: control.isOffOn
-              ? ConsoleSwitchRow(
-                  label: name(control),
-                  value: control.value == control.choices.last.value,
-                  onChanged: store.destinationControlIsCurrent(control)
-                      ? (on) => _report(
-                          context,
-                          store.setDestinationControl(
-                            control,
-                            on
-                                ? control.choices.last.value
-                                : control.choices.first.value,
-                          ),
-                        )
-                      : null,
-                )
-              : ConsoleChoicesRow<double>(
-                  label: name(control),
-                  options: [
-                    for (final choice in control.choices)
-                      (choice.value, choice.label),
-                  ],
-                  selected: control.value,
-                  onSelected: store.destinationControlIsCurrent(control)
-                      ? (value) => _report(
-                          context,
-                          store.setDestinationControl(control, value),
-                        )
-                      : null,
-                ),
-        ),
-    ];
-    final title = controls.first.targetLabel;
-    final setting = values.isEmpty
-        ? null
-        : ConsoleGroup(
-            title: 'Settings',
-            children: [
-              _FxValues(
-                children: [
-                  for (final control in values)
-                    (
-                      name(control),
-                      control.readOnly ||
-                              !control.numeric && control.choices.isEmpty
-                          ? ConsoleReadoutRow(
-                              label: control.label,
-                              value: control.valueLabel ?? '–',
-                            )
-                          : control.choices.isNotEmpty
-                          ? Builder(
-                              builder: (anchor) => _FxPick(
-                                label: name(control),
-                                text: control.valueLabel ?? '–',
-                                onTap: store.destinationControlIsCurrent(control)
-                                    ? () => _choose(anchor, control)
-                                    : null,
-                              ),
-                            )
-                          : _parameter(context, control, name(control)),
-                    ),
-                ],
+    return _FxSurface(
+      frame: frame,
+      height: height,
+      name: chooses
+          ? Builder(
+              builder: (anchor) => _FxNameKey(
+                name: selector.valueLabel ?? 'Choose effect',
+                onTap: store.destinationControlIsCurrent(selector)
+                    ? () => _choose(anchor, selector)
+                    : null,
               ),
-            ],
-          );
-    return _FxGroups(
-      children: low
-          ? [
-              _FxHead(title: title, rows: state, keys: taps),
-              ?setting,
-              _FxHead(title: 'Setup', rows: choice, keys: preset),
-            ]
-          : [
-              _FxHead(
-                title: title,
-                rows: [...choice, ...state],
-                keys: [...preset, ...taps],
+            )
+          : _FxName(controls.first.targetName ?? controls.first.targetLabel),
+      power: power == null
+          ? null
+          : Tooltip(
+              message: power.description,
+              child: ConsoleSwitch(
+                label: name(power),
+                value: isOn(power),
+                onChanged: turn(power),
               ),
-              ?setting,
-            ],
+            ),
+      more: [if (presets) ...fxPresetActions(store, selector.target)],
+      settings: [
+        for (final control in rest)
+          if (binary(control)) state(control),
+        for (final control in rest)
+          if (!binary(control))
+            control.canTapTempo ? tapped(control) : value(control),
+      ],
     );
   }
 
@@ -1193,16 +1416,20 @@ Future<void> _reportFxEdit(
   }
 }
 
-class _LegacyFxDetail extends StatelessWidget {
+class _SlotDetail extends StatelessWidget {
   final FxStore store;
   final FxSlotVm slot;
+  final _FxFrame frame;
+  final double height;
   final ValueChanged<String> onFocus;
 
   /// Opens the value of the focused control.
   final VoidCallback onType;
-  const _LegacyFxDetail({
+  const _SlotDetail({
     required this.store,
     required this.slot,
+    required this.frame,
+    required this.height,
     required this.onFocus,
     required this.onType,
   });
@@ -1214,7 +1441,10 @@ class _LegacyFxDetail extends StatelessWidget {
     final epoch = store.controlAccessEpoch;
     final session = store.controlSession;
     final next = mode.choices.where((c) => c.value != mode.value).singleOrNull;
-    if (next == null || !store.destinationControlIsCurrent(mode)) return;
+    if (next == null || !store.destinationControlIsCurrent(mode)) {
+      InlineFeedbackScope.show(context, 'Not possible now');
+      return;
+    }
     final confirmed = await showConsoleConfirmation(
       context,
       title: 'Switch ${slot.name} to ${next.label}?',
@@ -1275,154 +1505,126 @@ class _LegacyFxDetail extends StatelessWidget {
     }
   }
 
+  Future<void> _tap(BuildContext context) async {
+    final id = store.tapTarget;
+    if (id != null) onFocus(id);
+    final error = await store.tap();
+    if (context.mounted && error != null) {
+      InlineFeedbackScope.show(context, error);
+    }
+  }
+
+  Widget? _power(BuildContext context) {
+    if (slot.effect case final effect?) {
+      final on = effect.on;
+      return Tooltip(
+        message: effect.inserts ?? '',
+        child: ConsoleReasonTap(
+          reason: effect.reason,
+          child: ConsoleSwitch(
+            label: '${slot.name} state${on == null ? ', unknown' : ''}',
+            value: on ?? false,
+            onChanged: effect.reason == null && on != null
+                ? (on) => _reportFxEdit(context, () => effect.set(on))
+                : null,
+          ),
+        ),
+      );
+    }
+    return store.stateControlsSupported
+        ? ConsoleSwitch(
+            label: '${slot.name} on',
+            value: slot.on,
+            onChanged: store.setOn,
+          )
+        : null;
+  }
+
   @override
   Widget build(BuildContext context) {
     final knobs = store.knobs;
-    final presets = [
-      if (slot.presetTarget case final target?)
-        FxPresetActions(store: store, target: target),
-    ];
-    final taps = [
-      if (store.tapVisible)
-        ConsoleKey(
-          expand: true,
-          label: store.tapLabel,
-          onPressed: () async {
-            final id = store.tapTarget;
-            if (id != null) onFocus(id);
-            final error = await store.tap();
-            if (context.mounted && error != null) {
-              InlineFeedbackScope.show(context, error);
-            }
-          },
-        ),
-    ];
+    final banks = store.banks;
     final mode = slot.mode;
-    final owners = mode?.description ?? slot.effect?.inserts ?? '';
-    final choice = [
-      if (store.typeShown)
-        Builder(
-          builder: (anchor) => ConsoleChoiceRow(
-            label: 'Effect',
-            semanticLabel: 'Effect type',
-            value: store.typeLabel(slot.type),
-            onTap: store.typeOptions.isEmpty
-                ? null
-                : () => _chooseType(anchor),
-          ),
-        ),
-      if (mode != null && !mode.readOnly && mode.choices.length == 2)
-        ConsoleChoicesRow<double>(
-          label: mode.label,
-          options: [
-            for (final choice in mode.choices)
-              (choice.value, choice.label),
-          ],
-          selected: mode.value,
-          onSelected: store.destinationControlIsCurrent(mode)
-              ? (_) => _changeMode(context, mode)
-              : null,
-        ),
-    ];
-    final state = [
-      if (slot.effect case final effect?)
-        ConsoleChoicesRow<bool>(
-          label: 'State',
-          semanticLabel: '${slot.name} state',
-          options: const [(true, 'On'), (false, 'Bypassed')],
-          selected: effect.on,
-          unavailableReason: effect.reason,
-          onSelected: effect.reason == null && effect.on != null
-              ? (on) => _reportFxEdit(context, () => effect.set(on))
-              : null,
-        ),
-      if (store.stateControlsSupported) ...[
-        ConsoleSwitchRow(
-          label: 'On',
-          semanticLabel: '${slot.name} on',
-          value: slot.on,
-          onChanged: store.setOn,
-        ),
-        ConsoleSwitchRow(
-          label: 'Bypass',
-          semanticLabel: 'Bypass ${slot.name}',
-          value: slot.bypass,
-          onChanged: store.setBypass,
-        ),
-      ],
-    ];
-    final path = slot.processorMeters.isEmpty ? null : _FxSignalPath(slot);
-    final note = owners.isEmpty ? null : owners;
-    final setting = knobs.isEmpty && store.banks.isEmpty
+    final next = mode == null || mode.readOnly || mode.choices.length != 2
         ? null
-        : ConsoleGroup(
-            title: 'Settings',
-            children: [
-              if (store.banks.isNotEmpty)
-                ConsoleChoicesRow<String>(
-                  label: 'Side',
-                  options: [for (final bank in store.banks) (bank, bank)],
-                  selected: store.bank,
-                  onSelected: store.selectBank,
-                ),
-              if (store.canLinkBanks)
-                Semantics(
-                  hint: 'Apply new edits to both banks',
-                  child: ConsoleSwitchRow(
-                    label: 'Link ${store.banks.join('/')}',
-                    value: store.banksLinked,
-                    onChanged: (_) => store.toggleBankLink(),
-                  ),
-                ),
-              if (knobs.isNotEmpty)
-                _FxValues(
-                  children: [
-                    for (final knob in knobs)
-                      (
-                        knob.label,
-                        _MixerName(
-                          name: knob.nativeLabel,
-                          child: knob.choices.isNotEmpty
-                            ? _FxPick(
-                                label: knob.label,
-                                text: knob.text,
-                                onTap: knob.enabled
-                                    ? () {
-                                        onFocus(knob.id);
-                                        onType();
-                                      }
-                                    : null,
-                              )
-                            : _parameter(context, knob),
-                        ),
-                      ),
-                  ],
-                ),
-            ],
-          );
-    return _FxGroups(
-      children: _low(context)
-          ? [
-              _FxHead(
-                title: slot.name,
-                note: note,
-                path: path,
-                rows: state,
-                keys: taps,
+        : mode.choices.where((c) => c.value != mode.value).singleOrNull;
+    final tapId = store.tapVisible ? store.tapTarget : null;
+    Widget tapKey() => ConsoleKey(
+      label: store.tapLabel,
+      onPressed: () => _tap(context),
+    );
+    Widget setting(FxKnobVm knob) {
+      final row = _MixerName(
+        name: knob.nativeLabel,
+        child: knob.choices.isNotEmpty
+            ? ConsoleChoiceRow(
+                label: knob.label,
+                value: knob.text,
+                onTap: knob.enabled
+                    ? () {
+                        onFocus(knob.id);
+                        onType();
+                      }
+                    : null,
+              )
+            : _parameter(context, knob),
+      );
+      return knob.id == tapId ? _WithTap(tap: tapKey(), child: row) : row;
+    }
+
+    return _FxSurface(
+      frame: frame,
+      height: height,
+      name: store.typeShown
+          ? Builder(
+              builder: (anchor) => _FxNameKey(
+                name: store.typeLabel(slot.type),
+                onTap: store.typeOptions.isEmpty
+                    ? null
+                    : () => _chooseType(anchor),
               ),
-              ?setting,
-              _FxHead(title: 'Setup', rows: choice, keys: presets),
-            ]
-          : [
-              _FxHead(
-                title: slot.name,
-                note: note,
-                path: path,
-                rows: [...choice, ...state],
-                keys: [...presets, ...taps],
-              ),
-              ?setting,
-            ],
+            )
+          : _FxName(store.typeLabel(slot.type)),
+      power: _power(context),
+      more: [
+        if (slot.presetTarget case final target?)
+          ...fxPresetActions(store, target),
+        if (mode != null && next != null)
+          ConsoleMoreAction(
+            'Switch to ${next.label}',
+            Icons.swap_horiz,
+            (_) => _changeMode(context, mode),
+          ),
+        if (store.stateControlsSupported)
+          ConsoleMoreAction(
+            'Bypass ${slot.name}',
+            Icons.block,
+            (_) => store.setBypass(!slot.bypass),
+            on: slot.bypass,
+          ),
+        if (store.canLinkBanks)
+          ConsoleMoreAction(
+            'Link ${banks.join('/')}',
+            Icons.link,
+            (_) => store.toggleBankLink(),
+            on: store.banksLinked,
+          ),
+      ],
+      levels: slot.processorMeters.isEmpty ? null : _FxLevels(slot),
+      side: banks.isEmpty
+          ? null
+          : ConsoleChoicesRow<String>(
+              label: 'Side',
+              options: [for (final bank in banks) (bank, bank)],
+              selected: store.bank,
+              onSelected: store.selectBank,
+            ),
+      settings: [
+        for (final knob in knobs) setting(knob),
+        // The setting it belongs to is on the other side.
+        if (store.tapVisible && !knobs.any((knob) => knob.id == tapId))
+          tapKey(),
+      ],
     );
   }
 
@@ -1458,104 +1660,6 @@ class _LegacyFxDetail extends StatelessWidget {
   );
 }
 
-/// Whether a phone lies on its side. What is set during a show then comes
-/// first, and what is chosen before it comes last.
-bool _low(BuildContext context) =>
-    AppDesign.landscapePhone(MediaQuery.sizeOf(context));
-
-/// What an effect has beside its values. Nothing without any of it.
-class _FxHead extends StatelessWidget {
-  final String title;
-  final String? note;
-  final Widget? path;
-  final List<Widget> rows, keys;
-  const _FxHead({
-    required this.title,
-    required this.rows,
-    required this.keys,
-    this.note,
-    this.path,
-  });
-
-  bool get isEmpty =>
-      note == null && path == null && rows.isEmpty && keys.isEmpty;
-
-  @override
-  Widget build(BuildContext context) => ConsoleGroup(
-    title: title,
-    note: note,
-    children: [
-      ?path,
-      if (rows.isNotEmpty || keys.isNotEmpty)
-        _FxRows(
-          children: [
-            ...rows,
-            if (keys.isNotEmpty) ConsoleKeys(fill: true, children: keys),
-          ],
-        ),
-    ],
-  );
-}
-
-/// The surfaces of the selected effect.
-class _FxGroups extends StatelessWidget {
-  final List<Widget> children;
-  const _FxGroups({required this.children});
-
-  @override
-  Widget build(BuildContext context) => Column(
-    mainAxisSize: MainAxisSize.min,
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    spacing: AppDesign.spaceMd,
-    children: [
-      for (final child in children)
-        if (child is! _FxHead || !child.isEmpty) child,
-    ],
-  );
-}
-
-/// The rows above the settings of an effect. Two stand beside each other where
-/// one alone would be too wide.
-class _FxRows extends StatelessWidget {
-  final List<Widget> children;
-  const _FxRows({required this.children});
-
-  @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, box) {
-      final columns =
-          box.maxWidth >=
-              MediaQuery.textScalerOf(
-                context,
-              ).scale(AppDesign.twoColumnBreakpoint)
-          ? 2
-          : 1;
-      return Column(
-        mainAxisSize: MainAxisSize.min,
-        spacing: AppDesign.spaceSm,
-        children: [
-          for (var from = 0; from < children.length; from += columns)
-            // Keys left over at the end share the whole width.
-            if (from == children.length - 1 && children[from] is ConsoleKeys)
-              children[from]
-            else
-              Row(
-                spacing: AppDesign.spaceLg,
-                children: [
-                  for (var i = from; i < from + columns; i++)
-                    Expanded(
-                      child: i < children.length
-                          ? children[i]
-                          : const SizedBox.shrink(),
-                    ),
-                ],
-              ),
-        ],
-      );
-    },
-  );
-}
-
 /// Tells the mixer's own name of a value, which its manual uses. A long press
 /// does not show it, as that is how a drag may begin.
 class _MixerName extends StatelessWidget {
@@ -1577,117 +1681,6 @@ class _MixerName extends StatelessWidget {
       ),
     );
   }
-}
-
-/// Value rows in as many columns as leave each its whole name.
-class _FxValues extends StatelessWidget {
-  final List<(String name, Widget row)> children;
-  const _FxValues({required this.children});
-
-  @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, box) {
-      const gap = AppDesign.spaceLg;
-      final scaler = MediaQuery.textScalerOf(context);
-      final painter = TextPainter(
-        textDirection: TextDirection.ltr,
-        textScaler: scaler,
-        maxLines: 1,
-      );
-      var widest = 0.0;
-      for (final (name, _) in children) {
-        painter
-          ..text = TextSpan(
-            text: name,
-            style: consoleTextStyle(context, ConsoleTextRole.body),
-          )
-          ..layout();
-        widest = math.max(widest, painter.width);
-      }
-      painter.dispose();
-      int fitting(double name) {
-        final least = math.max(
-          _valueColumnWidth,
-          // Beside the name stands a value like "1.25 kHz".
-          name + AppDesign.spaceSm + scaler.scale(AppDesign.touchTarget * 1.5),
-        );
-        return ((box.maxWidth + gap) / (least + gap)).floor();
-      }
-
-      // Two columns are worth a long name that is a little smaller.
-      final fit = math.max(
-        fitting(widest),
-        math.min(2, fitting(widest * ConsoleShrink.least)),
-      );
-      final calm = (box.maxWidth / _widestValueColumn).round();
-      final columns = math.max(1, math.min(fit, math.max(2, calm)));
-      final height = ConsoleSlider.rowHeight(context);
-      return Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (var from = 0; from < children.length; from += columns)
-            Row(
-              spacing: gap,
-              children: [
-                for (var i = from; i < from + columns; i++)
-                  Expanded(
-                    child: i < children.length
-                        ? ConstrainedBox(
-                            constraints: BoxConstraints(minHeight: height),
-                            child: Align(child: children[i].$2),
-                          )
-                        : const SizedBox.shrink(),
-                  ),
-              ],
-            ),
-        ],
-      );
-    },
-  );
-}
-
-/// A choice among the value rows. The name and the value are at the same ends
-/// as those of the others.
-class _FxPick extends StatelessWidget {
-  final String label, text;
-  final VoidCallback? onTap;
-  const _FxPick({required this.label, required this.text, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) => ConsoleKey(
-    expand: true,
-    label: text,
-    semanticLabel: '$label, $text',
-    horizontalPadding: AppDesign.spaceSm,
-    glyph: LayoutBuilder(
-      builder: (context, box) => Row(
-        spacing: AppDesign.spaceSm,
-        children: [
-          Expanded(
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: ConsoleText(
-                label,
-                role: ConsoleTextRole.body,
-                tone: ConsoleTextTone.muted,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-          ),
-          // A short value leaves its room to the name.
-          ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: box.maxWidth / 2),
-            child: ConsoleShrink(
-              child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis),
-            ),
-          ),
-          const ConsoleSelectArrow(),
-        ],
-      ),
-    ),
-    onPressed: onTap,
-  );
 }
 
 double? _resetFraction(double min, double max, {Object? nativeDefault}) {
