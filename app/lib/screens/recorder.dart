@@ -1465,7 +1465,7 @@ class _RecorderPageState extends State<RecorderPage> {
         // Sticks are often sold with a file system that ends at 4 GB.
         FileSystemException(:final osError?)
             when osError.errorCode == (Platform.isWindows ? 223 : 27) =>
-          'That disk cannot hold a file this large. Format it as exFAT or '
+          'That disk cannot hold a file this large. Use one with exFAT, or '
               'export the tracks.',
         FileSystemException(:final path?, :final osError?) =>
           '${osError.message} ($path).',
