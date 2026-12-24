@@ -119,6 +119,8 @@ pub const SILENT_AFTER: Duration = Duration::from_secs(2);
 /// Mixers stop to report changes ten seconds after the last request, and that
 /// one can be five seconds old when the sleep starts.
 pub const SLEPT_AFTER: Duration = Duration::from_secs(4);
+/// Faders wait at most this long for the levels to be read again after that.
+pub const LEVELS_AGAIN: Duration = Duration::from_secs(3);
 /// How long the mixer has to answer when somebody waits for the verdict.
 pub const LINK_CHECK_TIMEOUT: Duration = Duration::from_secs(1);
 /// Pause after a missed answer in such a check.

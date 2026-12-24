@@ -1170,6 +1170,12 @@ class EngineState {
   /// The connected mixer has not answered for about two seconds. The connection
   /// goes on: this ends with the next answer, or the connection is lost.
   bool mixerSilent = false;
+
+  /// The engine slept, and reads the levels again.
+  bool unread = false;
+
+  /// Counts the answers to what this client said about itself.
+  int hellos = 0;
   String linkName = '';
   String error = '';
 
@@ -1455,6 +1461,7 @@ class EngineState {
     _sourceSockets = const {};
     linkState = '';
     mixerSilent = false;
+    unread = false;
     linkName = '';
     linkIp = '';
     model = '';
@@ -1684,6 +1691,7 @@ class EngineState {
         canLeadSelection = false;
         return awaitClientPolicy();
       case 'hello':
+        hellos++;
         // The full catalogue and any private policy precede this ack on
         // the host's ordered control lane, including on a legacy host.
         if (!_waitingForHello || !_hostStateSeen || !capsReady ||
@@ -2406,6 +2414,7 @@ class EngineState {
         linkState = (e['state'] as String?) ?? linkState;
         prepared = e['offline'] == true;
         mixerSilent = linkState == 'connected' && e['silent'] == true;
+        unread = linkState == 'connected' && e['unread'] == true;
         if (linkState != 'connected') {
           _dropKept();
           loadProgress = null;

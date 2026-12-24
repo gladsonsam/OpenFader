@@ -60,6 +60,7 @@ fn examples() -> Vec<(String, Value)> {
                 fs: 48000,
                 latency_ms: 1.2,
                 silent: false,
+                unread: false,
                 offline: false,
             },
         ),

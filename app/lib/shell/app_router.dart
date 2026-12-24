@@ -1438,11 +1438,54 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             defaultTargetPlatform == TargetPlatform.iOS);
     if (_resting == resting) return;
     _resting = resting;
+    if (!resting) _waitForLevels();
     unawaited(_tellQuiet());
     if (_shellLoop?.isActive != true) return;
     _restartLoop();
     if (!resting) unawaited(_tick());
   }
+
+  /// The page shows levels from before a sleep. Nobody can grab them until they
+  /// have been read again.
+  final _oldLevels = ValueNotifier(false);
+  final _backFor = Stopwatch();
+
+  /// The answers there were before the engine heard that somebody looks again.
+  /// What it knows about the sleep comes before the next one.
+  int? _hellosBefore;
+
+  void _waitForLevels() {
+    final engine = widget.store.engine;
+    if (!engine.connected || engine.driver == 'sim') return;
+    _hellosBefore = engine.hellos;
+    _backFor
+      ..reset()
+      ..start();
+    _oldLevels.value = true;
+  }
+
+  void _followLevels() {
+    final engine = widget.store.engine;
+    if (_hellosBefore case final before?
+        when engine.hellos != before ||
+            !engine.connected ||
+            widget.store.hostLost ||
+            _backFor.elapsed > const Duration(seconds: 3)) {
+      _hellosBefore = null;
+      _backFor.stop();
+    }
+    _oldLevels.value =
+        _hellosBefore != null || engine.connected && engine.unread;
+  }
+
+  Widget _onceRead(Widget page) => ValueListenableBuilder(
+    valueListenable: _oldLevels,
+    builder: (context, old, page) => AbsorbPointer(
+      absorbing: old && _mixerPages.contains(_tab),
+      child: page,
+    ),
+    child: page,
+  );
 
   /// The recorder of a host does not need this device.
   bool get _recorderUsed =>
@@ -1500,6 +1543,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       _restWhenAway();
       unawaited(_tellQuiet());
       await widget.store.pollMeters();
+      _followLevels();
       _settings.pollTalkback();
       _monitor.poll();
       _fx.syncMeters();
@@ -1562,6 +1606,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _views.dispose();
     _lastView?.dispose();
     _ownStatus.dispose();
+    _oldLevels.dispose();
     _mixer.dispose();
     _channelFocus.dispose();
     _fxReadout.dispose();
@@ -2543,12 +2588,14 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                         waiting: away,
                         child: () => away
                             ? _mixAway()
-                            : MixerPage(
-                                controller: _mixer,
-                                embedded: true,
-                                personalMix: true,
-                                personalMixValid: () => _personalMix.valid,
-                                onNavigate: (_) {},
+                            : _onceRead(
+                                MixerPage(
+                                  controller: _mixer,
+                                  embedded: true,
+                                  personalMix: true,
+                                  personalMixValid: () => _personalMix.valid,
+                                  onNavigate: (_) {},
+                                ),
                               ),
                       ),
                     )
@@ -2600,8 +2647,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                 !_sideToolbar &&
                 _tab != AppTab.mixer &&
                 !(narrow && _tab == AppTab.channel),
-            child: _besideToolbar(
-              _pageFor(_tab, store),
+            child: _onceRead(
+              _besideToolbar(
+                _pageFor(_tab, store),
+              ),
             ),
           );
           return shell;

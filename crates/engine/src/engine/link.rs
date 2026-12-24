@@ -268,6 +268,7 @@ impl Engine {
             fs: link.fs,
             latency_ms: link.latency_ms,
             silent: link.state == "connected" && self.silent.load(Ordering::Acquire),
+            unread: link.state == "connected" && self.unread.load(Ordering::Acquire) != 0,
             offline: link.offline,
         }
     }
@@ -306,7 +307,33 @@ impl Engine {
         // The reports first, so that no change falls between them and the reads.
         self.active_drv().renew_reports();
         self.repair_dirty.store(true, Ordering::Release);
+        self.read_levels_again();
         self.check_link();
+    }
+
+    /// Somebody may have moved the faders meanwhile. Clients hear when the
+    /// levels and mutes are right again, so that nobody grabs an old one.
+    fn read_levels_again(&self) {
+        let Some(engine) = self.me.get().and_then(Weak::upgrade) else {
+            return;
+        };
+        if !self.active_drv().is_hardware() || self.link.read().unwrap().state != "connected" {
+            return;
+        }
+        let run = u64::from(self.now_ms()).max(1);
+        self.unread.store(run, Ordering::Release);
+        self.broadcast(self.link_message_cached());
+        tokio::spawn(async move {
+            let _ = tokio::time::timeout(LEVELS_AGAIN, engine.reread_levels()).await;
+            // After another sleep the next run says it.
+            if engine
+                .unread
+                .compare_exchange(run, 0, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+            {
+                engine.broadcast(engine.link_message_cached());
+            }
+        });
     }
 
     /// Find out now whether the mixer still answers.
