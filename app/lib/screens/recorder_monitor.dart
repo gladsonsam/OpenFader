@@ -402,59 +402,9 @@ class RecorderMonitorPanel extends StatelessWidget {
             ),
           ],
         ),
-        ConsoleGroup(
-          title: 'Diagnostics',
-          end: Builder(
-            builder: (anchor) => ConsoleKey(
-              label: 'Show',
-              semanticLabel: 'Show diagnostics',
-              onPressed: () => showAnchoredPopover<void>(
-                label: 'Diagnostics',
-                anchor,
-                (_) => _DiagnosticsPopover(store: controller.store),
-                width: 260,
-              ),
-            ),
-          ),
-        ),
       ],
     );
   }
-}
-
-class _DiagnosticsPopover extends StatelessWidget {
-  const _DiagnosticsPopover({required this.store});
-  final RecorderStore store;
-
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([store, store.live]),
-    builder: (context, _) {
-      final monitor = store.state['monitor'] is Map
-          ? store.state['monitor'] as Map
-          : const <String, dynamic>{};
-      return Padding(
-        padding: AppDesign.panelPadding,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            for (final (label, key) in const [
-              ('Lost', 'dropped_frames'),
-              ('Missing', 'underrun_frames'),
-              ('Clipped', 'clipped_frames'),
-              ('Waiting', 'queue_frames'),
-            ])
-              _DiagnosticRow(label: label, value: _counter(monitor[key])),
-            _DiagnosticRow(
-              label: 'Clock drift',
-              value: _drift(monitor['drift_ppm']),
-            ),
-          ],
-        ),
-      );
-    },
-  );
 }
 
 /// A problem the user should read, shown in body text with an icon rather
@@ -651,30 +601,6 @@ class _PeakMeter extends StatelessWidget {
   }
 }
 
-class _DiagnosticRow extends StatelessWidget {
-  const _DiagnosticRow({required this.label, required this.value});
-
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: AppDesign.spaceXs),
-    child: Row(
-      children: [
-        Expanded(
-          child: ConsoleText(
-            label,
-            role: ConsoleTextRole.caption,
-            tone: ConsoleTextTone.muted,
-          ),
-        ),
-        ConsoleText(value, role: ConsoleTextRole.parameterValue),
-      ],
-    ),
-  );
-}
-
 class _MonitorChannel {
   _MonitorChannel({
     required this.enabled,
@@ -789,13 +715,6 @@ String? _monitorError(Map monitor) {
   final error = monitor['error'];
   return error is String && error.trim().isNotEmpty ? error : null;
 }
-
-String _counter(dynamic value) =>
-    value is num && value >= 0 ? value.toInt().toString() : '—';
-
-String _drift(dynamic value) => value is num && value.isFinite
-    ? '${value.toDouble().toStringAsFixed(1)} ppm'
-    : '—';
 
 String _panLabel(double pan) => pan.abs() < .01
     ? 'C'

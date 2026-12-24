@@ -6,10 +6,27 @@ import '../core/file_dialog.dart';
 import '../core/mixer_check.dart';
 import '../core/provider_diagnostics.dart';
 import '../screens/debug.dart';
+import '../screens/recorder_monitor.dart' show recorderMonitorSupported;
 import 'store_adapter.dart';
 
 class ShellDebugStore extends ShellStoreAdapter implements DebugStore {
-  ShellDebugStore(super.app);
+  ShellDebugStore(super.app, {required this.recorder});
+
+  /// What the recorder says about itself, empty without one.
+  final Map<String, dynamic> Function() recorder;
+
+  DebugSection? get _monitor {
+    final state = recorder();
+    final monitor = state['monitor'];
+    if (monitor is! Map || !recorderMonitorSupported(state)) return null;
+    final drift = monitor['drift_ppm'];
+    return DebugSection(title: 'monitor', lines: [
+      'active=${monitor['active'] == true}',
+      'lost=${monitor['dropped_frames'] ?? 0} missing=${monitor['underrun_frames'] ?? 0}',
+      'clipped=${monitor['clipped_frames'] ?? 0} waiting=${monitor['queue_frames'] ?? 0}',
+      'drift=${drift is num && drift.isFinite ? '${drift.toStringAsFixed(1)} ppm' : '—'}',
+    ]);
+  }
 
   int _tick = 0;
 
@@ -73,6 +90,7 @@ class ShellDebugStore extends ShellStoreAdapter implements DebugStore {
           'scenes=${engine.scenes.length} fx=${engine.fx.length} routing=${engine.routing.length}',
           'gr=${engine.grGate.length}/${engine.grComp.length} spectrum=${engine.spectrum.length}',
         ]),
+        ?_monitor,
         if (engine.error.isNotEmpty)
           DebugSection(title: 'error', lines: [engine.error]),
       ];
