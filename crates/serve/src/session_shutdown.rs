@@ -27,12 +27,7 @@ async fn finalize_with_annotations(
             .into());
     }
     if let Some(service) = annotations {
-        let result = service.flush_all().await;
-        if result["durable"] != true {
-            return Err(
-                "Audio finalized but pending annotation durability prevents shutdown".into(),
-            );
-        }
+        service.finish().await;
     }
     let response = recorder.request(serde_json::json!({"op":"shutdown"})).await;
     if response["ok"] != true {

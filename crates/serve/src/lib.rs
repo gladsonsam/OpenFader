@@ -66,6 +66,8 @@ use hyper_util::{
 };
 use tokio::sync::{mpsc, Mutex, Notify};
 
+use recording_annotations::AnnotationService;
+
 pub use openfader_engine::{LOCK_TTL, PARAM_POLL_INTERVAL};
 
 /// How often a client that holds a signal is asked for an answer.
@@ -833,7 +835,9 @@ async fn recorder_request(
     if part && request["op"] != "state" {
         return part_reply();
     }
-    let automatic_permit = if app.remote_audience && request["op"] == "command" {
+    // Whoever sees the recorder may see the markers of its takes.
+    let looks = request["command"]["action"] == "list_markers";
+    let automatic_permit = if app.remote_audience && request["op"] == "command" && !looks {
         let Some(permit) =
             remote_token(&app, &headers).and_then(|value| app.remote.access.recorder_permit(value))
         else {
@@ -879,34 +883,42 @@ async fn recorder_request(
             ),
         );
     }
-    let is_stop = request["op"] == "command"
+    let markers = app
+        .automation
+        .as_ref()
+        .and_then(automation::Automation::annotation_service);
+    if let Some(action) = request["command"]["action"]
+        .as_str()
+        .filter(|action| AnnotationService::is_marker_action(action))
+    {
+        // These do not wait for the recorder and leave its devices alone.
+        let command = &request["command"];
+        let value = match &markers {
+            Some(service) => {
+                let id = command["request_id"].as_str().unwrap_or("");
+                service.request(id, action, &command["args"]).await
+            }
+            None => serde_json::json!({"ok":false,"error":"Markers are not available"}),
+        };
+        return (StatusCode::OK, Json(value));
+    }
+    let is_state = request["op"] == "state";
+    let starts_or_stops = request["op"] == "command"
         && matches!(
             request["command"]["action"].as_str(),
-            Some("stop" | "stop_recording")
+            Some("start_recording" | "stop" | "stop_recording")
         );
-    let is_start = request["op"] == "command" && request["command"]["action"] == "start_recording";
     let mut value = app
         .recorder
         .as_ref()
         .unwrap()
         .request_with_permit(request, automatic_permit)
         .await;
-    if value["ok"] == true {
-        if let Some(automation) = &app.automation {
-            if is_stop {
-                let flush = automation.flush_annotations().await;
-                if flush["durable"] != true {
-                    value["ok"] = serde_json::json!(false);
-                    value["error"] = serde_json::json!(
-                        "Audio stopped but annotation durability is not confirmed"
-                    );
-                }
-                value["annotations"] = flush;
-            } else if is_start {
-                if let Some(service) = automation.annotation_service() {
-                    value["annotations"] = service.reconcile().await;
-                }
-            }
+    if let Some(service) = &markers {
+        if is_state && value.is_object() {
+            value["markers"] = service.markers();
+        } else if starts_or_stops {
+            service.wake();
         }
     }
     if part {
@@ -975,14 +987,8 @@ async fn desktop_shutdown(
         );
     };
     if let Some(automation) = &app.automation {
-        let annotations = automation.flush_annotations().await;
-        if annotations["durable"] != true {
-            return (
-                StatusCode::CONFLICT,
-                Json(
-                    serde_json::json!({"ok":false,"error":"Pending annotation durability prevents host shutdown","annotations":annotations}),
-                ),
-            );
+        if let Some(service) = automation.annotation_service() {
+            service.finish().await;
         }
     }
     let result = recorder.request(serde_json::json!({"op":"shutdown"})).await;

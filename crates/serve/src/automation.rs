@@ -16,7 +16,10 @@ use openfader_engine::{ClientHandle, Engine};
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, watch, Notify};
 
-use crate::{error_reply, recorder::Recorder, recorder_authorized, AppState};
+use crate::{
+    error_reply, recorder::Recorder, recorder_authorized, recording_annotations::AnnotationService,
+    AppState,
+};
 
 mod lanes;
 use lanes::{Lanes, Turn};
@@ -156,7 +159,7 @@ pub(crate) struct Automation {
     /// Rings when a request is admitted or refused.
     admitted: Arc<Notify>,
     jobs: mpsc::Sender<Job>,
-    annotations: Option<crate::recording_annotations::AnnotationService>,
+    annotations: Option<AnnotationService>,
 }
 struct Job {
     id: String,
@@ -194,14 +197,10 @@ impl Automation {
                 .as_ref()
                 .zip(crate::recorder::data_dir())
                 .map(|(recorder, root)| {
-                    crate::recording_annotations::AnnotationService::start(
-                        engine.clone(),
-                        recorder.clone(),
-                        root,
-                    )
+                    AnnotationService::start(engine.clone(), recorder.clone(), root)
                 });
         #[cfg(test)]
-        let annotations: Option<crate::recording_annotations::AnnotationService> = None;
+        let annotations: Option<AnnotationService> = None;
         let recorder_annotations = annotations.clone();
         let (jobs, mut rx) = mpsc::channel::<Job>(RUNNING);
         clock();
@@ -214,10 +213,7 @@ impl Automation {
                 }
                 if job.request["action"] == "recorder" {
                     let annotation_action = job.request["args"]["action"].as_str().unwrap_or("");
-                    if matches!(
-                        annotation_action,
-                        "annotate" | "list_annotations" | "export_sections" | "analyze_channels"
-                    ) {
+                    if AnnotationService::answers(annotation_action) {
                         let service = recorder_annotations.clone();
                         tokio::spawn(async move {
                             let result = match service {
@@ -251,28 +247,17 @@ impl Automation {
                     match submitted {
                         Ok(reply) => {
                             let annotations = recorder_annotations.clone();
-                            let is_stop = matches!(
-                                job.request["args"]["action"].as_str(),
-                                Some("stop" | "stop_recording")
+                            let starts_or_stops = matches!(
+                                annotation_action,
+                                "start_recording" | "stop" | "stop_recording"
                             );
-                            let is_start = job.request["args"]["action"] == "start_recording";
                             tokio::spawn(async move {
-                                let mut result = reply.await.unwrap_or_else(
+                                let result = reply.await.unwrap_or_else(
                                     |_| json!({"error":"recorder worker unavailable"}),
                                 );
-                                if is_stop && result["ok"] == true {
+                                if starts_or_stops {
                                     if let Some(service) = &annotations {
-                                        let flush = service.flush_all().await;
-                                        if flush["durable"] != true {
-                                            result["ok"] = json!(false);
-                                            result["error"] = json!("Audio stopped but annotation durability is not confirmed; inspect retained source evidence");
-                                        }
-                                        result["annotations"] = flush;
-                                    }
-                                }
-                                if is_start && result["ok"] == true {
-                                    if let Some(service) = &annotations {
-                                        result["annotations"] = service.reconcile().await;
+                                        service.wake();
                                     }
                                 }
                                 let result = outcome_receipt(&job.id, result);
@@ -294,17 +279,8 @@ impl Automation {
         }
     }
 
-    pub(crate) fn annotation_service(
-        &self,
-    ) -> Option<crate::recording_annotations::AnnotationService> {
+    pub(crate) fn annotation_service(&self) -> Option<AnnotationService> {
         self.annotations.clone()
-    }
-
-    pub(crate) async fn flush_annotations(&self) -> Value {
-        match &self.annotations {
-            Some(service) => service.flush_all().await,
-            None => json!({"ok":true,"durable":true,"available":false}),
-        }
     }
 
     /// Requests come on connections of their own and can overtake each other.

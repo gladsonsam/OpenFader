@@ -238,6 +238,21 @@ Current feedback contracts:
 | Saved take | `recorder takes`: `takes[].id`, `manifest.sample_rate`, `channels`, `frames`, `complete`, `segments[]`; duration can be derived from frames/rate. New takes expose a persisted `recording_clock` with callback-observed sample zero (OS monotonic and UTC), captured and durable `committed_frames`; driver/ADC latency remains unknown. `take_storage_bytes` is a measured logical file-size sum for `take_storage_id`, with an explicit scan error when unavailable. |
 | Stop/finalization | Await the correlated recorder command response and inspect `ok`/errors and take completeness. The automation envelope's `completed` adds no stronger filesystem guarantee than the owning recorder's result. Physical flush/finalization and monitor continuity require the target-device rehearsal. Await host shutdown separately. |
 
+## Markers of a recording
+
+Four recorder actions work with the markers of a take, also while it is recorded
+or played:
+
+- `list_markers {take_id}` returns `revision` and `markers`, each with `id`,
+  `frame`, `label`, `kind` (`manual`, `snapshot` or `scene`) and `slot`.
+- `annotate {label, take_id, frame}` adds one. Without `frame` it marks the
+  active recording at this moment. With `frame` the take must be finished.
+- `rename_marker {take_id, id, label}` and `delete_marker {take_id, id}` work with
+  any marker. The observed event stays in the take.
+
+`markers` in the recorder state gives a revision for each take that has or had
+markers. It grows with every change.
+
 ## Native Companion bridge and recording markers
 
 The loadable native module, installation steps, feedback schema and optional

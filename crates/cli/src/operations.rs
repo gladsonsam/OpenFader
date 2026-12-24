@@ -39,6 +39,9 @@ pub const RECORDER_ACTIONS: &[&str] = &[
     "probe_output",
     "annotate",
     "list_annotations",
+    "list_markers",
+    "rename_marker",
+    "delete_marker",
     "export_sections",
     "analyze_channels",
 ];

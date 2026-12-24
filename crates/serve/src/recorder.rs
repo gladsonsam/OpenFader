@@ -2382,6 +2382,9 @@ async fn worker_with_config(
                                     | "set_track_mix"
                                     | "annotate"
                                     | "list_annotations"
+                                    | "list_markers"
+                                    | "rename_marker"
+                                    | "delete_marker"
                                     | "export_sections"
                                     | "analyze_channels"
                             ) {
