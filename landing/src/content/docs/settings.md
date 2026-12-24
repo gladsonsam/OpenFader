@@ -91,4 +91,4 @@ None of these change anything on the mixer.
 - **Report a bug** and **Request a feature** open the project's issue pages.
 - **Diagnostics** shows the connection and checks your mixer.
 - **Export diagnostics** creates a file with the versions of the app, the engine and your system, app settings, counts and the last errors since the app started, to attach to a bug report. It contains no mixer addresses and no mix contents.
-- **About OpenFader** has **Source code** and **Contributors**, which open the project pages, and **Licences & credits**.
+- **About OpenFader** has **Source code** and **Contributors**, which open the project pages, and **Licences & credits**, which lists the software in OpenFader and its licences.

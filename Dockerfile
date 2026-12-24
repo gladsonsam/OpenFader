@@ -47,6 +47,7 @@ COPY --from=rust-builder /src/target/release/openfader-cli /usr/local/bin/openfa
 COPY --from=rust-builder /src/target/release/openfader-capture-helper /usr/local/bin/openfader-capture-helper
 COPY --from=web-builder /src/app/build/web/ /usr/local/share/openfader/web/
 COPY LICENSE /usr/local/share/openfader/LICENSE
+COPY app/assets/licences/licences.txt /usr/local/share/openfader/licences.txt
 
 ENV PORT=8080 \
     APP_PORT=8845 \

@@ -42,6 +42,7 @@ flutter:
   assets:
     - assets/brand/open-fader-logo-32.png
     - assets/brand/open-fader-logo-256.png
+    - assets/licences/licences.txt
   fonts:
     - family: Barlow
       fonts:
