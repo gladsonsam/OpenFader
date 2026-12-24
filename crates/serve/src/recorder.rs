@@ -2022,7 +2022,7 @@ async fn worker_with_config(
                             o.insert("recording_reason".into(), json!(recording_reason));
                             o.insert(
                                 "capabilities".into(),
-                                json!({"recording":recording_reason.is_none(),"soundcheck":cached_backend.as_ref().is_some_and(|(_, available)| *available), "prepare_playback":backend.is_some() || backend_task.is_some(), "listen":backend.is_some() || backend_task.is_some(), "play": backend.is_some(), "pause": backend.is_some(), "seek": backend.is_some(), "loop": backend.is_some(), "start_at": backend.is_some() || backend_task.is_some(), "track_mix": backend.is_some() || backend_task.is_some(), "export_part": true, "monitor": cfg!(windows)}),
+                                json!({"recording":recording_reason.is_none(),"soundcheck":cached_backend.as_ref().is_some_and(|(_, available)| *available), "prepare_playback":backend.is_some() || backend_task.is_some(), "listen":backend.is_some() || backend_task.is_some(), "play": backend.is_some(), "pause": backend.is_some(), "seek": backend.is_some() || backend_task.is_some(), "loop": backend.is_some() || backend_task.is_some(), "start_at": backend.is_some() || backend_task.is_some(), "track_mix": backend.is_some() || backend_task.is_some(), "export_part": true, "monitor": cfg!(windows)}),
                             );
                         }
                         v
@@ -2384,6 +2384,7 @@ async fn worker_with_config(
                                     | "list_annotations"
                                     | "list_markers"
                                     | "rename_marker"
+                                    | "move_marker"
                                     | "delete_marker"
                                     | "export_sections"
                                     | "analyze_channels"

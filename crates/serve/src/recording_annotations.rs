@@ -1183,6 +1183,15 @@ impl Inner {
         change: AnnotationChange,
     ) -> io::Result<Value> {
         let (dir, journal, markers, revision) = self.read_markers(take)?;
+        if let AnnotationChange::Move(frame) = change {
+            let manifest = openfader_audio::read_manifest(&dir)?;
+            if !manifest.complete {
+                return Err(invalid("This take is not finished"));
+            }
+            if frame >= manifest.frames {
+                return Err(invalid("The marker lies after the end of the take"));
+            }
+        }
         let edit = AnnotationEdit {
             request_id: id.into(),
             event_id: event_id.clone(),
@@ -1419,7 +1428,7 @@ impl AnnotationService {
     pub fn is_marker_action(action: &str) -> bool {
         matches!(
             action,
-            "annotate" | "list_markers" | "rename_marker" | "delete_marker"
+            "annotate" | "list_markers" | "rename_marker" | "move_marker" | "delete_marker"
         )
     }
     /// Whether this service answers this recorder action.
@@ -1537,6 +1546,7 @@ impl AnnotationService {
             "annotate" => &["label", "source", "take_id", "frame"],
             "list_markers" => &["take_id"],
             "rename_marker" => &["take_id", "id", "label"],
+            "move_marker" => &["take_id", "id", "frame"],
             "delete_marker" => &["take_id", "id"],
             "list_annotations" => &["take_id"],
             "export_sections" => &[
@@ -1576,6 +1586,10 @@ impl AnnotationService {
                 .to_owned();
             let change = if action == "delete_marker" {
                 AnnotationChange::Delete
+            } else if action == "move_marker" {
+                AnnotationChange::Move(args["frame"].as_u64().ok_or_else(|| {
+                    invalid("The place of a marker must be a whole frame number")
+                })?)
             } else {
                 let label = args["label"].as_str();
                 AnnotationChange::Rename(

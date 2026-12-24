@@ -68,6 +68,8 @@ pub struct AnnotationEdit {
 #[serde(rename_all = "snake_case")]
 pub enum AnnotationChange {
     Rename(String),
+    /// To this frame.
+    Move(u64),
     Delete,
 }
 #[derive(Serialize, Deserialize)]
@@ -231,6 +233,10 @@ pub fn edited(mut annotations: Vec<Annotation>, edits: &[AnnotationEdit]) -> Vec
                 .iter_mut()
                 .filter(|marker| marker.event_id == edit.event_id)
                 .for_each(|marker| marker.label.clone_from(label)),
+            AnnotationChange::Move(frame) => annotations
+                .iter_mut()
+                .filter(|marker| marker.event_id == edit.event_id)
+                .for_each(|marker| marker.frame = *frame),
             AnnotationChange::Delete => {
                 annotations.retain(|marker| marker.event_id != edit.event_id);
             }
