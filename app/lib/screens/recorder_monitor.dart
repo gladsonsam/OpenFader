@@ -194,9 +194,17 @@ class RecorderMonitorController extends ChangeNotifier {
     notifyListeners();
     var failed = false;
     do {
+      // A change made while it waits is sent as well, and so is all of it when
+      // the panel is closed meanwhile.
+      final free = await store.whenFree();
+      if (!free) {
+        failed = true;
+        _actionError = recorderStillBusy;
+        break;
+      }
       _saveAgain = false;
       await store.command('configure_monitor', {'config': _config.toJson()});
-      if (_disposed) return;
+      if (_disposed && !_saveAgain) return;
       final error = store.error;
       if (error != null) {
         failed = true;
@@ -226,9 +234,11 @@ class RecorderMonitorController extends ChangeNotifier {
   Future<void> stop() => _run('stop_monitor');
 
   Future<void> _run(String action) async {
-    await store.command(action);
+    final free = await store.whenFree();
     if (_disposed) return;
-    _actionError = store.error;
+    if (free) await store.command(action);
+    if (_disposed) return;
+    _actionError = free ? store.error : recorderStillBusy;
     notifyListeners();
   }
 }

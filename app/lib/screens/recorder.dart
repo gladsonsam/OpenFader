@@ -128,6 +128,25 @@ abstract class RecorderStore extends ChangeNotifier {
   /// the recorder could not be told.
   Future<bool> cancelTransfer();
 
+  /// Waits for what was asked for just before, such as another position. False
+  /// when that takes too long. A [command] sent before is not carried out.
+  Future<bool> whenFree() async {
+    final waited = Stopwatch()..start();
+    const limit = Duration(seconds: 2);
+    // Each answer can be followed by the next thing that was asked for.
+    while (pending && waited.elapsed < limit) {
+      final free = Completer<void>();
+      void look() {
+        if (!pending && !free.isCompleted) free.complete();
+      }
+
+      addListener(look);
+      await free.future.timeout(limit - waited.elapsed, onTimeout: () {});
+      removeListener(look);
+    }
+    return !pending;
+  }
+
   /// Asks the host for live input levels in `state['live_peaks']` while a
   /// setup view shows them. Best effort: never sets [error] or [pending].
   void setInputMeter(bool wanted);
@@ -165,6 +184,7 @@ String dropoutsHelp(RecorderStore store) => store.recorderComputer == null
 const recorderViewOnly = 'View only. Access is given on the recorder computer.';
 const monitoringStopped = 'Monitoring stopped. Start it again.';
 const recorderWaits = 'Waiting for the recorder…';
+const recorderStillBusy = 'The recorder is busy. Try again.';
 const _transferRuns = 'Wait for the import or export to finish.';
 
 /// Why nothing can be changed in the recorder now, or null.
@@ -883,7 +903,7 @@ class _RecorderPageState extends State<RecorderPage> {
       ],
     );
     if (!mounted || gain == null) return;
-    await store.command('set_take_gain', {
+    await _send('set_take_gain', {
       'take_id': take['id'],
       'gain_db': gain,
     });
@@ -1831,24 +1851,22 @@ class _RecorderPageState extends State<RecorderPage> {
         : recorderOutdated;
   }
 
-  /// Waits for what was asked for just before, such as another position. False
-  /// when that takes too long.
+  /// Whether this page is still open and the recorder can be asked again.
   Future<bool> _whenFree() async {
     final asked = store;
-    final waited = Stopwatch()..start();
-    const limit = Duration(seconds: 2);
-    // Each answer can be followed by the next thing that was asked for.
-    while (asked.pending && waited.elapsed < limit) {
-      final free = Completer<void>();
-      void look() {
-        if (!asked.pending && !free.isCompleted) free.complete();
-      }
+    final free = await asked.whenFree();
+    return free && mounted && identical(asked, store);
+  }
 
-      asked.addListener(look);
-      await free.future.timeout(limit - waited.elapsed, onTimeout: () {});
-      asked.removeListener(look);
+  /// Sends what was confirmed in a dialog. The recorder can have begun
+  /// something else while that was open. False when it was not sent.
+  Future<bool> _send(String action, Map<String, dynamic> args) async {
+    if (!await _whenFree()) {
+      _fail(recorderStillBusy);
+      return false;
     }
-    return mounted && identical(asked, store) && !asked.pending;
+    await store.command(action, args);
+    return true;
   }
 
   /// The space bar was pressed and waits. Once more takes it back.
@@ -2177,7 +2195,7 @@ class _RecorderPageState extends State<RecorderPage> {
       ),
     );
     if (restored == true && mounted) {
-      await store.command('return_manual_live', {'routing_restored': true});
+      await _send('return_manual_live', {'routing_restored': true});
     }
   }
 
@@ -3903,9 +3921,9 @@ class _RecorderPageState extends State<RecorderPage> {
       confirmLabel: 'Same mixer, return to live',
     );
     if (!confirmed || !mounted) return;
-    await store.command('rebind_recovery');
+    final sent = await _send('rebind_recovery', const {});
     // It has compared the inputs and changed nothing so far.
-    if (mounted && store.error == null) await _returnLive();
+    if (sent && mounted && store.error == null) await _returnLive();
   }
 
   Future<void> _keepRouting() async {
@@ -3917,9 +3935,12 @@ class _RecorderPageState extends State<RecorderPage> {
           'compares them with those before playback and changes nothing.',
       confirmLabel: 'Live inputs restored',
     );
-    if (!confirmed) return;
-    await store.command('accept_current_routing', {'accept_current': true});
-    if (!mounted ||
+    if (!confirmed || !mounted) return;
+    final sent = await _send('accept_current_routing', {
+      'accept_current': true,
+    });
+    if (!sent ||
+        !mounted ||
         store.error == null ||
         !store.connected ||
         store.state['input_mode'] != 'recovery_required' ||
@@ -3937,7 +3958,7 @@ class _RecorderPageState extends State<RecorderPage> {
       danger: true,
     );
     if (!unchecked || !mounted) return;
-    await store.command('accept_current_routing', {
+    await _send('accept_current_routing', {
       'accept_current': true,
       'unchecked': true,
     });
@@ -3985,8 +4006,8 @@ class _RecorderPageState extends State<RecorderPage> {
       message: 'Keeps the recording up to where it was last saved.',
       confirmLabel: 'Recover take',
     );
-    if (confirmed) {
-      await store.command('recover_take', {'take_id': id, 'confirm': true});
+    if (confirmed && mounted) {
+      await _send('recover_take', {'take_id': id, 'confirm': true});
     }
   }
 
@@ -4004,7 +4025,7 @@ class _RecorderPageState extends State<RecorderPage> {
     );
     final name = entered?.trim() ?? '';
     if (name.isEmpty || name == old || !mounted) return;
-    await store.command('rename_take', {'take_id': id, 'name': name});
+    await _send('rename_take', {'take_id': id, 'name': name});
   }
 
   Future<void> _deleteTake(RecorderStore store, String id, String name) async {
@@ -4018,7 +4039,7 @@ class _RecorderPageState extends State<RecorderPage> {
       danger: true,
     );
     if (!confirmed || !mounted) return;
-    await store.command('delete_take', {'take_id': id, 'confirm': true});
+    if (!await _send('delete_take', {'take_id': id, 'confirm': true})) return;
     if (!mounted || store.takes.any((take) => take['id'] == id)) return;
     setState(() {
       if (_previewTakeId == id) _previewTakeId = null;
