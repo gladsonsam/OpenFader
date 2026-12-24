@@ -57,6 +57,9 @@ class ConsoleSlider extends StatefulWidget {
   /// Of a [bar]. Zero leaves the name out.
   final double nameWidth;
 
+  /// A [bar] in a large window, with larger text.
+  final bool large;
+
   /// A [bar] that is set but not heard.
   final bool dim;
 
@@ -105,6 +108,7 @@ class ConsoleSlider extends StatefulWidget {
     this.oneLine = false,
     this.bar = false,
     this.nameWidth = AppDesign.inlineLabelWidth,
+    this.large = false,
     this.dim = false,
     this.semanticLabel,
     this.scale,
@@ -125,8 +129,14 @@ class ConsoleSlider extends StatefulWidget {
       AppDesign.spaceMd;
 
   /// What a [bar] paints of a row this tall.
-  static double barHeight(double row) =>
-      math.min(row - AppDesign.spaceSm, AppDesign.controlHeight);
+  static double barHeight(double row) => math.min(
+    row - AppDesign.spaceSm,
+    (row * .7).clamp(AppDesign.controlHeight, AppDesign.controlHeight * 1.5),
+  );
+
+  /// The name beside a [bar].
+  static ConsoleTextRole nameRole(bool large) =>
+      large ? ConsoleTextRole.controlLabel : ConsoleTextRole.body;
 
   @override
   State<ConsoleSlider> createState() => _ConsoleSliderState();
@@ -358,7 +368,7 @@ class _ConsoleSliderState extends State<ConsoleSlider> {
               ? shown.substring(0, cut)
               : shown;
           return draggable(
-            width - 24,
+            width - _ConsoleSliderPainter.endsOf(height) * 2,
             ExcludeSemantics(
               child: Stack(
                 fit: StackFit.passthrough,
@@ -381,6 +391,9 @@ class _ConsoleSliderState extends State<ConsoleSlider> {
                             : position(0),
                         pan: widget.pan,
                         text: label,
+                        textSize: widget.large
+                            ? AppDesign.dialogTitle
+                            : AppDesign.controlLabel,
                         scaler: MediaQuery.textScalerOf(context),
                       ),
                     ),
@@ -405,7 +418,11 @@ class _ConsoleSliderState extends State<ConsoleSlider> {
       return Row(
         children: [
           if (widget.nameWidth > 0) ...[
-            ConsoleRowName(widget.label, width: widget.nameWidth),
+            ConsoleRowName(
+              widget.label,
+              width: widget.nameWidth,
+              role: ConsoleSlider.nameRole(widget.large),
+            ),
             const SizedBox(width: AppDesign.spaceSm),
           ],
           Expanded(child: row),
@@ -722,7 +739,14 @@ class _ScalePainter extends CustomPainter {
 const _inset = ConsoleValueBarPainter.inset;
 
 class _ConsoleSliderPainter extends CustomPainter {
-  static const _ends = 12.0, _air = 6.0, _cap = 22.0;
+  static const _air = 6.0;
+
+  /// The cap widens with a bar that is taller than usual.
+  static double _capOf(double height) =>
+      (height * .46).clamp(22, 34).toDouble();
+
+  /// From the end of the bar to the middle of the cap there.
+  static double endsOf(double height) => _capOf(height) / 2 + 1;
   final ConsolePalette palette;
   final double n;
 
@@ -735,6 +759,7 @@ class _ConsoleSliderPainter extends CustomPainter {
 
   /// Written in the bar, on the side the cap leaves free.
   final String text;
+  final double textSize;
   final TextScaler scaler;
   const _ConsoleSliderPainter({
     required this.palette,
@@ -745,24 +770,27 @@ class _ConsoleSliderPainter extends CustomPainter {
     this.solidFill = false,
     this.ownFill = false,
     this.text = '',
+    this.textSize = AppDesign.controlLabel,
     this.scaler = TextScaler.noScaling,
   });
   @override
   void paint(Canvas canvas, Size size) {
     final bounds = Offset.zero & size;
     final middle = size.height / 2;
+    final width = _capOf(size.height);
+    final ends = endsOf(size.height);
     final groove = palette.groove(palette.panel);
     canvas.drawRRect(
-      RRect.fromRectAndRadius(bounds, const Radius.circular(_ends)),
+      RRect.fromRectAndRadius(bounds, const Radius.circular(AppDesign.spaceMd)),
       Paint()..color = groove,
     );
     canvas.drawRRect(
-      RRect.fromRectAndRadius(bounds.deflate(.5), const Radius.circular(_ends)),
+      RRect.fromRectAndRadius(bounds.deflate(.5), const Radius.circular(AppDesign.spaceMd)),
       Paint()
         ..color = palette.groove(palette.linePanel)
         ..style = PaintingStyle.stroke,
     );
-    double at(double n) => _ends + (size.width - _ends * 2) * n;
+    double at(double n) => ends + (size.width - ends * 2) * n;
     final x = at(n);
     final fill = ownFill ? color : palette.sliderFill(color, solid: solidFill);
     final zero = this.zero;
@@ -796,7 +824,7 @@ class _ConsoleSliderPainter extends CustomPainter {
         text: TextSpan(
           text: text,
           style: AppDesign.type(
-            AppDesign.controlLabel,
+            textSize,
             color: ink,
             weight: FontWeight.w600,
           ),
@@ -807,7 +835,7 @@ class _ConsoleSliderPainter extends CustomPainter {
       )..layout(maxWidth: size.width);
       var label = write(palette.inkOn(groove));
       var left = size.width - AppDesign.spaceMd - label.width;
-      if (x + _cap / 2 + AppDesign.spaceXs > left) {
+      if (x + width / 2 + AppDesign.spaceXs > left) {
         left = AppDesign.spaceMd;
         if (zero == null && !pan) {
           label.dispose();
@@ -820,7 +848,7 @@ class _ConsoleSliderPainter extends CustomPainter {
     final cap = RRect.fromRectAndRadius(
       Rect.fromCenter(
         center: Offset(x, middle),
-        width: _cap,
+        width: width,
         height: size.height - _air * 2,
       ),
       const Radius.circular(_air),
@@ -848,5 +876,6 @@ class _ConsoleSliderPainter extends CustomPainter {
       old.solidFill != solidFill ||
       old.ownFill != ownFill ||
       old.text != text ||
+      old.textSize != textSize ||
       old.scaler != scaler;
 }

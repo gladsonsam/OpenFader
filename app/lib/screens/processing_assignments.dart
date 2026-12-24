@@ -6,10 +6,12 @@ class _InputGroups extends StatelessWidget {
 
   /// Of the names at the left and of a row of keys.
   final double nameWidth, rowHeight;
+  final bool large;
   const _InputGroups({
     required this.store,
     required this.nameWidth,
     required this.rowHeight,
+    required this.large,
   });
 
   static bool exists(ChannelStore store) =>
@@ -96,6 +98,7 @@ class _InputGroups extends StatelessWidget {
         linked: link?.paired == true,
         numbered: true,
         nameWidth: nameWidth,
+        large: large,
         buttons: [
           _ProcessingButton(
             fill: true,
@@ -138,7 +141,7 @@ class _InputGroups extends StatelessWidget {
       if (buttons.isEmpty) return;
       rows.add(_AssignmentRow(
           title: title, linked: linked, numbered: numbers,
-          nameWidth: nameWidth, buttons: buttons));
+          nameWidth: nameWidth, large: large, buttons: buttons));
     }
 
     family('Sub', store.subgroupCount, (g) => 'subgroup:$g',
@@ -216,9 +219,11 @@ class _AssignmentRow extends StatelessWidget {
     required this.linked,
     required this.numbered,
     required this.nameWidth,
+    required this.large,
     required this.buttons,
   });
   final String title;
+  final bool large;
   final double nameWidth;
   final bool linked, numbered;
   final List<Widget> buttons;
@@ -230,7 +235,8 @@ class _AssignmentRow extends StatelessWidget {
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         Text(title,
-            style: consoleTextStyle(context, ConsoleTextRole.body).copyWith(color: ConsolePalette.of(context).mutedText)),
+            style: consoleTextStyle(context, ConsoleSlider.nameRole(large),
+                tone: ConsoleTextTone.muted)),
         if (linked) const _LinkedEditIcon(),
       ],
     );
@@ -659,7 +665,7 @@ class _ProcessingSend extends StatefulWidget {
   /// Shared by a list of sends, so that their bars stand in line.
   final double nameWidth;
   final double height;
-  final bool panRoom, keyRoom;
+  final bool panRoom, keyRoom, large;
   const _ProcessingSend(
       {required this.store,
       required this.send,
@@ -668,6 +674,7 @@ class _ProcessingSend extends StatefulWidget {
       this.height = AppDesign.touchTarget,
       this.panRoom = false,
       this.keyRoom = false,
+      this.large = false,
       this.panOnly = false,
       this.taps = false});
 
@@ -862,6 +869,7 @@ class _ProcessingSendState extends State<_ProcessingSend> {
                   semanticLabel: 'Send to ${send.destName}',
                   bar: true,
                   nameWidth: widget.nameWidth,
+                  large: widget.large,
                   enabled: false,
                   value: 0,
                   min: 0,
@@ -875,6 +883,7 @@ class _ProcessingSendState extends State<_ProcessingSend> {
                   semanticLabel: 'Send to ${send.destName}',
                   bar: true,
                   nameWidth: widget.nameWidth,
+                  large: widget.large,
                   enabled: false,
                   value: 0,
                   min: 0,
@@ -922,6 +931,7 @@ class _ProcessingSendState extends State<_ProcessingSend> {
                 semanticLabel: 'Send to ${send.destName}',
                 bar: true,
                 nameWidth: widget.nameWidth,
+                large: widget.large,
                 color: color,
                 dim: send.muted,
                 value: dbToPos(db),
@@ -996,6 +1006,7 @@ class _ProcessingSendState extends State<_ProcessingSend> {
                       bar: true,
                       nameWidth: widget.panOnly ? widget.nameWidth : 0,
                       pan: true,
+                      large: widget.large,
                       onFocus: focusPan,
                       onChanged: (v) {
                         if (!current()) return;

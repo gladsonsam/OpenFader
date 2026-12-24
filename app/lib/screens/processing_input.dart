@@ -623,7 +623,10 @@ class _InputTab extends StatelessWidget {
     );
 
     // Of the bars and keys of the page.
-    final rowHeight = height >= AppDesign.shortHeight
+    final large = height >= AppDesign.tallHeight;
+    final rowHeight = large
+        ? AppDesign.controlHeight * 1.5
+        : height >= AppDesign.shortHeight
         ? AppDesign.controlHeight + AppDesign.spaceSm
         : AppDesign.controlHeight;
     final barHeight = ConsoleSlider.barHeight(rowHeight);
@@ -716,7 +719,10 @@ class _InputTab extends StatelessWidget {
             _ => _editSources,
           };
 
-    final nameWidth = _namesWidth(context, const ['Source', 'Balance']);
+    final nameWidth = _namesWidth(context, const [
+      'Source',
+      'Balance',
+    ], large);
     // Each key stands beside a level. One without a level has its own row.
     final keys = <Widget>[
       if (hasPhantom) phantomKey(context),
@@ -754,7 +760,11 @@ class _InputTab extends StatelessWidget {
           child: Row(
             spacing: AppDesign.spaceSm,
             children: [
-              ConsoleRowName('Source', width: nameWidth),
+              ConsoleRowName(
+                'Source',
+                width: nameWidth,
+                role: ConsoleSlider.nameRole(large),
+              ),
               if (store.paramApplies('source_select')) ...[
                 sourceKeyControl(0, 'A'),
                 sourceKeyControl(1, 'B'),
@@ -799,6 +809,7 @@ class _InputTab extends StatelessWidget {
             section: leaf == 'provider:width' ? 'Stereo' : 'Input',
             onFocus: onFocus,
             nameWidth: nameWidth,
+            large: large,
             trailing: keys.isEmpty
                 ? null
                 : SizedBox(
@@ -924,7 +935,9 @@ class _InputTab extends StatelessWidget {
         for (final send in store.sends)
           if (store.supports('send${send.slot}_pan')) send,
       ];
-      final names = _namesWidth(context, [for (final row in rows) row.destName]);
+      final names = _namesWidth(context, [
+        for (final row in rows) row.destName,
+      ], large);
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -935,6 +948,7 @@ class _InputTab extends StatelessWidget {
               onFocus: onFocus,
               nameWidth: names,
               height: rowHeight,
+              large: large,
               panOnly: true,
             ),
         ],
@@ -1036,6 +1050,7 @@ class _InputTab extends StatelessWidget {
               store: store,
               nameWidth: nameWidth,
               rowHeight: rowHeight,
+              large: large,
             ),
           ])
         : null;
@@ -1074,7 +1089,9 @@ class _InputTab extends StatelessWidget {
           : ConsoleDensity.of(context).largeTargets
           ? AppDesign.controlHeight
           : AppDesign.touchTarget;
-      final names = _namesWidth(context, [for (final row in rows) row.destName]);
+      final names = _namesWidth(context, [
+        for (final row in rows) row.destName,
+      ], large);
       return Padding(
         padding: const EdgeInsets.symmetric(
           horizontal: AppDesign.spaceMd,
@@ -1091,6 +1108,7 @@ class _InputTab extends StatelessWidget {
                 onFocus: onFocus,
                 nameWidth: names,
                 height: height,
+                large: large,
                 panRoom: panned && wide,
                 keyRoom: rows.any(
                   (row) =>
@@ -1142,10 +1160,14 @@ class _InputTab extends StatelessWidget {
   }
 
   /// Room for the longest of these names, up to a limit.
-  static double _namesWidth(BuildContext context, List<String> names) {
+  static double _namesWidth(
+    BuildContext context,
+    List<String> names,
+    bool large,
+  ) {
     final style = DefaultTextStyle.of(
       context,
-    ).style.merge(consoleTextStyle(context, ConsoleTextRole.body));
+    ).style.merge(consoleTextStyle(context, ConsoleSlider.nameRole(large)));
     final scaler = MediaQuery.textScalerOf(context);
     var width = AppDesign.touchTarget + AppDesign.spaceSm;
     for (final name in names) {
@@ -1158,7 +1180,7 @@ class _InputTab extends StatelessWidget {
       width = math.max(width, text.width.ceilToDouble() + 1);
       text.dispose();
     }
-    return math.min(width, scaler.scale(AppDesign.inlineLabelWidth));
+    return math.min(width, scaler.scale(AppDesign.inlineLabelWidth) * (large ? 1.5 : 1));
   }
 
   String _insertSummary() {
@@ -1499,6 +1521,7 @@ class _InputPreampControl extends StatelessWidget {
 
   /// Of a thick bar, instead of [headed]. Null for no bar.
   final double? nameWidth;
+  final bool large;
 
   /// What it is called where [label] is too short.
   final String? fullLabel;
@@ -1512,6 +1535,7 @@ class _InputPreampControl extends StatelessWidget {
     this.trailing,
     this.headed = true,
     this.nameWidth,
+    this.large = false,
     this.fullLabel,
   });
 
@@ -1599,6 +1623,7 @@ class _InputPreampControl extends StatelessWidget {
       semanticLabel: fullLabel,
       bar: nameWidth != null,
       nameWidth: nameWidth ?? 0,
+      large: large,
       headed: headed,
       scale: headed ? increment : null,
       format: (v) => readout(increment?.snap(v) ?? v),

@@ -9,7 +9,13 @@ class ConsoleRowName extends StatelessWidget {
 
   /// Null for as wide as its place.
   final double? width;
-  const ConsoleRowName(this.label, {super.key, this.width});
+  final ConsoleTextRole role;
+  const ConsoleRowName(
+    this.label, {
+    super.key,
+    this.width,
+    this.role = ConsoleTextRole.body,
+  });
 
   @override
   Widget build(BuildContext context) => SizedBox(
@@ -17,6 +23,7 @@ class ConsoleRowName extends StatelessWidget {
     child: ExcludeSemantics(
       child: ConsoleText(
         label,
+        role: role,
         tone: ConsoleTextTone.muted,
         maxLines: 2,
         overflow: TextOverflow.ellipsis,
