@@ -167,8 +167,7 @@ Future<void> _openPart(
 
 // Focus-aware sliders hand typed entry to the page's topbar.
 
-/// EQ, Gate and Compressor share this frame, so switching between them moves
-/// nothing. The graph is sized from the page alone, never from what is below.
+/// The frame of a processor of a channel, with its presets in the menu.
 class _ProcessorFrame extends StatelessWidget {
   final Widget graph;
   final String title;
@@ -184,12 +183,7 @@ class _ProcessorFrame extends StatelessWidget {
   final List<ConsoleMoreAction> more;
   final ProcessorPresetKind presets;
   final ChannelStore store;
-
-  /// Under the graph, or beside it on a phone on its side. Each is a surface of
-  /// its own.
   final List<Widget> panels;
-
-  /// What the graph cannot show, below everything else.
   final String? note;
   const _ProcessorFrame({
     required this.store,
@@ -204,138 +198,27 @@ class _ProcessorFrame extends StatelessWidget {
     this.note,
   });
 
-  /// Half of the page, so the controls below stay in reach.
-  static double graphHeight(double page) =>
-      math.max(AppDesign.touchTarget * 4, page * .5 - AppDesign.controlBarMinHeight);
-
-  static double _headHeight(BuildContext context) =>
-      math.max(AppDesign.controlHeight, ConsoleSectionRow.heightOf(context));
-
-  /// The switch and name of the processor over its graph.
-  Widget _head(BuildContext context) => SizedBox(
-    height: _headHeight(context),
-    child: Padding(
-      // In line with the panels below. The icons bring room of their own.
-      padding: const EdgeInsets.only(
-        left: AppDesign.spaceMd,
-        right: AppDesign.spaceXs,
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              excludeFromSemantics: true,
-              onTap: onToggle,
-              child: Row(
-                spacing: AppDesign.spaceSm,
-                children: [
-                  if (onToggle case final toggle?)
-                    ConsoleSwitch(
-                      label: title,
-                      value: on,
-                      onChanged: (_) => toggle(),
-                    ),
-                  Expanded(
-                    child: ConsoleText(
-                      title,
-                      role: ConsoleTextRole.dialogTitle,
-                      weight: FontWeight.w500,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          ?end,
-          ConsoleMoreKey(
-            actions: [
-              ConsoleMoreAction(
-                'Presets',
-                Icons.folder_outlined,
-                (context) => showProcessorPresetLibrary(
-                  context,
-                  store,
-                  presets,
-                  store.capturePresetTarget(presets),
-                ),
-              ),
-              ...more,
-            ],
-          ),
-        ],
-      ),
-    ),
-  );
-
-  Widget _graphPanel(BuildContext context, double height) => ConsoleSections(
-    children: [
-      Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _head(context),
-          SizedBox(
-            height: height,
-            // The signal moves in it many times a second.
-            child: RepaintBoundary(
-              child: Opacity(
-                opacity: on ? 1 : ConsolePalette.of(context).dimmed(.55),
-                child: graph,
-              ),
-            ),
-          ),
-        ],
-      ),
-    ],
-  );
-
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, bounds) {
-      final page = bounds.minHeight;
-      final sideways = AppDesign.landscapePhone(MediaQuery.sizeOf(context));
-      final gap = sideways ? AppDesign.spaceSm : AppDesign.spaceMd;
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: gap,
-        children: [
-          if (sideways)
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              spacing: gap,
-              children: [
-                Expanded(
-                  child: _graphPanel(
-                    context,
-                    math.max(
-                      AppDesign.touchTarget * 3,
-                      page - _headHeight(context),
-                    ),
-                  ),
-                ),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    spacing: gap,
-                    children: panels,
-                  ),
-                ),
-              ],
-            )
-          else ...[
-            _graphPanel(context, graphHeight(page)),
-            ...panels,
-          ],
-          if (note case final note?)
-            ConsoleText(
-              note,
-              role: ConsoleTextRole.caption,
-              tone: ConsoleTextTone.muted,
-            ),
-        ],
-      );
-    },
+  Widget build(BuildContext context) => ConsoleProcessorFrame(
+    title: title,
+    on: on,
+    onToggle: onToggle,
+    end: end,
+    more: [
+      ConsoleMoreAction(
+        'Presets',
+        Icons.folder_outlined,
+        (context) => showProcessorPresetLibrary(
+          context,
+          store,
+          presets,
+          store.capturePresetTarget(presets),
+        ),
+      ),
+      ...more,
+    ],
+    graph: graph,
+    panels: panels,
+    note: note,
   );
 }

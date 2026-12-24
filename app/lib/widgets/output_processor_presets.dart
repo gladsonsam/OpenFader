@@ -1,5 +1,4 @@
 import 'inline_feedback.dart';
-import 'key_listen.dart';
 import '../core/plain_error.dart';
 import '../ui/console.dart';
 import 'package:material_ui/material_ui.dart';
@@ -8,81 +7,47 @@ import '../core/output_presets.dart';
 import '../core/output_processing.dart';
 import '../core/processor_presets.dart';
 
-/// Capture before opening the modal: selection changes cannot retarget it.
-class OutputProcessorPresetActions extends StatelessWidget {
-  final OutputProcessingStore store;
-  final String surface;
+/// What the menu of an output processor holds. [context] is the page, which
+/// shows the results.
+List<ConsoleMoreAction> outputProcessorActions(
+  BuildContext context,
+  OutputProcessingStore store,
+  String surface,
+) => [
+  ConsoleMoreAction(
+    'Presets',
+    Icons.folder_outlined,
+    semanticLabel: 'Presets and paste',
+    (_) {
+      // Captured before the dialog opens: another selection cannot retarget it.
+      final target = store.captureOutputPresetTarget(surface);
+      if (target == null) {
+        InlineFeedbackScope.show(context, _unavailable);
+        return;
+      }
+      showConsoleDialog<void>(
+        context,
+        barrierDismissible: false,
+        builder: (_) => _OutputPresetLibrary(store: store, target: target),
+      );
+    },
+  ),
+  ConsoleMoreAction(
+    'Copy',
+    Icons.copy,
+    semanticLabel: 'Copy processor',
+    (_) {
+      final target = store.captureOutputPresetTarget(surface);
+      final error = target == null
+          ? _unavailable
+          : store.copyOutputProcessor(target);
+      InlineFeedbackScope.show(context, error ?? 'Processor copied.');
+    },
+  ),
+];
 
-  /// Keys beside these.
-  final List<Widget> more;
-  const OutputProcessorPresetActions(
-      {super.key,
-      required this.store,
-      required this.surface,
-      this.more = const []});
-
-  @override
-  Widget build(BuildContext context) =>
-      InlineFeedbackScope(expand: false, builder: _build);
-
-  Widget _build(BuildContext context) {
-    final target = store.outputProcessingTarget;
-    final listen = surface == 'output_comp' && target != null
-        ? store.keyListenFor(target, gate: false)
-        : null;
-    final keys = ConsoleKeys(fill: true, leastWidth: AppDesign.touchTarget * 2, children: [
-      ConsoleKey(
-          expand: true,
-          icon: Icons.folder_open,
-          label: 'Presets',
-          semanticLabel: 'Presets and paste',
-          onPressed: () {
-            final target = store.captureOutputPresetTarget(surface);
-            if (target == null) {
-              InlineFeedbackScope.show(context,
-                  'Output presets are unavailable or settings are changing.');
-              return;
-            }
-            showConsoleDialog<void>(
-                context,
-                barrierDismissible: false,
-                builder: (_) =>
-                    _OutputPresetLibrary(store: store, target: target));
-          }),
-      ConsoleKey(
-          expand: true,
-          icon: Icons.copy,
-          label: 'Copy',
-          semanticLabel: 'Copy processor',
-          onPressed: () {
-            final target = store.captureOutputPresetTarget(surface);
-            final error = target == null
-                ? 'Output presets are unavailable or settings are changing.'
-                : store.copyOutputProcessor(target);
-            InlineFeedbackScope.show(
-                context,
-                error ??
-                    'Processor copied. Bypass states and global temperature stay unchanged.');
-          }),
-      ...more,
-    ]);
-    if (listen == null) return keys;
-    return Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: AppDesign.spaceSm,
-        children: [
-          keys,
-          Row(children: [
-            const Expanded(
-                child: ExcludeSemantics(
-                    child: ConsoleText('Key listen',
-                        tone: ConsoleTextTone.muted))),
-            KeyListenButton(store: store, control: listen),
-          ]),
-        ]);
-  }
-}
+const _unavailable =
+    'Output presets are unavailable or settings are changing.';
 
 class _OutputPresetLibrary extends StatefulWidget {
   final OutputProcessingStore store;

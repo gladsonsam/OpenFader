@@ -53,19 +53,56 @@ class _BarsTab extends StatelessWidget {
     if (name != null && edit.active) edit.saveLayout(name.trim());
   }
 
-  Future<void> _saved(BuildContext anchor, SavedSurface saved) async {
-    final action = await showAnchoredMenu<VoidCallback>(anchor, [
-      PopupMenuItem(
-        value: () => edit.useLayout(saved),
-        child: const Text('Use'),
-      ),
-      PopupMenuItem(
-        value: () => edit.deleteLayout(saved),
-        child: const Text('Delete'),
-      ),
+  /// Where the meters of all channels are.
+  Future<void> _meters(BuildContext anchor) async {
+    final place = await showAnchoredMenu<MeterBarPlace>(anchor, [
+      for (final place in MeterBarPlace.values)
+        CheckedPopupMenuItem(
+          value: place,
+          checked: controller.surface.meters == place,
+          child: Text(place.label, semanticsLabel: 'Meters: ${place.label}'),
+        ),
     ]);
-    action?.call();
+    if (place == null || !edit.active) return;
+    edit.surface(controller.surface.copyWith(meters: place));
   }
+
+  Future<void> _layouts(BuildContext anchor, BuildContext context) =>
+      _showBeside(
+        anchor,
+        controller,
+        'Saved layouts',
+        (popup) => [
+          ConsoleSections(
+            children: [
+              for (final saved in edit.savedLayouts)
+                ConsoleLinkRow(
+                  label: saved.name,
+                  icon: Icons.bookmark_outline,
+                  arrow: false,
+                  onPressed: (_) {
+                    Navigator.pop(popup);
+                    if (edit.active) edit.useLayout(saved);
+                  },
+                  end: ConsoleIconButton(
+                    label: 'Delete ${saved.name}',
+                    onPressed: () => edit.deleteLayout(saved),
+                    child: const Icon(Icons.delete_outline),
+                  ),
+                ),
+              ConsoleLinkRow(
+                label: 'Save this layout',
+                icon: Icons.add,
+                arrow: false,
+                onPressed: (_) {
+                  Navigator.pop(popup);
+                  _save(context);
+                },
+              ),
+            ],
+          ),
+        ],
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -89,26 +126,19 @@ class _BarsTab extends StatelessWidget {
     return _Groups([
       _BarZones(controller, gestures, unavailable, absent),
       _Group('Sides', children: [_SurfacePicture(controller, gestures)]),
-      _Group(
-        'Meters of all channels',
+      ConsoleSections(
         children: [
-          _Tiles(
-            least: AppDesign.touchTarget * 2 - AppDesign.spaceXs,
-            children: [
-              for (final place in MeterBarPlace.values)
-                _Tile(
-                  label: 'Meters: ${place.label}',
-                  caption: place.label,
-                  selected: surface.meters == place,
-                  height: _tallTile,
-                  onTap: () => edit.surface(surface.copyWith(meters: place)),
-                  child: Icon(switch (place) {
-                    MeterBarPlace.off => Icons.visibility_off_outlined,
-                    MeterBarPlace.top => Icons.vertical_align_top,
-                    MeterBarPlace.bottom => Icons.vertical_align_bottom,
-                  }),
-                ),
-            ],
+          ConsoleLinkRow(
+            label: 'Meter bar',
+            value: surface.meters.label,
+            onPressed: (anchor) => unawaited(_meters(anchor)),
+          ),
+          ConsoleLinkRow(
+            label: 'Saved layouts',
+            value: edit.savedLayouts.isEmpty
+                ? ''
+                : '${edit.savedLayouts.length}',
+            onPressed: (anchor) => unawaited(_layouts(anchor, context)),
           ),
         ],
       ),
@@ -177,33 +207,6 @@ class _BarsTab extends StatelessWidget {
                 child: const Icon(Icons.add),
               ),
             ),
-          ),
-        ],
-      ),
-      _Group(
-        'Saved layouts',
-        children: [
-          _Tiles(
-            least: AppDesign.touchTarget * 2 - AppDesign.spaceXs,
-            children: [
-              for (final saved in edit.savedLayouts)
-                Builder(
-                  builder: (anchor) => _Tile(
-                    label: 'Saved layout ${saved.name}',
-                    caption: saved.name,
-                    height: _tallTile,
-                    onTap: () => _saved(anchor, saved),
-                    child: const Icon(Icons.bookmark),
-                  ),
-                ),
-              _Tile(
-                label: 'Save this layout',
-                caption: 'Save',
-                height: _tallTile,
-                onTap: () => _save(context),
-                child: const Icon(Icons.add),
-              ),
-            ],
           ),
         ],
       ),

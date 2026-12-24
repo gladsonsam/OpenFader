@@ -725,14 +725,25 @@ class _NameEditorState extends State<_NameEditor> {
 
   Widget _option(String label, IconData icon, VoidCallback? action,
       {String? reason, Widget? leading, bool navigates = true,
-      bool section = true}) {
+      String value = '', Widget? end, bool section = true}) {
+    final run = _pending || reason != null ? null : action;
+    if (section) {
+      return ConsoleLinkRow(
+          label: label,
+          value: value,
+          icon: icon,
+          leading: leading,
+          arrow: navigates,
+          unavailableReason: reason,
+          end: end,
+          onPressed: run == null ? null : (_) => run());
+    }
     return ConsoleKey(
-        section: section,
-        height: section ? null : AppDesign.controlHeight,
+        height: AppDesign.controlHeight,
         width: double.infinity,
         label: label,
         unavailableReason: reason,
-        onPressed: _pending || reason != null ? null : action,
+        onPressed: run,
         glyph: Row(spacing: AppDesign.spaceMd, children: [
           _mark(leading ?? Icon(icon)),
           Expanded(
@@ -759,15 +770,6 @@ class _NameEditorState extends State<_NameEditor> {
         .firstOrNull;
     final assignments = widget.store.assignmentsForChannel(target);
     final name = [
-      if (_followed)
-        ConsolePreferenceRow(
-            label: 'Follow source name',
-            trailing: ConsoleToggle(
-              label: 'Follow source name',
-              value: widget.store.followsSourceName(target) == true,
-              onChanged: _pending || !widget.store.canFollowSourceName(target)
-                  ? null
-                  : (on) => widget.store.followSourceName(target, on))),
       if (canName || _text.text.isNotEmpty) ConsoleSectionRow(children: [
         Expanded(
             child: Padding(
@@ -834,6 +836,7 @@ class _NameEditorState extends State<_NameEditor> {
         _option('Color', Icons.palette_outlined,
             () => _appearance(false),
             reason: colorError,
+            value: color?.label ?? '',
             leading: color == null || color.rgb == null && !color.inverted
                 ? null
                 : ChannelColorChip(color)),
@@ -857,13 +860,6 @@ class _NameEditorState extends State<_NameEditor> {
         _option('Several channels', Icons.checklist, () {
           Navigator.pop(context);
           choose();
-        }, navigates: false),
-      if (widget.onAllNames case final all?)
-        _option('All channel names', Icons.label_outline, () {
-          // A name that is typed here is kept.
-          if (_canRename) return unawaited(_rename(then: all));
-          Navigator.pop(context);
-          all();
         }, navigates: false),
       if (_moreRows().isNotEmpty)
         _option('More', Icons.more_horiz, () => _go(_ChannelPage.more)),
@@ -1245,8 +1241,33 @@ class _NameEditorState extends State<_NameEditor> {
     final linkError = widget.store.linkEditError(target);
     final processing = widget.processing;
     final selection = _iconSelection;
+    final library = widget.store;
     return [
-      if (widget.presets.isNotEmpty)
+      if (_followed)
+        ConsolePreferenceRow(
+            label: 'Follow source name',
+            trailing: ConsoleToggle(
+              label: 'Follow source name',
+              value: widget.store.followsSourceName(target) == true,
+              onChanged: _pending || !widget.store.canFollowSourceName(target)
+                  ? null
+                  : (on) => widget.store.followSourceName(target, on))),
+      if (widget.onAllNames case final all?)
+        _option('All channel names', Icons.label_outline, () {
+          // A name that is typed here is kept.
+          if (_canRename) return unawaited(_rename(then: all));
+          Navigator.pop(context);
+          all();
+        }, navigates: false),
+      // Those of one processor are on the page of the channel.
+      if (library is ChannelPresetStore && processing != null)
+        _option('Channel presets', Icons.bookmarks_outlined, () {
+          _panel = GlobalKey<ChannelPresetPanelState>();
+          _go(_ChannelPage.channelPresets);
+        },
+            reason: (library as ChannelPresetStore)
+                .channelProcessingError(processing))
+      else if (widget.presets.isNotEmpty)
         _option('Presets', Icons.library_music_outlined,
             () => _go(_ChannelPage.presets)),
       if (selection.kind != ChannelIconKind.followProvider &&
@@ -1260,17 +1281,13 @@ class _NameEditorState extends State<_NameEditor> {
             reason: linkError,
             leading: Icon(linked == true ? Icons.link : Icons.link_off)),
       if (processing != null) ...[
-        ConsoleSectionRow(children: [
-          Expanded(
-              child: _option(
-                  'Copy processing', Icons.copy_outlined, _copyProcessing,
-                  reason: _clipboardStore.channelProcessingError(processing),
-                  navigates: false)),
-          ConsoleIconKey(
-              label: 'About processing clipboard',
-              icon: Icons.info_outline,
-              onPressed: _pending ? null : _clipboardInfo),
-        ]),
+        _option('Copy processing', Icons.copy_outlined, _copyProcessing,
+            reason: _clipboardStore.channelProcessingError(processing),
+            navigates: false,
+            end: ConsoleIconButton(
+                label: 'About processing clipboard',
+                onPressed: _pending ? null : _clipboardInfo,
+                child: const Icon(Icons.info_outline))),
         if (_clipboardStore.channelProcessingCopied(processing))
           _option('Paste processing', Icons.content_paste, _pasteProcessing,
             reason: _clipboardStore.channelProcessingError(processing,
@@ -1333,14 +1350,6 @@ class _NameEditorState extends State<_NameEditor> {
         _ChannelPage.assign => _assignPage(),
         _ChannelPage.more => _morePage(),
         _ChannelPage.presets => ConsoleSections(children: [
-            if (widget.store case final ChannelPresetStore library)
-              if (widget.processing case final processing?)
-                _option('Channel presets', Icons.bookmarks_outlined,
-                    () {
-                      _panel = GlobalKey<ChannelPresetPanelState>();
-                      _go(_ChannelPage.channelPresets);
-                    },
-                    reason: library.channelProcessingError(processing)),
             for (final target in widget.presets)
               _option(
                   target.kind.label, Icons.tune, () => _openLibrary(target)),

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../design.dart';
 import '../../palette.dart';
 import '../overlays/console_more.dart';
+import '../overlays/console_notice.dart';
 import '../text/console_text.dart';
 import 'console_sections.dart';
 
@@ -88,6 +89,15 @@ class ConsoleLinkRow extends StatelessWidget {
   final String value;
   final IconData? icon;
 
+  /// In place of [icon], as large.
+  final Widget? leading;
+
+  /// Not for a row that does something at once.
+  final bool arrow;
+
+  /// Why [onPressed] is null.
+  final String? unavailableReason;
+
   /// Gets the row, for a menu or a panel beside it.
   final ValueChanged<BuildContext>? onPressed;
 
@@ -98,6 +108,9 @@ class ConsoleLinkRow extends StatelessWidget {
     required this.label,
     this.value = '',
     this.icon,
+    this.leading,
+    this.arrow = true,
+    this.unavailableReason,
     required this.onPressed,
     this.end,
   });
@@ -113,7 +126,18 @@ class ConsoleLinkRow extends StatelessWidget {
     final body = Row(
       spacing: AppDesign.spaceMd,
       children: [
-        if (icon case final icon?)
+        if (leading case final leading?)
+          SizedBox.square(
+            dimension: AppDesign.iconSize,
+            child: IconTheme.merge(
+              data: IconThemeData(
+                size: AppDesign.iconSize,
+                color: off ? p.disabledText : p.mutedText,
+              ),
+              child: leading,
+            ),
+          )
+        else if (icon case final icon?)
           Icon(
             icon,
             size: AppDesign.iconSize,
@@ -147,14 +171,15 @@ class ConsoleLinkRow extends StatelessWidget {
             ],
           ),
         ),
-        if (end == null)
+        if (end == null && arrow && !off)
           Icon(
             Icons.chevron_right,
             size: AppDesign.iconSize,
-            color: off ? p.disabledText : p.mutedText,
+            color: p.mutedText,
           ),
       ],
     );
+    final reason = off ? unavailableReason : null;
     return SizedBox(
       height: heightOf(context),
       child: Row(
@@ -163,22 +188,25 @@ class ConsoleLinkRow extends StatelessWidget {
             child: Builder(
               builder: (anchor) {
                 final open = off ? null : () => onPressed!(anchor);
-                return Semantics(
-                  button: true,
-                  enabled: !off,
-                  label: label,
-                  value: value.isEmpty ? null : value,
-                  onTap: open,
-                  excludeSemantics: true,
-                  child: Material(
-                    type: MaterialType.transparency,
-                    child: InkWell(
-                      onTap: open,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: AppDesign.spaceMd,
+                return ConsoleReasonTap(
+                  reason: reason,
+                  child: Semantics(
+                    button: true,
+                    enabled: !off,
+                    label: reason == null ? label : '$label, $reason',
+                    value: value.isEmpty ? null : value,
+                    onTap: open,
+                    excludeSemantics: true,
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child: InkWell(
+                        onTap: open,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AppDesign.spaceMd,
+                          ),
+                          child: body,
                         ),
-                        child: body,
                       ),
                     ),
                   ),
