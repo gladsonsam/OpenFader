@@ -106,9 +106,9 @@ impl Engine {
             let are = if pairs.len() == 1 { "is" } else { "are" };
             let pairs = pairs.join(", ");
             return Err(anyhow::Error::new(super::Unfit(if wanted {
-                format!("{pairs} {are} linked in the scene but not on the mixer")
+                format!("{pairs} {are} linked in the scene but not on the mixer. Link them there first")
             } else {
-                format!("{pairs} {are} linked on the mixer but not in the scene")
+                format!("{pairs} {are} linked on the mixer but not in the scene. Unlink them there first")
             })));
         }
         Ok(result)

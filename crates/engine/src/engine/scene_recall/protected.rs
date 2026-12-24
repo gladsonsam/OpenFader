@@ -214,8 +214,8 @@ impl Engine {
     }
 
     /// Read the levels and mutes of these strips back. Returns the strips that
-    /// are not where the recall wanted them, and whether the mixer did not
-    /// answer for some.
+    /// are known not to be where the recall wanted them, and whether the mixer
+    /// did not answer for some.
     pub(in crate::engine) async fn missed_levels(
         &self,
         driver: &str,
@@ -226,6 +226,7 @@ impl Engine {
         let presses = self.recall_presses();
         let mut left: Vec<_> = wanted.to_vec();
         let mut silent = false;
+        let mut wrong = Vec::new();
         for look in 0..LOOKS {
             if left.is_empty() {
                 break;
@@ -253,6 +254,7 @@ impl Engine {
                 .iter()
                 .any(|read| read.as_ref().is_err_and(is_timeout_error));
             let answered = reads.iter().any(Result::is_ok);
+            wrong.clear();
             // A strip without a level of its own has nothing to compare.
             left = left
                 .into_iter()
@@ -264,11 +266,15 @@ impl Engine {
                         }
                         // Who muted it during the recall wanted that.
                         let theirs = *mute == Some(true) && presses.by_hand(*strip);
-                        fader
+                        let off = fader
                             .filter(|_| !presses.levels.taken(*strip))
                             .zip(*level)
                             .is_some_and(|(a, b)| (a - b).abs() > ROUNDED)
-                            || (mute != muted && !theirs)
+                            || (mute != muted && !theirs);
+                        if off {
+                            wrong.push(*strip);
+                        }
+                        off
                     }
                     Err(error) => is_timeout_error(error),
                 })
@@ -278,11 +284,8 @@ impl Engine {
                 return (Vec::new(), true);
             }
         }
-        if silent {
-            // What was not read is not known to be wrong.
-            return (Vec::new(), true);
-        }
-        (left.into_iter().map(|(strip, _, _)| strip).collect(), false)
+        // What was not read is not known to be wrong.
+        (wrong, silent)
     }
 }
 

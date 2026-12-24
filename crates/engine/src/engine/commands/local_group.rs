@@ -334,6 +334,7 @@ impl Client<'_> {
         let created = Instant::now();
         let check = || self.check(&scope);
         check()?;
+        e.levels_rest(&scope.strips)?;
         let paired = if req.operation == "capture_pairs" {
             e.local_groups
                 .menus
@@ -542,6 +543,7 @@ impl Client<'_> {
         };
         let outcome = async {
             check()?;
+            e.levels_rest(&scope.strips)?;
             let observed = prepared.apply(action, &check, progress).await?;
             check()?;
             ensure!(

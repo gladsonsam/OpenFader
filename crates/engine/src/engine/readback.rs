@@ -119,33 +119,6 @@ impl Engine {
         }
     }
 
-    /// Capture read (R2 preset-truth contract): desk-verified live read
-    /// first; on a miss, honest continuity for the display-basic leaves
-    /// only (`fader`/`mute`/`name` via the inclusive display getters, which
-    /// include own writes without claiming proof). Every other param returns
-    /// `None` on a miss, a capture omits unproven values rather than
-    /// laundering the stale pre-write cache entry (which the accepted write
-    /// already evicted) as current desk state. Continuity values recorded
-    /// here carry no provenance in the stored scene; the recall path re-emits
-    /// hardware echoes as `accepted`.
-    pub(super) async fn capture_read_param(
-        &self,
-        driver: &str,
-        ch: StripId,
-        param: &str,
-    ) -> Option<ParamValue> {
-        if let Ok(pv) = self.read_param(driver, ch, param).await {
-            return Some(pv);
-        }
-        let drv = self.drv(driver);
-        match param {
-            "fader" => drv.get_fader(ch).await.ok().map(ParamValue::Float),
-            "mute" => drv.get_mute(ch).await.ok().map(ParamValue::Bool),
-            "name" => drv.get_name(ch).await.ok().map(ParamValue::Text),
-            _ => None,
-        }
-    }
-
     /// Main fader of the active driver, `None` when the driver has none.
     pub(super) async fn active_main_fader(&self) -> Option<f32> {
         let driver = self.active_driver();

@@ -34,6 +34,8 @@ pub(in crate::engine) struct Row {
 #[derive(Default)]
 struct State {
     hand: Hand,
+    /// How often a hand moved the fader.
+    moves: usize,
     shown: Option<Instant>,
 }
 
@@ -72,7 +74,13 @@ impl Row {
     }
 
     fn take(&self, seen: Option<f32>) {
-        self.state.lock().unwrap().hand.take(seen);
+        let mut state = self.state.lock().unwrap();
+        state.hand.take(seen);
+        state.moves += 1;
+    }
+
+    fn moves(&self) -> usize {
+        self.state.lock().unwrap().moves
     }
 
     fn sends(&self, value: f32) -> bool {
@@ -84,7 +92,9 @@ impl Row {
     }
 
     fn moved(&self, value: f32) {
-        self.state.lock().unwrap().hand.moved(value);
+        let mut state = self.state.lock().unwrap();
+        state.hand.moved(value);
+        state.moves += 1;
     }
 
     fn rests(&self) -> Option<f32> {
@@ -184,12 +194,15 @@ impl Glide {
 
 /// Which levels can go their way after the rest of the recall: those of strips
 /// that are open in the end. A muted one that would open louder than it was
-/// saved goes to its level first. Linked strips move together or not at all.
+/// saved goes to its level first, and so does one that goes down while its input
+/// gets louder. Linked strips move together or not at all.
 pub(super) fn choose(rows: &BTreeMap<u16, Candidate<'_>>) -> BTreeSet<u16> {
     let mut chosen: BTreeSet<u16> = rows
         .iter()
         .filter(|(_, row)| {
-            row.start != row.target && !row.target_mute && (!row.muted || row.start <= row.target)
+            row.start != row.target
+                && !row.target_mute
+                && (row.start < row.target || !(row.muted || row.louder))
         })
         .map(|(strip, _)| *strip)
         .collect();
@@ -222,19 +235,81 @@ pub(super) struct Candidate<'a> {
     pub(super) target: f32,
     pub(super) muted: bool,
     pub(super) target_mute: bool,
+    /// The recall raises the gain of its input, or changes the input.
+    pub(super) louder: bool,
     pub(super) members: &'a [StripId],
 }
 
 impl ScopedSceneFade<'_> {
+    /// Which of these strips get a higher gain, or another input. Both are set
+    /// before the levels that take their time.
+    pub(super) async fn louder_inputs(
+        &self,
+        strips: &[(&StoredStrip, u16)],
+        scope: Option<&RecallScope>,
+    ) -> anyhow::Result<BTreeSet<u16>> {
+        /// Smaller steps are only a matter of rounding.
+        const DB: f32 = 0.1;
+        (self.check)()?;
+        let driver = self.driver.as_ref();
+        let sets = |saved: &StoredStrip, id: &str| {
+            !driver.param_read_only(id)
+                && !driver.scene_param_inert(&saved.params, id)
+                && scope.is_none_or(|scope| scope.allows_param_for(driver, id))
+        };
+        let mut looks = Vec::new();
+        for &(saved, index) in strips {
+            for (id, value) in &saved.params {
+                if !(id == "gain" || id.ends_with("trim")) || !sets(saved, id) {
+                    continue;
+                }
+                let inputs: Vec<(&str, &Value)> = driver
+                    .param_write_context(id)
+                    .iter()
+                    .filter(|field| sets(saved, field))
+                    .filter_map(|field| Some((*field, saved.params.get(*field)?)))
+                    .collect();
+                looks.push(async move {
+                    let strip = StripId(index);
+                    for (field, wanted) in inputs {
+                        let now = driver.get_param(strip, field).await.ok();
+                        if now.is_none() || now != json_to_param_value(wanted).ok() {
+                            return Some(index);
+                        }
+                    }
+                    let now = driver.get_param(strip, id).await;
+                    match (now, json_to_param_value(value)) {
+                        (Ok(ParamValue::Float(now)), Ok(ParamValue::Float(wanted)))
+                            if wanted <= now + DB =>
+                        {
+                            None
+                        }
+                        _ => Some(index),
+                    }
+                });
+            }
+        }
+        let louder = futures::future::join_all(looks).await;
+        (self.check)()?;
+        Ok(louder.into_iter().flatten().collect())
+    }
+
     /// Choose the levels that move later, on a mixer whose strips are not
     /// checked one by one before the recall.
     pub(super) async fn choose_glides(
         &mut self,
         strips: &[(&StoredStrip, u16)],
         want_mute: bool,
+        scope: Option<&RecallScope>,
     ) -> anyhow::Result<()> {
         (self.check)()?;
         let now = self.read_before(strips).await?;
+        let lowered: Vec<_> = strips
+            .iter()
+            .copied()
+            .filter(|(saved, strip)| now[strip].0 > saved.fader)
+            .collect();
+        let louder = self.louder_inputs(&lowered, scope).await?;
         let groups = strips
             .iter()
             .map(|(_, strip)| self.driver.control_members(StripId(*strip), "fader"));
@@ -256,6 +331,7 @@ impl ScopedSceneFade<'_> {
                     target: if group.is_some() { saved.fader } else { start },
                     muted,
                     target_mute: if want_mute { saved.mute } else { muted },
+                    louder: louder.contains(strip),
                     members: group.unwrap_or_default(),
                 };
                 (*strip, row)
@@ -374,6 +450,23 @@ impl Engine {
         if let Some(strip) = self.master_strip(ch, param) {
             self.take_levels(&[StripId(strip)]).await;
         }
+    }
+
+    /// For a change that is reviewed first. The next step of the fade would
+    /// undo it.
+    pub(in crate::engine) fn levels_rest(&self, strips: &[StripId]) -> anyhow::Result<()> {
+        let glide = self.glide.lock().unwrap().clone();
+        let moving = glide.is_some_and(|glide| {
+            glide
+                .moving()
+                .iter()
+                .any(|row| strips.iter().any(|strip| row.members.contains(&strip.0)))
+        });
+        anyhow::ensure!(
+            !moving,
+            "The levels are still moving. Try again when the recall is complete"
+        );
+        Ok(())
     }
 
     /// Another recall starts. The levels on their way stop where they are.
@@ -507,7 +600,10 @@ impl Engine {
         check: &(dyn Fn() -> anyhow::Result<()> + Send + Sync),
     ) -> anyhow::Result<()> {
         for row in glide.rows.values() {
+            let moves = row.moves();
             let Some(seen) = row.rests() else { continue };
+            // A command of this app waits for this, and has the last word.
+            let _writing = row.writing.lock().await;
             let strip = StripId(row.strip);
             let Ok(now) = drv.get_fader(strip).await else {
                 continue;
@@ -516,13 +612,21 @@ impl Engine {
                 continue;
             }
             check()?;
+            if row.moves() != moves {
+                // It moved on.
+                continue;
+            }
             let put_back = if row.guarded {
                 drv.set_param_guarded_checked(
                     strip,
                     "fader",
                     ParamValue::Float(seen),
                     &BTreeMap::new(),
-                    &|_| check(),
+                    &|_| {
+                        check()?;
+                        anyhow::ensure!(row.moves() == moves, "Fader taken");
+                        Ok(())
+                    },
                 )
                 .await
             } else {

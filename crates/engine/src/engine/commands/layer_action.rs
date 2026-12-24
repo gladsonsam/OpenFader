@@ -338,6 +338,13 @@ impl Engine {
                 .transpose()?
         };
         check(false)?;
+        let levels: Vec<_> = strips
+            .iter()
+            .zip(&fields)
+            .filter(|(_, field)| **field == Control::Fader)
+            .map(|(strip, _)| *strip)
+            .collect();
+        self.levels_rest(&levels)?;
         let mut before = self
             .drv(&req.driver)
             .layer_controls(&fields, &strips, scene_inputs.as_deref(), None, &check)
@@ -508,6 +515,9 @@ impl Engine {
             );
             ensure!(lane.is_ok() && routing.is_ok(), "Mixer busy");
             check(false)?;
+            if row.action.desired.control() == Control::Fader {
+                self.levels_rest(&strips[index..end])?;
+            }
             let next_token = token()?;
             let observed = self
                 .drv(&req.driver)

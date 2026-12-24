@@ -205,6 +205,7 @@ impl Client<'_> {
         };
         let check = || self.check(&scope, None);
         check()?;
+        e.levels_rest(&scope.strips)?;
         {
             let mut groups = e.monitor_groups.lock().unwrap();
             groups.expire(self.req.epoch);
@@ -298,6 +299,7 @@ impl Client<'_> {
             Ok(())
         };
         check(false)?;
+        e.levels_rest(&scope.strips)?;
         let result = async {
             let reads = review.set(&level, &check).await.context(EXPIRED)?;
             let progress = Progress {

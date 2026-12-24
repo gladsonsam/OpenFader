@@ -1,6 +1,7 @@
 //! Scene recall operations.
 
 use super::*;
+mod capture;
 mod glide;
 mod hands;
 mod inserts;
@@ -12,6 +13,7 @@ mod protected;
 mod retry;
 mod settings;
 mod surface;
+use capture::{ask, moved, not_saved, unread};
 pub(super) use glide::Glide;
 use hands::Levels;
 use mute_groups::{selected_mute_members, validate_mute_group_snapshot};
@@ -110,16 +112,31 @@ impl Engine {
             self.glide.lock().unwrap().is_none(),
             "The levels are still moving. Save when the recall is complete"
         );
+        self.capture_plane(number, name, pin_driver, generation)
+            .await
+            .map_err(not_saved)
+    }
+
+    async fn capture_plane(
+        &self,
+        number: u16,
+        name: &str,
+        pin_driver: &str,
+        generation: u64,
+    ) -> anyhow::Result<StoredScene> {
         let driver = pin_driver.to_string();
         let native_generation = self.native_control_generation.load(Ordering::Acquire);
-        let native_processors = self
-            .capture_scene_native_processors(&driver, generation)
-            .await?;
-        let capture_links = self.begin_scene_link_capture(&driver, generation).await?;
+        let native_processors =
+            ask(|| self.capture_scene_native_processors(&driver, generation)).await?;
+        let capture_links = ask(|| self.begin_scene_link_capture(&driver, generation)).await?;
         let topo = self.driver_topology(&driver);
         let caps = self.driver_capabilities(&driver);
         let reg = self.registry(&driver);
         let drv = self.drv(&driver);
+        let desk = drv.as_ref();
+        let missing = |strip: StripId, id: &str, error: anyhow::Error| {
+            unread(&self.setting_name(&driver, strip, id), &error)
+        };
         let mut strips = Vec::new();
         let mut routed_values = Vec::new();
         for fam in &topo {
@@ -136,13 +153,9 @@ impl Engine {
                         "snapshot capture incomplete: invalid strip context {context}"
                     );
                     let value = self
-                        .read_param(&driver, strip, context)
+                        .capture_read_param(&driver, strip, context)
                         .await
-                        .map_err(|e| {
-                            anyhow::anyhow!(
-                                "snapshot capture incomplete: strip {s} {context} unavailable: {e}"
-                            )
-                        })?;
+                        .map_err(|error| missing(strip, context, error))?;
                     params.insert(context.to_string(), param_value_json(&value));
                     captured_context.insert(context);
                 }
@@ -150,13 +163,22 @@ impl Engine {
                 // first, honest display continuity for fader/mute/name right
                 // after local moves. An unreadable advertised value rejects
                 // the candidate instead of committing a partial snapshot.
-                let fader = self.capture_read_param(&driver, strip, "fader").await;
-                let mute = self.capture_read_param(&driver, strip, "mute").await;
-                let name_v = self.capture_read_param(&driver, strip, "name").await;
+                let fader = self
+                    .capture_read_param(&driver, strip, "fader")
+                    .await
+                    .map_err(|error| missing(strip, "fader", error))?;
+                let mute = self
+                    .capture_read_param(&driver, strip, "mute")
+                    .await
+                    .map_err(|error| missing(strip, "mute", error))?;
+                let name_v = self
+                    .capture_read_param(&driver, strip, "name")
+                    .await
+                    .map_err(|error| missing(strip, "name", error))?;
                 anyhow::ensure!(
-                    matches!(fader, Some(ParamValue::Float(_)))
-                        && matches!(mute, Some(ParamValue::Bool(_)))
-                        && matches!(name_v, Some(ParamValue::Text(_))),
+                    matches!(fader, ParamValue::Float(_))
+                        && matches!(mute, ParamValue::Bool(_))
+                        && matches!(name_v, ParamValue::Text(_)),
                     "snapshot capture incomplete: strip {s} level, mute or name unavailable"
                 );
                 for id in &caps {
@@ -178,22 +200,26 @@ impl Engine {
                         continue;
                     }
                     // Inapplicable fields must not trigger source-context reads.
-                    if !drv.capture_param_applicable(strip, id).await? {
+                    let applies = ask(|| desk.capture_param_applicable(strip, id)).await;
+                    if !applies.map_err(|error| missing(strip, id, error))? {
                         continue;
                     }
                     for context in drv.param_write_context(id) {
                         captured_context.insert(*context);
                         if !params.contains_key(*context) {
-                            let value = self.capture_read_param(&driver, strip, context).await.ok_or_else(|| {
-                                anyhow::anyhow!("snapshot capture incomplete: strip {s} {context} unavailable")
-                            })?;
+                            let value = self
+                                .capture_read_param(&driver, strip, context)
+                                .await
+                                .map_err(|error| missing(strip, context, error))?;
                             params.insert(context.to_string(), param_value_json(&value));
                         }
                     }
                     // Pin the source and the value together. Keep this
                     // transient identity out of the saved library document.
                     if drv.route_guarded_params().contains(id) {
-                        let context = drv.scene_route_param_context(strip, id, &[], None).await?;
+                        let context = ask(|| desk.scene_route_param_context(strip, id, &[], None))
+                            .await
+                            .map_err(|error| missing(strip, id, error))?;
                         let value = context.get(*id).ok_or_else(|| {
                             anyhow::anyhow!("snapshot capture incomplete: strip {s} {id} unavailable")
                         })?;
@@ -201,48 +227,46 @@ impl Engine {
                         routed_values.push((strip, *id, context));
                         continue;
                     }
-                    let captured = match drv.capture_param_override(strip, id).await {
-                        Some(result) => Some(result.map_err(|error| {
-                            anyhow::anyhow!("snapshot capture incomplete: strip {s} {id}: {error}")
-                        })?),
+                    let captured = match desk.capture_param_override(strip, id).await {
+                        Some(Ok(value)) => Ok(value),
+                        Some(Err(_)) => {
+                            ask(|| async move {
+                                let value = desk.capture_param_override(strip, id).await;
+                                value.unwrap_or_else(|| Err(anyhow::anyhow!("setting unavailable")))
+                            })
+                            .await
+                        }
                         None => self.capture_read_param(&driver, strip, id).await,
                     };
-                    let pv = captured.ok_or_else(|| {
-                        anyhow::anyhow!("snapshot capture incomplete: strip {s} {id} unavailable")
-                    })?;
+                    let pv = captured.map_err(|error| missing(strip, id, error))?;
                     params.insert(id.to_string(), param_value_json(&pv));
                 }
                 for context in captured_context {
                     let current = self
                         .capture_read_param(&driver, strip, context)
                         .await
-                        .ok_or_else(|| {
-                            anyhow::anyhow!(
-                                "snapshot capture incomplete: strip {s} {context} unavailable"
-                            )
-                        })?;
-                    anyhow::ensure!(
-                        params.get(context) == Some(&param_value_json(&current)),
-                        "snapshot capture incomplete: strip {s} {context} changed during capture"
-                    );
+                        .map_err(|error| missing(strip, context, error))?;
+                    if params.get(context) != Some(&param_value_json(&current)) {
+                        return Err(moved(&self.setting_name(&driver, strip, context)));
+                    }
                 }
                 // Legacy documents use an empty name to mean no name capture.
                 // An explicit parameter preserves a deliberately blank name.
-                if matches!(&name_v, Some(ParamValue::Text(name)) if name.is_empty()) {
+                if matches!(&name_v, ParamValue::Text(name) if name.is_empty()) {
                     params.insert("name".to_string(), json!(""));
                 }
                 strips.push(StoredStrip {
                     strip: s as u16,
                     key: openfader_core::strip_key_for_index(&topo, s),
                     name: match name_v {
-                        Some(ParamValue::Text(n)) => n,
+                        ParamValue::Text(n) => n,
                         _ => format!("{}{}", fam.name_prefix, s - fam.first + 1),
                     },
                     fader: match fader {
-                        Some(ParamValue::Float(v)) => v,
+                        ParamValue::Float(v) => v,
                         _ => 0.0,
                     },
-                    mute: matches!(mute, Some(ParamValue::Bool(true))),
+                    mute: matches!(mute, ParamValue::Bool(true)),
                     params,
                 });
                 // r58: fail fast when the desk changes mid-capture (the
@@ -275,9 +299,13 @@ impl Engine {
             FxFlavor::Numbered => {
                 let mut rows = Vec::new();
                 for slot in 1..=drv.fx_slot_count() as u8 {
-                    let effect = drv.fx_type_index(slot).await.ok_or_else(|| {
-                        anyhow::anyhow!("snapshot capture incomplete: FX {slot} type unavailable")
-                    })?;
+                    // The driver does not say why it has no answer.
+                    let read_type = || async move {
+                        let effect = desk.fx_type_index(slot).await;
+                        effect.ok_or_else(|| anyhow::anyhow!("effect type timed out"))
+                    };
+                    let lost = |error| unread(&format!("effect {slot}"), &error);
+                    let effect = ask(read_type).await.map_err(lost)?;
                     let fx_type = drv
                         .fx_type_name_for_slot(slot, effect)
                         .ok_or_else(|| {
@@ -293,24 +321,15 @@ impl Engine {
                             })?;
                     let mut params = BTreeMap::new();
                     for index in 0..count {
-                        let value = drv
-                            .get_fx_param_with_type(slot, index as u8, Some(effect))
-                            .await
-                            .map_err(|error| {
-                                anyhow::anyhow!(
-                                    "snapshot capture incomplete: FX {slot} {fx_type} parameter {}: {error}",
-                                    index + 1
-                                )
-                            })?;
+                        let read = || desk.get_fx_param_with_type(slot, index as u8, Some(effect));
+                        let value = ask(read).await.map_err(|error| {
+                            unread(&format!("effect {slot}, setting {}", index + 1), &error)
+                        })?;
                         params.insert(format!("par{:02}", index + 1), value);
                     }
                     self.ensure_capture_session(generation)?;
                     let insert = if drv.fx_insert_supported() {
-                        let enabled = drv.get_fx_insert(slot).await.map_err(|error| {
-                            anyhow::anyhow!(
-                                "snapshot capture incomplete: FX {slot} insert: {error}"
-                            )
-                        })?;
+                        let enabled = ask(|| desk.get_fx_insert(slot)).await.map_err(lost)?;
                         self.ensure_capture_session(generation)?;
                         Some(StoredFxInsert {
                             provider: driver.clone(),
@@ -319,10 +338,9 @@ impl Engine {
                     } else {
                         None
                     };
-                    anyhow::ensure!(
-                        drv.fx_type_index(slot).await == Some(effect),
-                        "snapshot capture incomplete: FX {slot} type changed or became unavailable"
-                    );
+                    if ask(read_type).await.map_err(lost)? != effect {
+                        return Err(moved(&format!("effect {slot}")));
+                    }
                     self.ensure_capture_session(generation)?;
                     // Numbered racks advertise type/params, with no on/bypass controls.
                     rows.push(StoredFx {
@@ -338,9 +356,11 @@ impl Engine {
             }
             _ => Vec::new(),
         };
-        let output_taps = drv.read_output_taps().await?;
+        let output_taps = ask(|| desk.read_output_taps()).await?;
         self.ensure_capture_session(generation)?;
-        let routing = self.capture_routing_on(&driver).await?;
+        let routing = ask(|| self.capture_routing_on(&driver))
+            .await
+            .map_err(|error| unread("the routing", &error))?;
         self.ensure_capture_session(generation)?;
         if let Some(values) = &output_taps {
             validate_scene_output_taps(values, values, &routing, drv.as_ref())?;
@@ -356,20 +376,19 @@ impl Engine {
             let changes = input_routes.as_ref()
                 .and_then(|routes| routes.get(&strip.0))
                 .map_or(&[][..], Vec::as_slice);
-            anyhow::ensure!(
-                drv.scene_route_param_context(strip, id, changes, None).await? == before,
-                "snapshot capture incomplete: strip {} {id} or source changed", strip.0
-            );
+            let now = ask(|| desk.scene_route_param_context(strip, id, changes, None))
+                .await
+                .map_err(|error| missing(strip, id, error))?;
+            if now != before {
+                return Err(moved(&self.setting_name(&driver, strip, id)));
+            }
         }
         let mute_groups = if drv.mute_group_snapshot_supported() {
             let mut masters = Vec::new();
             for group in 0..drv.mute_group_count() {
-                let muted = drv.get_mute_group_verified(group).await.map_err(|error| {
-                    anyhow::anyhow!(
-                        "snapshot capture incomplete: mute group {}: {error}",
-                        group + 1
-                    )
-                })?;
+                let muted = ask(|| desk.get_mute_group_verified(group))
+                    .await
+                    .map_err(|error| unread(&format!("mute group {}", group + 1), &error))?;
                 self.ensure_capture_session(generation)?;
                 masters.push(muted);
             }
@@ -380,9 +399,9 @@ impl Engine {
                 }
                 for index in family.first..family.first + family.count {
                     let strip = StripId(index as u16);
-                    let mask = drv.snapshot_mute_group_mask(strip).await.map_err(|error| {
-                        anyhow::anyhow!("snapshot capture incomplete: strip {index} mute-group membership: {error}")
-                    })?;
+                    let mask = ask(|| desk.snapshot_mute_group_mask(strip))
+                        .await
+                        .map_err(|error| missing(strip, "mute groups", error))?;
                     self.ensure_capture_session(generation)?;
                     let key =
                         openfader_core::strip_key_for_index(&topo, index).ok_or_else(|| {
@@ -405,43 +424,39 @@ impl Engine {
         } else {
             None
         };
-        let rta = drv
-            .read_rta_settings()
+        let rta = ask(|| desk.read_rta_settings())
             .await?
             .map(|block| stored_rta_from_controls(&driver, &block))
             .transpose()?;
-        let monitor = drv
-            .read_monitor_settings()
+        let monitor = ask(|| desk.read_monitor_settings())
             .await?
             .map(|block| stored_monitor_from_controls(&driver, &block))
             .transpose()?;
-        let output_eq = self.capture_scene_output_eq(&driver, generation).await?;
-        let automix = drv
-            .read_automix_settings()
+        let output_eq = ask(|| self.capture_scene_output_eq(&driver, generation)).await?;
+        let automix = ask(|| desk.read_automix_settings())
             .await?
             .map(|values| StoredAutomix {
                 provider: driver.clone(),
                 values,
             });
         self.ensure_capture_session(generation)?;
-        let main_fader = self.main_fader_on(&driver).await;
-        anyhow::ensure!(
-            main_fader.is_some()
-                || !topo
-                    .iter()
-                    .any(|f| f.kind == openfader_core::StripKind::Main),
-            "snapshot capture incomplete: main level unavailable"
-        );
-        let link_settings = self
-            .finish_scene_link_capture(&capture_links, &strips, &driver, generation)
-            .await?;
+        let has_main = topo.iter().any(|family| family.kind == StripKind::Main);
+        let main_fader = match ask(|| desk.get_main_fader()).await {
+            Ok(level) => Some(level),
+            Err(error) if has_main => return Err(unread("the main level", &error)),
+            Err(_) => None,
+        };
+        let finish = || self.finish_scene_link_capture(&capture_links, &strips, &driver, generation);
+        let link_settings = ask(finish).await?;
         if let Some(snapshot) = &native_processors {
-            self.revalidate_scene_native_processors(
-                &driver,
-                generation,
-                native_generation,
-                snapshot,
-            )
+            ask(|| {
+                self.revalidate_scene_native_processors(
+                    &driver,
+                    generation,
+                    native_generation,
+                    snapshot,
+                )
+            })
             .await?;
         }
         Ok(StoredScene {
@@ -937,6 +952,20 @@ impl Engine {
         let mut affected_preamp = std::collections::BTreeSet::new();
         let late_affected_preamp = std::sync::Mutex::new(std::collections::BTreeSet::new());
         check_fx()?;
+        // Nobody can lock what the recall has begun to change. It names the
+        // locks that it went over.
+        affected_bus.extend(
+            fx_members
+                .iter()
+                .filter_map(|key| openfader_core::strip_index_for_key(&topo, key))
+                .map(|index| index as u16),
+        );
+        let same_output = |witness: &Option<(String, Option<_>, String)>| match witness {
+            Some((target, relationship, family)) => {
+                self.check_output_relationship_witness(&driver, target, family, relationship)
+            }
+            None => Ok(()),
+        };
         // The first provider call that may write follows. A later failure
         // cannot prove that the mixer stayed unchanged, even with no echo.
         if let Some(progress) = progress {
@@ -1098,7 +1127,7 @@ impl Engine {
             .await
             .map_err(surface::incomplete)?;
         if attempt.glide && want_fader && fade.positions.is_empty() {
-            fade.choose_glides(&strips, want_mute)
+            fade.choose_glides(&strips, want_mute, scope)
                 .await
                 .map_err(surface::incomplete)?;
         }
@@ -1285,6 +1314,7 @@ impl Engine {
                 None => pairs.push((r / 2, vec![row])),
             }
         }
+        let hands = self.recall_presses();
         use futures::stream::StreamExt;
         let mut work = Vec::<futures::future::BoxFuture<'_, ()>>::new();
         for (_, pair) in pairs {
@@ -1349,7 +1379,7 @@ impl Engine {
                             }
                             let value = s.params.get(id).expect("key just listed");
                             let send_witness = send_witnesses.get(id).cloned().flatten();
-                            self.check_send_output_scope(&driver, &send_witness, writer)?;
+                            same_output(&send_witness)?;
                             if let Some((target, Some(relationship), family)) = &send_witness {
                                 // A dormant peer record is not an alternate value for the
                                 // active canonical send. Recall only the authoritative record.
@@ -1398,7 +1428,7 @@ impl Engine {
                                 continue;
                             }
                             check()?;
-                            self.check_send_output_scope(&driver, &send_witness, writer)?;
+                            same_output(&send_witness)?;
                             let stable_send = send_witness.as_ref().is_some_and(|(_, r, _)| r.is_some());
                             anyhow::ensure!(
                                 !stable_send || drv.guarded_send_writes(),
@@ -1411,44 +1441,55 @@ impl Engine {
                                     .is_some_and(|(_, r, family)| r.is_some() || family != "assignment");
                             let bus_param = strip_is_kind(&topo, StripKind::Bus, usize::from(r));
                             late_affected_bus.lock().unwrap().extend(send_members.into_iter().map(|m| m.0));
-                            let rr = if settled {
-                                Ok(())
-                            } else if routed || (drv.guarded_preamp_writes()
-                                && matches!(id.as_str(), "gain" | "phantom")
-                                && !expected.is_empty())
-                                || (drv.guarded_send_writes() && has_send_master)
-                                || (drv.guarded_bus_writes() && bus_param)
-                            {
-                                drv.recall_param_guarded_checked(StripId(r), &id, pv, &expected, &|members| {
-                                    check()?;
-                                    self.check_send_output_scope(&driver, &send_witness, writer)?;
-                                    for member in members.iter().chain(std::iter::once(&StripId(r))) {
-                                        if send_witness
-                                            .as_ref()
-                                            .is_some_and(|(_, _, family)| family == "assignment")
-                                        {
-                                            self.policy_of(writer).allow_assign(*member)?;
-                                        } else {
-                                            self.policy_of(writer).allow_strip(*member)?;
-                                        }
-                                        anyhow::ensure!(
-                                            self.lock_holder(member.0).is_none_or(|h| h == writer),
-                                            "Scene send source locked"
-                                        );
-                                    }
-                                    late_affected_preamp
-                                        .lock()
-                                        .unwrap()
-                                        .extend(members.iter().map(|m| m.0));
-                                    Ok(())
-                                })
-                                .await
-                            } else if expected.is_empty() {
-                                drv.set_param(StripId(r), &id, pv).await
-                            } else {
-                                drv.set_param_guarded(StripId(r), &id, pv, &expected).await
+                            let number = match pv {
+                                ParamValue::Float(value) => Some(value),
+                                _ => None,
                             };
-                            rr.map_err(|error| setting_error(r, &id, error))?;
+                            let write = async {
+                                if routed || (drv.guarded_preamp_writes()
+                                    && matches!(id.as_str(), "gain" | "phantom")
+                                    && !expected.is_empty())
+                                    || (drv.guarded_send_writes() && has_send_master)
+                                    || (drv.guarded_bus_writes() && bus_param)
+                                {
+                                    drv.recall_param_guarded_checked(StripId(r), &id, pv, &expected, &|members| {
+                                        check()?;
+                                        same_output(&send_witness)?;
+                                        for member in members.iter().chain(std::iter::once(&StripId(r))) {
+                                            if send_witness
+                                                .as_ref()
+                                                .is_some_and(|(_, _, family)| family == "assignment")
+                                            {
+                                                self.policy_of(writer).allow_assign(*member)?;
+                                            } else {
+                                                self.policy_of(writer).allow_strip(*member)?;
+                                            }
+                                        }
+                                        late_affected_preamp
+                                            .lock()
+                                            .unwrap()
+                                            .extend(members.iter().map(|m| m.0));
+                                        Ok(())
+                                    })
+                                    .await
+                                } else if expected.is_empty() {
+                                    drv.set_param(StripId(r), &id, pv).await
+                                } else {
+                                    drv.set_param_guarded(StripId(r), &id, pv, &expected).await
+                                }
+                            };
+                            // A number that somebody moves with this app stays.
+                            let set = match number {
+                                Some(_) if settled => Ok(!hands.moved(&id, &[r])),
+                                Some(value) => {
+                                    hands.set_unless_moved(&id, StripId(r), &[r], value, write).await
+                                }
+                                None if settled => Ok(true),
+                                None => write.await.map(|()| true),
+                            };
+                            if !set.map_err(|error| setting_error(r, &id, error))? {
+                                continue;
+                            }
                             check()?;
                             self.reconcile_scene_write(StripId(r), &id, value).await;
                             // Somebody may move it again before the recall ends.
@@ -1565,7 +1606,7 @@ impl Engine {
         // FX + routing snapshots report write failures on every provider,
         // gated on their globals; Main LR on its own global.
         if !fx_rows.is_empty() {
-            self.recall_fx(fx_rows, drv.as_ref(), &inserts, &check_fx)
+            self.recall_fx(fx_rows, drv.as_ref(), &inserts, &check)
                 .await?;
         }
         if scope.is_none_or(|sc| sc.allows_global("routing")) {
