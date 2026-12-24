@@ -15,7 +15,9 @@ use std::time::Instant;
 
 mod groups;
 mod presets;
+mod target;
 pub(super) use groups::{group_capabilities, group_capture, group_move};
+pub(super) use target::{review_target, target_capabilities, target_grid};
 
 /// Channels that are read at the same time. The session limits how many of
 /// their reads are under way, by what the network and the mixer carry.

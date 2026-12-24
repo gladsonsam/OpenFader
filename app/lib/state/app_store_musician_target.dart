@@ -110,13 +110,27 @@ final class _MusicianTargets {
     store._targetProfileChanged();
   }
 
+  /// Whether every level goes through a review. Otherwise the level of the
+  /// open mix stays an ordinary fader.
+  bool get _reviewed =>
+      mixerProviderPolicy(store.engine.driver).reviewMonitorTiles;
+
+  /// Whether the mixer was asked and has levels for a mix that is not open.
+  bool get _fixedMixes =>
+      store.engine.functions?.contains('fixed_mix_levels') == true &&
+      !mixerProviderPolicy(store.engine.driver).offlineValues;
+
   // Keep a reserved input-to-monitor control on the guarded path even
   // while the profile is loading, interrupted, or unable to be parsed.
   bool candidate(PagePiece tile) {
+    final reviewed = _reviewed;
+    if (!reviewed && (tile.mix == 'main' || store._musicianMixOpen(tile.mix))) {
+      return false;
+    }
     if (supports(tile)) return true;
     if (!tile.valid ||
         tile.control != PieceKind.level ||
-        !mixerProviderPolicy(store.engine.driver).reviewMonitorTiles) {
+        !reviewed && !_fixedMixes) {
       return false;
     }
     final strip = store.engine.strips
@@ -127,7 +141,8 @@ final class _MusicianTargets {
           (strip == null || store._presetFamily(strip.ch)?['kind'] == 'in');
     }
     return store._routes[tile.mix]?.master == null &&
-        (strip == null ||
+        (!reviewed ||
+            strip == null ||
             store._presetFamily(strip.ch)?['kind'] == 'in' ||
             mixerProviderPolicy(store.engine.driver)
                     .monitorRouteField(strip.key) !=
@@ -369,19 +384,28 @@ final class _MusicianTargets {
     if (!outputs.contains(tile.mix)) return null;
     final field = fields[outputs.indexOf(tile.mix)];
     final scope = store._inputScope(source.ch, field);
+    // Without a review of its own a send is one plain setting for each side
+    // of the mix. The capture reads all of them from the mixer.
+    final reviewed = _reviewed;
     if (scope == null ||
-        !scope.native ||
-        scope.generation == null ||
-        scope.revision == null ||
         !scope.members.contains(source.ch) ||
         scope.members.length > 1 && !profile.shared ||
-        !listEquals(scope.fields, fields) ||
-        scope.paired != (outputs.length > 1)) {
+        (reviewed
+            ? !scope.native ||
+                  scope.generation == null ||
+                  scope.revision == null ||
+                  !listEquals(scope.fields, fields) ||
+                  scope.paired != (outputs.length > 1)
+            : scope.native || !listEquals(scope.fields, [field]))) {
       return null;
     }
 
     final pair = engine.stereoPairs
-        .where((p) => p.contains(source.ch))
+        .where(
+          (p) =>
+              p.contains(source.ch) &&
+              (reviewed || store._stripParamApplies(p.first, 'link')),
+        )
         .firstOrNull;
     final routed = mixerProviderPolicy(engine.driver)
         .monitorRouteField(source.key);
@@ -399,7 +423,8 @@ final class _MusicianTargets {
             (ch) =>
                 !engine.valueKnown(ch, 'link') ||
                 engine.params[ch]?['link'] != linked ||
-                store._presetVerifiedFields[ch]?.contains('link') != true ||
+                reviewed &&
+                    store._presetVerifiedFields[ch]?.contains('link') != true ||
                 ps.isPending(store._maps, ch, 'link'),
           )) {
         return null;
@@ -424,23 +449,24 @@ final class _MusicianTargets {
       for (final id in fields) {
         final leg = store._inputScope(ch, id);
         final value = SendReceipt.number(store._maps.confirmed[ch]?[id]);
+        final level = value == null ? null : profile.reading(value);
         if (leg == null ||
-            !leg.native ||
+            leg.native != reviewed ||
             leg.generation != scope.generation ||
             leg.revision != scope.revision ||
-            !listEquals(leg.fields, fields) ||
+            !listEquals(leg.fields, reviewed ? fields : [id]) ||
             !listEquals(leg.members, scope.members) ||
             !engine.valueKnown(ch, id) ||
-            store._presetVerifiedFields[ch]?.contains(id) != true ||
+            reviewed &&
+                store._presetVerifiedFields[ch]?.contains(id) != true ||
             store._mixRange(ch, id) == null ||
             ps.isPending(store._maps, ch, id) ||
-            value == null ||
-            !profile.contains(value) ||
+            level == null ||
             SendReceipt.number(engine.params[ch]?[id]) != value ||
-            db != null && value != db) {
+            db != null && !profile.same(level, db)) {
           return null;
         }
-        db = value;
+        db ??= level;
       }
     }
     if (db == null || strips.toSet().length != strips.length) return null;
@@ -820,9 +846,10 @@ final class _TargetGesture implements MusicianTargetGesture {
           : 'Check send');
 
   void _failureReason(Map result) {
-    if (proof.route?.processor == null) return;
+    final effect = proof.route?.processor != null;
+    if (!effect && targets._reviewed) return;
     if (result['status'] == 'uncertain') {
-      _failure = 'Check return level';
+      _failure = effect ? 'Check return level' : 'Check send';
       return;
     }
     final message = result['message'];
@@ -875,8 +902,14 @@ final class _TargetGesture implements MusicianTargetGesture {
               proof.outputs.every(store._mixMemberAvailable);
     }
     if (_deadline != null && store._nowMs() >= _deadline!) return false;
+    return _isAt(proof.db);
+  }
+
+  bool _isAt(double db) {
     final live = targets.resolve(tile);
-    return live?.binding == proof.binding && live?.db == proof.db;
+    return live != null &&
+        live.binding == proof.binding &&
+        _profile.same(live.db, db);
   }
 
   bool _allowed(double pos) => pos >= 0 && pos <= targets.ceiling(main: _profile.isMain);
@@ -959,8 +992,12 @@ final class _TargetGesture implements MusicianTargetGesture {
       if (!sample.$1) return true;
       final observed = sample.$3;
       if (observed is num && expected is num) {
-        return SendReceipt.number(expected) != null &&
-            SendReceipt.number(observed) == SendReceipt.number(expected);
+        final now = SendReceipt.number(observed);
+        final read = SendReceipt.number(expected);
+        // An edit is known as it was made, and read as the mixer took it.
+        return now != null &&
+            read != null &&
+            (now == read || !targets._reviewed && (now - read).abs() < .002);
       }
       return observed != null && observed == expected;
     }
@@ -1117,7 +1154,9 @@ final class _TargetGesture implements MusicianTargetGesture {
       final capture = await _capture;
       if (capture == null || permit == null || !valid()) return _check;
       final choice = _profile.nearest(position);
-      final offset = capture.send?.at(position)?.offset;
+      if (_profile.anyLevel && _profile.same(proof.db, choice.db)) return null;
+      final point = capture.send?.at(position);
+      final offset = point?.offset;
       final tick = capture.main?.tick(choice);
       if (!_allowed(choice.position) ||
           choice.position != position ||
@@ -1148,7 +1187,7 @@ final class _TargetGesture implements MusicianTargetGesture {
           receipt.expect(
             (key, field),
             (proof.strips.first, proof.fields.first),
-            _profile.isMain ? choice.position : choice.db,
+            _profile.isMain ? choice.position : point!.native,
           );
         }
       }
@@ -1174,8 +1213,8 @@ final class _TargetGesture implements MusicianTargetGesture {
   }
 
   bool _matched() {
-    final live = targets.resolve(tile);
-    return live?.binding == proof.binding && live?.db == _expected;
+    final expected = _expected;
+    return expected != null && _isAt(expected);
   }
 
   void checkEcho() {

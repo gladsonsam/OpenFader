@@ -185,6 +185,9 @@ extension MusicianSurface on AppStore {
   bool hasMusicianMix(String key) =>
       busRows.any((row) => _musicianTarget(row) == key);
 
+  bool _musicianMixOpen(String key) =>
+      busRows.any((row) => row.id == _busId && _musicianTarget(row) == key);
+
   /// Why a piece of one mix is not on the mixer here, or null. What is only
   /// not read yet, or in use by someone else, is there.
   String? musicianMissing(PagePiece tile) {
@@ -209,9 +212,7 @@ extension MusicianSurface on AppStore {
     if (isMusicianTarget(tile)) {
       return _musicianTargets.missing(tile) ? absent : null;
     }
-    return busRows.any(
-          (row) => row.id == _busId && _musicianTarget(row) == tile.mix,
-        )
+    return _musicianMixOpen(tile.mix)
         ? null
         : 'Only while its mix is open';
   }

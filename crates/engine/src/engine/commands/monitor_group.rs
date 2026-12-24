@@ -444,7 +444,8 @@ impl Engine {
                 );
                 let levels: Vec<_> = grid.iter().map(|p| [p.normalized, p.db]).collect();
                 let mut reply = json!({"status":"available","capabilities":caps,
-                    "off_db":off,"levels":levels});
+                    "off_db":off,"levels":levels,
+                    "any_level":driver.target_mix_any_level()});
                 if let Some(main) = self.main_level_profile(driver.as_ref()) {
                     reply["main"] = json!(main);
                 }
