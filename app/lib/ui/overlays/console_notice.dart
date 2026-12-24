@@ -414,8 +414,9 @@ class _NoticeView extends StatelessWidget {
                 child: Row(
                   spacing: AppDesign.spaceSm,
                   children: [
+                    // Beside a key on a phone the text needs its place.
                     if (action == null ||
-                        box.maxWidth >= AppDesign.touchTarget * 6)
+                        box.maxWidth >= AppDesign.touchTarget * 8)
                       icon,
                     Expanded(
                       child: text(_lines(context, box.maxHeight).clamp(1, 3)),
