@@ -36,7 +36,7 @@ A button for a scene or snapshot asks before it recalls. To recall at once, turn
 
 If a fader on the device is not where the level is, moving it does nothing at first. This keeps the level from jumping. The top bar shows which way to move. When the fader reaches the level, it takes over.
 
-While the faders on the screen set the [gain](/docs/mixing#gain-on-the-faders), controls that follow the screen do not move levels.
+While the faders on the screen set the [gain](/docs/mixing#gain-on-the-faders), controls that follow the screen do not move levels, except for the main strip.
 
 In a musician's own mix, the device only moves levels. Its keys do nothing there.
 

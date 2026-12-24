@@ -13,7 +13,7 @@ Tap **Tools**, then **Settings**. On a tablet or computer the gear in the top ba
 
 ## This mixer
 
-What the connected mixer itself can set, such as clock rate, USB audio channels and power-on safe levels. Some mixers can also use **DCAs as mute groups** here, or switch all channels with **Auto alternate source** to their **Alternate inputs** at once. What appears here depends on the mixer, and the page is in the list once a mixer is open. **Access limits** and, where the mixer has them, **Console controls** are here too.
+What the connected mixer itself can set, such as the sample rate, USB audio channels and muting outputs at power-on. Some mixers can also use **DCAs as mute groups** here, or switch all channels with **Auto alternate source** to their **Alternate inputs** at once. **Name** renames the mixer and **Network settings** changes its network address, where the mixer allows it. What appears here depends on the mixer, and the page is in the list once a mixer is open. **Access limits** and, where the mixer has them, **Console controls** are here too.
 
 Changes to the settings of the mixer affect the mixer itself. Mute the main output before you change the sample rate.
 
@@ -39,7 +39,7 @@ Things to know:
 ## Mixer page
 
 - **Edit mixer** changes the layout itself. See [Edit mixer](/docs/mixing#edit-mixer).
-- **Layouts:** keep several by name, for example one per person or venue.
+- **Layouts:** keep several by name, for example one per person or venue. Tap one to **Use**, **Rename** or **Delete** it.
 - **Starting layouts:** begin again from **Front of house**, **Monitors** or **Broadcast**.
 - **Layout file:** **Save to a file**, **Share** and **Open a file** take a layout to another device. On another mixer model, channels, mixes and effects are matched by name first, then by number. You see how many match and what is left out before the layout opens.
 - **Earlier:** **Go back to previous layout** and **Earlier layouts** undo a change you do not like.
@@ -53,9 +53,9 @@ Things to know:
 - **Faders and selecting:**
   - **Larger fader touch targets** makes fader caps and keys easier to hit. On by default.
   - **Select on fader touch**, **Follow last solo** and **Same channel on devices** choose what selects a channel.
-  - **Exclusive solo:** a new solo turns the last one off.
+  - **Exclusive solo**, on mixers that support it: a new solo turns the last one off.
 - **Touching a channel name:** what tap, double tap and hold do.
-- **Startup:**
+- **Startup**, not in a browser:
   - **Start on:** open on the **Connections** screen or straight on the **Last mixer**.
   - **Find mixers automatically:** scan for mixers when the start screen opens.
   - **Reconnect to the last mixer:** reconnect at launch.
@@ -69,15 +69,17 @@ In a browser there is no **Backup** and there are no **Local mixes**.
 
 **Import backup** shows what is in the file. Choose what to add. Nothing is replaced: if a name is already in use, the added one gets a number. Layouts are added under **Layouts**. There is one prepared show for each mixer model: if you have another one already, choose which to keep.
 
-**Local mixes** are mix files stored on this device. Add one with **Import mix**. Tap a mix to **Export** or **Delete** it. Nothing there sends anything to the mixer. **Back up automatically**, under **Backup**, keeps a copy of them on this device as you work.
+**Local mixes** are mix files stored on this device. Add one with **Import mix**. Tap a mix to **Export** or **Delete** it. **Open offline mixer** opens a mixer with no connection. Nothing there sends anything to the mixer. **Back up automatically**, under **Backup**, keeps a copy of them on this device as you work.
 
 **Saved mixers** lists the mixers on this device. Tap the forget button on one to remove it.
 
 **App data** has what frees space or starts again:
 
 - **Clear cache**, on a phone or tablet, removes temporary files.
-- **Reset preferences** puts display, meter and connection settings back to their defaults. Layouts stay.
+- **Reset preferences** puts display, control, meter and connection settings back to their defaults. Layouts stay.
 - **Delete layouts** removes every layout of every mixer, with its pages, bars and strips. **Go back to previous layout** in **Mixer page** takes it back.
+- **Forget saved mixers** removes every saved mixer from this device.
+- **Delete local mixes** removes local mixes and their backups. Export a backup first to keep them.
 - **Reset all app data** removes scenes, shows, local mixes, presets, saved mixers, layouts and preferences. This cannot be undone. Access limits stay, so unlock them first.
 
 None of these change anything on the mixer.

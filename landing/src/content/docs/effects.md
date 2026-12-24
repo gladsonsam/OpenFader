@@ -22,17 +22,19 @@ Each setting has a name, a value and a slider. Drag the slider to change it. To 
 
 Some settings are a list of options. Tap one to open the list.
 
+Some effects have two sides. **Side** picks the one you adjust. Where offered, **Link A/B** in the **More** menu of the slot links them.
+
 For delays that support it, tap **Tap** in time with the music and the delay time follows. On some effects, such as a chorus, it sets the speed.
 
 ## Presets
 
-Where the mixer supports it, the **More** menu of a slot has **Presets** and, where it is shown, **Reset**. **Store** saves the settings of the effect on this device. **Recall / Manage** loads, renames or deletes them, and lists **Factory** presets if there are any. **Copy** and **Paste** take the settings to another slot. **Reset** loads the default settings.
+Where the mixer supports it, the **More** menu of a slot has **Presets** and, where it is shown, **Reset**. **Store** saves the settings of the effect on this device. **Recall / Manage** loads, renames or deletes them, and lists **Factory** presets if there are any. **Copy** and **Paste** take the settings to another slot. **Reset** loads the default settings. On some mixers it sets the slot to **None** instead.
 
 ## On and bypass
 
 Open a slot. The switch beside the name takes the effect out and brings it back with its settings. While it is out, its card reads **Off** or **Bypass**. Where the mixer has a bypass, the **More** menu of the slot also has **Bypass** with the name of the slot. If a switch cannot be used, the reason is shown.
 
-The DL32S has no switch for a whole slot.
+The DL32S has no switch for a whole slot. Its card reads **Muted** while the effect return is muted.
 
 ## Getting signal into an effect
 
