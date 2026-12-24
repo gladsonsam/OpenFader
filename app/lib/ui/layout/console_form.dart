@@ -43,10 +43,10 @@ class ConsoleForm extends StatelessWidget {
       return ConsoleSections(
         children: [
           Padding(
-            padding: const EdgeInsets.symmetric(vertical: AppDesign.spaceMd),
+            padding: const EdgeInsets.symmetric(vertical: AppDesign.spaceSm),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
-              spacing: beside ? AppDesign.spaceSm : AppDesign.spaceMd,
+              spacing: beside ? 0 : AppDesign.spaceXs,
               children: [
                 for (final row in rows)
                   _framed(
@@ -54,6 +54,7 @@ class ConsoleForm extends StatelessWidget {
                     Padding(
                       padding: const EdgeInsets.symmetric(
                         horizontal: AppDesign.spaceMd,
+                        vertical: AppDesign.spaceXs,
                       ),
                       child: beside
                           ? Row(
