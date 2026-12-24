@@ -2911,7 +2911,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         onOpen: open,
       );
     }
-    if (recorderTrouble(state) case final trouble?) {
+    if (recorderTrouble(_recorder) case final trouble?) {
       return (
         label: trouble,
         icon: Icons.warning_amber_outlined,
