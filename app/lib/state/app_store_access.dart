@@ -27,6 +27,9 @@ abstract interface class _AppStoreAccessContract implements AccessLimitsStore {
 /// Where the sends of a mix go, comparable between two connections.
 typedef PersonalMixRoute = ({String target, String? link, String field});
 
+final _accessDca = RegExp(r'^dca([1-9]\d*)_assign$');
+final _accessBus = RegExp(r'^(subgroup|bus)(\d+)$');
+
 /// Local policy is intersected with existing readiness/locks, never substituted
 /// for them. This module owns all classifications and the final send boundary.
 mixin _AppStoreAccess on _AppStoreContext {
@@ -609,7 +612,7 @@ mixin _AppStoreAccess on _AppStoreContext {
       return false;
     }
     if (field == 'lr_assign' && !accessTargetAllowed('main')) return false;
-    final dca = RegExp(r'^dca([1-9]\d*)_assign$').firstMatch(field);
+    final dca = _accessDca.firstMatch(field);
     if (dca != null && !accessTargetAllowed('dca/${dca[1]!.padLeft(2, '0')}')) {
       return false;
     }
@@ -1010,7 +1013,7 @@ mixin _AppStoreAccess on _AppStoreContext {
     if (id == 'main') return _primaryMainTarget;
     if (id.startsWith('send:')) return id.substring('send:'.length);
     if (id.startsWith('solo:')) return id.split(':')[1];
-    final match = RegExp(r'^(subgroup|bus)(\d+)$').firstMatch(id);
+    final match = _accessBus.firstMatch(id);
     if (match == null) return '';
     final index = int.tryParse(match[2]!);
     if (index == null) return '';

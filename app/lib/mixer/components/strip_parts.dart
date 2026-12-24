@@ -322,6 +322,8 @@ class StripSendsCell extends StatelessWidget {
   );
 }
 
+final _lastNumber = RegExp(r'\d+$');
+
 class _Send extends StatefulWidget {
   final MixerChannel channel;
   final AppStore store;
@@ -423,7 +425,7 @@ class _SendState extends State<_Send> {
                               short: [
                                 widget.send.short,
                                 // The number alone, on the narrowest strip.
-                                ?RegExp(r'\d+$').stringMatch(widget.send.short),
+                                ?_lastNumber.stringMatch(widget.send.short),
                               ],
                               color: p.textSecondary,
                             ),

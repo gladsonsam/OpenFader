@@ -38,6 +38,14 @@ String? _dcaField(EngineState engine, int ch) {
   return null;
 }
 
+final _sendPanField = RegExp(r'^send([1-9]\d*)_pan$');
+final _eqCutField = RegExp(r'^eq([1-9]\d*)_(gain|q)$');
+final _eqQField = RegExp(r'^eq([1-9]\d*)_q$');
+final _eqRangeField = RegExp(r'^eq[1-9]\d*_(freq|gain|q)$');
+final _dynamicsRangeField = RegExp(
+  r'^(gate|comp)_(thr|range|att|hold|rel|ratio|knee|makeup|filter_freq|mix)$',
+);
+
 class _ValueNote extends ChangeNotifier {
   bool get heard => hasListeners;
   void moved() => notifyListeners();
@@ -460,19 +468,19 @@ mixin _AppStoreChannel on _AppStoreContext {
         presentation?['available'] == false) {
       return false;
     }
-    final sendPan = RegExp(r'^send([1-9]\d*)_pan$').firstMatch(desk);
+    final sendPan = _sendPanField.firstMatch(desk);
     if (sendPan != null &&
         !_sendDestinationIsStereo(
             paramMetadata('send${sendPan[1]}_level')?['destination'])) {
       return false;
     }
-    final cutControl = RegExp(r'^eq([1-9]\d*)_(gain|q)$').firstMatch(desk);
+    final cutControl = _eqCutField.firstMatch(desk);
     if (cutControl != null && _eqFixedCut(int.parse(cutControl[1]!))) {
       return false;
     }
     // Fixed-slope shelves retain the bell Q but cannot edit it, including
     // through pinch or a previously focused numeric readout.
-    final eqQ = RegExp(r'^eq([1-9]\d*)_q$').firstMatch(desk);
+    final eqQ = _eqQField.firstMatch(desk);
     if (eqQ != null) {
       final band = int.parse(eqQ[1]!);
       final shape = EqFilterShape.fromValue(_eqPresentationType(band));
@@ -564,10 +572,8 @@ mixin _AppStoreChannel on _AppStoreContext {
     final isDspRange =
         desk == 'hpf_freq' ||
         mixerProviderPolicy(engine.driver).isProviderDspRange(desk) ||
-        RegExp(r'^eq[1-9]\d*_(freq|gain|q)$').hasMatch(desk) ||
-        RegExp(
-          r'^(gate|comp)_(thr|range|att|hold|rel|ratio|knee|makeup|filter_freq|mix)$',
-        ).hasMatch(desk);
+        _eqRangeField.hasMatch(desk) ||
+        _dynamicsRangeField.hasMatch(desk);
     final range = isDspRange ? _editableRange(desk) : null;
     if (isDspRange && (range == null || requested is! num)) return;
     var coerced = range == null

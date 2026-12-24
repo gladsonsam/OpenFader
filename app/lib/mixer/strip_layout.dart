@@ -475,22 +475,23 @@ class StripLayout {
 
   @override
   bool operator ==(Object other) =>
+      identical(this, other) ||
       other is StripLayout &&
-      listEquals(order, other.order) &&
-      listEquals(sends, other.sends) &&
-      visible.length == other.visible.length &&
-      visible.containsAll(other.visible) &&
-      faderWeight == other.faderWeight &&
-      showArtwork == other.showArtwork &&
-      showNumber == other.showNumber &&
-      showPhantom == other.showPhantom &&
-      showScale == other.showScale &&
-      showGainValue == other.showGainValue &&
-      soloSideways == other.soloSideways &&
-      previews.length == other.previews.length &&
-      previews.containsAll(other.previews) &&
-      sizes.length == other.sizes.length &&
-      sizes.entries.every((e) => other.sizes[e.key] == e.value);
+          listEquals(order, other.order) &&
+          listEquals(sends, other.sends) &&
+          visible.length == other.visible.length &&
+          visible.containsAll(other.visible) &&
+          faderWeight == other.faderWeight &&
+          showArtwork == other.showArtwork &&
+          showNumber == other.showNumber &&
+          showPhantom == other.showPhantom &&
+          showScale == other.showScale &&
+          showGainValue == other.showGainValue &&
+          soloSideways == other.soloSideways &&
+          previews.length == other.previews.length &&
+          previews.containsAll(other.previews) &&
+          sizes.length == other.sizes.length &&
+          sizes.entries.every((e) => other.sizes[e.key] == e.value);
 
   @override
   int get hashCode => Object.hash(
