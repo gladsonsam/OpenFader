@@ -493,17 +493,10 @@ pub(super) async fn enable(app: &AppState, ip: std::net::IpAddr, port: u16) -> R
                     None
                 }
             };
-        let service = router.into_make_service_with_connect_info::<std::net::SocketAddr>();
-        let bound = axum::serve::ListenerExt::tap_io(bound, |stream| {
-            if let Err(error) = crate::configure_accepted(stream) {
-                eprintln!("openfader-serve: browser connection options failed: {error}");
-            }
-        });
-        let _ = axum::serve(bound, service)
-            .with_graceful_shutdown(async {
-                let _ = stopped.await;
-            })
-            .await;
+        remote_listener::serve_plain(bound, router, async {
+            let _ = stopped.await;
+        })
+        .await;
     });
     *listener = Some((addr, stop, task));
     Ok(())
