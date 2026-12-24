@@ -75,9 +75,12 @@ class _SharedAsk {
   final String id, payload;
   final int until;
 
+  /// About a mix other than the main one.
+  final bool sends;
+
   /// Null when the host did not answer.
   final done = Completer<Map<String, dynamic>?>();
-  _SharedAsk(this.owner, this.id, this.payload, this.until);
+  _SharedAsk(this.owner, this.id, this.payload, this.until, this.sends);
 }
 
 /// One client, one outstanding write, one optional inverse. No value from
@@ -161,7 +164,7 @@ mixin _AppStoreLocalGroups
     _shared = null;
     final asked = _api is SessionEngineApi &&
             engine.functions?.contains('shared_groups') == true
-        ? _askShared(owner)
+        ? _askShared(owner, owner.mix.source)
         : null;
     try {
       var result = await _requestLocal(owner, 'inspect_pairs').done.future;
@@ -334,7 +337,7 @@ mixin _AppStoreLocalGroups
     if (shared == null) return own;
     return List.unmodifiable([
       ...shared.groups,
-      for (final group in _unshared(menu, own, shared))
+      for (final group in _unshared(_localGroupKey(menu), own, shared))
         if (!shared.has(group.id)) group,
     ]);
   }
@@ -342,11 +345,11 @@ mixin _AppStoreLocalGroups
   /// A group stays saved on this device after it was shared, for when there is
   /// no host. It is not shown twice.
   Iterable<MonitorGroup> _unshared(
-    LocalGroupMenu menu,
+    String key,
     List<MonitorGroup> own,
     _SharedGroups shared,
   ) {
-    final decided = PrefsService.instance.groupsDecided(_localGroupKey(menu));
+    final decided = PrefsService.instance.groupsDecided(key);
     final given = shared.list.isEmpty ? null : decided[shared.list];
     return own.where(
       (group) =>
@@ -359,9 +362,11 @@ mixin _AppStoreLocalGroups
   bool isUnsharedGroup(LocalGroupMenu menu, MonitorGroup group) =>
       localGroupsCurrent(menu) && _shared?.has(group.id) == false;
 
+  bool get _mayChangeShared =>
+      engine.canLeadSelection && blockedAccess.isEmpty;
+
   @override
-  bool get mayShareGroups =>
-      _shared != null && engine.canLeadSelection && blockedAccess.isEmpty;
+  bool get mayShareGroups => _shared != null && _mayChangeShared;
 
   @override
   bool canEditLocalGroup(LocalGroupMenu menu, MonitorGroup group) =>
@@ -374,7 +379,7 @@ mixin _AppStoreLocalGroups
     final key = _localGroupKey(menu);
     final kept = PrefsService.instance.groupsDecided(key)[''];
     return [
-      for (final group in _unshared(menu, _ownGroups(menu), shared))
+      for (final group in _unshared(key, _ownGroups(menu), shared))
         if (kept?.contains(group.id) != true) group,
     ];
   }
@@ -420,15 +425,25 @@ mixin _AppStoreLocalGroups
         }
         list = await _saveShared(menu, next);
       }
-      final decided = PrefsService.instance.groupsDecided(key);
-      (decided[list] ??= {}).addAll([for (final group in groups) group.id]);
-      try {
-        await PrefsService.instance.saveGroupsDecided(key, decided);
-      } catch (_) {
-        throw const LocalGroupException('Could not save groups');
-      }
+      await _saveDecided(key, list, groups);
     } finally {
       _localSaving = false;
+    }
+  }
+
+  /// Notes that [groups] of this device are in [list] of a host, or stay on
+  /// this device when it has no name.
+  Future<void> _saveDecided(
+    String key,
+    String list,
+    List<MonitorGroup> groups,
+  ) async {
+    final decided = PrefsService.instance.groupsDecided(key);
+    (decided[list] ??= {}).addAll([for (final group in groups) group.id]);
+    try {
+      await PrefsService.instance.saveGroupsDecided(key, decided);
+    } catch (_) {
+      throw const LocalGroupException('Could not save groups');
     }
   }
 
@@ -445,12 +460,50 @@ mixin _AppStoreLocalGroups
     return free;
   }
 
-  /// Replaces the groups of the host, and returns which list it is.
+  /// Brings the groups of the host to [groups], and returns which list it is.
   Future<String> _saveShared(
     LocalGroupMenu menu,
     List<MonitorGroup> groups,
   ) async {
-    final answer = await _askShared(menu.owner as _LocalOwner, groups: groups);
+    final owner = menu.owner as _LocalOwner, mix = owner.mix.source;
+    final known = _shared;
+    if (known == null) throw _groupsChanged;
+    if (!_sharesEachMix) {
+      return (await _writeShared(owner, mix, known, {'groups': groups})).list;
+    }
+    final changes = <Map<String, Object>>[
+      for (final old in known.groups)
+        if (!groups.any((group) => group.id == old.id)) {'remove': old.id},
+      for (final group in groups)
+        if (!known.groups.any(group.matches)) {'save': group},
+    ];
+    var shared = known;
+    for (final change in changes) {
+      shared = await _writeShared(owner, mix, shared, {'change': change});
+    }
+    return shared.list;
+  }
+
+  /// Whether the host keeps the groups of every mix and changes them one at a
+  /// time. An older one has only those of the main mix.
+  bool get _sharesEachMix =>
+      _api is SessionEngineApi &&
+      engine.functions?.contains('shared_mix_groups') == true;
+
+  /// Changes the groups that the host had in [shared], and returns the new ones.
+  Future<_SharedGroups> _writeShared(
+    _LocalOwner owner,
+    String destination,
+    _SharedGroups shared,
+    Map<String, Object> change, {
+    bool sends = false,
+  }) async {
+    final answer = await _askShared(
+      owner,
+      destination,
+      sends: sends,
+      write: {'expected_revision': shared.revision, ...change},
+    );
     if (answer == null) {
       throw const LocalGroupException('No answer. Reopen groups');
     }
@@ -459,13 +512,15 @@ mixin _AppStoreLocalGroups
     }
     final saved = _SharedGroups.read(answer);
     if (saved == null) throw const LocalGroupException('Reopen groups');
-    return saved.list;
+    return saved;
   }
 
-  /// Reads the groups of the host, or replaces them with [groups].
+  /// Reads the groups of the host for a mix, or changes them with [write].
   Future<Map<String, dynamic>?> _askShared(
-    _LocalOwner owner, {
-    List<MonitorGroup>? groups,
+    _LocalOwner owner,
+    String destination, {
+    bool sends = false,
+    Map<String, Object>? write,
   }) {
     _endShared(_sharedAsk, null);
     final id = _nextLocalRequest();
@@ -474,17 +529,15 @@ mixin _AppStoreLocalGroups
       'request_id': id,
       'driver': owner.mix.driver,
       'epoch': owner.mix.epoch,
-      'destination': owner.mix.source,
-      if (groups != null) ...{
-        'expected_revision': _shared?.revision,
-        'groups': groups,
-      },
+      'destination': destination,
+      ...?write,
     });
     final ask = _sharedAsk = _SharedAsk(
       owner,
       id,
       payload,
       _localClock.elapsedMilliseconds + 8000,
+      sends,
     );
     unawaited(
       _command(
@@ -504,7 +557,7 @@ mixin _AppStoreLocalGroups
   @override
   bool _sharedGroupsAllowed(Map command) =>
       _sharedAsk?.payload == jsonEncode(command) &&
-      (!command.containsKey('groups') || mayShareGroups);
+      (!command.containsKey('expected_revision') || _mayChangeShared);
 
   @override
   bool _receiveSharedGroups(Map<String, dynamic> frame) {
@@ -514,6 +567,11 @@ mixin _AppStoreLocalGroups
     }
     final ask = _sharedAsk, known = _shared;
     final answers = ask != null && ask.id == frame['request_id'];
+    if (ask != null && answers && ask.sends) {
+      final changed = _noteMixGroups(_SharedGroups.read(frame), ask);
+      _endShared(ask, frame);
+      return changed;
+    }
     final next = _SharedGroups.read(frame);
     // A later change may arrive before the answer has been used.
     final newer = next != null &&
@@ -523,7 +581,34 @@ mixin _AppStoreLocalGroups
                   known.revision < next.revision);
     if (newer) _shared = next;
     if (answers) _endShared(ask, frame);
-    return newer && known != null;
+    return newer && known != null || _noteMixGroups(next, null);
+  }
+
+  /// The groups of the mix that was opened last, other than the main one, and
+  /// for whom they were read. They stay for a group that is on the faders.
+  _SharedGroups? _mixShared;
+  _MixScope? _mixSharedFor;
+
+  /// True when they have changed since they were read. [ask] is the question
+  /// that [next] answers.
+  bool _noteMixGroups(_SharedGroups? next, _SharedAsk? ask) {
+    final known = _mixShared;
+    if (ask != null &&
+        (known == null ||
+            ask.owner.mix != _mixSharedFor ||
+            next != null && next.destination != known.destination)) {
+      _mixShared = next;
+      _mixSharedFor = ask.owner.mix;
+      return false;
+    }
+    if (next == null ||
+        known == null ||
+        next.destination != known.destination ||
+        next.revision <= known.revision) {
+      return false;
+    }
+    _mixShared = next;
+    return true;
   }
 
   List<MonitorGroup> _ownGroups(LocalGroupMenu menu) {
