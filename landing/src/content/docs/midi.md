@@ -5,7 +5,7 @@ order: 10
 description: Use the faders, knobs and keys of a MIDI device.
 ---
 
-Connect a MIDI control surface to move levels, mute, solo, select channels and press buttons. This works on Windows, Mac, Linux, iPhone and iPad.
+Connect a MIDI control surface to move levels, mute, solo, select channels and press buttons. This works in the Windows and Linux apps.
 
 ## Set it up
 
