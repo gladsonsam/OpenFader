@@ -37,6 +37,25 @@ impl MixerDriver for WingDriver {
         self.guarded_input_processor(strip, processor, write, expected, check, &|| Ok(()))
             .await
     }
+    async fn mixer_name(
+        &self,
+        action: &openfader_core::mixer_name::Action,
+        authorize: &(dyn Fn() -> bool + Send + Sync),
+    ) -> openfader_core::mixer_name::Receipt {
+        let receipt = openfader_core::mixer_name::act(self, action, authorize).await;
+        if let openfader_core::mixer_name::Receipt::Verified { snapshot, .. } = &receipt {
+            if let Some(link) = self.link.write().unwrap().as_mut() {
+                link.info.name.clone_from(&snapshot.name);
+            }
+        }
+        receipt
+    }
+    fn lan_capabilities(&self) -> Option<openfader_core::lan::LanCapabilities> {
+        self.lan_settings()
+    }
+    async fn read_lan(&self) -> anyhow::Result<openfader_core::lan::LanSnapshot> {
+        self.read_lan_settings().await
+    }
     fn native_library(&self) -> Option<serde_json::Value> {
         Some(self.show_inventory())
     }

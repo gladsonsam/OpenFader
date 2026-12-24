@@ -47,6 +47,9 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
     async fn discover(&self, budget: std::time::Duration) -> Vec<openfader_transport::discovery::DiscoveredDevice> {
         Self::discover(budget).await
     }
+    fn mixer_name_changes(&self) -> Option<tokio::sync::watch::Receiver<openfader_core::mixer_name::Change>> {
+        Some(self.subscribe_mixer_name_changes())
+    }
     fn discovered_name(&self, device: &openfader_transport::discovery::DiscoveredDevice) -> String {
         Self::discovered_name(device)
     }
