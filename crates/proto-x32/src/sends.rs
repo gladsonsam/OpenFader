@@ -29,6 +29,18 @@ pub fn level_steps() -> Vec<f32> {
         .map(|db| (db * 4.).round() / 4.)
         .collect()
 }
+
+/// The same steps as runs of equal ones, from off up: the level where a run
+/// ends and how many steps it has. Empty for anything but a send level.
+pub fn level_detents(param: &str) -> Vec<(f32, u16)> {
+    match openfader_core::access::send_field(param) {
+        Some(("send", _, "level")) => {
+            vec![(-60., 10), (-30., 30), (-10., 40), (LEVEL_DB[1], 80)]
+        }
+        _ => Vec::new(),
+    }
+}
+
 /// The tap that takes the signal from a group, see [`crate::addrs::SEND_TYPES`].
 pub const GROUP_TAP: u16 = 5;
 

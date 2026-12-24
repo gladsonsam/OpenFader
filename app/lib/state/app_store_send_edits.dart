@@ -224,7 +224,8 @@ mixin _AppStoreSendEdits on _AppStoreContext {
     }
   }
 
-  /// Put the control back and say that its last change was not sent.
+  /// Put the control back and say that its last change was not sent. A drag of
+  /// a send or a pan tries again first.
   @override
   EditNotSent? _observeNotSent(Map<String, dynamic> frame) {
     if (frame['type'] != 'edit_not_sent') return null;
@@ -237,9 +238,16 @@ mixin _AppStoreSendEdits on _AppStoreContext {
     final ch = edit.channel, field = edit.field;
     if (ch != null && field != null) {
       final key = ps.pendingKey(ch, field);
+      final send = _sendEdits[key];
+      // A switch that waited does not change the sound later on.
+      if (send != null && _AppStorePoll._sendHotField.hasMatch(field)) {
+        _missSend(key, send, edit.message);
+        return _sendEdits.containsKey(key) ? null : edit;
+      }
       _finishSend(key);
       _maps.pending.remove(key);
       _invalidateDerived();
+      if (field == 'pan' && _panMotions[ch]?.triesAgain == true) return null;
     }
     if (_retryLinkedEdit(frame)) return null;
     _reportControlNotice(edit.message);
