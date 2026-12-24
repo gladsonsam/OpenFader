@@ -145,7 +145,6 @@ impl RemoteAccess {
             .find(|client| client.has_token(token) && client.grant.is_full())?;
         Some(RecorderPermit {
             grant: std::sync::Arc::downgrade(&client.recorder_grant),
-            host: None,
         })
     }
 

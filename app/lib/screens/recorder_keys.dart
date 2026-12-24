@@ -21,7 +21,9 @@ enum RecorderAction {
   marker,
   previousMarker,
   nextMarker,
+  plugins,
   undo,
+  redo,
 }
 
 /// The keys for the tracks of the recorder. They are asked before the controls
@@ -57,6 +59,7 @@ class RecorderKeys {
     LogicalKeyboardKey.keyM: RecorderAction.mute,
     LogicalKeyboardKey.keyS: RecorderAction.solo,
     LogicalKeyboardKey.keyK: RecorderAction.marker,
+    LogicalKeyboardKey.keyP: RecorderAction.plugins,
   };
 
   /// By what they type: many keyboards have them on other keys, with AltGr.
@@ -129,10 +132,9 @@ class RecorderKeys {
     final undo =
         event.logicalKey == LogicalKeyboardKey.keyZ &&
         (keyboard.isControlPressed || keyboard.isMetaPressed) &&
-        !keyboard.isAltPressed &&
-        !fine;
+        !keyboard.isAltPressed;
     final action = undo
-        ? RecorderAction.undo
+        ? (fine ? RecorderAction.redo : RecorderAction.undo)
         : typed ?? _actions[event.logicalKey];
     if (event.synthesized ||
         !undo &&
@@ -160,7 +162,7 @@ class RecorderKeys {
     final moved = _pressed != null && !identical(_pressed, control);
     if (ConsoleFocus.taps(event) && !moved) _pressed = control;
     if (action == null ||
-        fine && typed == null && !_shifted.contains(action) ||
+        fine && !undo && typed == null && !_shifted.contains(action) ||
         control != null && _shared.contains(action) && !moved) {
       return KeyEventResult.ignored;
     }

@@ -1294,7 +1294,7 @@ impl Chain {
                             match fault {
                                 Fault::Refused => "The plugin stopped working and was turned off.",
                                 Fault::Unusable => {
-                                    "The plugin made an unusable signal and was turned off."
+                                    "The plugin made a wrong or much too loud signal and was turned off."
                                 }
                             }
                             .into(),
@@ -1355,7 +1355,9 @@ impl Chain {
                 if *count <= 20 {
                     self.restart(index);
                 } else {
-                    slot.error = Some("The plugin keeps starting again.".into());
+                    slot.error = Some(
+                        "The plugin does not settle. Remove it or try another version.".into(),
+                    );
                 }
             }
         }

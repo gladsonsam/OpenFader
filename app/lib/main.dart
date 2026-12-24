@@ -25,6 +25,7 @@ import 'shell/app_router.dart';
 import 'shell/connection_store.dart';
 import 'shell/last_view.dart';
 import 'shell/last_view_screen.dart';
+import 'shell/stop_over_dialogs.dart';
 import 'mixer/components/bar_status.dart';
 import 'shell/page_window_shell.dart';
 import 'theme.dart';
@@ -173,7 +174,7 @@ class OpenfaderApp extends StatelessWidget {
                   ),
                 ),
               ),
-              child: CallbackShortcuts(
+              child: StopStrip(child: CallbackShortcuts(
                 bindings: {
                   if (desktop != null)
                     const SingleActivator(
@@ -188,7 +189,7 @@ class OpenfaderApp extends StatelessWidget {
                   onPointerCancel: desktop?.pointerEnded,
                   child: child!,
                 )),
-              ),
+              )),
             ),
           ),
           home:

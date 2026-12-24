@@ -7,7 +7,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/file_dialog.dart';
 import '../core/plain_error.dart';
+import '../core/plugin_access.dart' show InsertStop;
 import '../core/recorder_error.dart';
+import '../mixer/components/stop_inserts.dart' show insertsStopped;
 import '../ui/console.dart';
 import 'recorder.dart';
 import 'recorder_inputs.dart';
@@ -38,21 +40,31 @@ Future<void> showRecorderSetup(
   RecorderStore store, {
   RecorderSetupTab tab = RecorderSetupTab.interface,
   RecorderTakeGain? takeGain,
+  InsertStop? insertStop,
 }) => showConsoleDialog<void>(
   context,
   builder: (_) =>
-      RecorderSetupPanel(store: store, initialTab: tab, takeGain: takeGain),
+      RecorderSetupPanel(
+        store: store,
+        initialTab: tab,
+        takeGain: takeGain,
+        insertStop: insertStop,
+      ),
 );
 
 class RecorderSetupPanel extends StatefulWidget {
   final RecorderStore store;
   final RecorderSetupTab initialTab;
   final RecorderTakeGain? takeGain;
+
+  /// A change of the folder stops live inserts first.
+  final InsertStop? insertStop;
   const RecorderSetupPanel({
     super.key,
     required this.store,
     this.initialTab = RecorderSetupTab.interface,
     this.takeGain,
+    this.insertStop,
   });
 
   @override
@@ -399,6 +411,9 @@ class _RecorderSetupPanelState extends State<RecorderSetupPanel> {
       ]);
       if (standard == null || !mounted || !_canSelect) return;
       if (standard) {
+        if (!await insertsStopped(context, widget.insertStop) || !mounted) {
+          return;
+        }
         await store.command('set_recordings_folder', {'folder': null});
         return;
       }
@@ -424,6 +439,7 @@ class _RecorderSetupPanelState extends State<RecorderSetupPanel> {
       );
       return;
     }
+    if (!await insertsStopped(context, widget.insertStop) || !mounted) return;
     await store.command('set_recordings_folder', {'folder': chosen});
   }
 

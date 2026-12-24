@@ -21,7 +21,7 @@ pub(crate) const SILENT: &str =
     "The recordings disk does not answer. Check it or choose another folder.";
 
 /// Runs `work` where it holds up nothing else.
-fn aside<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> oneshot::Receiver<T> {
+pub(crate) fn aside<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> oneshot::Receiver<T> {
     let (tx, rx) = oneshot::channel();
     std::thread::spawn(move || {
         let _ = tx.send(work());

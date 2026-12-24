@@ -3,10 +3,12 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../boot/host_transport.dart';
+import '../core/plugin_access.dart';
 import '../core/plugin_rack.dart';
 import '../core/plugin_store.dart';
 import '../core/recorder_error.dart';
 import '../screens/recorder.dart' show RecorderStore;
+import '../settings/prefs.dart';
 import 'live_insert_store.dart';
 
 /// Reads and changes the plugins on the audio host, over the connection of
@@ -19,7 +21,9 @@ class ShellPluginStore extends PluginStore {
   @override
   final ShellLiveInserts inserts;
 
-  /// While a plugin screen is open, and otherwise.
+  /// While a plugin screen is open, and while a take plays through plugins or
+  /// a plugin's own window is open: the host closes the windows when nobody
+  /// asks. Otherwise nothing is asked until the recorder changes.
   static const _often = Duration(milliseconds: 400);
   static const _seldom = Duration(seconds: 5);
 
@@ -36,6 +40,16 @@ class ShellPluginStore extends PluginStore {
   final _sinceRead = Stopwatch();
   bool _reading = false, _disposed = false;
 
+  /// The mode and the take of the recorder at the last look. A change of them
+  /// can load other plugins.
+  (Object?, Object?)? _seen;
+
+  final _load = ValueNotifier(0.0);
+  @override
+  ValueListenable<double> get load => _load;
+  final _overview = ValueNotifier(const PluginOverview());
+  ValueListenable<PluginOverview> get overview => _overview;
+
   /// Counts the states taken in, to tell late answers from a new host.
   int _taken = 0;
 
@@ -49,9 +63,7 @@ class ShellPluginStore extends PluginStore {
   String? _notFound;
 
   @override
-  bool get local => _host.supportsAdministration;
-  @override
-  bool get mayChange => _recorder.canOperate;
+  List<String> get recent => PrefsService.instance.recentPlugins;
 
   @override
   PluginRack get rack => _rack;
@@ -70,10 +82,29 @@ class ShellPluginStore extends PluginStore {
     inserts.tick(watched: _watching.isNotEmpty);
     _settle();
     if (_reading) return;
-    final wait = _watching.isEmpty ? _seldom : _often;
-    if (_sinceRead.isRunning && _sinceRead.elapsed < wait) return;
+    final now = (
+      _recorder.state['input_mode'],
+      _recorder.state['selected_take_id'],
+    );
+    final wait = _watching.isNotEmpty
+        ? _often
+        : now != _seen
+        ? Duration.zero
+        : _problem != null ||
+              _rack.scan.running ||
+              _windowOpen ||
+              _playing && _rack.chains.isNotEmpty
+        ? _seldom
+        : null;
+    if (wait == null || _sinceRead.isRunning && _sinceRead.elapsed < wait) {
+      return;
+    }
+    _seen = now;
     unawaited(_read());
   }
+
+  bool get _windowOpen =>
+      _rack.chains.any((chain) => chain.slots.any((slot) => slot.windowOpen));
 
   /// A take is on its way to the outputs, or its routing is not undone yet.
   bool get _playing {
@@ -86,13 +117,12 @@ class ShellPluginStore extends PluginStore {
     if (!_rack.available || _problem != null) return;
     if (_playing) {
       // Playback loads the plugins of its take by itself.
-      if (local) _giveBack = true;
+      _giveBack = true;
       return;
     }
     if (busy || _recorder.pending) return;
     final scan = _rack.scan;
-    if (local &&
-        !_looked &&
+    if (!_looked &&
         _watching.isNotEmpty &&
         !scan.running &&
         scan.total == 0 &&
@@ -123,13 +153,13 @@ class ShellPluginStore extends PluginStore {
 
   Future<void> _backToInputs() async {
     try {
-      await _load(const PluginScope.inputs());
+      await _openScope(const PluginScope.inputs());
     } on PluginFailure {
       // Tried again later. A screen for the inputs says what is loaded.
     }
   }
 
-  Future<void> _load(PluginScope scope) async {
+  Future<void> _openScope(PluginScope scope) async {
     await _change('scope', {'scope': scope.json});
     _giveBack = scope.take != null;
   }
@@ -143,11 +173,7 @@ class ShellPluginStore extends PluginStore {
         _fail('The plugins gave an answer that OpenFader does not know.');
       }
     } catch (_) {
-      _fail(
-        local
-            ? 'The plugins on this computer do not answer.'
-            : 'The recorder computer does not answer.',
-      );
+      _fail('The plugins on this computer do not answer.');
     } finally {
       _reading = false;
       _sinceRead
@@ -170,12 +196,15 @@ class ShellPluginStore extends PluginStore {
     // An older state that arrives late. After a restart of the host the
     // numbers are lower too, but then nothing newer came in between.
     if (next.revision < _rack.revision && asked != _taken) return true;
-    final changed =
-        _problem != null || _taken == 0 || next.revision != _rack.revision;
+    final changed = _problem != null || _taken == 0 || !next.looksLike(_rack);
     _taken++;
     _problem = null;
     _rack = next;
-    if (changed) notifyListeners();
+    _load.value = next.load;
+    if (changed) {
+      _overview.value = PluginOverview.of(next);
+      notifyListeners();
+    }
     for (final params in _open.toList()) {
       params._follow();
     }
@@ -200,11 +229,7 @@ class ShellPluginStore extends PluginStore {
         'The plugins did not answer. Check them before you try again.',
       );
     } catch (_) {
-      throw PluginFailure(
-        local
-            ? 'The plugins on this computer do not answer.'
-            : 'The recorder computer did not accept that.',
-      );
+      throw const PluginFailure('The plugins on this computer do not answer.');
     }
     _take(answer['state'], asked);
     if (answer['ok'] == true) return answer;
@@ -240,11 +265,9 @@ class ShellPluginStore extends PluginStore {
     }
     // The host would end them without asking.
     if (scope.take != null && await inserts.check()) {
-      throw const PluginFailure(
-        'Live inserts are on. Turn them off before you open these plugins.',
-      );
+      throw const InsertsInTheWay();
     }
-    await _load(scope);
+    await _openScope(scope);
   }
 
   @override
@@ -262,11 +285,19 @@ class ShellPluginStore extends PluginStore {
       });
 
   @override
-  Future<void> add(int channel, PluginRef plugin) => _change('add', {
-    'channel': channel,
-    'format': plugin.format,
-    'id': plugin.id,
-  });
+  Future<void> setFolders(List<String> own) =>
+      _change('set_folders', {'folders': own});
+
+  @override
+  Future<void> add(int channel, PluginRef plugin) async {
+    await _change('add', {
+      'channel': channel,
+      'format': plugin.format,
+      'id': plugin.id,
+    });
+    unawaited(PrefsService.instance.usedPlugin(plugin.key));
+  }
+
   @override
   Future<void> move(String slot, int index) =>
       _change('move', {'slot': slot, 'index': index});
@@ -284,8 +315,11 @@ class ShellPluginStore extends PluginStore {
   Future<void> pair(int channel, bool on) =>
       _change('pair', {'channel': channel, 'on': on});
   @override
-  Future<void> setWindow(String slot, bool open) =>
-      _change(open ? 'open_window' : 'close_window', {'slot': slot});
+  Future<void> setWindow(String slot, bool open) async {
+    await _change(open ? 'open_window' : 'close_window', {'slot': slot});
+    // The answer can be older than the window, and the page may be left now.
+    _seen = null;
+  }
 
   /// Also those that were opened since the last look.
   Future<void> closeWindows() async {
@@ -329,6 +363,10 @@ class ShellPluginStore extends PluginStore {
   }
 
   @override
+  Future<void> copyChain(String chain, List<int> channels) =>
+      _change('copy_chain', {'chain': chain, 'channels': channels});
+
+  @override
   Future<void> undo() => _change('undo');
   @override
   Future<void> redo() => _change('redo');
@@ -347,6 +385,8 @@ class ShellPluginStore extends PluginStore {
     inserts.dispose();
     _open.clear();
     _watching.clear();
+    _load.dispose();
+    _overview.dispose();
     super.dispose();
   }
 }

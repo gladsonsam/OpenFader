@@ -21,10 +21,15 @@ class RemoteInsertStop implements InsertStop {
   final ShellRecorderStore _recorder;
   final _live = ValueNotifier(false);
   final _count = ValueNotifier(0);
+  final _ended = ValueNotifier(false);
   bool _on = false;
 
   @override
   ValueListenable<bool> get live => _live;
+
+  /// Why one ended is told where the plugins are.
+  @override
+  ValueListenable<bool> get ended => _ended;
 
   /// Whether this device may use the recorder can change at any time.
   void tick() => _live.value = _on && _recorder.canOperate;
@@ -50,7 +55,8 @@ class RemoteInsertStop implements InsertStop {
   }
 
   /// Past every queue, like the host does it, and again on every tap.
-  Future<void> _stop(BuildContext context) async {
+  @override
+  Future<bool> stop(BuildContext context) async {
     final random = Random.secure();
     String? problem;
     try {
@@ -71,13 +77,14 @@ class RemoteInsertStop implements InsertStop {
       }
     } catch (_) {
       problem =
-          'The recorder did not confirm it. Tap Stop inserts again, or mute '
+          'The recorder did not confirm it. Press Stop inserts again, or mute '
           'the outputs on the mixer.';
     }
     unawaited(_recorder.refresh());
     if (problem != null && context.mounted) {
       showConsoleFeedback(context, problem, problem: true);
     }
+    return problem == null;
   }
 
   @override
@@ -85,21 +92,20 @@ class RemoteInsertStop implements InsertStop {
     valueListenable: _count,
     builder: (context, count, _) => StopInsertsKey(
       text: liveInsertsOn(count),
-      onPressed: () => unawaited(_stop(context)),
+      onPressed: () => unawaited(stop(context)),
     ),
   );
   @override
   Widget stopBar() => ValueListenableBuilder(
     valueListenable: _count,
-    builder: (context, count, _) => StopInsertsBar(
-      text: liveInsertsOn(count),
-      onPressed: () => unawaited(_stop(context)),
-    ),
+    builder: (context, count, _) =>
+        InsertsBar(text: liveInsertsOn(count), action: stopKey()),
   );
 
   void dispose() {
     _recorder.removeListener(_look);
     _live.dispose();
+    _ended.dispose();
     _count.dispose();
   }
 }

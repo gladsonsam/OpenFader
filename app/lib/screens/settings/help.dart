@@ -71,20 +71,7 @@ class _HelpDetail extends StatelessWidget {
               'Licences & credits',
               onTap: (_) => showConsoleDialog<void>(
                 context,
-                builder: (context) => ConsoleToolPanel(
-                  title: 'Licences & credits',
-                  children: [
-                    Flexible(
-                      child: SingleChildScrollView(
-                        child: ConsoleText(
-                          'OpenFader is free and open source. The project repository contains the current licence and contributor information.\n\n'
-                          'Interface typeface: Barlow. Toolbar symbols and the OpenFader logo are vector artwork.'
-                          '${_hasPlugins ? '\n\nVST is a registered trademark of Steinberg Media Technologies GmbH.' : ''}',
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+                builder: (_) => const _Licences(),
               ),
             ),
           ]),
