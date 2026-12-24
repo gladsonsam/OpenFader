@@ -136,6 +136,12 @@ class MixCopyRow {
     required this.omissions,
   });
 
+  static bool _silent(MixContribution send) =>
+      send.db == null || send.on == false;
+
+  /// Whether a send that is off comes on.
+  bool get comesOn => _silent(before) && !_silent(after);
+
   bool get levelChanged => changed(MixCopyLeaf.level);
   bool get panChanged => changed(MixCopyLeaf.pan);
   bool changed(MixCopyLeaf leaf) => switch (leaf) {
@@ -435,12 +441,12 @@ class MixCopyPreview {
       final onChanged = before.on != after.on;
       if ((before.tap != after.tap) != tapChanged ||
           tapChanged &&
-              (presetStereo != null ||
+              (presetStereo != null && !menu.live ||
                   tapField == null ||
                   before.tapValue == null ||
                   after.tapValue == null) ||
           onChanged &&
-              (presetStereo != null ||
+              (presetStereo != null && !menu.live ||
                   onField == null ||
                   before.on == null ||
                   after.on == null) ||

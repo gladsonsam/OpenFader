@@ -459,9 +459,7 @@ class _Deltas extends StatelessWidget {
     };
     final all = selected.length == changed.length;
     final saved = preview?.isPreset == true;
-    final restored = changed
-        .where((row) => row.before.db == null && row.after.db != null)
-        .length;
+    final restored = changed.where((row) => row.comesOn).length;
     final omitted = rest.where((r) => r.omissions.isNotEmpty).length;
     final summary = [
       if (omitted > 0) '$omitted skipped',
@@ -557,6 +555,7 @@ class _Deltas extends StatelessWidget {
                   subtitle: saved
                       ? Text(
                           [
+                            if (row.after.on == false) 'Send off',
                             _sendLevel(row.after.db),
                             if (row.after.pan != null)
                               'Pan ${_value(row.after.pan)}',

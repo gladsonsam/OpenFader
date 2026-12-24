@@ -302,7 +302,7 @@ class _Levels extends CustomPainter {
     final paint = Paint()..strokeWidth = (step * .65).clamp(.5, 5);
     for (final (index, row) in data.rows.indexed) {
       final x = (index + .5) * step;
-      final db = row.db;
+      final db = row.on == false ? null : row.db;
       final fraction = db == null
           ? 0.0
           : (db - menu.minDb) / (menu.maxDb - menu.minDb);

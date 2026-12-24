@@ -9,6 +9,8 @@ fn mix_sends() -> send_mix::Sends {
         steps: Vec::new(),
         pan: sends::PAN,
         group_tap: sends::GROUP_TAP,
+        sourced: &["ch", "aux"],
+        layout: "wing-monitor-1",
     }
 }
 

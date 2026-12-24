@@ -9,8 +9,6 @@ use openfader_core::monitor_group::{
 const LOWEST_DB: f32 = -90.;
 /// Changes of a mixer that takes any level, in halves of a dB.
 const HALVES: f32 = 2.;
-/// Largest rounding of a level that lies on a step, in dB.
-const ON_STEP: f32 = 0.01;
 
 pub(in crate::drivers) fn group_capabilities<D: DynDriver + ?Sized>(
     drv: &D,
@@ -45,13 +43,7 @@ async fn member<D: DynDriver + ?Sized>(
         before.tap_value != Some(sends.group_tap),
         "{who} feeds this mix through a subgroup"
     );
-    if let (Some(db), false) = (before.level_db, sends.steps.is_empty()) {
-        // The mixer tells its steps with a tiny error.
-        let near = sends.steps.iter().find(|at| (*at - db).abs() < ON_STEP);
-        let exact = *near.ok_or_else(|| unread("send level", who))?;
-        before.level_db = Some(exact);
-        before.normalized = drv.send_level_position(exact)?;
-    }
+    on_step(drv, sends, &mut before, who)?;
     Ok(Member {
         level_members,
         key: key.into(),

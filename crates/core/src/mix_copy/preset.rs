@@ -49,6 +49,9 @@ pub struct Send {
     pub tap: Option<String>,
     #[serde(deserialize_with = "nullable")]
     pub subgroup: Option<bool>,
+    /// The switch of the send, only where the provider has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<bool>,
     /// Provider-declared logical active source, never a device identifier.
     pub route: String,
 }
@@ -80,6 +83,7 @@ impl Preset {
                     pan: row.after.pan,
                     tap: row.after.tap.clone(),
                     subgroup: row.after.subgroup,
+                    on: row.after.on,
                     route: row
                         .route
                         .clone()
@@ -100,6 +104,7 @@ impl Preset {
 
     pub fn validate(&self, caps: &Capabilities) -> anyhow::Result<()> {
         let mut keys = HashSet::new();
+        let switched = caps.parts.iter().any(|parts| parts.on.is_some());
         anyhow::ensure!(
             self.version == 1
                 && token(&self.layout)
@@ -124,6 +129,7 @@ impl Preset {
                     && row.level_db.is_none_or(|v| v.is_finite()
                         && v != caps.off_db
                         && (caps.min_db..=caps.max_db).contains(&v))
+                    && row.on.is_some() == switched
                     && row.pan.is_some() == self.stereo
                     && row.pan.is_none_or(|v| v.is_finite()
                         && caps

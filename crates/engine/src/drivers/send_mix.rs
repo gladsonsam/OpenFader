@@ -14,6 +14,7 @@ use openfader_core::{
 use std::time::Instant;
 
 mod groups;
+mod presets;
 pub(super) use groups::{group_capabilities, group_capture, group_move};
 
 /// Channels that are read at the same time.
@@ -32,6 +33,10 @@ pub(super) struct Sends {
     pub pan: [f32; 2],
     /// A native tap that follows a group instead of the fader.
     pub group_tap: u16,
+    /// The channels that can play different sources, by their family.
+    pub sourced: &'static [&'static str],
+    /// Marks saved mixes of this provider.
+    pub layout: &'static str,
 }
 
 /// One setting on the way to its new value. Several settings can carry it, on
@@ -152,6 +157,35 @@ fn tap_label<D: DynDriver + ?Sized>(drv: &D, field: &str, value: f32) -> Option<
     choices
         .find(|choice| choice.value == value)
         .map(|choice| choice.label)
+}
+
+fn tap_choice<D: DynDriver + ?Sized>(drv: &D, field: &str, label: &str) -> Option<f32> {
+    let rows = drv.param_presentations().iter();
+    let mut choices = rows
+        .filter(|row| row.id == field)
+        .flat_map(|row| row.choices);
+    choices
+        .find(|choice| choice.label == label)
+        .map(|choice| choice.value)
+}
+
+/// How far a level can be from its step. The mixer tells it with a tiny error.
+const ON_STEP: f32 = 0.01;
+
+/// Give a level the exact value of its step, on a mixer that has steps.
+fn on_step<D: DynDriver + ?Sized>(
+    drv: &D,
+    sends: &Sends,
+    seen: &mut Contribution,
+    name: &str,
+) -> Result<()> {
+    if let (Some(db), false) = (seen.level_db, sends.steps.is_empty()) {
+        let near = sends.steps.iter().find(|at| (*at - db).abs() < ON_STEP);
+        let exact = *near.ok_or_else(|| unread("send level", name))?;
+        seen.level_db = Some(exact);
+        seen.normalized = drv.send_level_position(exact)?;
+    }
+    Ok(())
 }
 
 /// How one channel feeds a mix, and whether both sides of a stereo mix agree.
@@ -371,7 +405,7 @@ pub(super) fn copy_capabilities<D: DynDriver + ?Sized>(drv: &D, sends: Sends) ->
         pan_range: Some(sends.pan),
         live: true,
         parts: sends.parts,
-        preset_layout: None,
+        preset_layout: Some(sends.layout),
     }
 }
 
@@ -382,8 +416,9 @@ pub(super) async fn copy_preview<D: DynDriver + ?Sized>(
     check: Check<'_>,
 ) -> Result<Plan> {
     check()?;
-    let from = selection.source.live_key();
-    let from = from.ok_or_else(|| anyhow!("Choose a mix to copy"))?;
+    let Some(from) = selection.source.live_key() else {
+        return presets::plan(drv, sends, selection, check).await;
+    };
     let (source, destination) = tokio::try_join!(
         endpoint(drv, sends, from),
         endpoint(drv, sends, &selection.destination)

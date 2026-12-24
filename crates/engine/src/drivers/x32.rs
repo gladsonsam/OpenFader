@@ -10,6 +10,8 @@ fn mix_sends() -> send_mix::Sends {
         steps: sends::level_steps(),
         pan: sends::PAN,
         group_tap: sends::GROUP_TAP,
+        sourced: &["ch", "auxin"],
+        layout: "x32-monitor-1",
     }
 }
 

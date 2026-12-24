@@ -134,16 +134,21 @@ fn verify_plan(selection: &Selection, caps: &Capabilities, plan: &Plan) -> anyho
         dest.muted.is_none() == (caps.live || matches!(selection.source, Source::Capture)),
         "Unexpected destination mute state"
     );
-    let live_source = matches!(selection.source, Source::Live(_));
+    // A mix that stays open also takes the switches and taps of a saved one.
+    let whole = match selection.source {
+        Source::Live(_) => true,
+        Source::Saved(_) => caps.live,
+        Source::Capture => false,
+    };
     let parts = caps
         .parts_of(&dest.members[0])
         .ok_or_else(|| anyhow::anyhow!("Unknown sends of this mix"))?;
     // A copy cannot change what these sends do not have, or what they share
     // with a mix that takes no part.
-    let tap_free = live_source
+    let tap_free = whole
         && parts.tap.is_some()
         && parts.tap_with.iter().all(|key| dest.members.contains(key));
-    let on_free = live_source && parts.on.is_some();
+    let on_free = whole && parts.on.is_some();
     let mut changes = 0;
     for (key, row) in selection.strips.iter().zip(&plan.rows) {
         let after = &row.after;

@@ -61,6 +61,9 @@ final class MonitorPresetRow {
   final String? tap;
   final bool? subgroup;
 
+  /// Null where a send has no switch of its own.
+  final bool? on;
+
   const MonitorPresetRow._(
     this.key,
     this.route,
@@ -69,10 +72,11 @@ final class MonitorPresetRow {
     this.pan,
     this.tap,
     this.subgroup,
+    this.on,
   );
 
   factory MonitorPresetRow._read(Object? value, int count, bool stereo) {
-    final row = _object(value, const {
+    final row = _object(value, {
       'key',
       'route',
       'level_members',
@@ -80,6 +84,7 @@ final class MonitorPresetRow {
       'pan',
       'tap',
       'subgroup',
+      if (value is Map && value['on'] is bool) 'on',
     });
     final members = row['level_members'];
     final pan = _number(row['pan']);
@@ -103,6 +108,7 @@ final class MonitorPresetRow {
       pan,
       row['tap'] as String?,
       row['subgroup'] as bool?,
+      row['on'] as bool?,
     );
   }
 
@@ -114,12 +120,14 @@ final class MonitorPresetRow {
     'pan': pan,
     'tap': tap,
     'subgroup': subgroup,
+    'on': ?on,
   };
 
   bool _matches(MixContribution value) =>
       db == _number(value.db) &&
       pan == _number(value.pan) &&
       tap == value.tap &&
+      on == value.on &&
       subgroup == value.subgroup;
 }
 
@@ -162,6 +170,7 @@ final class MonitorPreset {
         final peer = byKey[key];
         if (peer == null ||
             peer.db != row.db ||
+            peer.on != row.on ||
             !_same(peer.levelMembers, row.levelMembers)) {
           throw _invalid;
         }
@@ -246,7 +255,7 @@ final class MonitorPreset {
             !saved._matches(live.source) ||
             !saved._matches(live.after) ||
             (live.before.pan != null) != stereo ||
-            live.before.tap != saved.tap ||
+            !preview.menu.live && live.before.tap != saved.tap ||
             live.before.subgroup != saved.subgroup) {
           return false;
         }
