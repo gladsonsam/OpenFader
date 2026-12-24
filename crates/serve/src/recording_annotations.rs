@@ -594,7 +594,7 @@ impl Store {
         annotations::append_edit(
             &checked_dir(&self.root, take)?,
             AnnotationEdit {
-                request_id: format!("outside-audio:{event_id}"),
+                request_id: outside_audio(event_id),
                 event_id: event_id.into(),
                 change: AnnotationChange::Delete,
             },
@@ -1202,11 +1202,21 @@ impl Inner {
         let there = annotations::edited(markers, &journal.edits)
             .iter()
             .any(|marker| marker.event_id == event_id);
-        let gone = known && !there && edit.change == AnnotationChange::Delete;
-        if !again && !there && !gone {
+        // One that lies outside the audio was not deleted by anyone.
+        let outside = outside_audio(&event_id);
+        let back = edit.change == AnnotationChange::Restore
+            && known
+            && !there
+            && !journal.edits.iter().any(|old| old.request_id == outside);
+        let done = match edit.change {
+            AnnotationChange::Delete => known && !there,
+            AnnotationChange::Restore => there,
+            _ => false,
+        };
+        if !again && !there && !done && !back {
             return Err(invalid("This marker was not found"));
         }
-        let revision = if again || there {
+        let revision = if again || !done {
             annotations::append_edit(&dir, edit)?;
             self.store.lock().unwrap().mark(take)
         } else {
@@ -1216,6 +1226,11 @@ impl Inner {
             json!({"ok":true,"request_id":id,"error":null,"take_id":take,"id":event_id,"revision":revision}),
         )
     }
+}
+
+/// The request that deletes a marker outside the audio.
+fn outside_audio(event_id: &str) -> String {
+    format!("outside-audio:{event_id}")
 }
 
 /// The active recording, with the take ID.
@@ -1428,7 +1443,12 @@ impl AnnotationService {
     pub fn is_marker_action(action: &str) -> bool {
         matches!(
             action,
-            "annotate" | "list_markers" | "rename_marker" | "move_marker" | "delete_marker"
+            "annotate"
+                | "list_markers"
+                | "rename_marker"
+                | "move_marker"
+                | "delete_marker"
+                | "restore_marker"
         )
     }
     /// Whether this service answers this recorder action.
@@ -1547,7 +1567,7 @@ impl AnnotationService {
             "list_markers" => &["take_id"],
             "rename_marker" => &["take_id", "id", "label"],
             "move_marker" => &["take_id", "id", "frame"],
-            "delete_marker" => &["take_id", "id"],
+            "delete_marker" | "restore_marker" => &["take_id", "id"],
             "list_annotations" => &["take_id"],
             "export_sections" => &[
                 "take_id",
@@ -1586,6 +1606,8 @@ impl AnnotationService {
                 .to_owned();
             let change = if action == "delete_marker" {
                 AnnotationChange::Delete
+            } else if action == "restore_marker" {
+                AnnotationChange::Restore
             } else if action == "move_marker" {
                 AnnotationChange::Move(args["frame"].as_u64().ok_or_else(|| {
                     invalid("The place of a marker must be a whole frame number")

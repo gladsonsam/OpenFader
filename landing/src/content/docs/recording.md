@@ -114,6 +114,7 @@ On a computer, these keys work in the recorder. None of them starts or stops a r
 | M / S | Mute or solo the selected track |
 | K | Add a marker. Also while recording |
 | [ / ] | Go to the previous or next marker |
+| Ctrl+Z, or Cmd+Z on a Mac | Undo the last change of a marker or the loop. Also in the menu with the three dots |
 
 After you go to a control with Tab, Space and the arrows work on that control until you click somewhere.
 

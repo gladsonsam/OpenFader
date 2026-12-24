@@ -43,6 +43,7 @@ pub const RECORDER_ACTIONS: &[&str] = &[
     "rename_marker",
     "move_marker",
     "delete_marker",
+    "restore_marker",
     "export_sections",
     "analyze_channels",
 ];

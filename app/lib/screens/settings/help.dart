@@ -207,7 +207,7 @@ class _KeyboardKeys extends StatelessWidget {
           ),
           child: ConsoleGroupTitle('Recorder'),
         ),
-        ...lines(const [
+        ...lines([
           ('Space', 'Pause or resume the take'),
           ('Left / Right', 'Move 5 seconds. Hold Shift for 1 second'),
           ('Home / End', 'Go to the start or the end'),
@@ -219,6 +219,7 @@ class _KeyboardKeys extends StatelessWidget {
           ('M / S', 'Mute or solo the selected track'),
           ('K', 'Add a marker'),
           ('[ / ]', 'Go to the previous or next marker'),
+          (undo, 'Undo the last marker or loop change'),
           ('Click', 'Go there. Hold Shift to loop up to there'),
           ('Drag', 'Loop a part, or move its ends or a marker'),
           ('Double-click', 'Loop between two markers, or rename one'),

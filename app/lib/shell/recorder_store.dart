@@ -870,10 +870,12 @@ class ShellRecorderStore extends RecorderStore {
   }
 
   @override
-  Future<String?> changeMarkers(
-      String action, Map<String, dynamic> args) async {
+  Future<String?> changeMarkers(String action, Map<String, dynamic> args,
+      {bool undoes = false}) async {
     if (!canOperate || _disposed) return recorderViewOnly;
     final takeId = '${args['take_id']}';
+    final before =
+        markersOf(takeId).where((marker) => marker.id == args['id']).firstOrNull;
     try {
       final result = await _request('command', body: {
         'request_id': _requestId(),
@@ -881,6 +883,7 @@ class ShellRecorderStore extends RecorderStore {
         'args': args,
       });
       if (result['ok'] != true) throw StateError('${result['error']}');
+      if (!undoes) _keepUndo(action, takeId, result['id'], before);
     } catch (e) {
       debugPrint('Recorder command $action failed: $e');
       return switch (e) {
@@ -894,6 +897,28 @@ class ShellRecorderStore extends RecorderStore {
     _changedMarkers.add(takeId);
     await readMarkers(takeId);
     return null;
+  }
+
+  void _keepUndo(
+      String action, String takeId, Object? id, RecorderMarker? before) {
+    final (label, back, args) = switch (action) {
+      'annotate' => ('Undo add marker', 'delete_marker', const {}),
+      'delete_marker' => ('Undo delete marker', 'restore_marker', const {}),
+      'rename_marker' when before != null => (
+          'Undo rename marker',
+          action,
+          {'label': before.label}
+        ),
+      'move_marker' when before != null => (
+          'Undo move marker',
+          action,
+          {'frame': before.frame}
+        ),
+      _ => ('', '', const {}),
+    };
+    if (back.isEmpty || id is! String) return;
+    undo.add(RecorderMarkerUndo(takeId, label,
+        action: back, args: {'take_id': takeId, 'id': id, ...args}));
   }
 
   final Map<String, Map<String, dynamic>> _waveformCache = {};

@@ -2,6 +2,7 @@
 //! substitutes poll receipt time or claims a device timestamp from a host clock.
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeSet,
     fs::{File, OpenOptions},
     io::{self, Read, Write},
     path::{Path, PathBuf},
@@ -71,6 +72,8 @@ pub enum AnnotationChange {
     /// To this frame.
     Move(u64),
     Delete,
+    /// Takes the deletion back.
+    Restore,
 }
 #[derive(Serialize, Deserialize)]
 struct EditRecord {
@@ -227,6 +230,7 @@ impl Journal {
 }
 /// The markers as they are after these changes, in their first order.
 pub fn edited(mut annotations: Vec<Annotation>, edits: &[AnnotationEdit]) -> Vec<Annotation> {
+    let mut deleted = BTreeSet::new();
     for edit in edits {
         match &edit.change {
             AnnotationChange::Rename(label) => annotations
@@ -238,10 +242,14 @@ pub fn edited(mut annotations: Vec<Annotation>, edits: &[AnnotationEdit]) -> Vec
                 .filter(|marker| marker.event_id == edit.event_id)
                 .for_each(|marker| marker.frame = *frame),
             AnnotationChange::Delete => {
-                annotations.retain(|marker| marker.event_id != edit.event_id);
+                deleted.insert(edit.event_id.as_str());
+            }
+            AnnotationChange::Restore => {
+                deleted.remove(edit.event_id.as_str());
             }
         }
     }
+    annotations.retain(|marker| !deleted.contains(marker.event_id.as_str()));
     annotations
 }
 /// The take that the markers of this folder name. A copy keeps the first name.

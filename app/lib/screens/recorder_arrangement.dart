@@ -39,6 +39,7 @@ class RecorderArrangement extends StatefulWidget {
     this.onMarkerMenu,
     this.onMarkerRename,
     this.onMarkerMove,
+    this.onUndo,
   });
 
   /// Null while no part of the take can be marked.
@@ -83,6 +84,9 @@ class RecorderArrangement extends StatefulWidget {
 
   /// Done once [RecorderStore.markersOf] tells the new place, or why not.
   final Future<void> Function(RecorderMarker marker, int frame)? onMarkerMove;
+
+  /// Takes back the last change of the markers or the loop.
+  final VoidCallback? onUndo;
   final RecorderStore store;
   final String? previewTakeId;
 
@@ -316,6 +320,8 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
         _toMarker(next: false);
       case RecorderAction.nextMarker:
         _toMarker(next: true);
+      case RecorderAction.undo:
+        widget.onUndo?.call();
     }
   }
 

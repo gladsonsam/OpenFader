@@ -21,6 +21,7 @@ enum RecorderAction {
   marker,
   previousMarker,
   nextMarker,
+  undo,
 }
 
 /// The keys for the tracks of the recorder. They are asked before the controls
@@ -124,11 +125,20 @@ class RecorderKeys {
     }
     final keyboard = HardwareKeyboard.instance;
     final typed = _typed[event.character];
-    final action = typed ?? _actions[event.logicalKey];
     final fine = keyboard.isShiftPressed;
+    final undo =
+        event.logicalKey == LogicalKeyboardKey.keyZ &&
+        (keyboard.isControlPressed || keyboard.isMetaPressed) &&
+        !keyboard.isAltPressed &&
+        !fine;
+    final action = undo
+        ? RecorderAction.undo
+        : typed ?? _actions[event.logicalKey];
     if (event.synthesized ||
-        typed == null && (keyboard.isControlPressed || keyboard.isAltPressed) ||
-        keyboard.isMetaPressed ||
+        !undo &&
+            (typed == null &&
+                    (keyboard.isControlPressed || keyboard.isAltPressed) ||
+                keyboard.isMetaPressed) ||
         ConsoleFocus.isUsed(event) ||
         ConsoleFocus.typing ||
         !allowed()) {

@@ -248,7 +248,9 @@ or played:
 - `annotate {label, take_id, frame}` adds one. Without `frame` it marks the
   active recording at this moment. With `frame` the take must be finished.
 - `rename_marker {take_id, id, label}` and `delete_marker {take_id, id}` work with
-  any marker. The observed event stays in the take.
+  any marker. The observed event stays in the take, so `restore_marker
+  {take_id, id}` brings it back. `move_marker {take_id, id, frame}` needs a
+  finished take.
 
 `markers` in the recorder state gives a revision for each take that has or had
 markers. It grows with every change.

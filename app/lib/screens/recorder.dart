@@ -29,6 +29,9 @@ import 'recorder_header.dart';
 import 'recorder_monitor.dart';
 import 'recorder_setup.dart';
 import 'recorder_takes.dart';
+import 'recorder_undo.dart';
+
+export 'recorder_undo.dart';
 
 part 'recorder_snapshot.dart';
 
@@ -90,9 +93,17 @@ abstract class RecorderStore extends ChangeNotifier {
   /// Reads them if the recorder tells of a change.
   Future<void> readMarkers(String takeId);
 
-  /// Adds, renames or deletes one, beside whatever else the recorder does. Null
-  /// when it is done, and why not otherwise.
-  Future<String?> changeMarkers(String action, Map<String, dynamic> args);
+  /// Adds, renames, moves or deletes one, beside whatever else the recorder
+  /// does. Null when it is done, and why not otherwise. It is kept in [undo]
+  /// unless it [undoes] something itself.
+  Future<String?> changeMarkers(
+    String action,
+    Map<String, dynamic> args, {
+    bool undoes = false,
+  });
+
+  /// The changes of markers and loops here that can be taken back.
+  final undo = RecorderUndoSteps();
   Map<String, dynamic> get state;
 
   /// Fires when only levels and positions in [state] moved. The store itself
@@ -2176,36 +2187,100 @@ class _RecorderPageState extends State<RecorderPage> {
 
   /// Marks [range] of a take with [frames], or nothing of it. A take that is
   /// loaded repeats it at once, any other one when it is played.
-  Future<void> _keepRange(String id, (int, int)? range, int frames) async {
-    void keep((int, int)? value, {bool off = false}) => setState(() {
-      value == null ? store.ranges.remove(id) : store.ranges[id] = value;
-      off ? store.rangesOff.add(id) : store.rangesOff.remove(id);
-    });
-    if (!_loaded(id)) {
-      keep(range);
-      return;
-    }
-    if (!await _whenFree() || !store.connected || !store.canOperate) return;
-    final before = store.ranges[id], off = store.rangesOff.contains(id);
-    keep(range);
-    await _repeat(range, frames);
-    if (mounted && store.error != null) keep(before, off: off);
-  }
+  Future<void> _keepRange(String id, (int, int)? range, int frames) =>
+      _changeLoop(id, range, off: false, frames: frames);
 
   /// Plays past the marked part, or repeats it again. It stays marked.
   Future<void> _toggleLoop(String id) async {
     if (!await _whenFree()) return;
     final range = store.ranges[id];
-    if (range == null || !store.connected || !store.canOperate) {
+    if (range == null) return;
+    await _changeLoop(
+      id,
+      range,
+      off: !store.rangesOff.contains(id),
+      frames: range.$2,
+    );
+  }
+
+  /// Whether it is so now.
+  Future<bool> _changeLoop(
+    String id,
+    (int, int)? range, {
+    required bool off,
+    required int frames,
+    bool undoes = false,
+  }) async {
+    void keep((int, int)? value, bool off) => setState(() {
+      value == null ? store.ranges.remove(id) : store.ranges[id] = value;
+      off ? store.rangesOff.add(id) : store.rangesOff.remove(id);
+    });
+    if (_loaded(id) &&
+        (!await _whenFree() || !store.connected || !store.canOperate)) {
+      return false;
+    }
+    if (!mounted) return false;
+    final before = store.ranges[id], wasOff = store.rangesOff.contains(id);
+    keep(range, off);
+    if (_loaded(id)) {
+      await _repeat(off ? null : range, frames);
+      if (!mounted) return false;
+      if (store.error != null) {
+        keep(before, wasOff);
+        return false;
+      }
+    }
+    if (!undoes && (before != range || wasOff != off)) {
+      store.undo.add(
+        RecorderLoopUndo(
+          id,
+          'Undo loop change',
+          range: before,
+          off: wasOff,
+          frames: frames,
+        ),
+      );
+    }
+    return true;
+  }
+
+  bool _undoing = false;
+
+  /// Takes back the last change of the markers or the loop of a take.
+  Future<void> _undo(String takeId) async {
+    final step = store.undo.last(takeId);
+    if (step == null || _undoing || !store.connected || !store.canOperate) {
       return;
     }
-    void toggle() => setState(() {
-      if (!store.rangesOff.remove(id)) store.rangesOff.add(id);
-    });
-    toggle();
-    if (!_loaded(id)) return;
-    await _repeat(store.rangesOff.contains(id) ? null : range, range.$2);
-    if (mounted && store.error != null) toggle();
+    _undoing = true;
+    try {
+      switch (step) {
+        case RecorderLoopUndo():
+          if (!await _changeLoop(
+            takeId,
+            step.range,
+            off: step.off,
+            frames: step.frames,
+            undoes: true,
+          )) {
+            return;
+          }
+        case RecorderMarkerUndo():
+          final problem = await store.changeMarkers(
+            step.action,
+            step.args,
+            undoes: true,
+          );
+          if (problem != null) {
+            _fail(problem);
+            // Without a connection it can still be done later.
+            if (!store.connected) return;
+          }
+      }
+      store.undo.remove(step);
+    } finally {
+      _undoing = false;
+    }
   }
 
   bool _addingMarker = false;
@@ -2507,6 +2582,9 @@ class _RecorderPageState extends State<RecorderPage> {
     final linked = take != null && _snapshotLinks.containsKey(take['id']);
     final editing = _startingPlay || _editingLink;
     final onlyTake = ofTakeAt != null;
+    final undo = store.canOperate && store.connected
+        ? store.undo.last(take?['id'] as String?)
+        : null;
     final ofTake = [
       if (take != null && !recording) ...[
         if (onlyTake && store.canOperate)
@@ -2626,6 +2704,8 @@ class _RecorderPageState extends State<RecorderPage> {
                     onMonitor != null ||
                     dropouts > 0)
                   const PopupMenuDivider(),
+                if (undo != null)
+                  _menuItem('undo', undo.label, icon: Icons.undo),
                 if (onMarker != null)
                   _menuItem('marker', 'Add marker', icon: Icons.outlined_flag),
                 _menuItem(
@@ -2674,6 +2754,8 @@ class _RecorderPageState extends State<RecorderPage> {
         onMonitor?.call();
       case 'dropouts':
         showConsoleNotice(context, ConsoleNotice(dropoutsHelp(store)));
+      case 'undo':
+        if (undo != null) await _undo(undo.takeId);
       case 'marker':
         onMarker?.call();
       case 'fit':
@@ -3368,6 +3450,7 @@ class _RecorderPageState extends State<RecorderPage> {
                             'frame': frame,
                           })
                         : null,
+                    onUndo: previewId == null ? null : () => _undo(previewId),
                     onPlayPause: _pauseOrResume,
                     // Also while the recorder is busy: a drag can follow a click.
                     onLoopSelection:
@@ -3712,6 +3795,7 @@ class _RecorderPageState extends State<RecorderPage> {
       store.ranges.remove(id);
       store.rangesOff.remove(id);
       store.places.remove(id);
+      store.undo.forget(id);
     });
   }
 }

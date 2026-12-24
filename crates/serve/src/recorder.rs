@@ -2386,6 +2386,7 @@ async fn worker_with_config(
                                     | "rename_marker"
                                     | "move_marker"
                                     | "delete_marker"
+                                    | "restore_marker"
                                     | "export_sections"
                                     | "analyze_channels"
                             ) {
