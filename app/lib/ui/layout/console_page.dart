@@ -124,7 +124,7 @@ class ConsoleLinkRow extends StatelessWidget {
                       onTap: open,
                       child: Padding(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: AppDesign.spaceLg,
+                          horizontal: AppDesign.spaceMd,
                         ),
                         child: body,
                       ),
@@ -136,7 +136,7 @@ class ConsoleLinkRow extends StatelessWidget {
           ),
           if (end case final end?)
             Padding(
-              padding: const EdgeInsets.only(right: AppDesign.spaceLg),
+              padding: const EdgeInsets.only(right: AppDesign.spaceMd),
               child: end,
             ),
         ],

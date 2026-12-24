@@ -182,6 +182,8 @@ class _MonitorPageState extends State<MonitorPage> {
   );
 }
 
+enum _Shows { main, settings, destinations }
+
 /// The settings of one part, in rows made from what the mixer says of them.
 class _Part extends StatelessWidget {
   final MonitorStore store;
@@ -194,6 +196,9 @@ class _Part extends StatelessWidget {
 
   /// Has a talk key under the page.
   final bool talkback;
+
+  /// Only the rest of it or its destinations, for a panel over the page.
+  final _Shows shows;
   const _Part({
     required this.store,
     required this.part,
@@ -201,9 +206,67 @@ class _Part extends StatelessWidget {
     this.mode = false,
     this.oscillator = false,
     this.talkback = false,
+    this.shows = _Shows.main,
   });
 
   static const _mostKeys = 4;
+
+  /// What is set now and then opens over the page. It follows the part that
+  /// the mixer reports.
+  void _open(BuildContext context, String heading, _Shows shows) {
+    final first = part?.controls.firstOrNull;
+    MonitorPart? now() => first == null
+        ? null
+        : [
+                ...store.monitor,
+                ...store.talkback,
+                ...store.oscillator,
+                ...store.player,
+              ]
+              .where(
+                (part) =>
+                    part.controls.first.target == first.target &&
+                    part.controls.first.surface == first.surface,
+              )
+              .firstOrNull;
+    showConsoleDialog<void>(
+      context,
+      builder: (_) => ListenableBuilder(
+        listenable: store,
+        builder: (context, _) => ConsoleToolPanel(
+          title: heading,
+          children: [
+            Flexible(
+              child: SingleChildScrollView(
+                child: _Part(
+                  store: store,
+                  part: now(),
+                  title: title,
+                  mode: mode,
+                  oscillator: oscillator,
+                  talkback: talkback,
+                  shows: shows,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// What the mixer reports of [control], in words.
+  String _now(DestinationControlVm control) {
+    final value = store.value(control);
+    return control.numeric
+        ? _text(control, value)
+        : control.choices
+                  .where((choice) => choice.value == value)
+                  .firstOrNull
+                  ?.label ??
+              control.valueLabel ??
+              '–';
+  }
 
   /// Without the name of the part, which stands over it.
   String _label(DestinationControlVm control) {
@@ -244,6 +307,40 @@ class _Part extends StatelessWidget {
     final transport = rest
         .where((control) => control.id == 'transport')
         .firstOrNull;
+    final others = [
+      for (final control in rest)
+        if (control != level &&
+            control != transport &&
+            control != power &&
+            !switches.contains(control))
+          control,
+    ];
+    Widget column(List<Widget> children) => Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: AppDesign.spaceMd,
+      children: children,
+    );
+    switch (shows) {
+      case _Shows.settings:
+        return column([
+          if (mode) _mode(),
+          if (switches.length > _mostKeys)
+            _keys(context, switches.sublist(_mostKeys)),
+          for (final control in others) _setting(context, control),
+        ]);
+      case _Shows.destinations:
+        return _keys(context, destinations, small: true);
+      case _Shows.main:
+    }
+    final targets = [
+      for (final control in destinations)
+        if (store.value(control) == 1) _label(control),
+    ];
+    // The source or the kind of signal says most of the rest.
+    final telling = others
+        .where((control) => !control.numeric && !control.readOnly)
+        .firstOrNull;
     return ConsoleGroup(
       title: title,
       note: oscillator && part?.enable == null
@@ -258,21 +355,26 @@ class _Part extends StatelessWidget {
                   ? (on) => _set(context, power, on ? 1 : 0)
                   : null,
             ),
+      rows: [
+        if (destinations.isNotEmpty)
+          ConsoleLinkRow(
+            label: 'Send to',
+            value: targets.isEmpty ? 'Nothing' : targets.join(', '),
+            onPressed: (context) =>
+                _open(context, '$title to', _Shows.destinations),
+          ),
+        if (mode || others.isNotEmpty || switches.length > _mostKeys)
+          ConsoleLinkRow(
+            label: telling == null ? 'Settings' : _label(telling),
+            value: telling == null ? '' : _now(telling),
+            onPressed: (context) => _open(context, title, _Shows.settings),
+          ),
+      ],
       children: [
-        if (mode) _mode(),
         if (level != null) _setting(context, level),
         if (transport != null) _transport(context, transport),
-        if (switches.isNotEmpty) _keys(context, switches),
-        for (final control in rest)
-          if (control != level &&
-              control != transport &&
-              control != power &&
-              !switches.contains(control))
-            _setting(context, control),
-        if (destinations.isNotEmpty) ...[
-          const ConsoleText('Send to', tone: ConsoleTextTone.muted),
-          _keys(context, destinations, small: true),
-        ],
+        if (switches.isNotEmpty)
+          _keys(context, switches.take(_mostKeys).toList()),
       ],
     );
   }

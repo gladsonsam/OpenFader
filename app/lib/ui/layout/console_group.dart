@@ -18,18 +18,22 @@ class ConsoleGroup extends StatelessWidget {
   /// A switch or a key at the right of the name.
   final Widget? end;
   final List<Widget> children;
+
+  /// Under the controls, from edge to edge: what opens the rest.
+  final List<Widget> rows;
   const ConsoleGroup({
     super.key,
     required this.title,
     this.note,
     this.end,
     this.children = const [],
+    this.rows = const [],
   });
 
   @override
   Widget build(BuildContext context) => ConsoleSections(
-    // Everything stays inside the padding, away from the corners.
-    clip: false,
+    // The controls stay inside the padding, away from the corners.
+    clip: rows.isNotEmpty,
     children: [
       Padding(
         // A switch or key is taller than the name and brings room of its own,
@@ -56,6 +60,7 @@ class ConsoleGroup extends StatelessWidget {
           ],
         ),
       ),
+      ...rows,
     ],
   );
 }
