@@ -970,19 +970,25 @@ async fn recorder_request(
         else {
             return (
                 StatusCode::FORBIDDEN,
-                Json(
-                    serde_json::json!({"ok":false,"error":"Recording controls require full access"}),
-                ),
+                Json(serde_json::json!({"ok":false,"error":"You need full access for this."})),
             );
         };
         match request["command"]["action"].as_str() {
             Some("enter_soundcheck") => Some(permit),
-            Some("arm_insert") => Some(permit.with_microphone(&app.remote)),
             _ => None,
         }
     } else {
         None
     };
+    if app.remote_audience
+        && request["op"] == "command"
+        && request["command"]["action"] == "arm_insert"
+    {
+        return error_reply(
+            StatusCode::FORBIDDEN,
+            "Live inserts can only be turned on on the recorder computer.",
+        );
+    }
     if app.remote_audience
         && request["op"] == "command"
         && matches!(
@@ -1006,10 +1012,7 @@ async fn recorder_request(
     }
     if app.remote_audience
         && request["op"] == "command"
-        && matches!(
-            request["command"]["action"].as_str(),
-            Some("start_recording" | "arm_insert")
-        )
+        && request["command"]["action"] == "start_recording"
         && !app
             .remote
             .microphone_authorized

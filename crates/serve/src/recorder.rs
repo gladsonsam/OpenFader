@@ -2592,12 +2592,6 @@ async fn worker_with_config(
                     }
                     "command" => {
                         let cmd = &request["command"];
-                        // That of an insert is looked at when it is turned on.
-                        let (arm_permit, permit) = if cmd["action"] == "arm_insert" {
-                            (permit, None)
-                        } else {
-                            (None, permit)
-                        };
                         let id = cmd["request_id"].as_str().unwrap_or("");
                         if id.is_empty() || id.len() > 128 {
                             json!({"ok":false,"request_id":cmd["request_id"],"error":"request_id must be a nonempty string of at most 128 bytes"})
@@ -2710,7 +2704,7 @@ async fn worker_with_config(
                                             // They are off, as the user wanted.
                                             insert_error = None;
                                         } else {
-                                            let text = "The audio helper did not confirm that the live inserts are off. A recording is running, so it was not ended.";
+                                            let text = "Live inserts may still be on. Mute the outputs on the mixer, then tap Stop inserts again.";
                                             if inserts_run(&said) {
                                                 insert_error = Some(text.to_owned());
                                             }
@@ -2828,8 +2822,7 @@ async fn worker_with_config(
                                         Err(refusal.into())
                                     } else if let Some(c) = &client {
                                         insert_client = Some(c.generation());
-                                        let permit = arm_permit.as_ref();
-                                        match c.arm_insert(&insert, asked, permit, deadline).await {
+                                        match c.arm_insert(&insert, asked, deadline).await {
                                             Ok(reply) => note_inserts(
                                                 &reply,
                                                 &mut insert_status,
@@ -2861,14 +2854,8 @@ async fn worker_with_config(
                                                 format!("The audio input could not be opened: {e}")
                                             })?;
                                             let deadline = Instant::now() + Duration::from_secs(10);
-                                            let reply = c
-                                                .arm_insert(
-                                                    &insert,
-                                                    asked,
-                                                    arm_permit.as_ref(),
-                                                    deadline,
-                                                )
-                                                .await?;
+                                            let reply =
+                                                c.arm_insert(&insert, asked, deadline).await?;
                                             Ok((c, reply))
                                         });
                                         monitor_pending =

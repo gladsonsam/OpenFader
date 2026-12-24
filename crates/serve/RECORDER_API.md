@@ -59,8 +59,8 @@ Plugins run on the recorder computer, in processes of their own
 for one take or for the live inputs. `available` is false where that program is
 missing, for example in the container. `POST /plugins/command` takes
 `{"action": string, ...}` and answers `{"ok", "error", "state"}`. The actions are
-in `src/plugins/mod.rs`. Looking for plugins and opening their windows is
-refused for remote devices.
+in `src/plugins/mod.rs`. Remote devices get `available: false` with a `reason`,
+and every command is refused for them.
 
 `inserts` in the recorder state describes the live inserts: an input, through
 its plugins, to an output of the same interface. These are actions of
@@ -69,7 +69,7 @@ its plugins, to an output of the same interface. These are actions of
 - `arm_insert` with `input`, `output`, `level_db` (-60 to 0) and
   `confirmed: true`, which means that a person has just agreed to this routing.
   The host does not check the routing of the mixer. The first one cannot be
-  turned on during a recording.
+  turned on during a recording. Refused for remote devices.
 - `set_insert_level` with `input` and `level_db`.
 - `disarm_insert` with `input`.
 - `inserts_off` turns all off at once. Every connected device may send it; the
