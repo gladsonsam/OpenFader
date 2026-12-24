@@ -103,7 +103,7 @@ If a page has a channel the connected mixer does not have, that channel is left 
 
 Hold a key in a bar, a page in the sidebar or a button of your own to start editing at that place.
 
-- **Strips:** choose what a strip shows. **This page** or **Every page** sets where it counts. **Start from** has ready-made strips: **Full**, **Essential**, **Monitor** and **Phone**.
+- **Strips:** choose what a strip shows. **This page** or **Every page** sets where it counts. With **Selected channels** you tap strips and change only those; **More**, then **Same as the page** puts them back. **Start from** has ready-made strips: **Full**, **Essential**, **Monitor** and **Phone**.
 - **Channels:** choose the channels of the page and their order. **Add a space** puts a gap between strips.
 - **Pages:** make, order, color, hide and delete pages. **Channel names**, [Several channels](#several-channels) and **Group members** are here too.
 - **Bars:** choose which keys go in the **Toolbar**, in the **Sidebar** or **Not on a bar**. You can also pin channels to every page and add a bar with the meters of all channels.

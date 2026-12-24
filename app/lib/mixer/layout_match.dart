@@ -573,6 +573,10 @@ class _Fitter {
       channelKeys: [...keys],
       buttons: fit,
       strips: _rows(page.strips),
+      channelStrips: {
+        for (final MapEntry(:key, :value) in page.channelStrips.entries)
+          ?(_strip(key) ?? (_keep ? key : null)): _sends(value),
+      },
       arrangements: {
         for (final MapEntry(:key, :value) in page.arrangements.entries)
           key: _arranged(value),

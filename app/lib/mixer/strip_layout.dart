@@ -103,6 +103,13 @@ Map<StripKind, StripLayout> stripsFromJson(Object? json) => {
         kind: ?StripLayout.tryFromJson(data),
 };
 
+Map<String, StripLayout> channelStripsFromJson(Object? json) => {
+  if (json is Map)
+    for (final MapEntry(:key, :value) in json.entries)
+      if (key is String && key.isNotEmpty && value is Map)
+        key: ?StripLayout.tryFromJson(value),
+};
+
 class StripLayout {
   static const int version = 1;
   static const double defaultFaderWeight = 3.0;
@@ -293,6 +300,41 @@ class StripLayout {
     if (next.isEmpty) return withVisibility(StripElement.processing, false);
     return copyWith(previews: next);
   }
+
+  /// This one with the parts [other] shows. The order and the heights of the
+  /// rows stay, so strips side by side line up.
+  StripLayout withParts(StripLayout other) => copyWith(
+    visible: other.visible,
+    previews: other.previews,
+    showArtwork: other.showArtwork,
+    showNumber: other.showNumber,
+    showPhantom: other.showPhantom,
+    showScale: other.showScale,
+    showGainValue: other.showGainValue,
+    soloSideways: other.soloSideways,
+    sends: other.sends,
+  );
+
+  /// This one with everything [other] shows as well. [sends] are those of both.
+  StripLayout including(StripLayout other, {required List<String> sends}) =>
+      copyWith(
+        visible: {...visible, ...other.visible},
+        previews: {
+          if (shows(StripElement.processing)) ...previews,
+          if (other.shows(StripElement.processing)) ...other.previews,
+          // Without the row its last choice stays.
+          if (!shows(StripElement.processing) &&
+              !other.shows(StripElement.processing))
+            ...previews,
+        },
+        showArtwork: showArtwork || other.showArtwork,
+        showNumber: showNumber || other.showNumber,
+        showPhantom: showPhantom || other.showPhantom,
+        showScale: showScale || other.showScale,
+        showGainValue: showGainValue || other.showGainValue,
+        soloSideways: soloSideways || other.soloSideways,
+        sends: sends,
+      );
 
   StripLayout copyWith({
     List<StripElement>? order,

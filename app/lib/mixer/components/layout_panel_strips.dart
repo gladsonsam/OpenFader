@@ -24,39 +24,52 @@ class _StripsTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final edit = controller.edit;
     final layout = edit.layout;
+    final picking = edit.picking, count = edit.picked.length;
+    // Nothing is chosen that a tap could change.
+    final none = picking && count == 0 ? 'Choose channels first' : null;
     final custom =
         controller.activeLayer.strips.isNotEmpty ||
         controller.activeLayer.width != 0;
+    final reset = custom || controller.activeLayer.channelStrips.isNotEmpty;
     return _Groups([
       _Group(
         // On which strips, as that is chosen further down.
         switch (edit.kind) {
+          _ when none != null => none,
+          _ when picking => 'Show on $count ${count == 1 ? 'strip' : 'strips'}',
           null => 'Show on all strips',
           final kind => 'Show on ${kind.label.toLowerCase()}',
         },
         actions: [
           ConsoleMoreKey(
             actions: [
-              ConsoleMoreAction(
-                'Automatic sizes',
-                Icons.height,
-                (_) => edit.automaticSizes(),
-              ),
+              if (!picking)
+                ConsoleMoreAction(
+                  'Automatic sizes',
+                  Icons.height,
+                  (_) => edit.automaticSizes(),
+                ),
               // Only what would change something.
-              if (custom) ...[
+              if (edit.pickedDiffer)
+                ConsoleMoreAction(
+                  'Same as the page',
+                  Icons.restart_alt,
+                  (_) => edit.sameAsPage(),
+                ),
+              if (custom && !picking)
                 ConsoleMoreAction(
                   'Use on every page',
                   Icons.filter_none,
                   semanticLabel: 'Use these strips on every page',
                   (_) => edit.useEverywhere(),
                 ),
+              if (reset && !picking)
                 ConsoleMoreAction(
                   'Reset page',
                   Icons.restart_alt,
                   semanticLabel: 'Same strips as other pages',
                   (_) => edit.clearPageStrips(),
                 ),
-              ],
             ],
           ),
         ],
@@ -72,9 +85,11 @@ class _StripsTab extends StatelessWidget {
                       return _Tile(
                         label: part.label,
                         caption: part.label,
-                        on: on,
+                        on: none == null ? on : null,
+                        reason: none,
                         note:
-                            on &&
+                            none == null &&
+                                on &&
                                 edit.hasNoRoom(part.preview ?? part.row ?? part)
                             ? part.row == StripElement.solo
                                   ? 'Strip too narrow'
@@ -96,7 +111,11 @@ class _StripsTab extends StatelessWidget {
           ConsoleLinkRow(
             label: 'Change',
             value: [
-              edit.pageOnly ? 'This page' : 'Every page',
+              picking
+                  ? 'Selected channels'
+                  : edit.pageOnly
+                  ? 'This page'
+                  : 'Every page',
               ?edit.kind?.label,
             ].join(', '),
             onPressed: (anchor) =>
@@ -104,15 +123,19 @@ class _StripsTab extends StatelessWidget {
           ),
           ConsoleLinkRow(
             label: 'Start from',
-            onPressed: (anchor) => _showBeside(
-              anchor,
-              controller,
-              'Start from',
-              (popup) => _looks(context, popup),
-            ),
+            unavailableReason: none,
+            onPressed: none != null
+                ? null
+                : (anchor) => _showBeside(
+                    anchor,
+                    controller,
+                    'Start from',
+                    (popup) => _looks(context, popup),
+                  ),
           ),
           // Last, as it comes with the sends.
-          if (edit.unavailable(StripElement.sends) == null &&
+          if (none == null &&
+              edit.unavailable(StripElement.sends) == null &&
               layout.shows(StripElement.sends))
             ConsoleLinkRow(
               label: 'Sends',
@@ -173,9 +196,24 @@ class _StripsTab extends StatelessWidget {
               child: _Tile(
                 label: label,
                 caption: label,
-                selected: edit.pageOnly == only,
+                selected: !edit.picking && edit.pageOnly == only,
                 onTap: () => edit.target(pageOnly: only, kind: edit.kind),
                 child: Icon(icon, size: AppDesign.iconSize),
+              ),
+            ),
+          // The pieces of a page are changed one by one already.
+          if (controller.pageLayout == null)
+            Expanded(
+              child: _Tile(
+                label: 'Selected channels',
+                caption: 'Selected channels',
+                selected: edit.picking,
+                onTap: () {
+                  // The strips to tap are under this.
+                  Navigator.pop(popup);
+                  if (!edit.picking) edit.pick();
+                },
+                child: const Icon(Icons.checklist, size: AppDesign.iconSize),
               ),
             ),
         ],
@@ -189,7 +227,7 @@ class _StripsTab extends StatelessWidget {
                 label: kind == null ? 'All strips' : kind.label,
                 caption: kind == null ? 'All' : kind.label,
                 height: AppDesign.touchTarget * 2.5,
-                selected: edit.kind == kind,
+                selected: !edit.picking && edit.kind == kind,
                 onTap: () => edit.target(kind: kind),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,

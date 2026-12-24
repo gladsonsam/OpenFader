@@ -228,7 +228,7 @@ class _MixerStripState extends State<MixerStrip> {
       final saved = personal
           // The master has the rows of the channels, so the scales line up.
           ? controller.setup.strip(StripKind.input)
-          : controller.stripLayout(kind);
+          : controller.stripRoom(kind);
       final chosen = personal
           ? saved.copyWith(
               visible: {
@@ -260,7 +260,7 @@ class _MixerStripState extends State<MixerStrip> {
           : {
               chosen,
               for (final other in StripKind.values)
-                controller.stripLayout(other),
+                controller.stripRoom(other),
             }.toList();
       final plans = StripPlan.all(layouts, plan: plan);
       final own = plans.first;
@@ -272,7 +272,6 @@ class _MixerStripState extends State<MixerStrip> {
         :layout,
         :visible,
         :heights,
-        :previews,
         :sends,
         :paired,
         :muteOnly,
@@ -301,7 +300,7 @@ class _MixerStripState extends State<MixerStrip> {
               !absent.contains(StripElement.processing))
             for (final preview in layout.previews)
               if (!visible.contains(StripElement.processing) ||
-                  !previews.contains(preview))
+                  !own.previews.contains(preview))
                 preview,
         });
       }
@@ -328,7 +327,22 @@ class _MixerStripState extends State<MixerStrip> {
             };
       // What a strip does not have is not drawn. The row keeps its height, so
       // the faders line up.
+      // So does one that only the strips beside it show.
+      final mine = personal ? chosen : controller.layoutOf(ch);
+      final previews = {
+        for (final part in own.previews)
+          if (mine.previews.contains(part)) part,
+      };
+      final shownSends = {
+        for (final send in controller.stripSends(mine)) send.key,
+      };
       bool has(StripElement row) =>
+          mine.shows(row) &&
+          (row != StripElement.processing || previews.isNotEmpty) &&
+          (row != StripElement.solo ||
+              widget.alone ||
+              mine.soloSideways ||
+              box.maxHeight >= AppDesign.shortHeight) &&
           controller.stripHas(ch, row, personal: personal);
       final hasSolo = has(StripElement.solo);
       final half = StripPlan.half(
@@ -544,8 +558,8 @@ class _MixerStripState extends State<MixerStrip> {
                   channel: ch,
                   controller: controller,
                   previews: previews,
-                  showPhantom: layout.showPhantom,
-                  showGainValue: layout.showGainValue,
+                  showPhantom: mine.showPhantom,
+                  showGainValue: mine.showGainValue,
                   besideHeight: isMaster
                       ? heights[StripElement.processing]! +
                             (stretches ? start : 0)
@@ -569,12 +583,14 @@ class _MixerStripState extends State<MixerStrip> {
             onMeterTap:
                 !personal &&
                     panOverhang > 0 &&
+                    has(StripElement.processing) &&
                     controller.hasProcessor(ch, meterLane!)
                 ? () => _openProcessing(
-                    MixerProcessingRack.isCompact(
-                          previews,
-                          heights[StripElement.processing]!,
-                        )
+                    previews.length < own.previews.length ||
+                            MixerProcessingRack.isCompact(
+                              previews,
+                              heights[StripElement.processing]!,
+                            )
                         ? MixerProcessingRack.entry(controller, ch, previews)
                         : meterLane,
                   )
@@ -644,12 +660,15 @@ class _MixerStripState extends State<MixerStrip> {
           StripElement.sends,
           part(
             (index) => sends.any(
-              (send) => controller.store.stripHasSend(index, send.key),
+              (send) =>
+                  shownSends.contains(send.key) &&
+                  controller.store.stripHasSend(index, send.key),
             ),
             () => StripSendsCell(
               channel: ch,
               store: controller.store,
               sends: sends,
+              shown: shownSends,
               onTap: () => _openProcessing(ChannelTab.input),
               onTouch: () => controller.select(ch),
             ),
@@ -667,12 +686,13 @@ class _MixerStripState extends State<MixerStrip> {
                         channel: ch,
                         controller: controller,
                         compact: compact,
-                        showMeter: layout.showMeter,
-                        showScale: layout.showScale,
+                        showMeter: mine.showMeter,
+                        showScale: mine.showScale,
                         markPhantom:
                             !visible.contains(StripElement.processing) ||
+                            !mine.shows(StripElement.processing) ||
                             !previews.contains(StripPreview.gain) ||
-                            !layout.showPhantom,
+                            !mine.showPhantom,
                       )
               : MixerFaderCell(
             personalMixValid: widget.personalMixValid,
@@ -680,8 +700,8 @@ class _MixerStripState extends State<MixerStrip> {
             controller: controller,
             ready: ready,
             compact: compact,
-            showMeter: layout.showMeter,
-            showScale: layout.showScale,
+            showMeter: mine.showMeter,
+            showScale: mine.showScale,
             framed: false,
             onControlFocus: onControlFocus,
           ),
@@ -721,8 +741,9 @@ class _MixerStripState extends State<MixerStrip> {
             key: ValueKey(controller.stripLayer),
             channel: ch,
             members: personal ? const [] : controller.linkedMembers(ch),
-            showArtwork: layout.showArtwork && ch.showsArtwork,
-            showNumber: layout.showNumber,
+            showArtwork:
+                layout.showArtwork && mine.showArtwork && ch.showsArtwork,
+            showNumber: mine.showNumber,
             iconHeight:
                 identityHeight + (spare[StripElement.nameplate] ?? 0),
             artworkLift: artworkLift,
@@ -826,7 +847,9 @@ class _MixerStripState extends State<MixerStrip> {
         final plate = positions[StripElement.nameplate];
         final rename = _nameplateRename(isMaster, ch.channel);
         final row = positions.entries
-            .where((entry) => entry.value.contains(local))
+            .where(
+              (entry) => has(entry.key) && entry.value.contains(local),
+            )
             .firstOrNull
             ?.key;
         unawaited(

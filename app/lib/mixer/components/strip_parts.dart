@@ -275,7 +275,12 @@ class _Named extends StatelessWidget {
 class StripSendsCell extends StatelessWidget {
   final MixerChannel channel;
   final AppStore store;
+
+  /// Each has a place here, so they are in line with those of other strips.
   final List<StripSend> sends;
+
+  /// The ones this strip shows, by key.
+  final Set<String> shown;
   final VoidCallback? onTap;
   final VoidCallback? onTouch;
   const StripSendsCell({
@@ -283,6 +288,7 @@ class StripSendsCell extends StatelessWidget {
     required this.channel,
     required this.store,
     required this.sends,
+    required this.shown,
     this.onTap,
     this.onTouch,
   });
@@ -294,7 +300,9 @@ class StripSendsCell extends StatelessWidget {
       children: [
         for (final send in sends)
           Expanded(
-            child: store.stripHasSend(channel.channel!, send.key)
+            child:
+                shown.contains(send.key) &&
+                    store.stripHasSend(channel.channel!, send.key)
                 ? _Send(
                     key: ValueKey((
                       store.engine.session,

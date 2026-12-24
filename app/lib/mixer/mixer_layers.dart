@@ -118,6 +118,10 @@ class MixerLayer {
   /// Strip layouts that are different on this page.
   final Map<StripKind, StripLayout> strips;
 
+  /// What single channels show here where that is not as on their page, by the
+  /// key of the strip.
+  final Map<String, StripLayout> channelStrips;
+
   final PageButtons buttons;
 
   /// Left out where pages are chosen, except while it is open.
@@ -138,6 +142,7 @@ class MixerLayer {
     this.followsBank = false,
     this.width = 0,
     this.strips = const {},
+    this.channelStrips = const {},
     this.buttons = const {},
     this.hidden = false,
     this.color,
@@ -153,6 +158,7 @@ class MixerLayer {
         arrangements = const {},
         width = 0,
         strips = const {},
+        channelStrips = const {},
         buttons = const {},
         hidden = false,
         color = null;
@@ -269,6 +275,7 @@ class MixerLayer {
     bool? followsBank,
     int? width,
     Map<StripKind, StripLayout>? strips,
+    Map<String, StripLayout>? channelStrips,
     PageButtons? buttons,
     bool? hidden,
     int? color,
@@ -287,6 +294,7 @@ class MixerLayer {
         followsBank: followsBank ?? this.followsBank,
         width: width ?? this.width,
         strips: strips ?? this.strips,
+        channelStrips: channelStrips ?? this.channelStrips,
         buttons: buttons ?? this.buttons,
         hidden: hidden ?? this.hidden,
         color: clearColor ? null : color ?? this.color,
@@ -305,6 +313,7 @@ class MixerLayer {
         if (followsBank) 'followsBank': true,
         if (width != 0) 'width': width,
         if (strips.isNotEmpty) 'strips': stripsToJson(strips),
+        if (channelStrips.isNotEmpty) 'channelStrips': channelStrips,
         if (buttons.isNotEmpty) 'buttons': buttons,
         if (hidden) 'hidden': true,
         if (color != null) 'color': color,
@@ -364,6 +373,7 @@ class MixerLayer {
       followsBank: json['followsBank'] == true,
       width: SurfaceLayout.cleanWidth(json['width']),
       strips: stripsFromJson(json['strips']),
+      channelStrips: channelStripsFromJson(json['channelStrips']),
       buttons: pageButtonsFromJson(json['buttons']),
       hidden: json['hidden'] == true,
       color: switch (json['color']) {
@@ -416,6 +426,7 @@ class MixerLayer {
       hidden == shared.hidden &&
       color == shared.color &&
       mapEquals(strips, shared.strips) &&
+      mapEquals(channelStrips, shared.channelStrips) &&
       jsonEncode(buttons) == jsonEncode(shared.buttons) &&
       shared.arrangements.entries.every((entry) =>
           arrangements.entries.any((own) =>
@@ -434,6 +445,7 @@ class MixerLayer {
       hidden == other.hidden &&
       color == other.color &&
       mapEquals(strips, other.strips) &&
+      mapEquals(channelStrips, other.channelStrips) &&
       jsonEncode(buttons) == jsonEncode(other.buttons) &&
       listEquals(channelKeys, other.channelKeys) &&
       stripsPerPage == other.stripsPerPage &&

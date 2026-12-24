@@ -71,6 +71,12 @@ enum MixerReadoutControl { volume, pan, gain }
 /// A single live, relative fine gesture. A null result cancels the gesture.
 typedef FineFaderMove = double? Function(double travel, {bool? nudge});
 
+typedef _OwnStrips = ({
+  Map<String, StripLayout> channels,
+  Map<StripKind, StripLayout> room,
+});
+const _OwnStrips _noOwnStrips = (channels: {}, room: {});
+
 typedef MixerReadoutFocus = ({String? key, MixerReadoutControl control});
 
 /// The channels of one group on the faders, in place of the open page.
@@ -761,6 +767,59 @@ class MixerController extends ChangeNotifier {
   StripLayout stripLayout(StripKind kind) =>
       activeLayer.strips[kind] ?? setup.strip(kind);
 
+  /// The channels of the open page that show other parts than their type of
+  /// strip, and all that is shown on each type, with what they were read from.
+  (Object, _OwnStrips)? _ownStripsRead;
+  _OwnStrips get _ownStrips {
+    final page = activeLayer;
+    if (page.channelStrips.isEmpty) return _noOwnStrips;
+    final from = (
+      contentRevision,
+      store.musicianEndpoint,
+      page.id,
+      page.channelStrips,
+      setup,
+    );
+    if (_ownStripsRead case (final read, final strips)? when read == from) {
+      return strips;
+    }
+    final channels = <String, StripLayout>{};
+    final room = <StripKind, StripLayout>{};
+    // A strip that is a piece of its page has a box of its own.
+    if (page.arrangementFor(store.musicianEndpoint) == null) {
+      final here = {..._pageKeys(page), ...surface.pins};
+      for (final strip in store.engine.strips) {
+        final own = page.channelStrips[strip.key];
+        if (own == null || !here.contains(strip.key)) continue;
+        final kind = _kindOf(strip.ch);
+        final layout = stripLayout(kind).withParts(own);
+        channels[strip.key] = layout;
+        final other = room[kind] ?? stripLayout(kind);
+        final sends = {
+          for (final send in stripSends(other)) send.key,
+          for (final send in stripSends(layout)) send.key,
+        };
+        room[kind] = other.including(layout, sends: [...sends]);
+      }
+    }
+    final strips = (channels: channels, room: room);
+    _ownStripsRead = (from, strips);
+    return strips;
+  }
+
+  StripLayout _layoutFor(String key, StripKind kind) =>
+      _ownStrips.channels[key] ?? stripLayout(kind);
+
+  /// What the strip of [ch] shows on the open page.
+  StripLayout layoutOf(MixerChannel ch) => ch.master
+      ? stripLayout(StripKind.main)
+      : _layoutFor(ch.key, stripKind(ch));
+
+  /// All that any strip of [kind] shows on the open page. They all keep room
+  /// for it, so the faders stay side by side.
+  StripLayout stripRoom(StripKind kind) =>
+      _ownStrips.room[kind] ?? stripLayout(kind);
+
   /// Whether [ch] has anything in [row] that this client may use.
   bool stripHas(MixerChannel ch, StripElement row, {bool personal = false}) {
     if (row == StripElement.fader || row == StripElement.nameplate) return true;
@@ -804,16 +863,14 @@ class MixerController extends ChangeNotifier {
             }.contains(row) &&
             edit.hasRow(ch, row) &&
             !store.controlLocked(ch.master ? -1 : ch.channel!, row.name);
-    bool shows(StripKind kind, StripElement row) =>
-        stripLayout(kind).shows(row);
     final rows = {
       for (final row in emptyRows(const []))
-        if (!(shows(StripKind.main, row) && ever(master, row)) &&
+        if (!(layoutOf(master).shows(row) && ever(master, row)) &&
             !store.engine.strips.any(
               (strip) =>
                   strip.key != 'main' &&
                   strip.key != store.masterProcessingTarget &&
-                  shows(_kindOf(strip.ch), row) &&
+                  _layoutFor(strip.key, _kindOf(strip.ch)).shows(row) &&
                   ever(_channel(strip), row),
             ))
           row,
@@ -835,7 +892,7 @@ class MixerController extends ChangeNotifier {
       ]);
     for (final ch in strips) {
       if (ch.spacer || ch.unavailable != null) continue;
-      final layout = personal ? null : stripLayout(stripKind(ch));
+      final layout = personal ? null : layoutOf(ch);
       empty.removeWhere(
         (row) =>
             layout?.shows(row) != false && stripHas(ch, row, personal: personal),
