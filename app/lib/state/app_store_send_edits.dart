@@ -19,6 +19,14 @@ class _SendEdit {
 
   /// It did not get through. The newest value goes out at this time.
   double? retryAt;
+
+  /// What to say when it stays that way.
+  String? missed;
+
+  /// Only a drag goes out again. A switch that waited does not change the
+  /// sound later on.
+  bool get moves => _AppStorePoll._sendHotField.hasMatch(field);
+  double get lateMs => (moves ? ps.lateMoveMs : ps.confirmTimeoutMs).toDouble();
   _SendEdit(
     this.ch,
     this.field,
@@ -185,16 +193,18 @@ mixin _AppStoreSendEdits on _AppStoreContext {
         ),
       );
 
-  /// A step did not get through. The newest value still goes out, once the
-  /// mixer shows that nobody else changed the send.
+  /// A step did not get through. The newest value of a drag still goes out,
+  /// once the mixer shows that nobody else changed the send. A switch only
+  /// waits for what the mixer has.
   void _missSend(String key, _SendEdit edit, String error) {
     if (edit.retryAt != null) return;
     final pending = _maps.pending[key];
     if (pending == null ||
         edit.tries >= ps.moveTries ||
-        _nowMs() - pending.atMs > ps.lateMoveMs) {
+        _nowMs() - pending.atMs > edit.lateMs) {
       _finishSend(key, error);
     } else {
+      edit.missed = error;
       edit.retryAt = _nowMs() + ps.moveRetryMs * edit.tries;
     }
   }
@@ -206,7 +216,7 @@ mixin _AppStoreSendEdits on _AppStoreContext {
     _invalidateDerived();
     if (error != null) _reportControlNotice(error);
     _syncControlNotes();
-    if (!_AppStorePoll._sendHotField.hasMatch(edit.field)) notifyListeners();
+    if (!edit.moves) notifyListeners();
   }
 
   @override
@@ -239,8 +249,7 @@ mixin _AppStoreSendEdits on _AppStoreContext {
     if (ch != null && field != null) {
       final key = ps.pendingKey(ch, field);
       final send = _sendEdits[key];
-      // A switch that waited does not change the sound later on.
-      if (send != null && _AppStorePoll._sendHotField.hasMatch(field)) {
+      if (send != null && send.moves) {
         _missSend(key, send, edit.message);
         return _sendEdits.containsKey(key) ? null : edit;
       }
@@ -308,7 +317,7 @@ mixin _AppStoreSendEdits on _AppStoreContext {
       final pending = _maps.pending[key];
       // A newer value waits for this one.
       final limit = pending != null && pending.value != edit.sent.value
-          ? ps.lateMoveMs
+          ? edit.lateMs
           : ps.confirmTimeoutMs;
       if (pending == null ||
           edit.retryAt == null && now - edit.leftAt >= limit) {
@@ -328,11 +337,13 @@ mixin _AppStoreSendEdits on _AppStoreContext {
         if (now < at) continue;
         final has = engine.params[edit.ch]?[edit.field];
         if (!engine.valueKnown(edit.ch, edit.field) || has == null) {
-          if (now - edit.leftAt >= ps.lateMoveMs) {
+          if (now - edit.leftAt >= edit.lateMs) {
             _finishSend(key, 'Send unconfirmed. Check the mixer.');
           }
         } else if (ps.valuesEqual(has, pending.value)) {
           _finishSend(key);
+        } else if (!edit.moves) {
+          _finishSend(key, edit.missed);
         } else if (!ps.valuesEqual(edit.before, has) &&
             // The mixer has fewer digits than the slider.
             !ps.valuesEqual(has, edit.sent.value) &&
