@@ -18,6 +18,11 @@ pub(super) fn decode_push_value(addr: u32, raw: u32) -> Vec<(StripId, String, Pa
     };
     let strip = StripId(ch0);
     let f = f32::from_bits(raw);
+    // No reading. Only for a fader is minus infinity a place, the lowest one.
+    let closed = field.key == "fader" && f == f32::NEG_INFINITY;
+    if field.encoding.is_float() && !f.is_finite() && !closed {
+        return Vec::new();
+    }
     let mut out: Vec<(StripId, String, ParamValue)> = Vec::new();
     let mut push = |param: String, value: ParamValue| {
         out.push((strip, param, value));

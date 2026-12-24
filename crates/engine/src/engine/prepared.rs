@@ -136,6 +136,18 @@ fn loaded_values(saved: SavedValues, topology: &[StripFamily]) -> OfflineValues 
 }
 
 impl SavedValues {
+    /// Whether every number is one that a mixer can have. A larger one would
+    /// become endless here.
+    fn finite(&self) -> bool {
+        let mut strips = self
+            .strips
+            .values()
+            .flat_map(|values| values.values())
+            .filter_map(Value::as_f64);
+        let mut effects = self.effects.values().flat_map(|fx| fx.params.values());
+        strips.all(|value| (value as f32).is_finite()) && effects.all(|value| value.is_finite())
+    }
+
     fn count(&self) -> usize {
         self.strips.values().map(BTreeMap::len).sum::<usize>() + self.effects.len()
     }
@@ -344,6 +356,10 @@ impl Engine {
             );
             let mut show: SavedWork = serde_json::from_value(copy.show)
                 .map_err(|_| anyhow::anyhow!("{label}: this show is damaged"))?;
+            anyhow::ensure!(
+                show.taken.finite() && show.edited.finite(),
+                "{label}: this show is damaged"
+            );
             show.version = VERSION;
             files::ensure_size(&show).map_err(|error| anyhow::anyhow!("{label}: {error}"))?;
             let here = self

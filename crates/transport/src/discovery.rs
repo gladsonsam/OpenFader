@@ -75,6 +75,32 @@ pub struct DiscoveredDevice {
     pub raw: String,
 }
 
+/// What a WING says about itself:
+/// `WING,<address>,<name>,<model>,<serial number>,<firmware>`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WingReply<'a> {
+    pub name: &'a str,
+    pub model: &'a str,
+    pub firmware: &'a str,
+}
+
+/// The name is free text and can have commas, so the fields behind it count
+/// from the end.
+pub fn wing_reply(raw: &str) -> Option<WingReply<'_>> {
+    let (address, rest) = raw.strip_prefix("WING,")?.split_once(',')?;
+    address.parse::<IpAddr>().ok()?;
+    let mut fields = rest.rsplitn(4, ',');
+    let firmware = fields.next().filter(|firmware| !firmware.is_empty())?;
+    let _serial = fields.next()?;
+    let model = fields.next().filter(|model| !model.is_empty())?;
+    let name = fields.next()?;
+    Some(WingReply {
+        name,
+        model,
+        firmware,
+    })
+}
+
 /// Parse an X-Air `/xinfo` or `/info` reply into `(model, raw)`.
 /// Replies are OSC-ish blobs; parse best-effort as lossy text and split on
 /// NUL/comma boundaries. Returns `None` when the prefix does not match.
@@ -87,19 +113,9 @@ pub struct DiscoveredDevice {
 /// back to the single arg / `"unknown"`, the old behaviour.
 pub fn parse_info_reply(buf: &[u8], reply_prefix: &str) -> Option<(String, String)> {
     if reply_prefix == "WING" {
-        let raw = std::str::from_utf8(buf)
-            .ok()?
-            .trim_end_matches(['\0', '\r', '\n']);
-        let fields: Vec<_> = raw.split(',').collect();
-        if fields.len() != 6
-            || fields[0] != "WING"
-            || fields[1].parse::<IpAddr>().is_err()
-            || fields[3].is_empty()
-            || fields[5].is_empty()
-        {
-            return None;
-        }
-        return Some((fields[3].to_owned(), raw.to_owned()));
+        let raw = String::from_utf8_lossy(buf);
+        let raw = raw.trim_end_matches(['\0', '\r', '\n']);
+        return Some((wing_reply(raw)?.model.to_owned(), raw.to_owned()));
     }
     let text: String = String::from_utf8_lossy(buf)
         .chars()
@@ -193,8 +209,9 @@ fn merge_by_addr(out: &mut Vec<DiscoveredDevice>, rows: Vec<DiscoveredDevice>) {
     }
 }
 
-/// Feed received datagrams to `on_reply` until `until` passes or a receive
-/// fails; `on_reply` returns true to stop early. True if it did.
+/// Feed received datagrams to `on_reply` until `until` passes; `on_reply`
+/// returns true to stop early. True if it did. A failed receive is not the end:
+/// some systems report here that one of the addresses asked has no mixer.
 async fn recv_until(
     peer: &UdpPeer,
     buf: &mut [u8],
@@ -209,7 +226,16 @@ async fn recv_until(
         match peer.recv_from_timeout(buf, until - now).await {
             Ok((len, from)) if on_reply(&buf[..len], from) => return true,
             Ok(_) => {}
-            Err(_) => return false,
+            Err(error) if error.is::<tokio::time::error::Elapsed>() => return false,
+            Err(error) => {
+                let refused = error
+                    .downcast_ref::<std::io::Error>()
+                    .is_some_and(|e| e.kind() == std::io::ErrorKind::ConnectionReset);
+                // Any other fault can stay, and must not keep this loop busy.
+                if !refused {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            }
         }
     }
 }

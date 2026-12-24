@@ -354,7 +354,13 @@ impl TakeFolders {
             ));
         }
         let folder = folder.filter(|folder| folder != data);
-        let known = saved(data).map_or_else(Vec::new, |saved| saved.known);
+        let known = match saved(data) {
+            Some(saved) => saved.known,
+            None => {
+                keep_unreadable(data)?;
+                Vec::new()
+            }
+        };
         match folder {
             None => write(data, None, &known)?,
             Some(folder) => remember(data, Some(folder.clone()), known, folder)?,
@@ -510,6 +516,30 @@ fn remember(
         known.push(folder);
     }
     write(data, chosen.as_deref(), &known)
+}
+/// The list that cannot be read stays in the data folder under another name, so
+/// that the folders in it can still be found.
+fn keep_unreadable(data: &Path) -> Result<(), String> {
+    let list = data.join(format!("{PREFERENCE}.json"));
+    for number in 1..1000 {
+        let kept = data.join(format!("{PREFERENCE}.damaged-{number}.json"));
+        // Claims the name, so that an older one is never replaced.
+        let claimed = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&kept);
+        let moved = match claimed {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => Err(e),
+            Ok(_) => std::fs::rename(&list, &kept).inspect_err(|_| {
+                // Only the empty file that was made just now.
+                let _ = std::fs::remove_file(&kept);
+            }),
+        };
+        return moved
+            .map_err(|e| format!("Cannot keep the old list of recordings folders: {e}"));
+    }
+    Err("There are too many damaged lists of recordings folders.".into())
 }
 fn write(data: &Path, chosen: Option<&Path>, known: &[PathBuf]) -> Result<(), String> {
     crate::recorder::write_preference(

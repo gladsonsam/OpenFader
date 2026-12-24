@@ -156,7 +156,9 @@ fn capture(
             let field = table.field(native)?;
             let (raw, revision, _) = observed[i];
             let v = if field.encoding.is_float() {
-                json!(f32::from_bits(raw))
+                let value = f32::from_bits(raw);
+                anyhow::ensure!(value.is_finite(), "{id}: the mixer reports no number");
+                json!(value)
             } else if field.encoding == crate::addrs::Encoding::Bool {
                 json!(raw != 0)
             } else {

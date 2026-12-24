@@ -134,8 +134,8 @@ pub fn parse_meter_message(msg: &OscMessage) -> Option<MeterFrame> {
             .args
             .iter()
             .map(|a| match a {
-                OscType::Float(f) => f.clamp(0.0, 1.0),
-                OscType::Double(d) => (*d as f32).clamp(0.0, 1.0),
+                OscType::Float(f) if f.is_finite() => f.clamp(0.0, 1.0),
+                OscType::Double(d) if d.is_finite() => (*d as f32).clamp(0.0, 1.0),
                 OscType::Int(i) => (*i as f32 / 32768.0).clamp(0.0, 1.0),
                 _ => 0.0,
             })

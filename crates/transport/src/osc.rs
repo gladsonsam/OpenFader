@@ -25,10 +25,69 @@ pub fn query_message(addr: &str) -> anyhow::Result<Vec<u8>> {
 /// strictly decode or the datagram still errors. All other malformed
 /// input returns `Err` unchanged.
 pub fn decode_packet(buf: &[u8]) -> anyhow::Result<OscPacket> {
+    // The decoder calls itself for a bundle in a bundle.
+    anyhow::ensure!(
+        !nests_deep(buf),
+        "osc decode: too many bundles in one packet"
+    );
     match decoder::decode_udp(buf) {
         Ok((_, p)) => Ok(p),
-        Err(e) => decode_slashless_meters(buf).ok_or_else(|| anyhow::anyhow!("osc decode: {e:?}")),
+        Err(e) => decode_slashless_meters(buf)
+            .or_else(|| {
+                let (_, p) = decoder::decode_udp(&readable_strings(buf)?).ok()?;
+                Some(p)
+            })
+            .ok_or_else(|| anyhow::anyhow!("osc decode: {e:?}")),
     }
+}
+
+/// No mixer sends more than a few bundles in one packet.
+const MOST_BUNDLES: usize = 32;
+
+fn nests_deep(buf: &[u8]) -> bool {
+    const BUNDLE: &[u8] = b"#bundle\0";
+    let mut bundles = buf.windows(BUNDLE.len()).filter(|bytes| *bytes == BUNDLE);
+    buf.starts_with(BUNDLE) && bundles.nth(MOST_BUNDLES).is_some()
+}
+
+/// The message with `?` for every byte of its strings that is not text. A
+/// mixer keeps so many bytes of a name, and can cut one in the middle of a
+/// letter. `None` when there is no such string.
+fn readable_strings(buf: &[u8]) -> Option<Vec<u8>> {
+    // The end of the string at `from`, and where the next field starts.
+    let string = |from: usize| {
+        let end = from + buf.get(from..)?.iter().position(|&b| b == 0)?;
+        Some((end, (end + 4) & !3))
+    };
+    let (_, tags) = string(0)?;
+    let (tags_end, mut at) = string(tags)?;
+    let mut fixed = buf.to_vec();
+    let mut changed = false;
+    for tag in &buf[tags..tags_end] {
+        match tag {
+            b',' | b'T' | b'F' | b'N' | b'I' | b'[' | b']' => {}
+            b'i' | b'f' | b'c' | b'r' | b'm' => at = at.checked_add(4)?,
+            b'h' | b'd' | b't' => at = at.checked_add(8)?,
+            b'b' => {
+                let size = buf.get(at..)?.first_chunk::<4>()?;
+                let size = usize::try_from(u32::from_be_bytes(*size)).ok()?;
+                at = at
+                    .checked_add(4)?
+                    .checked_add(size)?
+                    .checked_next_multiple_of(4)?;
+            }
+            b's' => {
+                let (end, next) = string(at)?;
+                while let Some(error) = std::str::from_utf8(&fixed[at..end]).err() {
+                    fixed[at + error.valid_up_to()] = b'?';
+                    changed = true;
+                }
+                at = next;
+            }
+            _ => return None,
+        }
+    }
+    changed.then_some(fixed)
 }
 
 /// Repair a slashless `meters/N` datagram (`None` for anything else).
@@ -69,19 +128,26 @@ pub fn on_arg(muted: bool) -> OscType {
     OscType::Int(if muted { 0 } else { 1 })
 }
 
+/// The place of a control, `0.0..=1.0`. Anything else is no reading.
 pub fn fader_value(msg: &OscMessage) -> anyhow::Result<f32> {
-    match msg.args.first() {
-        Some(OscType::Float(f)) => Ok(*f),
-        Some(OscType::Double(d)) => Ok(*d as f32),
-        Some(OscType::Int(i)) => Ok(*i as f32),
+    let value = match msg.args.first() {
+        Some(OscType::Float(f)) => *f,
+        Some(OscType::Double(d)) => *d as f32,
+        Some(OscType::Int(i)) => *i as f32,
         other => anyhow::bail!("{}: expected float arg, got {:?}", msg.addr, other),
-    }
+    };
+    anyhow::ensure!(
+        (0.0..=1.0).contains(&value),
+        "{}: value {value} outside 0..=1",
+        msg.addr
+    );
+    Ok(value)
 }
 
 pub fn int_arg(msg: &OscMessage) -> anyhow::Result<i32> {
     match msg.args.first() {
         Some(OscType::Int(i)) => Ok(*i),
-        Some(OscType::Float(f)) => Ok(*f as i32),
+        Some(OscType::Float(f)) if f.is_finite() => Ok(*f as i32),
         other => anyhow::bail!("{}: expected int arg, got {:?}", msg.addr, other),
     }
 }

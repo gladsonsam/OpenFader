@@ -181,7 +181,8 @@ pub(super) async fn collect_showdump(session: &Arc<OscSession>) -> Vec<String> {
     let Ok(out) = openfader_transport::osc::encode_message("/showdump", vec![]) else {
         return Vec::new();
     };
-    if socket.send_to(&out, peer).await.is_err() {
+    // Only this mixer can answer.
+    if socket.connect(peer).await.is_err() || socket.send(&out).await.is_err() {
         return Vec::new();
     }
     let mut lines = Vec::new();
@@ -194,8 +195,8 @@ pub(super) async fn collect_showdump(session: &Arc<OscSession>) -> Vec<String> {
         }
         let left = deadline - now;
         let wait = if lines.is_empty() { left } else { left.min(SHOWDUMP_QUIET) };
-        match tokio::time::timeout(wait, socket.recv_from(&mut buf)).await {
-            Ok(Ok((n, _))) => {
+        match tokio::time::timeout(wait, socket.recv(&mut buf)).await {
+            Ok(Ok(n)) => {
                 if let Some(text) = decode_node_text(&buf[..n]) {
                     lines.push(text);
                 }

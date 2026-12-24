@@ -8,28 +8,42 @@ pub(super) fn desk_file(data_dir: Option<&std::path::Path>) -> Option<PathBuf> {
 }
 
 /// Load the remembered driver -> desk address map (best-effort: a missing
-/// or corrupt file reads back empty, persistence must never block start).
+/// or damaged file reads back empty, persistence must never block start).
 /// Broadcast discovery never crosses subnets, so without this a manually
 /// added desk vanishes from Scan after an app restart.
 pub(super) fn load_desks(data_dir: Option<&std::path::Path>) -> HashMap<String, String> {
     let Some(path) = desk_file(data_dir) else {
         return HashMap::new();
     };
-    let raw = std::fs::read_to_string(&path).unwrap_or_default();
-    if raw.trim().is_empty() {
-        return HashMap::new();
-    }
-    let v: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
-    let mut out = HashMap::new();
-    if let Some(obj) = v.get("desks").and_then(Value::as_object) {
-        for (driver, ip) in obj {
-            let Some(ip) = ip.as_str() else {
-                continue;
-            };
-            let ip = ip.trim();
-            if !ip.is_empty() {
-                out.insert(driver.clone(), ip.to_string());
+    let raw = match std::fs::read(&path) {
+        Ok(raw) => raw,
+        Err(error) => {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                openfader_core::diagnostic!("engine: saved mixers unreadable: {error}");
             }
+            return HashMap::new();
+        }
+    };
+    let saved: Option<Value> = serde_json::from_slice(&raw).ok();
+    let mut out = HashMap::new();
+    let Some(obj) = saved
+        .as_ref()
+        .and_then(|saved| saved.get("desks"))
+        .and_then(Value::as_object)
+    else {
+        // The next mixer makes a new file. This one is kept under another name.
+        if let Err(error) = crate::local_library::set_aside(&path, "damaged") {
+            openfader_core::diagnostic!("engine: damaged saved mixers not kept: {error}");
+        }
+        return out;
+    };
+    for (driver, ip) in obj {
+        let Some(ip) = ip.as_str() else {
+            continue;
+        };
+        let ip = ip.trim();
+        if !ip.is_empty() {
+            out.insert(driver.clone(), ip.to_string());
         }
     }
     out
