@@ -227,12 +227,13 @@ class _EqValueTileState extends State<_EqValueTile> {
       ]);
     }
     return Column(children: [
-      const SizedBox(height: AppDesign.spaceMd),
+      const SizedBox(height: AppDesign.spaceSm),
       Row(children: [
         Expanded(child: name),
         const SizedBox(width: AppDesign.spaceSm),
         value,
       ]),
+      const SizedBox(height: AppDesign.spaceXs),
       Expanded(child: track),
     ]);
   }
