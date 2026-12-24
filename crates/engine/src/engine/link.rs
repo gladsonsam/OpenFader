@@ -728,8 +728,11 @@ impl Engine {
         }
         let target = addr.unwrap_or_else(|| self.default_addr(driver)).to_owned();
         let mut chosen = self.connection_lifecycle.intents();
+        // Each attempt that fails sets back everybody who is here already.
+        let mut pause = openfader_transport::Backoff::new(LINK_INTERVAL, Duration::from_secs(30));
+        let mut wait = LINK_INTERVAL;
         loop {
-            tokio::time::sleep(LINK_INTERVAL).await;
+            tokio::time::sleep(wait).await;
             let Some(ip) = Self::discovery_ip(&target).await else {
                 continue;
             };
@@ -738,6 +741,8 @@ impl Engine {
                 return;
             }
             if !found {
+                pause.reset();
+                wait = LINK_INTERVAL;
                 continue;
             }
             let Err(error) = self.connect(driver, Some(&target)).await else {
@@ -751,6 +756,7 @@ impl Engine {
             openfader_core::diagnostic!(
                 "engine: the mixer answered but the connect failed: {error:#}"
             );
+            wait = pause.next_delay();
         }
     }
 
