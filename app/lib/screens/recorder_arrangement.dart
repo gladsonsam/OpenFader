@@ -39,6 +39,13 @@ class RecorderArrangement extends StatefulWidget {
   final int? loopStartFrame, loopEndFrame;
   final RecorderStore store;
   final String? previewTakeId;
+
+  /// Of the names beside the tracks. Never narrower than a short name or the
+  /// two keys above them.
+  static double labelWidth(double width) => (width * .2).clamp(
+    AppDesign.touchTarget * 2 + AppDesign.spaceXl,
+    220.0,
+  );
   @override
   State<RecorderArrangement> createState() => _RecorderArrangementState();
 }
@@ -801,10 +808,8 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
         _seekByKey((_seekTo ?? current) + seconds * rate, frames);
     return LayoutBuilder(
       builder: (context, arrangementConstraints) {
-        // Never narrower than a short name or the two keys above the names.
-        final labelWidth = (arrangementConstraints.maxWidth * .2).clamp(
-          AppDesign.touchTarget * 2 + AppDesign.spaceXl,
-          220.0,
+        final labelWidth = RecorderArrangement.labelWidth(
+          arrangementConstraints.maxWidth,
         );
         // A phone on its side has room for one line.
         final short =

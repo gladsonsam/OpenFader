@@ -1081,6 +1081,16 @@ class MixerBarFrame extends StatelessWidget {
   });
   final bool compact;
 
+  /// Where what is in the readout begins, from the left of the bar.
+  static double readoutLeft({required bool compact}) =>
+      AppDesign.spaceMd -
+      AppDesign.spaceSm +
+      AppDesign.touchTarget +
+      2 * AppDesign.spaceXs +
+      (compact ? AppDesign.spaceXs : AppDesign.spaceSm) +
+      AppDesign.spaceMd +
+      1;
+
   /// What the whole page is about, beside the readout and never over it.
   final Widget? mark;
 

@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../mixer/components/toolbar.dart' show MixerBarFrame;
 import '../ui/console.dart';
+import 'recorder_arrangement.dart' show RecorderArrangement;
 
 const String _condensed = 'Barlow Condensed';
 
@@ -19,7 +20,7 @@ class RecorderClockWell extends StatelessWidget {
   final bool danger, dim;
 
   static const _digits = 30.0;
-  static const _width = 92.0;
+  static const width = 92.0;
 
   @override
   Widget build(BuildContext context) {
@@ -33,7 +34,7 @@ class RecorderClockWell extends StatelessWidget {
       label: 'Time $text',
       excludeSemantics: true,
       child: SizedBox(
-        width: _width,
+        width: width,
         child: FittedBox(
           fit: BoxFit.scaleDown,
           child: Text(
@@ -291,8 +292,17 @@ class RecorderHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final compact =
-        MediaQuery.sizeOf(context).width < AppDesign.compactToolbarBreakpoint;
+    final page = MediaQuery.sizeOf(context).width;
+    final compact = page < AppDesign.compactToolbarBreakpoint;
+    // The take begins above the start of the tracks, where there is room.
+    final start =
+        AppDesign.spaceMd +
+        RecorderArrangement.labelWidth(page - 2 * AppDesign.spaceMd) +
+        AppDesign.spaceXs;
+    final time = math.max(
+      RecorderClockWell.width + AppDesign.spaceMd,
+      start - MixerBarFrame.readoutLeft(compact: compact),
+    );
     return ConsoleFocusArea(
       place: ConsoleAreaPlace.bar,
       child: Column(
@@ -307,9 +317,11 @@ class RecorderHeader extends StatelessWidget {
             readout: MediaQuery.withClampedTextScaling(
               maxScaleFactor: _largestText,
               child: Row(
-                spacing: AppDesign.spaceMd,
                 children: [
-                  clock,
+                  SizedBox(
+                    width: time,
+                    child: Align(alignment: Alignment.centerLeft, child: clock),
+                  ),
                   Expanded(child: title),
                   ?device,
                 ],

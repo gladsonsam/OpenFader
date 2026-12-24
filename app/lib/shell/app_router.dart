@@ -13,6 +13,7 @@ import '../core/client_policy.dart';
 import '../core/held_pointers.dart';
 import '../core/wifi_net.dart';
 import '../core/join_link.dart';
+import '../boot/browser_place.dart';
 import '../boot/browser_session.dart';
 import '../boot/desktop_host.dart';
 import '../boot/remote_host.dart';
@@ -433,6 +434,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _conn.addListener(_followView);
     _conn.loadProgress.addListener(_updateViewNote);
     _views.absentKeys = _absentKeys;
+    BrowserPlace.instance?.onAsked = (place) {
+      if (mounted && !_showStart && !_choosingRole) _openPlace(place);
+    };
     _restartLoop();
     _tick();
     // Auto-reconnect stays off unless the preference enables it.
@@ -808,21 +812,95 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     if (prefs.lastPage(addr) != page) unawaited(prefs.setLastPage(addr, page));
   }
 
+  /// The open page as an address, for a browser.
+  String get _place {
+    if (_showStart || _choosingRole || _personalMix.active) return '/';
+    final store = widget.store;
+    return '/${[
+      ...switch (_tab) {
+        AppTab.channel => switch (store.outputProcessingTarget) {
+          final output? => ['output', output, store.tab.name],
+          null => [_tab.name, store.stripKey, store.tab.name],
+        },
+        AppTab.settings => [_tab.name, _settingsPlace.section.name],
+        AppTab.recorder => [_tab.name, if (_recorderPlace.playback) 'playback'],
+        AppTab.fx => [_tab.name, '${_fx.selected + 1}'],
+        _ => [_tab.name],
+      }.map(Uri.encodeComponent),
+    ].join('/')}';
+  }
+
+  /// False where there is no such page here.
+  bool _openPlace(String place) {
+    final List<String> parts;
+    try {
+      parts = Uri.parse(place).pathSegments;
+    } on FormatException {
+      return false;
+    }
+    final store = widget.store;
+    final part = parts.length > 1 ? parts[1] : '';
+    void openTab() {
+      final tab = ChannelTab.values
+          .where((tab) => parts.length > 2 && tab.name == parts[2])
+          .firstOrNull;
+      if (tab != null) store.setTab(tab);
+    }
+
+    if (parts.firstOrNull == 'output') {
+      store.openOutputProcessing(part);
+      if (store.outputProcessingTarget != part) return false;
+      openTab();
+      _go(AppTab.channel);
+      return true;
+    }
+    final tab = AppTab.values
+        .where((tab) => tab.name == parts.firstOrNull)
+        .firstOrNull;
+    if (tab == null || _closed(tab)) return false;
+    switch (tab) {
+      case AppTab.channel:
+        if (!_goToStrip(part)) return false;
+        openTab();
+      case AppTab.settings:
+        final section = SettingsSection.values
+            .where((section) => section.name == part)
+            .firstOrNull;
+        if (section != null) _settingsPlace.open(section);
+      case AppTab.recorder:
+        _recorderPlace.playback = part == 'playback';
+      case AppTab.fx:
+        final slot = int.tryParse(part);
+        if (slot != null) _fx.selectSlot(slot - 1);
+      default:
+    }
+    _go(tab);
+    return true;
+  }
+
+  bool _goToStrip(String key) {
+    final strip = widget.store.engine.strips
+        .where((strip) => strip.key == key)
+        .firstOrNull;
+    if (strip == null) return false;
+    _mixer.goTo(strip.ch);
+    return widget.store.stripKey == key;
+  }
+
   /// The page that was open on this mixer. The mixer itself knows its layer.
   void _resumePage(String addr) {
     if (_frontOfHouseRun != _conn.connectionRun) return;
+    if (BrowserPlace.instance?.take() case final place?
+        when _openPlace(place)) {
+      return;
+    }
     final saved = PrefsService.instance.lastPage(addr);
     final name = saved.split(':').first;
     final tab = _keptPages.where((tab) => tab.name == name).firstOrNull;
     if (tab == null || _closed(tab)) return;
     if (tab == AppTab.channel) {
       final key = saved.substring(name.length).replaceFirst(':', '');
-      final strip = widget.store.engine.strips
-          .where((strip) => strip.key == key)
-          .firstOrNull;
-      if (strip == null) return;
-      _mixer.goTo(strip.ch);
-      if (widget.store.stripKey != key) return;
+      if (!_goToStrip(key)) return;
     }
     _go(tab);
   }
@@ -1565,6 +1643,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       }
       _conn.tickRecovery();
       _followHeld();
+      if (mounted) BrowserPlace.instance?.show(_place);
       _openOffline();
       _keepPace();
       if (_personalMix.look() && mounted) setState(() {});
@@ -2356,6 +2435,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   final _settingsPlace = SettingsPlace();
+  final _recorderPlace = RecorderPlace();
 
   bool get _atConnections =>
       _tab == AppTab.settings &&
@@ -3542,6 +3622,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     return switch (t) {
       AppTab.mixer => _mixerPage(),
       AppTab.recorder => RecorderPage(
+        place: _recorderPlace,
         store: _recorder,
         nativeStore: _scenes,
         onMixer: () => _go(AppTab.mixer),

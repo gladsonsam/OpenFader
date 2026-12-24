@@ -10,6 +10,8 @@ class SettingsPlace {
   void open(SettingsSection section) => _page = _section = section;
 
   bool isAt(SettingsSection section) => _section == section;
+
+  SettingsSection get section => _section;
 }
 
 /// A setting that search finds. [row] is the name of its row or key, or of its

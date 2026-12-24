@@ -641,14 +641,21 @@ class _TransferStopped implements Exception {
   const _TransferStopped();
 }
 
+/// What the recorder showed last. It stays while other pages are open.
+class RecorderPlace {
+  bool playback = false;
+}
+
 class RecorderPage extends StatefulWidget {
   const RecorderPage({
     super.key,
+    required this.place,
     required this.store,
     required this.nativeStore,
     required this.onMixer,
     required this.mixerName,
   });
+  final RecorderPlace place;
   final VoidCallback onMixer;
   final String mixerName;
   final RecorderStore store;
@@ -714,7 +721,8 @@ class _RecorderPageState extends State<RecorderPage> {
   }
 
   /// Record and Playback share the arrangement with their own transport controls.
-  bool _playbackView = false;
+  bool get _playbackView => widget.place.playback;
+  set _playbackView(bool on) => widget.place.playback = on;
 
   Map<String, dynamic> _snapshotLinks = {};
   late final Future<bool> _linksLoaded;

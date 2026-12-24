@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 
 import 'boot/boot_controller.dart';
 import 'boot/browser_connection_gate.dart';
+import 'boot/browser_place.dart';
 import 'boot/browser_session.dart';
 import 'engine_protocol.dart';
 import 'boot/launch_screen.dart';
@@ -44,6 +45,7 @@ Future<void> main(List<String> arguments) async {
   }
   // Before the app writes its own page into the address.
   final joinSecret = kIsWeb ? takeBrowserJoinSecret() : null;
+  if (joinSecret == null) BrowserPlace.instance?.start();
   final settings = _readSettings();
   // The engine starts while the first page is drawn.
   final boot = kIsWeb ? null : BootController(settings: settings);
