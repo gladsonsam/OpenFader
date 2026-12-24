@@ -115,7 +115,7 @@ On a computer, these keys work in the recorder. None of them starts or stops a r
 | M / S | Mute or solo the selected track |
 | K | Add a marker. Also while recording |
 | [ / ] | Go to the previous or next marker |
-| Ctrl+Z, or Cmd+Z on a Mac | Undo the last change of a marker or the loop. Also in the menu with the three dots |
+| Ctrl+Z, or Cmd+Z on a Mac | Undo your last change of a marker or the loop, unless it was changed on another device since. Also in the menu with the three dots |
 
 After you go to a control with Tab, Space and the arrows work on that control until you click somewhere.
 
@@ -137,7 +137,7 @@ Exports use 24-bit WAV, with RF64 for files over 4 GiB. Your audio software must
 
 ## Import a take
 
-Tap **Playback**, then the name of the take, and tap **Import take**. Choose **Multichannel WAV file**, **OpenFader take folder** or **Folder of separate tracks**. A folder of separate tracks must have come from OpenFader.
+Tap **Playback**, then the name of the take, and tap **Import take**. Choose **Multichannel WAV file**, **OpenFader take folder** or **Folder of separate tracks**. A folder of separate tracks must have come from OpenFader. A WAV file can have 1 to 64 channels, in 16, 24 or 32-bit PCM.
 
 Export and import only work on the computer itself, not from a phone.
 
@@ -168,8 +168,9 @@ To let someone join by scanning a code, see [Joining with a code](/docs/joining)
 
 | Message | What to do |
 | --- | --- |
-| No usable ASIO interfaces found... | Install the interface's 64-bit ASIO driver, connect it, close other audio programs, then tap **Refresh**. |
+| No interface with an ASIO driver found... | Install the interface's 64-bit ASIO driver, connect it, close other audio programs, then tap **Refresh**. |
 | The take is ... Hz, ... runs at ... Hz. | A soundcheck needs the same sample rate. Set the interface to it, then press **Play** again. |
 | No audio output with an ASIO driver found... | Install the ASIO driver of your interface. The normal Windows outputs cannot play takes. |
-| ...layout changed; refresh and select the interface again | You changed the settings of the interface. Refresh and pick it again. |
-| Recorder computer unavailable. Check that it is on. | The recorder is not running. Restart OpenFader on the recorder computer. |
+| The interface changed its setup... | You changed the settings of the interface. Tap **Refresh** and pick it again. |
+| Another recording has just begun. | Somebody else tapped **Record** first. That recording runs. |
+| No connection to the recorder computer... | Check that the computer is on and in the same network, and that OpenFader runs on it. |

@@ -7,6 +7,8 @@ import { request, feedback, macroTargets, isFresh, levelVariables } from './prot
 export const UpgradeScripts = []
 // A press acts within this time or not at all. After it the mixer has up to a second more.
 const pressLimit = 2000
+// The executable can be away while OpenFader is updated.
+const launchAgain = 10000
 const text = (id, label, defaultValue = '') => ({ type: 'textinput', id, label, default: defaultValue, useVariables: true })
 const number = (id, label, defaultValue, min = 0, max = 65535) => ({ type: 'number', id, label, default: defaultValue, min, max })
 // A mixer that does not answer, or is read again, is not there yet.
@@ -80,6 +82,7 @@ export default class OpenFader extends InstanceBase {
     child.on('spawn',() => {
       if (child !== this.child) return
       this.bridgeLifecycle = 'running'
+      this.launchCode = null
       this.log('info',`CLI bridge spawned (pid ${child.pid})`)
       this.publish()
     })
@@ -93,7 +96,7 @@ export default class OpenFader extends InstanceBase {
     // Credentials and raw host diagnostics are never imported into Companion.
     child.stderr.on('data',bytes => { this.bridgeStderrBytes = Math.min((this.bridgeStderrBytes || 0) + bytes.length,2147483647) })
     child.stdin.on('error', () => {})
-    child.on('error',error => this.launchError(error))
+    child.on('error',error => { if (child === this.child) this.launchError(error) })
     child.on('close',(code,signal) => {
       lines.close()
       if (this.child !== child) return
@@ -104,16 +107,23 @@ export default class OpenFader extends InstanceBase {
       this.log('warn',`CLI bridge exited (${this.bridgeLastExit})`)
       this.stop('child exited')
       this.publish()
-      if (!this.destroyed && !this.startError) this.restartTimer = setTimeout(() => this.restart(),2000)
+      this.restartLater()
     })
+  }
+  restartLater() {
+    clearTimeout(this.restartTimer)
+    if (this.destroyed || this.permissionDenied) return
+    this.restartTimer = setTimeout(() => this.restart(),this.startError ? launchAgain : 2000)
   }
   launchError(error) {
     this.bridgeLifecycle = 'launch failed'
     const code = typeof error?.code === 'string' && /^[A-Z0-9_]{1,40}$/.test(error.code) ? error.code : 'unknown'
-    this.log('warn',`CLI bridge launch failed (${code})`)
+    if (this.launchCode !== code) this.log('warn',`CLI bridge launch failed (${code})`)
+    this.launchCode = code
     this.permissionDenied = error?.code === 'ERR_ACCESS_DENIED'
     this.startError = this.permissionDenied ? 'Child-process permission denied; enable the permission requested by this module' : 'Cannot launch installed CLI; check the executable path'
     this.publish()
+    this.restartLater()
   }
   receive(message) {
     if (message.schema !== 'openfader.companion' || message.version !== 1) return
@@ -124,7 +134,7 @@ export default class OpenFader extends InstanceBase {
         this.pending.clear()
       }
       this.instance = message.instance_id || this.instance
-      this.state = message; this.received = Date.now(); this.heard = performance.now(); this.publish()
+      this.state = message; this.received = this.heard = performance.now(); this.publish()
       if (isFresh(this.state,this.received)) this.release()
       if (!message.mixer_connected) this.showLevels({})
     }

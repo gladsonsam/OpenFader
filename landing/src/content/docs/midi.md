@@ -29,10 +29,14 @@ OpenFader then waits for the next name that has no control yet, so you can move 
 
 To take a control away, tap its name, then tap **Clear**.
 
+A button for a scene or snapshot asks before it recalls. To recall at once, turn off **Ask first** while it waits for the key.
+
 ## When a fader does not match
 
 If a fader on the device is not where the level is, moving it does nothing at first. This keeps the level from jumping. The top bar shows which way to move. When the fader reaches the level, it takes over.
 
 While the faders on the screen set the [gain](/docs/mixing#gain-on-the-faders), controls that follow the screen do not move levels.
+
+If the device is unplugged, plug it in again. It works again within a few seconds. The faders then have to reach their levels first, as above.
 
 To stop using the device for now, turn off **MIDI** at the top. Your controls are kept.

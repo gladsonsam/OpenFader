@@ -456,6 +456,7 @@ class ShellRecorderStore extends RecorderStore {
     }
   }
 
+  @override
   Future<bool> refresh() {
     if (_disposed) return Future.value(false);
     return _refreshing ??= _readSnapshot().whenComplete(() => _refreshing = null);
