@@ -461,7 +461,7 @@ impl X32Driver {
             // this preamp, nobody has to ask for its gain once more.
             let asked = Instant::now();
             let (actual, route) = tokio::join!(
-                session.query_timeout(&m.path, crate::QUERY_TIMEOUT),
+                session.query_written(&m.path, crate::QUERY_TIMEOUT, &agrees),
                 self.preamp_route(strip)
             );
             self.ensure_current(&session)?;

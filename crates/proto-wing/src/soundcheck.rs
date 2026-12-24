@@ -11,6 +11,8 @@ use anyhow::{ensure, Context};
 use openfader_core::{MixerDriver, ParamValue, StripId};
 use rosc::OscType;
 use std::collections::BTreeMap;
+/// How long a change may take to show.
+const SETTLE: std::time::Duration = std::time::Duration::from_millis(30);
 const GROUPS: &[&str] = &[
     "OFF", "LCL", "AUX", "A", "B", "C", "SC", "USB", "CRD", "MOD", "PLAY", "AES", "USR", "OSC",
     "BUS", "MAIN", "MTX", "SEND", "MON",
@@ -319,6 +321,13 @@ impl WingDriver {
             );
             let width = if mode == 0 { 1 } else { 2 };
             if width == 2 {
+                // The mixer pairs 1 with 2, 3 with 4 and so on.
+                ensure!(
+                    lane % 2 == 0,
+                    "Stereo input {} starts on USB {}. A stereo USB return starts on an odd number",
+                    strip + 1,
+                    lane + 1
+                );
                 ensure!(
                     inventory.capture_sources.get(lane + 1)
                         == Some(&identity(source_group, input + 1)),
@@ -336,8 +345,16 @@ impl WingDriver {
                     format!("/io/out/USB/{}/in", lane + offset + 1),
                 ]);
             }
-            let affected_width = if mode == 0 && usb_mode == 0 { 1 } else { 2 };
-            ensure!(lane + affected_width <= reserved.len() && reserved[lane..lane + affected_width].iter().all(|used| !used), "USB return {} is already selected by a live input or exceeds the USB channel range", lane + 1);
+            let affected = if mode == 0 && usb_mode == 0 {
+                lane..lane + 1
+            } else {
+                lane - lane % 2..lane - lane % 2 + 2
+            };
+            ensure!(
+                reserved.get(affected).is_some_and(|used| used.iter().all(|used| !used)),
+                "USB return {} is already selected by a live input or exceeds the USB channel range",
+                lane + 1
+            );
             if usb_mode != mode {
                 let definition = self.parameter_definition(&usb_mode_key).await?;
                 ensure!(
@@ -541,8 +558,17 @@ impl WingDriver {
         self.ensure_current(&session)?;
         check(&(0..48).map(StripId).collect::<Vec<_>>())?;
         session.send(key, vec![arg]).await?;
+        let mut read = self.soundcheck_value(key).await?;
+        for _ in 0..2 {
+            if read == desired {
+                break;
+            }
+            // The answer can be faster than the change.
+            tokio::time::sleep(SETTLE).await;
+            read = self.soundcheck_value(key).await?;
+        }
         ensure!(
-            self.soundcheck_value(key).await? == desired,
+            read == desired,
             "WING routing readback mismatch"
         );
         self.ensure_current(&session)?;

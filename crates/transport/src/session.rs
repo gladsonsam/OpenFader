@@ -421,6 +421,8 @@ impl QueryLocks {
 enum Asks {
     /// It may change something, or the mixer may not know it.
     Once,
+    /// The mixer may not know the address. No answer is no silence.
+    Unsure,
     Again,
     /// Whether the mixer still answers. It stands in no queue, and every wait
     /// counts towards its timeout.
@@ -515,6 +517,11 @@ fn reads_only(addr: &str, args: &[OscType]) -> bool {
         || addr == "/unsubscribe"
         || addr.starts_with("/meters")
 }
+
+/// How often a setting is read again while its readings differ.
+const WRITTEN_READS: usize = 3;
+/// A mixer applies a write a little after it arrives.
+const WRITTEN_PAUSE: Duration = Duration::from_millis(30);
 
 enum ReplyPredicate {
     Shape(fn(&OscMessage) -> bool),
@@ -998,7 +1005,7 @@ impl OscSession {
         let any = ReplyPredicate::Shape(|_| true);
         let known = self.retry.answered.lock().unwrap().contains(addr);
         let (_, message) = self
-            .query_received(addr, vec![], timeout, any, if known { Asks::Again } else { Asks::Once })
+            .query_received(addr, vec![], timeout, any, if known { Asks::Again } else { Asks::Unsure })
             .await?;
         if !known {
             self.retry.answered.lock().unwrap().insert(addr.to_string());
@@ -1038,6 +1045,32 @@ impl OscSession {
         )
         .await
         .map(|(_, message)| message)
+    }
+
+    /// Read a setting after writing it. An older value, reported for another
+    /// client or read before the write, can still be on its way and be taken
+    /// for the reply. So a reply that does not agree counts only when the next
+    /// read says the same. The write is never sent again.
+    pub async fn query_written(
+        &self,
+        addr: &str,
+        timeout: Duration,
+        agrees: &(dyn Fn(&OscMessage) -> bool + Send + Sync),
+    ) -> anyhow::Result<OscMessage> {
+        let mut reply = self.query_timeout(addr, timeout).await?;
+        for _ in 0..WRITTEN_READS {
+            if agrees(&reply) {
+                break;
+            }
+            tokio::time::sleep(WRITTEN_PAUSE).await;
+            let next = self.query_timeout(addr, timeout).await?;
+            let settled = next.args == reply.args;
+            reply = next;
+            if settled {
+                break;
+            }
+        }
+        Ok(reply)
     }
 
     /// Mark the intended transition on an immediate, guarded post-write read.
@@ -1111,6 +1144,7 @@ impl OscSession {
     ) -> anyhow::Result<OscMessage> {
         let accepts = ReplyPredicate::Shape(accepts);
         crate::edit::read(
+            addr,
             &self.silence,
             self.query_received(addr, args, timeout, accepts, Asks::Again),
         )
@@ -1127,6 +1161,7 @@ impl OscSession {
     ) -> anyhow::Result<(std::time::Instant, OscMessage)> {
         let asks = if args.is_empty() { Asks::Again } else { Asks::Once };
         crate::edit::read(
+            addr,
             &self.silence,
             self.query_received(addr, args, timeout, accepts, asks),
         )
@@ -1142,7 +1177,7 @@ impl OscSession {
         asks: Asks,
     ) -> anyhow::Result<(std::time::Instant, OscMessage)> {
         let repeats = self.retry.enabled.load(Ordering::Relaxed);
-        let read = repeats && asks != Asks::Once;
+        let read = repeats && matches!(asks, Asks::Again | Asks::Health);
         let begun = std::time::Instant::now();
         let bytes = osc::encode_message(addr, args)?;
         // The few reads of an edit do not queue behind a load or a poll.
@@ -1175,7 +1210,9 @@ impl OscSession {
             .lock()
             .await
             .insert(addr.to_string(), PendingQuery { tx, accepts });
-        self.silence.asked();
+        if asks != Asks::Unsure {
+            self.silence.asked();
+        }
         if let Err(error) = self.socket.send(&bytes).await {
             self.pending.lock().await.remove(addr);
             return Err(error.into());

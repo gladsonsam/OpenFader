@@ -76,9 +76,13 @@ impl X32Driver {
                 return Ok(None);
             }
             session.send(path, vec![arg.clone()]).await?;
-            let reply = session.query_timeout(path, crate::QUERY_TIMEOUT).await?;
-            self.ensure_current(session)?;
             left -= 1;
+            let reply = if left == 0 {
+                session.query_written(path, crate::QUERY_TIMEOUT, agrees).await?
+            } else {
+                session.query_timeout(path, crate::QUERY_TIMEOUT).await?
+            };
+            self.ensure_current(session)?;
             if agrees(&reply) || (left == 0 && !theirs()) {
                 return Ok(Some(reply));
             }

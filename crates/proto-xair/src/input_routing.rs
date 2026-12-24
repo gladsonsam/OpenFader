@@ -240,6 +240,18 @@ impl XAirDriver {
 }
 
 impl XAirDriver {
+    /// Whether the mixer has the route after a write. The first answers can be
+    /// faster than the change, or straddle it.
+    async fn route_written(&self, strip: StripId, wanted: InputRoute) -> anyhow::Result<bool> {
+        for _ in 0..2 {
+            if self.input_route(strip).await.is_ok_and(|route| route == wanted) {
+                return Ok(true);
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(35)).await;
+        }
+        Ok(self.input_route(strip).await? == wanted)
+    }
+
     /// Dispatch a single selector only after the entire prior route and the
     /// currently shared physical sources have been rechecked in the same lane
     /// as gain and phantom writes. The caller owns authorization/session policy.
@@ -335,7 +347,7 @@ impl XAirDriver {
         session.send(&addr, vec![OscType::Int(value)]).await?;
         self.preamp_routes_changed();
         anyhow::ensure!(
-            self.input_route(strip).await? == desired,
+            self.route_written(strip, desired).await?,
             "xair: input route sent but not confirmed; mixer may have changed"
         );
         Ok(())
@@ -429,7 +441,7 @@ impl XAirDriver {
         for (member, mut route) in members.iter().zip(expected) {
             route.bank = bank;
             anyhow::ensure!(
-                self.input_route(*member).await? == route,
+                self.route_written(*member, route).await?,
                 "xair: linked input bank not confirmed"
             );
         }

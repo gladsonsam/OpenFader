@@ -164,7 +164,78 @@ async fn read_cue_slot(session: Arc<OscSession>, position: u16) -> anyhow::Resul
     })
 }
 
+/// Put a row that was read again in its place, or take it out if the slot is empty.
+fn replace_row<T>(rows: &mut Vec<T>, row: T, slot: impl Fn(&T) -> u8, empty: bool) {
+    rows.retain(|other| slot(other) != slot(&row));
+    if !empty {
+        rows.push(row);
+        rows.sort_by_key(|row| slot(row));
+    }
+}
+
 impl X32Driver {
+    /// Read the entry that an operation changed. False if the list has to be
+    /// read again as a whole.
+    pub(super) async fn reread_entry(
+        &self,
+        session: &Arc<OscSession>,
+        state: &Mutex<NativeState>,
+        op: &str,
+        action: &Value,
+    ) -> bool {
+        let key = if op == "libchan_copy" { "dst" } else { "slot" };
+        let Some(slot) = action[key].as_u64().and_then(|slot| u8::try_from(slot).ok()) else {
+            return false;
+        };
+        // An empty scene is named "-" in some places.
+        let empty = |hasdata: bool, name: &str| !hasdata && (name.is_empty() || name == "-");
+        match op {
+            "scene_save" | "scene_rename" | "scene_delete" => {
+                let Ok(row) = read_scene_slot(session.clone(), slot).await else {
+                    return false;
+                };
+                let empty = empty(row.hasdata, &row.name);
+                state.lock().is_ok_and(|mut cache| {
+                    replace_row(&mut cache.scenes, row, |row| row.slot, empty);
+                    true
+                })
+            }
+            "snippet_save" | "snippet_rename" | "snippet_delete" => {
+                let Ok(row) = read_snippet_slot(session.clone(), slot).await else {
+                    return false;
+                };
+                let empty = empty(row.hasdata, &row.name);
+                state.lock().is_ok_and(|mut cache| {
+                    replace_row(&mut cache.snippets, row, |row| row.slot, empty);
+                    true
+                })
+            }
+            "lib_save" | "lib_rename" | "lib_delete" | "libchan_copy" => {
+                // The slots count from 1, the indices of a copy from 0.
+                let (bank, slot) = match op {
+                    "libchan_copy" => ("ch", slot.saturating_add(1)),
+                    _ => (action["bank"].as_str().unwrap_or(""), slot),
+                };
+                let Ok(row) = read_lib_slot(session.clone(), bank.to_string(), slot).await else {
+                    return false;
+                };
+                let empty = empty(row.hasdata, &row.name);
+                state.lock().is_ok_and(|mut cache| {
+                    let rows = match bank {
+                        "ch" => &mut cache.lib_ch,
+                        "fx" => &mut cache.lib_fx,
+                        "r" => &mut cache.lib_r,
+                        "mon" => &mut cache.lib_mon,
+                        _ => return false,
+                    };
+                    replace_row(rows, row, |row| row.slot, empty);
+                    true
+                })
+            }
+            _ => false,
+        }
+    }
+
     /// Refresh observed inventory; unreadable entries leave it incomplete.
     pub async fn native_refresh_into(
         &self,

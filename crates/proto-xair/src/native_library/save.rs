@@ -1,5 +1,6 @@
 //! A save uses a working name shared by all controllers. Never read it
 //! outside a guarded save or retain it in the inventory, messages or logs.
+use super::outcome::{Order, Report};
 use super::{read_index, read_name, read_scope, Check as Authorized, SlotReview, RESERVED_SLOT};
 use crate::{OscMessage, OscSession, OscType};
 use anyhow::{ensure, Result};
@@ -20,6 +21,7 @@ pub(super) struct Changes {
     selected: usize,
     pub(super) revision: u64,
     echo: Weak<SlotReview>,
+    report: Option<Report>,
 }
 
 impl Changes {
@@ -47,6 +49,9 @@ impl Changes {
             {
                 return;
             }
+        }
+        if state.report.as_mut().is_some_and(|report| report.take(msg)) {
+            return;
         }
         state.revision = state.revision.wrapping_add(1);
     }
@@ -83,7 +88,27 @@ impl Watch {
     }
 
     pub(super) fn select(&self) {
-        self.changes.lock().unwrap().selected = self.selected;
+        let mut changes = self.changes.lock().unwrap();
+        changes.selected = self.selected;
+        changes.report = None;
+    }
+
+    /// Expect what the mixer reports about an order that is about to be sent.
+    pub(super) fn expect(&self, order: Order, slot: usize, name: Option<&str>) {
+        self.changes.lock().unwrap().report = Some(Report::new(order, slot, name));
+    }
+
+    pub(super) fn report<T: Default>(&self, read: impl Fn(&Report) -> T) -> T {
+        let changes = self.changes.lock().unwrap();
+        changes.report.as_ref().map(read).unwrap_or_default()
+    }
+
+    /// Whether the list is still right after a confirmed order. `current` is
+    /// the slot that the mixer uses now.
+    pub(super) fn settle(&self, current: usize) -> bool {
+        let mut changes = self.changes.lock().unwrap();
+        changes.selected = current;
+        changes.revision == self.revision
     }
 
     /// Only a matching echo of the write about to dispatch is allowed.

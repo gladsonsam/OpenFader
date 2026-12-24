@@ -65,7 +65,7 @@ class XairNativeLibraryPolicy extends NativeLibraryPolicy {
       'Save current mixer settings to this slot, replacing its contents. The mixer’s snapshot scope applies.';
   @override
   String deleteDescription(bool mixer) =>
-      'Delete this mixer snapshot. Refresh the slot names before another change.';
+      'Delete this mixer snapshot. It cannot be undone.';
 }
 
 class Dl32sNativeLibraryPolicy extends NativeLibraryPolicy {

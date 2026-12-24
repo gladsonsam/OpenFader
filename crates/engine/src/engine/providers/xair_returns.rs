@@ -264,7 +264,7 @@ pub(super) fn scene_changes(
             // Saved before USB returns were hidden here. Keep the live ones.
             ensure!(
                 !selector.mode || selector.decode(&row.group, row.index)? == 0,
-                "Scene uses USB returns. This mixer has no USB audio"
+                super::Unfit("The scene uses USB returns. This mixer has no USB audio".into())
             );
             continue;
         }

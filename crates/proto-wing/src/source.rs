@@ -207,7 +207,7 @@ impl WingDriver {
             .send(&mapping.path, vec![mapping.encode(desired.clone())?])
             .await?;
         ensure!(
-            self.read(&mapping).await? == desired,
+            self.read_written(&mapping, |read| *read == desired).await? == desired,
             "WING: source mode readback did not match"
         );
         ensure!(
@@ -359,7 +359,7 @@ impl WingDriver {
             .send(&mapping.path, vec![mapping.encode(desired.clone())?])
             .await?;
         ensure!(
-            self.read(&mapping).await? == desired,
+            self.read_written(&mapping, |read| *read == desired).await? == desired,
             "WING: the mixer did not take this source setting"
         );
         self.ensure_current(&session)

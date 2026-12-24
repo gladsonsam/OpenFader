@@ -23,7 +23,8 @@ pub const ROUTING_GROUPS: &[(&str, &str, u8)] = &[
     ("MOD", "Module", 64),
     ("PLAY", "USB player", 4),
     ("AES", "AES/EBU", 2),
-    ("USR", "User signals", 48),
+    // 24 user signals and 32 user patches.
+    ("USR", "User signals", 56),
     ("OSC", "Oscillator", 2),
     // Left and right of these have a number each.
     ("BUS", "Bus", 32),

@@ -489,7 +489,11 @@ impl X32Driver {
         session
             .send(&path, vec![rosc::OscType::Int(i32::from(soloed))])
             .await?;
-        let reply = session.query_timeout(&path, crate::QUERY_TIMEOUT).await?;
+        let reply = session
+            .query_written(&path, crate::QUERY_TIMEOUT, &|reply: &rosc::OscMessage| {
+                crate::mapping::strict_bool(reply).is_ok_and(|read| read == soloed)
+            })
+            .await?;
         self.ensure_current(&session)?;
         let actual =
             crate::mapping::strict_bool(&reply).map_err(|e| anyhow::anyhow!("x32: {e}"))?;
@@ -652,7 +656,11 @@ impl X32Driver {
                 .send(&path, vec![rosc::OscType::Int(value as i32)])
                 .await?;
         }
-        let reply = session.query_timeout(&path, crate::QUERY_TIMEOUT).await?;
+        let reply = session
+            .query_written(&path, crate::QUERY_TIMEOUT, &|reply: &rosc::OscMessage| {
+                crate::mapping::strict_bool(reply).is_ok_and(|read| f32::from(read) == value)
+            })
+            .await?;
         self.ensure_current(&session)?;
         ensure!(
             check() && crate::routing::generation_for_session(&session)? == generation,

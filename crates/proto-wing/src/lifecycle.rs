@@ -61,6 +61,23 @@ impl WingDriver {
         *self.last_control.lock().unwrap() = Some(Instant::now());
         Ok(value)
     }
+    /// Read a setting that was just written. See `OscSession::query_written`.
+    pub(crate) async fn read_written(
+        &self,
+        m: &Mapping,
+        agrees: impl Fn(&ParamValue) -> bool + Send + Sync,
+    ) -> anyhow::Result<ParamValue> {
+        let session = self.session()?;
+        let msg = session
+            .query_written(&m.path, crate::QUERY_TIMEOUT, &|reply: &rosc::OscMessage| {
+                m.decode(reply).is_ok_and(|read| agrees(&read))
+            })
+            .await?;
+        self.ensure_current(&session)?;
+        let value = m.decode(&msg)?;
+        *self.last_control.lock().unwrap() = Some(Instant::now());
+        Ok(value)
+    }
     /// Whether the mixer still answers, whatever else is being read.
     pub async fn check_control_health(&self) -> anyhow::Result<()> {
         let session = self.session()?;

@@ -60,7 +60,7 @@ Open **Mixer snapshots** in the menu. What you can do here depends on the mixer.
 
 - **X Air:** 64 slots. **Recall scope** chooses which parts come back.
 - **DL32S:** the stored show. **Recall Default** resets the mixer. **Save show file** copies the show to this device, and **Open show file** opens one to look at.
-- **X32 and M32:** scenes, snippets, cues and presets. **Files** exports and imports them as OpenFader files. These are not the files the desk saves to a USB stick.
+- **X32 and M32:** scenes, snippets, cues and presets. **Files** exports and imports them as OpenFader files. These are not the files the desk saves to a USB stick. A channel or effect preset asks which channel or effect it is for.
 
 ## Preparing a show
 
@@ -103,6 +103,7 @@ What gets louder is sent last. Faders and mutes work meanwhile and stay as you s
 - After a recall, OpenFader reads the levels and mutes back and names the strips that are not where the scene has them. It does not check every other value. If it says **Partial recall · Check levels and routing.**, check the mixer.
 - A channel that somebody mutes during a recall stays muted, and the others open. If the mixer does not confirm that a channel opened, OpenFader leaves it muted and names it.
 - **X Air, XR, X32 and M32:** a fader that somebody moves during a recall stays where they put it. On an X Air or XR, a muted channel whose fader still moves at the end stays muted, and OpenFader names it.
+- **X Air, XR, X32 and M32:** a scene does not change which channels or mixes are linked. If the links differ, the recall stops before it changes anything and names the pairs. Link or unlink them on the mixer, then recall again.
 - **X32 and M32:** if a scene has one half of a linked pair open and the other muted, both can end up muted, and OpenFader names the channel.
 - Recall safes on the mixer are separate from **Protected channels**. OpenFader does not read them.
 - Shows, prepared shows and local snapshots stay on this device. To keep a copy or move them to another device, use **Export backup** in **Settings**, **Files**.

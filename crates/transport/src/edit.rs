@@ -236,7 +236,13 @@ impl EditWindow {
     fn admit(&self, silence: &Arc<Silence>) -> anyhow::Result<()> {
         self.progress.lock().unwrap().silence = Some(silence.clone());
         if self.refused() || silence.since(self.made) {
-            self.refused.store(true, Ordering::Release);
+            if !self.refused.swap(true, Ordering::AcqRel) {
+                openfader_core::diagnostic!(
+                    "edit not sent: mixer silent for {:?}, edit made {:?} ago",
+                    silence.silent_for(),
+                    self.made.elapsed()
+                );
+            }
             anyhow::bail!("The mixer did not answer. The change was not sent.");
         }
         Ok(())
@@ -266,6 +272,7 @@ pub(crate) fn admit_write(silence: &Arc<Silence>) -> anyhow::Result<()> {
 /// Wait for the answer to a read. An edit that has sent nothing yet gives up
 /// when its own read stays unanswered for the limit.
 pub(crate) async fn read<T>(
+    addr: &str,
     silence: &Arc<Silence>,
     work: impl Future<Output = anyhow::Result<T>>,
 ) -> anyhow::Result<T> {
@@ -281,6 +288,10 @@ pub(crate) async fn read<T>(
         Ok(result) => result,
         Err(_) => {
             edit.refused.store(true, Ordering::Release);
+            openfader_core::diagnostic!(
+                "edit not sent: no value for {addr} in time, mixer silent for {:?}",
+                silence.silent_for()
+            );
             anyhow::bail!("The mixer did not answer. The change was not sent.")
         }
     }

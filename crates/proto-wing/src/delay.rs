@@ -159,20 +159,23 @@ impl WingDriver {
             "WING: delay unit changed; reopen the control"
         );
         self.ensure_current(&session)?;
-        session.send(&mapping.path, vec![argument]).await?;
-        let actual = number(self.read(&mapping).await?)?;
-        ensure!(
-            self.delay_unit(strip).await? == unit,
-            "WING: delay unit changed during write"
-        );
-        self.ensure_current(&session)?;
         let tolerance = if steps > 1 {
             (max - min) / (steps - 1) as f32 / 2.
         } else {
             0.
         };
+        let agrees = |read: &ParamValue| {
+            matches!(read, ParamValue::Float(read) if (read - value).abs() <= tolerance + 0.0001)
+        };
+        session.send(&mapping.path, vec![argument]).await?;
+        let actual = self.read_written(&mapping, agrees).await?;
         ensure!(
-            (actual - value).abs() <= tolerance + 0.0001,
+            self.delay_unit(strip).await? == unit,
+            "WING: delay unit changed during write"
+        );
+        self.ensure_current(&session)?;
+        ensure!(
+            agrees(&actual),
             "WING: delay readback did not match the requested value"
         );
         Ok(())
@@ -194,7 +197,7 @@ impl WingDriver {
         self.ensure_current(&session)?;
         session.send(&mapping.path, vec![argument]).await?;
         ensure!(
-            self.read(&mapping).await? == value,
+            self.read_written(&mapping, |read| *read == value).await? == value,
             "WING: delay switch readback did not match"
         );
         self.ensure_current(&session)

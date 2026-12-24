@@ -124,6 +124,17 @@ pub fn defs() -> &'static [ParamDef] {
             unit: "",
             default: ParamDefault::Float(6.),
         });
+        defs.push(ParamDef {
+            id: "wing:eq_types",
+            label: "EQ type count",
+            kind: ParamKind::Enum,
+            scope: ParamScope::Channel,
+            scopes: DSP,
+            min: 2.,
+            max: 13.,
+            unit: "",
+            default: ParamDefault::Float(2.),
+        });
         for (id, label, scopes) in [
             (GATE_LOADED, "Gate model", SCOPES_INPUT),
             (COMP_LOADED, "Compressor model", COMP),
@@ -162,7 +173,7 @@ pub fn defs() -> &'static [ParamDef] {
             ("eq7_q", "EQ 7 Q", 0.442, 10., ""),
             ("eq7_type", "EQ 7 type", 0., 5., ""),
             ("eq8_gain", "EQ 8 gain", -15., 15., "dB"),
-            ("eq8_freq", "EQ 8 frequency", 50., 20000., "Hz"),
+            ("eq8_freq", "EQ 8 frequency", 20., 20000., "Hz"),
             ("eq8_q", "EQ 8 Q", 0.442, 10., ""),
             ("eq8_type", "EQ 8 type", 0., 15., ""),
         ] {
@@ -258,6 +269,11 @@ const STANDARD_EQ: ParamCondition = ParamCondition::Equals {
 const OUTPUT_EQ: ParamCondition = ParamCondition::Equals {
     id: "wing:eq_bands",
     value: 8.,
+};
+/// Aux strips have a cut too, without a choice of slopes.
+const AUX_EQ: ParamCondition = ParamCondition::Equals {
+    id: "wing:eq_types",
+    value: 3.,
 };
 /// In the order of the types in the mapping.
 const CUT_SLOPES: [&str; 10] = [
@@ -498,7 +514,22 @@ pub fn presentations() -> &'static [ParamPresentation] {
                 ..row(id)
             });
         }
-        // Only outputs have eight bands, and only their outer bands can cut.
+        for (id, shelf, cut, types) in [
+            ("eq1_type", "Low shelf", "Low cut", LOW_TYPES),
+            ("eq6_type", "High shelf", "High cut", HIGH_TYPES),
+        ] {
+            rows.push(ParamPresentation {
+                when: Some(all(&[STANDARD_EQ, AUX_EQ])),
+                choices: vec![
+                    choice(types[1].1, shelf),
+                    choice(types[0].1, "Bell"),
+                    choice(types[2].1, cut),
+                ]
+                .leak(),
+                ..row(id)
+            });
+        }
+        // Only outputs have eight bands.
         for (id, shelf, cut, types) in [
             ("eq1_type", "Low shelf", "Low cut", LOW_TYPES),
             ("eq8_type", "High shelf", "High cut", HIGH_TYPES),

@@ -5,7 +5,9 @@ use super::scene_skips::Skipped;
 use crate::drivers::FittedScene;
 use crate::engine::{RecallScope, StoredScene};
 use anyhow::Result;
-use openfader_core::{MixerDriver, StripFamily, StripId, StripKind};
+use openfader_core::{
+    input_processors::same_capture, MixerDriver, StripFamily, StripId, StripKind,
+};
 use openfader_proto_wing::{WingDriver, ROUTING_GROUPS};
 
 /// Group and number of a saved source, which is stored as one number.
@@ -93,9 +95,10 @@ pub(crate) async fn fit(
         if !lost && !sources && gains && params.contains_key("gain") {
             for id in ["source_a", "source_b", "source_select"] {
                 let live = driver.get_param(StripId(strip), id).await?;
+                let live = crate::local_library::param_value_json(&live);
                 lost |= params
                     .get(id)
-                    .is_some_and(|saved| *saved != crate::local_library::param_value_json(&live));
+                    .is_some_and(|saved| !same_capture(saved, &live));
             }
         }
         if !lost {

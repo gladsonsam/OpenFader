@@ -1354,23 +1354,55 @@ class _DescriptorBanks extends StatelessWidget {
         .replaceAll('{number}', '${slot ?? ''}');
   }
 
+  /// The strip that [action] applies to. Null if it needs one and none was
+  /// chosen.
+  Future<({Map<String, int> args, String? label})?> _target(
+    BuildContext anchor,
+    NativeBankDescriptor bank,
+    NativeBankAction action,
+  ) async {
+    final arg = action.targetArg;
+    if (arg == null) return (args: const <String, int>{}, label: null);
+    final target = await showAnchoredMenu<NativeBankTarget>(anchor, [
+      for (final target in bank.targets)
+        PopupMenuItem(value: target, child: Text(target.label)),
+    ]);
+    if (target == null) return null;
+    return (args: {arg: target.value}, label: target.label);
+  }
+
   Future<void> _save(
     BuildContext context,
     NativeBankDescriptor bank,
     NativeBankAction save,
   ) async {
+    final source = await _target(context, bank, save);
+    if (source == null || !context.mounted) return;
     final input = await onSlotName(
       save.promptTitle ?? 'Save ${bank.title}',
       bank.slotMin,
       bank.slotMax,
     );
     if (input == null || !context.mounted) return;
-    await onAction({
+    final action = {
       'op': save.op,
       if (bank.bank != null) 'bank': bank.bank,
       'slot': input['slot'],
       'name': input['name'],
-    });
+      ...source.args,
+    };
+    final stored = bank.rows
+        .where((row) => row[bank.rowKey] == input['slot'])
+        .firstOrNull;
+    if (stored == null) return onAction(action);
+    final name = stored['name'] as String;
+    await onConfirm(
+      action,
+      name.isEmpty
+          ? 'Replace slot ${input['slot']}?'
+          : 'Replace slot ${input['slot']}, “$name”?',
+      'What is stored there is lost.',
+    );
   }
 
   Future<void> _rename(
@@ -1413,7 +1445,7 @@ class _DescriptorBanks extends StatelessWidget {
       return '$prefix${row['slot']}, $name';
     }
 
-    List<({String label, VoidCallback run})> rowActions(
+    List<_RowAction> rowActions(
       NativeBankDescriptor bank,
       Map<String, dynamic> row,
     ) {
@@ -1423,20 +1455,25 @@ class _DescriptorBanks extends StatelessWidget {
       String fill(String? template, String fallback) => template == null
           ? fallback
           : _fill(template, slot: id, name: name, bank: bank.bank);
-      ({String label, VoidCallback run}) confirmed(
-        String label,
-        NativeBankAction action,
-      ) => (
+      _RowAction confirmed(String label, NativeBankAction action) => (
         label: label,
-        run: () => onConfirm(
-          {
-            'op': action.op,
-            if (bank.bank != null) 'bank': bank.bank,
-            key: id,
-          },
-          fill(action.confirmTitle, '$label?'),
-          fill(action.confirmMessage, 'Apply this change on the mixer?'),
-        ),
+        run: (anchor) async {
+          final target = await _target(anchor, bank, action);
+          if (target == null || !anchor.mounted) return;
+          String filled(String? template, String fallback) =>
+              fill(template, fallback)
+                  .replaceAll('{target}', target.label ?? '');
+          await onConfirm(
+            {
+              'op': action.op,
+              if (bank.bank != null) 'bank': bank.bank,
+              key: id,
+              ...target.args,
+            },
+            filled(action.confirmTitle, '$label?'),
+            filled(action.confirmMessage, 'Apply this change on the mixer?'),
+          );
+        },
       );
       final recall = bank.recall;
       final rename = bank.rename;
@@ -1445,7 +1482,10 @@ class _DescriptorBanks extends StatelessWidget {
         if (writable && recall != null && view.supports(recall.op))
           confirmed('Recall', recall),
         if (writable && rename != null && view.supports(rename.op))
-          (label: 'Rename', run: () => _rename(context, bank, rename, row)),
+          (
+            label: 'Rename',
+            run: (anchor) => _rename(anchor, bank, rename, row),
+          ),
         if (writable && delete != null && view.supports(delete.op))
           confirmed('Delete', delete),
       ];
@@ -1478,7 +1518,12 @@ class _DescriptorBanks extends StatelessWidget {
                   fill: true,
                   children: [
                     if (bank.save != null && view.supports(bank.save!.op))
-                      btn('Save', guard(() => _save(context, bank, bank.save!))),
+                      Builder(
+                        builder: (anchor) => btn(
+                          'Save',
+                          guard(() => _save(anchor, bank, bank.save!)),
+                        ),
+                      ),
                     if (bank.add != null && view.supports(bank.add!.op))
                       btn(
                         'Add',
@@ -1596,10 +1641,13 @@ class _DescriptorBanks extends StatelessWidget {
   }
 }
 
+/// It runs beside the entry that was tapped.
+typedef _RowAction = ({String label, void Function(BuildContext anchor) run});
+
 /// One entry of a bank. A tap offers what can be done with it.
 class _BankRow extends StatelessWidget {
   final String label;
-  final List<({String label, VoidCallback run})> actions;
+  final List<_RowAction> actions;
   final bool enabled;
   const _BankRow({
     required this.label,
@@ -1612,7 +1660,7 @@ class _BankRow extends StatelessWidget {
       for (final (index, action) in actions.indexed)
         PopupMenuItem(value: index, child: Text(action.label)),
     ]);
-    if (index != null && anchor.mounted) actions[index].run();
+    if (index != null && anchor.mounted) actions[index].run(anchor);
   }
 
   @override

@@ -1,18 +1,21 @@
 //! Native snapshot slots. These are separate from OpenFader scenes.
 use super::*;
 use openfader_core::native_library::{receipt, Check};
+use outcome::{Order, Sent};
 use serde_json::{json, Value};
 use std::hash::{BuildHasher, RandomState};
 use std::sync::{atomic::Ordering, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub(crate) mod current;
+mod outcome;
 mod save;
 
 // Another app may use the last slot's name as a plaintext password and
 // its scope for bus access. Never enumerate it, echo its name, or copy that
 // name to the shared working snapshot.
 const RESERVED_SLOT: usize = 64;
+const SCOPE_ITEMS: usize = 59;
 const WRITE_WARNING: &str =
     "This slot may hold bus passwords of another app. Edits can remove protection.";
 
@@ -137,7 +140,7 @@ impl XAirDriver {
             "read_only_refresh":true, "save_unnamed_as":true,
             "unnamed_warning":"This slot may already contain a snapshot.",
             "refresh_description":"Read names and recall scopes for slots 1–63. Slot 64 is skipped because another app may keep bus passwords there.",
-            "limitations":"A slot without a name can still hold a snapshot. After a save or recall, check the result on the mixer."
+            "limitations":"A slot without a name can still hold a snapshot."
         });
         if names.is_some() && cache.last_slot == Some(RESERVED_SLOT) {
             inventory["operations"]
@@ -220,7 +223,7 @@ impl XAirDriver {
         );
         // Capture and check recall context only after any in-flight local
         // FX proof settles. The desk exposes no preview of stored paths.
-        let _route = if op == "recall" {
+        let route = if op == "recall" {
             let lane = self.fx_route_write.lock().await;
             let held = self.session().await?;
             anyhow::ensure!(
@@ -480,24 +483,92 @@ impl XAirDriver {
                 vec![OscType::String(name.unwrap().to_string())],
             ),
         };
+        let order = match op {
+            "recall" => Order::Load,
+            "replace" => Order::Save,
+            "delete" => Order::Delete,
+            _ => Order::Rename,
+        };
+        // The name that the slot has afterwards. A load leaves it alone.
+        let next_name = match order {
+            Order::Load => None,
+            Order::Delete => Some(""),
+            Order::Save | Order::Rename => Some(name.unwrap_or(&previous)),
+        };
+        watch.expect(order, slot, next_name);
         // Once dispatch is attempted UDP cannot establish whether the desk applied it.
-        match op {
-            "recall" => self.snapshot_ear.tell(current::News::Load(Instant::now(), slot)),
-            "replace" => self.snapshot_ear.tell(current::News::Save(Instant::now())),
+        match order {
+            Order::Load => self.snapshot_ear.tell(current::News::Load(Instant::now(), slot)),
+            Order::Save => self.snapshot_ear.tell(current::News::Save(Instant::now())),
             _ => {}
         }
         let sent = session.send_checked(&path, args, &check_dispatch).await;
-        invalidate();
-        let message = match sent {
-            Ok(()) => {
-                "Command sent; the mixer result is unconfirmed. Refresh before another operation."
-                    .to_string()
-            }
-            Err(e) => {
-                format!("Command delivery is uncertain: {e}. Refresh before another operation.")
-            }
+        drop(route);
+        if let Err(e) = sent {
+            invalidate();
+            return Ok(receipt(
+                "uncertain",
+                format!("Command delivery is uncertain: {e}. Refresh before another operation."),
+                self.native_inventory(),
+            ));
+        }
+        let sent = Sent {
+            order,
+            slot,
+            last,
+            name: next_name,
+            // The old name of the protected slot is not known here.
+            renamed: !restricted && next_name.is_some_and(|name| name != previous),
         };
-        Ok(receipt("uncertain", message, self.native_inventory()))
+        if !sent.confirmed(&session, &watch, &valid).await {
+            let answered = watch.report(|report| report.answered);
+            invalidate();
+            return Ok(receipt(
+                "uncertain",
+                if order == Order::Load && answered {
+                    "The mixer answered but did not report a loaded snapshot. The slot may be empty. Refresh first."
+                } else {
+                    "The mixer did not confirm this. Check the mixer, then refresh."
+                },
+                self.native_inventory(),
+            ));
+        }
+        let current = if matches!(order, Order::Load | Order::Save) {
+            slot
+        } else {
+            last
+        };
+        let mut cache = self.native.lock().unwrap();
+        if cache.generation == generation && expected["revision"] == cache.revision {
+            if watch.settle(current) {
+                cache.revision += 1;
+                cache.review = None;
+                cache.last_slot = Some(current);
+                if !restricted {
+                    if let (Some(names), Some(name)) = (cache.names.as_mut(), next_name) {
+                        names[slot - 1] = name.to_owned();
+                    }
+                    if let (Order::Delete, Some(scopes)) = (order, cache.scopes.as_mut()) {
+                        scopes[slot - 1] = outcome::full_scope();
+                    }
+                }
+            } else {
+                // Someone else changed the snapshots meanwhile. This order is
+                // done, but the list has to be read again.
+                cache.invalidate();
+            }
+        }
+        drop(cache);
+        Ok(receipt(
+            "confirmed",
+            match order {
+                Order::Load => "The mixer loaded the snapshot.",
+                Order::Save => "The mixer saved the snapshot.",
+                Order::Delete => "The mixer deleted the snapshot.",
+                Order::Rename => "Snapshot name verified.",
+            },
+            self.native_inventory(),
+        ))
     }
 }
 
@@ -543,7 +614,7 @@ async fn read_name(session: &OscSession, slot: usize) -> anyhow::Result<String> 
 }
 
 fn valid_scope(scope: &str) -> bool {
-    scope.len() == 59 && scope.bytes().all(|b| matches!(b, b'+' | b'-'))
+    scope.len() == SCOPE_ITEMS && scope.bytes().all(|b| matches!(b, b'+' | b'-'))
 }
 async fn read_scope(session: &OscSession, slot: usize) -> anyhow::Result<String> {
     let address = format!("/-snap/{slot:02}/scope");
