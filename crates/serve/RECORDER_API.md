@@ -41,7 +41,8 @@ it can stop answering during a recording. The variable is not checked.
 not there now, with the part of the manifest that a list needs. They cannot be
 used. The host keeps them in `recordings-seen.json`. A disk that does not answer
 within a few seconds shows as `problem`, and commands that need it are refused
-until it answers; Stop is not.
+until it answers; Stop is not. This is the disk for new takes. Takes on another
+disk that does not answer are listed as `away` until it does.
 
 Settings, locks and journals stay in the data folder. The folders that were
 used are kept in `recordings-folder.json`, and takes are looked for in all of

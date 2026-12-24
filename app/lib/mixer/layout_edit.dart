@@ -263,9 +263,11 @@ class LayoutEdit {
   ({String page, Set<String> keys})? _picked;
 
   /// Whether strip changes go to single channels of the open page. A strip that
-  /// is a piece of its page has none.
+  /// is a piece of its page has none. Elsewhere the strips do not show which
+  /// are chosen, and a change goes to the strip that is touched.
   bool get picking =>
       _active &&
+      tab == EditTab.strips &&
       _picked?.page == _mixer.selectionKey &&
       _mixer.pageLayout == null;
 

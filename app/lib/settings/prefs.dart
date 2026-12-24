@@ -306,9 +306,8 @@ class PrefsService extends ChangeNotifier {
     for (final size in _textScales.keys) {
       if (sizes.isNotEmpty &&
           _scaleOf(size, device) - _scaleOf(sizes.last, device) < .02) {
-        // The usual one stands for those that look the same.
-        if (size == 'comfortable') sizes.last = size;
-        continue;
+        // The usual one has the same text there, and other spaces.
+        if (size != 'comfortable') continue;
       }
       sizes.add(size);
     }

@@ -5,6 +5,8 @@
 
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
+use std::sync::{mpsc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 /// Names the folder for new takes. The app cannot change it then.
 pub const VARIABLE: &str = "OPENFADER_RECORDINGS_DIR";
@@ -35,6 +37,9 @@ const ON_NETWORK: &str =
 pub(crate) struct TakeFolders {
     /// The first is for new takes.
     all: Vec<PathBuf>,
+    /// Those used before whose disk does not answer. Nothing asks it again
+    /// until it does.
+    hung: Vec<PathBuf>,
     /// The data folder of the recorder, which is used until one is chosen.
     data: PathBuf,
     /// Comes from [`VARIABLE`].
@@ -87,6 +92,42 @@ fn named() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+/// The folders that are being read, and since when.
+static ASKED: Mutex<Vec<(PathBuf, Instant)>> = Mutex::new(Vec::new());
+/// How long the others wait for the disk of one folder.
+const PAUSE: Duration = Duration::from_millis(700);
+
+fn asked() -> MutexGuard<'static, Vec<(PathBuf, Instant)>> {
+    ASKED.lock().unwrap_or_else(PoisonError::into_inner)
+}
+fn is_hung(folder: &Path) -> bool {
+    asked()
+        .iter()
+        .any(|(asked, since)| asked == folder && since.elapsed() >= PAUSE)
+}
+
+/// Reads a folder on a thread of its own, or nothing while an earlier one has
+/// no answer yet.
+fn ask<T: Send + 'static>(
+    folder: &Path,
+    read: impl FnOnce(&Path) -> T + Send + 'static,
+) -> Option<mpsc::Receiver<T>> {
+    let mut all = asked();
+    if all.iter().any(|(asked, _)| asked == folder) {
+        return None;
+    }
+    all.push((folder.to_owned(), Instant::now()));
+    drop(all);
+    let folder = folder.to_owned();
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let found = read(&folder);
+        asked().retain(|(asked, _)| *asked != folder);
+        let _ = tx.send(found);
+    });
+    Some(rx)
+}
+
 impl TakeFolders {
     pub(crate) fn read(data: &Path) -> Self {
         let named = named();
@@ -103,10 +144,51 @@ impl TakeFolders {
         }
         Self {
             all,
+            hung: Vec::new(),
             data: data.to_owned(),
             fixed,
             unreadable,
         }
+        .without_hung()
+    }
+    /// The folder for new takes always stays.
+    fn without_hung(mut self) -> Self {
+        let known: Vec<_> = self.all.drain(..).chain(self.hung.drain(..)).collect();
+        for (at, folder) in known.into_iter().enumerate() {
+            if at > 0 && is_hung(&folder) {
+                self.hung.push(folder);
+            } else {
+                self.all.push(folder);
+            }
+        }
+        self
+    }
+    /// What `read` finds in each folder. This waits for the one for new takes,
+    /// and leaves out others that do not answer.
+    pub(crate) fn look<T: Send + 'static>(
+        mut self,
+        read: impl Fn(&Path) -> T + Clone + Send + 'static,
+    ) -> (Self, Vec<T>) {
+        // One that answers again is found again.
+        self.all.append(&mut self.hung);
+        let mut found = Vec::new();
+        for (at, folder) in self.all.iter().enumerate() {
+            loop {
+                if let Some(answer) = ask(folder, read.clone()) {
+                    found.extend(if at == 0 {
+                        answer.recv().ok()
+                    } else {
+                        answer.recv_timeout(PAUSE).ok()
+                    });
+                    break;
+                }
+                if at > 0 && is_hung(folder) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+        (self.without_hung(), found)
     }
     /// For the start of the recorder. A folder that [`VARIABLE`] names for the
     /// first time is taken into use, so that it is known later without it. Says
@@ -154,10 +236,13 @@ impl TakeFolders {
     /// Whether every folder can be looked into. Otherwise a take that is not
     /// found is not gone.
     pub(crate) fn complete(&self) -> bool {
-        !self.unreadable && self.all.iter().all(|folder| self.there(folder))
+        !self.unreadable
+            && self.hung.is_empty()
+            && self.all.iter().all(|folder| self.there(folder))
     }
     fn there(&self, folder: &Path) -> bool {
-        folder == self.data || folder.join(MARK).is_file()
+        folder == self.data
+            || !self.hung.iter().any(|hung| hung == folder) && folder.join(MARK).is_file()
     }
     /// Where exports and imports wait. They need as much room as the takes. A
     /// take can still be exported while the disk for new ones is away.
@@ -188,7 +273,8 @@ impl TakeFolders {
         let _one = ONE.lock();
         let before = seen(&self.data);
         let mut now = Map::new();
-        for folder in self.all.iter().filter(|folder| **folder != self.data) {
+        let known = self.all.iter().chain(&self.hung);
+        for folder in known.filter(|folder| **folder != self.data) {
             let Some(name) = folder.to_str() else {
                 continue;
             };
@@ -228,6 +314,7 @@ impl TakeFolders {
             .all
             .iter()
             .filter(|folder| !self.there(folder))
+            .chain(&self.hung)
             .filter_map(|folder| folder.to_str())
             .collect();
         if away.is_empty() {
