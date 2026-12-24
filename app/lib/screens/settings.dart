@@ -49,6 +49,7 @@ part 'settings/help.dart';
 
 /// The pages. One with a [parent] opens from a key of that page.
 enum SettingsSection {
+  connections('Connections', Icons.router_outlined),
   mixer('This mixer', Icons.tune),
   access('Access limits', Icons.lock_outline, mixer),
   layout('Mixer page', Icons.dashboard_customize_outlined),
@@ -90,9 +91,6 @@ class SettingsLink {
 }
 
 enum SettingsLinkPlace {
-  /// Above the pages.
-  first,
-
   /// Under the pages, before Help.
   last,
 
@@ -193,11 +191,13 @@ abstract class SettingsStore extends ChangeNotifier {
   Future<void> exportDiagnostics();
 }
 
+/// Puts lines on a page, with what is rarely needed in its menu.
+typedef SettingsFrame =
+    Widget Function(List<ConsoleMoreAction> more, List<Widget> children);
+
 class U4SettingsPage extends StatefulWidget {
   final DesktopIntegration? desktop;
   final SettingsStore store;
-  final SettingsSection? initialSection;
-
   /// Opens where this was left, and keeps it up to date.
   final SettingsPlace? place;
   final VoidCallback onClose;
@@ -211,12 +211,15 @@ class U4SettingsPage extends StatefulWidget {
   /// Pages and actions of the app that are not in Settings itself.
   final List<SettingsLink> links;
 
+  /// The page of the connections, in the frame that it gets. Null before a
+  /// mixer is chosen, where the start page has them.
+  final Widget Function(SettingsFrame page)? connections;
+
   /// What went wrong with the server this app belongs to.
   final String serverError;
 
   const U4SettingsPage({
     super.key,
-    this.initialSection,
     this.place,
     this.desktop,
     required this.store,
@@ -224,6 +227,7 @@ class U4SettingsPage extends StatefulWidget {
     required this.onOpenMixer,
     this.onEditLayout,
     this.links = const [],
+    this.connections,
     this.serverError = '',
     this.embedded = false,
     this.displayOnly = false,
@@ -255,6 +259,7 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
   bool get _setupOpen => _setupSeen = widget.store.mixerSetupOpen ?? _setupSeen;
 
   bool _offered(SettingsSection section) => switch (section) {
+    SettingsSection.connections => widget.connections != null,
     SettingsSection.layout =>
       _layoutSeen =
           _layoutSeen ||
@@ -298,7 +303,6 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
       onPressed: (_) => _select(section),
     );
     return [
-      ...links(SettingsLinkPlace.first),
       for (final section in SettingsSection.values)
         if (section.parent == null &&
             section != SettingsSection.help &&
@@ -381,9 +385,6 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
   @override
   void initState() {
     super.initState();
-    if (widget.initialSection case final section?) {
-      _place._page = _place._section = section;
-    }
     if (!_offered(_sel)) {
       if (_page == _sel) _place._page = null;
       _place._section = SettingsSection.mixer;
@@ -650,6 +651,12 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
 
   /// One page: its first row, and what it is for.
   Widget _open(SettingsSection section, {required bool wide}) {
+    if (widget.connections case final connections?
+        when section == SettingsSection.connections) {
+      return connections(
+        (more, children) => _pageOf(section, children, more: more, wide: wide),
+      );
+    }
     if (section == SettingsSection.access) {
       return AccessLimitsDetail(
         store: widget.store.accessLimits,
@@ -718,7 +725,8 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
       setup: _setupOpen,
       onOpen: _select,
     ),
-    // It builds its own page.
+    // These build their own page.
+    SettingsSection.connections ||
     SettingsSection.access => const SizedBox.shrink(),
     SettingsSection.layout => _LayoutDetail(
       store: widget.store,

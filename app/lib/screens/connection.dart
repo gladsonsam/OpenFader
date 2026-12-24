@@ -1,9 +1,10 @@
-// Connection screen: scan, probe, connect, and disconnect desks.
+// The connections in Settings: scan, probe, connect, and disconnect desks.
 // Screens stay constructor-injected so Area A can implement the store.
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/mixer_type.dart';
+import '../mixer/components/bar_status.dart' show BarProgressLine;
 import '../ui/console.dart';
 import 'connection_box.dart';
 
@@ -132,7 +133,8 @@ abstract class ConnectionStore extends ChangeNotifier {
   Future<void> openDiscoverySettings();
 }
 
-class U4ConnectionPage extends StatefulWidget {
+/// The mixer in use, and the ways to another one. A page of Settings.
+class ConnectionsDetail extends StatelessWidget {
   final ConnectionStore store;
   final VoidCallback? onOpenDebug;
   final ValueChanged<String>? onConnectServer;
@@ -141,34 +143,37 @@ class U4ConnectionPage extends StatefulWidget {
   /// Shows a code for another device. Null where this one is no host.
   final VoidCallback? onAddDevice;
 
-  const U4ConnectionPage({
+  /// Above the rest.
+  final Widget? notice;
+
+  /// Puts the lines on a page, with what is rarely needed in its menu.
+  final Widget Function(List<ConsoleMoreAction> more, List<Widget> children)
+  page;
+
+  const ConnectionsDetail({
     super.key,
     required this.store,
     this.onOpenDebug,
     this.onConnectServer,
     this.onOpenBrowser,
     this.onAddDevice,
+    this.notice,
+    required this.page,
   });
 
-  @override
-  State<U4ConnectionPage> createState() => _U4ConnectionPageState();
-}
-
-class _U4ConnectionPageState extends State<U4ConnectionPage> {
-  void _add() => showConsoleDialog<void>(
+  void _add(BuildContext context) => showConsoleDialog<void>(
     context,
     builder: (_) => AddMixerDialog(
       named: false,
-      onSubmit: (addr, _, mixerType) =>
-          widget.store.probe(addr, mixerType: mixerType),
+      onSubmit: (addr, _, mixerType) => store.probe(addr, mixerType: mixerType),
     ),
   );
 
   /// For who looks into a problem.
-  void _showDetails() => showConsoleDialog<void>(
+  void _showDetails(BuildContext context) => showConsoleDialog<void>(
     context,
     builder: (panel) => ListenableBuilder(
-      listenable: widget.store,
+      listenable: store,
       builder: (context, _) => ConsoleToolPanel(
         title: 'Technical details',
         keys: [
@@ -176,9 +181,9 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
             label: 'Refresh',
             icon: Icons.refresh,
             expand: true,
-            onPressed: widget.store.requestInfo,
+            onPressed: store.requestInfo,
           ),
-          if (widget.onOpenDebug case final open?)
+          if (onOpenDebug case final open?)
             ConsoleKey(
               label: 'Open log',
               icon: Icons.article_outlined,
@@ -190,120 +195,111 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
             ),
         ],
         children: [
-          Flexible(child: SingleChildScrollView(child: _facts(widget.store))),
+          Flexible(child: SingleChildScrollView(child: _facts(context))),
         ],
       ),
     ),
   );
 
   @override
-  Widget build(BuildContext context) {
-    final sizes = ConnectionSizes.of(context);
-    return Scaffold(
-      backgroundColor: ConsolePalette.of(context).page,
-      body: SafeArea(
-        child: ListenableBuilder(
-          listenable: widget.store,
-          builder: (context, _) {
-            final store = widget.store;
-            // The mixer in use has the first row.
-            final others = [
-              for (final device in store.devices)
-                if (!device.connected) device,
-            ];
-            final (action, onAction) = store.probing
-                ? ('Cancel', store.cancelProbe)
-                : store.isOffline
-                ? (null, null)
-                : store.isConnected
-                ? ('Disconnect', store.disconnect)
-                : ('Work offline', store.connectSim);
-            final (none, hint) = noMixers(store);
-            final scan = store.probing || store.scanning ? null : store.scan;
-            return Stack(
-              children: [
-                SizedBox.expand(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(AppDesign.spaceMd),
-                    child: Center(
-                      heightFactor: 1,
-                      child: ConstrainedBox(
-                        constraints: BoxConstraints(maxWidth: sizes.width),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          spacing: AppDesign.spaceLg,
-                          children: [
-                            ConnectionBox(
-                              title: 'Connections',
-                              empty: others.isEmpty ? '$none\n$hint' : '',
-                              rows: [
-                                Semantics(
-                                  container: true,
-                                  selected: store.isConnected,
-                                  liveRegion: store.probing,
-                                  child: ConnectionRow(
-                                    name: store.title,
-                                    detail: store.sub,
-                                    action: action,
-                                    onAction: onAction,
-                                    progress: store.probing
-                                        ? store.opening
-                                        : null,
-                                  ),
-                                ),
-                                for (final device in others) _deviceRow(device),
-                              ],
-                              onRefresh: scan,
-                              onDiscover: scan,
-                              onAdd: store.probing ? null : _add,
-                              more: [
-                                if (widget.onAddDevice case final add?)
-                                  ConsoleMoreAction(
-                                    'Add device',
-                                    Icons.qr_code_2,
-                                    (_) => add(),
-                                  ),
-                                ConsoleMoreAction(
-                                  'Technical details',
-                                  Icons.info_outline,
-                                  (_) => _showDetails(),
-                                ),
-                              ],
-                            ),
-                            if (store.discoveryPermissionHint != null)
-                              ConsoleButton(
-                                label: 'Allow network access',
-                                size: sizes.button,
-                                icon: Icons.settings_outlined,
-                                onPressed: store.openDiscoverySettings,
-                              ),
-                          ],
-                        ),
-                      ),
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: store,
+    builder: (context, _) => Stack(
+      children: [
+        page(
+          [
+            if (onAddDevice case final add?)
+              ConsoleMoreAction('Add device', Icons.qr_code_2, (_) => add()),
+            ConsoleMoreAction(
+              'Technical details',
+              Icons.info_outline,
+              (_) => _showDetails(context),
+            ),
+          ],
+          [
+            ?notice,
+            ConsoleForm(
+              sections: [
+                ConsoleFormSection('Mixer', [_current()]),
+                ConsoleFormSection('On this network', [
+                  // The mixer in use is in the first section.
+                  for (final device in store.devices)
+                    if (!device.connected) _deviceLine(device),
+                  _discover(),
+                  if (store.discoveryPermissionHint != null)
+                    ConsoleFormLine(
+                      'Allow network access',
+                      icon: Icons.settings_outlined,
+                      onPressed: (_) => store.openDiscoverySettings(),
                     ),
+                  ConsoleFormLine(
+                    'Add manually',
+                    icon: Icons.add,
+                    unavailableReason: store.probing ? 'Connecting…' : null,
+                    onPressed: (_) => _add(context),
                   ),
-                ),
-                ConsoleFeedback(message: store.scanError, problem: true),
+                ]),
               ],
-            );
-          },
+            ),
+          ],
         ),
+        ConsoleFeedback(message: store.scanError, problem: true),
+      ],
+    ),
+  );
+
+  Widget _current() {
+    final (action, onAction) = store.probing
+        ? ('Cancel', store.cancelProbe)
+        : store.isOffline
+        ? (null, null)
+        : store.isConnected
+        ? ('Disconnect', store.disconnect)
+        : ('Work offline', store.connectSim);
+    return Semantics(
+      container: true,
+      selected: store.isConnected,
+      liveRegion: store.probing,
+      child: _MixerLine(
+        name: store.title,
+        detail: store.sub,
+        action: action,
+        onAction: onAction,
+        progress: store.probing ? store.opening : null,
       ),
     );
   }
 
-  Widget _deviceRow(ConnDevice device) {
-    final host = widget.store.hostOf(device.id);
+  /// It keeps its height, whatever the search says.
+  Widget _discover() {
+    final (none, hint) = noMixers(store);
+    final found = store.devices.any((device) => !device.connected);
+    final waits = store.lastScan == 'never' && store.isConnected;
+    final busy = store.probing || store.scanning;
+    return _MixerLine(
+      name: 'Discover',
+      detail: store.scanning
+          ? 'Searching…'
+          : found || waits && !store.searchRefused
+          ? 'Look for more mixers'
+          : '$none. $hint',
+      icon: Icons.refresh,
+      onTap: busy ? null : store.scan,
+    );
+  }
+
+  Widget _deviceLine(ConnDevice device) {
+    final host = store.hostOf(device.id);
     final server = device.mixerType == MixerType.server;
-    final onServer = widget.onConnectServer, onBrowser = widget.onOpenBrowser;
-    return ConnectionRow(
+    final onServer = onConnectServer, onBrowser = onOpenBrowser;
+    return _MixerLine(
       key: ValueKey(device.id),
       name: device.name,
       detail: device.sub,
       // With a mixer in use the others wait.
-      primary: !widget.store.isConnected && !widget.store.probing,
+      primary: !store.isConnected && !store.probing,
       action: device.opensBrowser ? 'Browser' : 'Connect',
-      onAction: widget.store.probing
+      onAction: store.probing
           ? null
           : device.opensBrowser
           ? onBrowser == null
@@ -313,8 +309,8 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
           ? onServer == null
                 ? null
                 : () => onServer(host)
-          : () => widget.store.connectDevice(device.id),
-      unavailableReason: widget.store.probing
+          : () => store.connectDevice(device.id),
+      unavailableReason: store.probing
           ? 'Connecting…'
           : device.opensBrowser
           ? 'No browser is available.'
@@ -322,7 +318,7 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
     );
   }
 
-  Widget _facts(ConnectionStore store) => Column(
+  Widget _facts(BuildContext context) => Column(
     spacing: AppDesign.spaceXs,
     children: [
       for (final (name, value) in [
@@ -343,4 +339,113 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
         ),
     ],
   );
+}
+
+/// A name with a smaller line under it, and what can be done at the right end.
+class _MixerLine extends StatelessWidget {
+  final String name, detail;
+
+  /// On a key. Null where there is none.
+  final String? action;
+  final bool primary;
+  final VoidCallback? onAction;
+  final String? unavailableReason;
+
+  /// For a line that is a key as a whole.
+  final IconData? icon;
+  final VoidCallback? onTap;
+
+  /// How far it is while it is being connected.
+  final ValueListenable<double>? progress;
+  const _MixerLine({
+    super.key,
+    required this.name,
+    required this.detail,
+    this.action,
+    this.primary = false,
+    this.onAction,
+    this.unavailableReason,
+    this.icon,
+    this.onTap,
+    this.progress,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final body = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
+      child: Row(
+        spacing: AppDesign.spaceMd,
+        children: [
+          Expanded(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                ConsoleText(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                if (detail.isNotEmpty)
+                  ConsoleText(
+                    detail,
+                    role: ConsoleTextRole.caption,
+                    tone: ConsoleTextTone.muted,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+              ],
+            ),
+          ),
+          if (icon case final icon?)
+            Icon(
+              icon,
+              size: AppDesign.removeIconSize,
+              color: ConsolePalette.of(context).mutedText,
+            ),
+          if (action case final action?)
+            Semantics(
+              hint: name,
+              child: ConsoleReasonTap(
+                reason: onAction == null ? unavailableReason : null,
+                child: ConsoleButton(
+                  label: action,
+                  variant: primary
+                      ? ConsoleButtonVariant.primary
+                      : ConsoleButtonVariant.secondary,
+                  onPressed: onAction,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+    return SizedBox(
+      height: ConsoleSectionRow.twoLinesOf(context),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (icon == null)
+            body
+          else
+            Semantics(
+              button: true,
+              enabled: onTap != null,
+              label: name,
+              value: detail,
+              onTap: onTap,
+              excludeSemantics: true,
+              child: Material(
+                type: MaterialType.transparency,
+                child: InkWell(onTap: onTap, child: body),
+              ),
+            ),
+          if (progress case final progress?)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: BarProgressLine(progress),
+            ),
+        ],
+      ),
+    );
+  }
 }

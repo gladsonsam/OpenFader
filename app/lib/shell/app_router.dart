@@ -133,7 +133,8 @@ enum AppTab {
   fx('Effects'),
   routing('Routing'),
   names('Channel names'),
-  connect('Connection'),
+  /// A page of Settings.
+  connect('Connections'),
   settings('Settings'),
   debug('Diagnostics'),
   consoleControls('Console controls');
@@ -956,7 +957,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   /// nothing to show says it itself.
   Widget? _linkLost() {
     final engine = widget.store.engine;
-    if (_tab == AppTab.connect ||
+    if (_atConnections ||
         engine.driver == 'sim' ||
         engine.linkState == 'offline') {
       return null;
@@ -2292,6 +2293,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   void _go(AppTab t) {
     if (_personalMix.active) return;
+    if (t == AppTab.connect) {
+      _settingsPlace.open(SettingsSection.connections);
+      t = AppTab.settings;
+    }
     if (t != _tab) _leaveTab();
     if (t != AppTab.channel) _mixer.choice.closeSettings();
     if (t == AppTab.scenes) widget.store.refreshLocalLibrary();
@@ -2353,8 +2358,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     }
   }
 
-  SettingsSection? _settingsSection;
   final _settingsPlace = SettingsPlace();
+
+  bool get _atConnections =>
+      _tab == AppTab.settings &&
+      _settingsPlace.isAt(SettingsSection.connections);
 
   void _openDisplaySettings() {
     Navigator.of(context).push<void>(
@@ -2373,7 +2381,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   void _openSettings(SettingsSection? section) {
-    _settingsSection = section;
+    if (section != null) _settingsPlace.open(section);
     _go(AppTab.settings);
   }
 
@@ -2565,7 +2573,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           (store.losingHost || !store.engine.connected) &&
           (_personalMix.active ||
               !_choosingRole &&
-                  _tab != AppTab.connect &&
+                  !_atConnections &&
                   _tab != AppTab.recorder),
       child: ListenableBuilder(
         // The connection adapter forwards store changes and also releases the
@@ -3220,7 +3228,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   void _editLayout([BarItem? key]) {
-    _settingsSection = null;
     _go(AppTab.mixer);
     // With its panel, which leads to all that can be changed.
     key == null
@@ -3230,7 +3237,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   /// Goes to the mixer and does [action] there.
   void _onMixer(void Function(BuildContext context) action) {
-    _settingsSection = null;
     _go(AppTab.mixer);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _tab == AppTab.mixer && !_needsMixer(AppTab.mixer)) {
@@ -3242,20 +3248,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   /// All that is not for every show, for the list and the search of Settings.
   List<SettingsLink> _settingsLinks() {
     void to(AppTab page) {
-      _settingsSection = null;
       _go(page);
     }
 
     final absent = _absentKeys();
     final open = widget.store.engine.strips.isNotEmpty;
     return [
-      SettingsLink(
-        'Connections',
-        Icons.router_outlined,
-        words: 'mixer network find address wifi',
-        row: SettingsLinkPlace.first,
-        onOpen: () => to(AppTab.connect),
-      ),
       if (_hasConsoleControls)
         SettingsLink(
           'Console controls',
@@ -3638,29 +3636,13 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         },
       ),
       AppTab.routing => U4RoutingPage(store: _routing),
-      AppTab.connect => Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (!widget.isRealEngine) const _EngineTagBanner(isReal: false),
-          Expanded(
-            child: U4ConnectionPage(
-              store: _conn,
-              onOpenDebug: () => _go(AppTab.debug),
-              onConnectServer: widget.api is RemoteHost ? null : _connectServer,
-              onOpenBrowser: _openServerBrowser,
-              onAddDevice: _onAddDevice,
-            ),
-          ),
-        ],
-      ),
+      AppTab.connect ||
       AppTab.settings => U4SettingsPage(
         desktop: widget.desktop,
-        initialSection: _settingsSection,
         place: _settingsPlace,
         embedded: !_showStart,
         store: _settings,
         onClose: () {
-          _settingsSection = null;
           if (_showStart) {
             _openConnectionsHome();
           } else {
@@ -3672,6 +3654,21 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             : _editLayout,
         // Before a mixer or a role is chosen there is nowhere to go.
         links: _showStart ? const [] : _settingsLinks(),
+        connections: _showStart
+            ? null
+            : (page) => ConnectionsDetail(
+                store: _conn,
+                onOpenDebug: () => _go(AppTab.debug),
+                onConnectServer: widget.api is RemoteHost
+                    ? null
+                    : _connectServer,
+                onOpenBrowser: _openServerBrowser,
+                onAddDevice: _onAddDevice,
+                notice: widget.isRealEngine
+                    ? null
+                    : const _EngineTagBanner(isReal: false),
+                page: page,
+              ),
         serverError: widget.api is RemoteHost ? store.transportError : '',
         onOpenMixer: () {
           _showStart = false;

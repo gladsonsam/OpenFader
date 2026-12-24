@@ -5,6 +5,11 @@ class SettingsPlace {
   SettingsSection? _page;
   SettingsSection _section = SettingsSection.mixer;
   final _scrolls = PageStorageBucket();
+
+  /// Settings shows [section] next.
+  void open(SettingsSection section) => _page = _section = section;
+
+  bool isAt(SettingsSection section) => _section == section;
 }
 
 /// A setting that search finds. [row] is the name of its row or key, or of its
@@ -22,6 +27,10 @@ typedef _Found = ({
 
 /// Keep the names here the same as on the pages.
 const _settingsRows = <(SettingsSection, List<(String, String)>)>[
+  (
+    SettingsSection.connections,
+    [('Connections', 'mixer network find discover address add wifi')],
+  ),
   (
     SettingsSection.mixer,
     [

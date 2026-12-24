@@ -62,9 +62,6 @@ class ConnectionBox extends StatelessWidget {
   final String empty;
   final List<Widget> rows;
   final VoidCallback? onRefresh, onDiscover, onAdd;
-
-  /// What is needed now and then, at the end of the first row.
-  final List<ConsoleMoreAction> more;
   const ConnectionBox({
     super.key,
     required this.title,
@@ -73,7 +70,6 @@ class ConnectionBox extends StatelessWidget {
     required this.onRefresh,
     required this.onDiscover,
     required this.onAdd,
-    this.more = const [],
   });
 
   @override
@@ -121,7 +117,6 @@ class ConnectionBox extends StatelessWidget {
                   onPressed: onRefresh,
                   child: const Icon(Icons.refresh),
                 ),
-                ConsoleMoreKey(actions: more),
               ],
             ),
           ),
