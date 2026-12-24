@@ -32,12 +32,14 @@ struct State {
     reported: BTreeSet<Muted>,
     /// Muted, and nobody knows why.
     left: BTreeSet<u16>,
-    /// Seen open since the recall began.
-    open: BTreeSet<u16>,
+    /// Seen open since the recall began, and the time of that answer.
+    open: BTreeMap<u16, Instant>,
+    /// Whether a mute group was open when the recall began, or later.
+    groups: BTreeMap<u16, bool>,
     /// How often the recall sent these an open, and when it last did.
     sent: BTreeMap<u16, (usize, Instant)>,
-    /// Strips that an open can have reached, with linked partners.
-    reached: BTreeSet<u16>,
+    /// Strips that an open can have reached, with linked partners, and when.
+    reached: BTreeMap<u16, Instant>,
     /// Muted when they were last read, and the time of that answer.
     shut: BTreeMap<u16, Instant>,
     /// A link that the recall sets can copy a mute to these.
@@ -183,42 +185,88 @@ impl Presses {
         }
     }
 
-    /// The mixer reported a mute without being asked. It does not report the
-    /// writes of this app, so one that was open was muted by somebody.
-    fn reported(&self, which: Muted, muted: bool, was_open: bool, received: Instant) {
+    /// The master of a mute group as the mixer had it when the recall began.
+    /// What was known before can be old. See `look`.
+    pub(super) fn group_starts(&self, group: u16, muted: bool) {
         let mut state = self.state.lock().unwrap();
-        if let Muted::Strip(strip) = which {
-            if state.copies(strip, received) {
+        if muted {
+            state.reported.remove(&Muted::Group(group));
+        }
+        state.groups.insert(group, !muted);
+    }
+
+    /// The mixer sent this mute. That can be a report of somebody's hand, or
+    /// the answer to a read of this app, which may say nothing new. So only a
+    /// strip that was open in an earlier answer was muted by somebody.
+    /// `reports` when this mixer tells what hands do.
+    fn reported(
+        &self,
+        which: Muted,
+        muted: bool,
+        (was_open, reports): (bool, bool),
+        received: Instant,
+    ) {
+        let mut state = self.state.lock().unwrap();
+        let strip = match which {
+            Muted::Strip(strip) => strip,
+            Muted::Group(group) => {
+                let was_open = state.groups.get(&group).copied().unwrap_or(was_open);
+                if !muted {
+                    state.groups.insert(group, true);
+                    state.reported.remove(&which);
+                } else if was_open {
+                    state.reported.insert(which);
+                }
                 return;
             }
-            if muted && state.follows(strip, received) {
-                state.shut.insert(strip, received);
-                return;
+        };
+        if state.copies(strip, received) {
+            return;
+        }
+        if muted && state.follows(strip, received) {
+            state.shut.insert(strip, received);
+            return;
+        }
+        let shut = state.shut.get(&strip).copied();
+        if !muted {
+            // An answer from before the last look says nothing new.
+            if shut.is_none_or(|shut| received > shut) {
+                state.shut.remove(&strip);
+                state.left.remove(&strip);
+                state.reported.remove(&which);
+                state.open.insert(strip, received);
             }
-            let known = state.open.contains(&strip) || state.reached.contains(&strip);
-            if muted && (known || was_open) {
+            return;
+        }
+        if let Some(open) = state.open.get(&strip) {
+            if received > *open {
                 state.reported.insert(which);
                 state.hold(which);
-            } else if !muted {
-                state.open.insert(strip);
-                state.reported.remove(&which);
             }
-        } else if muted && was_open {
+        } else if let Some(sent) = state.reached.get(&strip) {
+            // The open got lost, or somebody muted the strip right after it.
+            // A mixer that does not tell is asked again, and the open may go
+            // out once more. Otherwise the strip stays closed and is named.
+            if reports && received > *sent {
+                state.left.insert(strip);
+                state.hold(which);
+            }
+        } else if shut.is_none() && was_open {
             state.reported.insert(which);
-        } else if !muted {
-            state.reported.remove(&which);
+            state.hold(which);
         }
     }
 
     /// The mixer answered with this mute. One that was open before was muted
-    /// by somebody: the recall only mutes what the scene has muted.
+    /// by somebody: the recall only mutes what the scene has muted. One that
+    /// was not seen open was muted already, whatever the clients still show.
     pub(in crate::engine) fn look(&self, strip: u16, muted: bool) {
         let mut state = self.state.lock().unwrap();
         if !muted {
             state.shut.remove(&strip);
             state.left.remove(&strip);
             state.reported.remove(&Muted::Strip(strip));
-            state.open.insert(strip);
+            state.open.insert(strip, Instant::now());
             return;
         }
         state.shut.insert(strip, Instant::now());
@@ -226,9 +274,11 @@ impl Presses {
             // The two halves cannot differ. The recall names this one.
             return;
         }
-        if state.open.contains(&strip) {
+        if state.open.contains_key(&strip) {
             state.reported.insert(Muted::Strip(strip));
             state.hold(Muted::Strip(strip));
+        } else if !state.reached.contains_key(&strip) && !state.holds(strip) {
+            state.reported.remove(&Muted::Strip(strip));
         }
     }
 
@@ -317,7 +367,10 @@ impl Presses {
     fn held_again(&self) {
         let mut state = self.state.lock().unwrap();
         for strip in state.held.take().unwrap_or_default() {
-            state.reported.insert(Muted::Strip(strip));
+            // One that may only have missed its open still has to be named.
+            if !state.left.contains(&strip) {
+                state.reported.insert(Muted::Strip(strip));
+            }
         }
     }
 
@@ -350,6 +403,12 @@ impl Presses {
         if which.iter().any(|&one| state.stays(one)) {
             return None;
         }
+        for one in which {
+            // After the open, what the clients show is the newer knowledge.
+            if let Muted::Group(group) = one {
+                state.groups.remove(group);
+            }
+        }
         state.leaving = which.to_vec();
         state.hurried = false;
         drop(state);
@@ -368,23 +427,26 @@ impl Presses {
         if let Some(&(before, last)) = state.sent.get(&strip) {
             let read = state.shut.get(&strip);
             let lost = read.is_some_and(|read| read.duration_since(last) <= LOST);
-            if before >= OPENS || !lost || state.open.contains(&strip) {
+            if before >= OPENS || !lost || state.open.contains_key(&strip) {
                 return false;
             }
             opens = before;
         }
-        state.sent.insert(strip, (opens + 1, Instant::now()));
-        state.reached.extend(strips);
+        let now = Instant::now();
+        state.sent.insert(strip, (opens + 1, now));
+        state.reached.extend(strips.iter().map(|strip| (*strip, now)));
         state.shut.remove(&strip);
         true
     }
 
     /// The last open of this strip was refused before it left.
-    fn unsent(&self, strip: u16) {
+    fn unsent(&self, strip: u16, strips: &BTreeSet<u16>) {
         let mut state = self.state.lock().unwrap();
         let sent = state.sent.remove(&strip);
         if let Some((opens @ 2.., last)) = sent {
             state.sent.insert(strip, (opens - 1, last));
+        } else {
+            state.reached.retain(|strip, _| !strips.contains(strip));
         }
         state.shut.insert(strip, Instant::now());
     }
@@ -408,7 +470,7 @@ impl Presses {
         };
         let sent = turn.run(open, sends_packets(driver)).await;
         if matches!(&sent, Some(Err(error)) if !may_have_left(error)) {
-            self.unsent(strip.0);
+            self.unsent(strip.0, &reached);
         }
         drop(turn);
         // Somebody pressed it meanwhile, and that comes after this.
@@ -798,7 +860,8 @@ impl Engine {
             .and_then(Value::as_bool)
             == Some(false);
         if let Some(which) = which {
-            presses.reported(which, *muted, was_open, received);
+            let reports = self.active_drv().reports_changes();
+            presses.reported(which, *muted, (was_open, reports), received);
         }
     }
 }

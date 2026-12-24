@@ -67,17 +67,21 @@ impl Engine {
             repeatable: false,
             glide,
         };
+        self.group_starts(drv.as_ref(), scene).await;
         let Some(links) = patiently(&check, || drv.scene_link_state()).await? else {
+            if let Ok(levels) = self
+                .scene_levels(drv.as_ref(), scene, scope, &access.driver)
+                .await
+            {
+                self.note_starts(&levels);
+            }
             return Box::pin(self.recall_pass(scene, fade_ms, scope, access, out, &state)).await;
         };
         let levels = patiently(&check, || {
             self.scene_levels(drv.as_ref(), scene, scope, &access.driver)
         })
         .await?;
-        let presses = self.recall_presses();
-        for row in &levels {
-            presses.look(row.strip, row.muted);
-        }
+        self.note_starts(&levels);
         let start = Start { links, levels };
         state.repeatable = true;
         let events = out.len();
@@ -128,6 +132,31 @@ impl Engine {
         // The session may be gone by now, and its log with it.
         let _ = drv.log_scene_writes(false).await;
         result
+    }
+
+    /// What somebody does from now on differs from these.
+    fn note_starts(&self, levels: &[Level]) {
+        let presses = self.recall_presses();
+        for row in levels {
+            presses.look(row.strip, row.muted);
+            presses.levels.starts(row.strip, row.fader);
+        }
+    }
+
+    /// Which mute groups are open now, where the scene sets them.
+    async fn group_starts(&self, drv: &dyn DynDriver, scene: &StoredScene) {
+        let Some(groups) = &scene.mute_groups else {
+            return;
+        };
+        let count = groups.masters.len().min(usize::from(drv.mute_group_count()));
+        let reads = (0..count).map(|group| drv.get_mute_group(group as u8));
+        let masters = futures::future::join_all(reads).await;
+        let presses = self.recall_presses();
+        for (group, muted) in masters.into_iter().enumerate() {
+            if let Ok(muted) = muted {
+                presses.group_starts(group as u16, muted);
+            }
+        }
     }
 
     /// Settings that already hold the saved value. A preamp or a send would

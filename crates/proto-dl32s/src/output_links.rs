@@ -69,7 +69,9 @@ pub(super) fn pair_for(target: &str) -> Option<&'static Pair> {
 
 #[derive(Debug, Default)]
 struct Reservations {
-    pending: BTreeSet<String>,
+    /// Pairs whose link is being changed. After a change without a complete
+    /// answer, the last receipt before the links have to be read again.
+    pending: BTreeMap<String, Option<u64>>,
     epochs: BTreeMap<String, u64>,
 }
 
@@ -107,7 +109,13 @@ impl OutputLinks {
         let reserved = self.reservations.lock().ok();
         let pending = reserved
             .as_ref()
-            .is_none_or(|r| r.pending.contains(&pair.members[0]));
+            .is_none_or(|r| match r.pending.get(&pair.members[0]) {
+                None => false,
+                Some(None) => true,
+                Some(Some(last)) => {
+                    !flags.is_some_and(|flags| flags.iter().all(|flag| flag.2 > *last))
+                }
+            });
         let policy_ready = policies.is_some_and(|rows| rows.iter().all(|v| v.0 <= 1));
         let revision = words
             .iter()
@@ -269,9 +277,10 @@ impl OutputLinks {
         let Ok(mut r) = self.reservations.lock() else {
             return false;
         };
-        if !r.pending.insert(pair.members[0].clone()) {
+        if matches!(r.pending.get(&pair.members[0]), Some(None)) {
             return false;
         }
+        r.pending.insert(pair.members[0].clone(), None);
         let epoch = r.epochs.entry(pair.members[0].clone()).or_default();
         *epoch = epoch.wrapping_add(1);
         true
@@ -286,6 +295,45 @@ impl OutputLinks {
         let epoch = r.epochs.entry(pair.members[0].clone()).or_default();
         *epoch = epoch.wrapping_add(1);
         Ok(())
+    }
+
+    /// The change ended without a complete answer. False when it had one, or
+    /// when nothing was sent.
+    fn unanswered(&self, pair: &Pair) -> bool {
+        let Ok(mut r) = self.reservations.lock() else {
+            return false;
+        };
+        let last = self.values.as_ref().map(|v| v.receipt_sequences().0);
+        let (Some(pending), Some(last)) = (r.pending.get_mut(&pair.members[0]), last) else {
+            return false;
+        };
+        if pending.is_some() {
+            return false;
+        }
+        *pending = Some(last);
+        let epoch = r.epochs.entry(pair.members[0].clone()).or_default();
+        *epoch = epoch.wrapping_add(1);
+        true
+    }
+}
+
+/// Held while a link is changed. Without a complete answer the mixer is read
+/// again, and the pair stays unknown until its links have come. Otherwise one
+/// lost answer would keep it unknown until the next connect.
+struct Change<'a> {
+    driver: &'a Dl32sDriver,
+    links: &'a OutputLinks,
+    pair: &'a Pair,
+}
+
+impl Drop for Change<'_> {
+    fn drop(&mut self) {
+        if !self.links.unanswered(self.pair) {
+            return;
+        }
+        if let Some(refresh) = self.driver.input_refresh.lock().unwrap().as_ref() {
+            refresh.everything();
+        }
     }
 }
 
@@ -362,6 +410,11 @@ impl Dl32sDriver {
             (pair.flags[1], 1)
         } else {
             (pair.flags[0], u32::from(value == 1.))
+        };
+        let _change = Change {
+            driver: self,
+            links: &links,
+            pair,
         };
         session
             .write_int_guarded(address, raw, VALUE_TYPE_PARAM, &|| {
