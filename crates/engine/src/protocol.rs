@@ -2971,6 +2971,26 @@ impl Cmd {
         )
     }
 
+    /// Work of several writes that belong together, with something to do after
+    /// the last one.
+    pub(crate) fn writes_in_steps(&self) -> bool {
+        matches!(
+            self,
+            Self::LocalLibraryRecall(_)
+                | Self::Prepare { .. }
+                | Self::LocalGroup(_)
+                | Self::ProcessorGroup(_)
+                | Self::MixDraft(_)
+                | Self::GainCompensation(_)
+                | Self::InputLink(_)
+                | Self::SetupAction(_)
+                | Self::MixCopy(_)
+                | Self::SendTapBatch(_)
+                | Self::MonitorGroup(_)
+                | Self::LayerAction(_)
+        )
+    }
+
     /// Edits that must not arrive long after they were made.
     pub(crate) fn expires(&self) -> bool {
         match self {

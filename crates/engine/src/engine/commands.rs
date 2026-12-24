@@ -200,7 +200,8 @@ impl Engine {
         session: Option<u64>,
         made: Instant,
     ) {
-        let engine = matches!(cmd, Cmd::LocalLibraryRecall(_))
+        let engine = cmd
+            .writes_in_steps()
             .then(|| self.me.get().and_then(Weak::upgrade))
             .flatten();
         let Some(engine) = engine else {
@@ -208,15 +209,17 @@ impl Engine {
                 .run_cmd_in_session(writer, cmd, epoch, session, made)
                 .await;
         };
-        // An adapter drops what it waits for when its device is gone. A recall
-        // must not end between two writes because of that.
+        // An adapter drops what it waits for when its device is gone. That must
+        // not cut off work between two writes, before it can put right, note or
+        // read back what it did. Each of these looks by itself whether its
+        // device is still there.
         let writer = writer.to_owned();
-        let recall = tokio::spawn(async move {
+        let work = tokio::spawn(async move {
             engine
                 .run_cmd_in_session(&writer, cmd, epoch, session, made)
                 .await;
         });
-        if let Err(error) = recall.await {
+        if let Err(error) = work.await {
             if error.is_panic() {
                 std::panic::resume_unwind(error.into_panic());
             }
