@@ -281,6 +281,7 @@ impl Engine {
             ("local_groups", drv.local_group_profile().is_some()),
             ("mix_draft", drv.mix_draft_connection().is_some()),
             ("layer_actions", drv.layer_actions_available()),
+            ("scene_controls", drv.scene_controls_available()),
             ("mixer_name", drv.mixer_name_changes().is_some()),
             ("stored_lan", drv.lan_capabilities().is_some()),
             ("mixer_check", drv.can_be_checked()),
