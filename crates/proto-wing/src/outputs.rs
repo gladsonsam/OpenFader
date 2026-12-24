@@ -276,7 +276,11 @@ impl WingDriver {
         };
         ensure!(check(), "WING: output session or access changed");
         let session = self.session()?;
-        let _guard = self.writes.write().await;
+        // A recall sets each output once, and they do not depend on each other.
+        let (_alone, _shared) = match session.logging_writes() {
+            true => (None, Some(self.writes.read().await)),
+            false => (Some(self.writes.write().await), None),
+        };
         self.ensure_current(&session)?;
         let now = self.read_output(id).await?;
         ensure!(

@@ -1868,9 +1868,15 @@ pub trait DynDriver: Send + Sync {
     fn scene_shared_preamp(&self, _params: &std::collections::HashMap<String, serde_json::Value>) -> Option<i64> {
         None
     }
-    /// How many stereo pairs of strips a recall may write at the same time.
+    /// How many stereo pairs of strips, or routes, a recall may write at the
+    /// same time.
     fn scene_strips_at_once(&self) -> usize {
         1
+    }
+    /// Routes with the same group can move each other. A recall sets them one
+    /// after the other.
+    fn scene_route_group<'a>(&self, target: &'a str) -> &'a str {
+        target
     }
 
     // ---- Native library and files ----
