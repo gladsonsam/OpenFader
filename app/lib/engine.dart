@@ -1207,8 +1207,11 @@ class EngineState {
   /// How many effect slots the mixer has.
   int fxSlotCount = 0;
 
+  /// A host from before it told its version. It has no optional functions.
+  bool _oldHost = false;
+
   /// Whether the mixer has this optional function. What it lacks is not shown.
-  bool offers(String function) => functions?.contains(function) ?? true;
+  bool offers(String function) => functions?.contains(function) ?? !_oldHost;
   final Map<int, Set<String>> knownValues = {};
 
   bool valueKnown(int ch, String field) =>
@@ -1718,6 +1721,7 @@ class EngineState {
       case 'hello':
         hellos++;
         if (e['version'] case final String version) engineVersion = version;
+        _oldHost = engineVersion.isEmpty;
         // The full catalogue and any private policy precede this ack on
         // the host's ordered control lane, including on a legacy host.
         if (!_waitingForHello || !_hostStateSeen || !capsReady ||
@@ -2490,7 +2494,10 @@ class EngineState {
         if (message?.startsWith('Connection command superseded') == true) {
           return false;
         }
-        error = message ?? error;
+        // Only a host that is older than this app does not know a command.
+        error = message?.startsWith('unknown cmd') == true
+            ? 'Update OpenFader on the computer to use this.'
+            : message ?? error;
         return true;
       default:
         return false;
