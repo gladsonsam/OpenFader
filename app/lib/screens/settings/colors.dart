@@ -1,5 +1,23 @@
 part of '../settings.dart';
 
+class _ThemeDetail extends StatelessWidget {
+  final PrefsService prefs;
+  const _ThemeDetail({required this.prefs});
+
+  @override
+  Widget build(BuildContext context) => ConsoleSections(
+    children: [
+      _LookRow(prefs),
+      _SwitchRow(
+        'High contrast',
+        value: prefs.highContrast,
+        onChanged: prefs.setHighContrast,
+      ),
+      _AccentRow(prefs),
+    ],
+  );
+}
+
 /// Dark or light, each shown as the mixer in small.
 class _LookRow extends StatelessWidget {
   final PrefsService prefs;
@@ -25,7 +43,7 @@ class _LookRow extends StatelessWidget {
     return _Findable(
       label: 'Appearance',
       child: Padding(
-        padding: const EdgeInsets.only(bottom: AppDesign.spaceXs),
+        padding: const EdgeInsets.all(AppDesign.spaceLg),
         child: Row(
           spacing: AppDesign.spaceSm,
           children: [
@@ -107,37 +125,42 @@ class _AccentRow extends StatelessWidget {
             ),
           ),
         );
-    return _PrefRow(
+    return _Findable(
       label: 'Accent color',
-      trailing: Wrap(
-        children: [
-          for (final (value, label) in const [
-            ('lime', 'Lime'),
-            ('ocean', 'Ocean'),
-            ('violet', 'Violet'),
-          ])
-            _Swatch(
-              label: label,
-              selected: prefs.accent == value,
-              onTap: () => prefs.setAccent(value),
-              child: dot(
-                p.copyWith(accentName: value),
-                on: prefs.accent == value,
+      child: ConsolePreferenceRow(
+        label: 'Accent color',
+        inset: AppDesign.spaceLg,
+        minHeight: ConsoleLinkRow.heightOf(context),
+        trailing: Wrap(
+          children: [
+            for (final (value, label) in const [
+              ('lime', 'Lime'),
+              ('ocean', 'Ocean'),
+              ('violet', 'Violet'),
+            ])
+              _Swatch(
+                label: label,
+                selected: prefs.accent == value,
+                onTap: () => prefs.setAccent(value),
+                child: dot(
+                  p.copyWith(accentName: value),
+                  on: prefs.accent == value,
+                ),
               ),
-            ),
-          Builder(
-            builder: (anchor) => _Swatch(
-              label: 'Your own color',
-              selected: own,
-              onTap: () => showAnchoredPopover<void>(
+            Builder(
+              builder: (anchor) => _Swatch(
                 label: 'Your own color',
-                anchor,
-                (_) => _AccentPicker(prefs),
+                selected: own,
+                onTap: () => showAnchoredPopover<void>(
+                  label: 'Your own color',
+                  anchor,
+                  (_) => _AccentPicker(prefs),
+                ),
+                child: dot(p, icon: own ? Icons.edit_outlined : Icons.add),
               ),
-              child: dot(p, icon: own ? Icons.edit_outlined : Icons.add),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

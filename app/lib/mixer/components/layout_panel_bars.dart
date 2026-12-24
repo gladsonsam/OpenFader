@@ -79,7 +79,7 @@ class _BarsTab extends StatelessWidget {
                 ConsoleLinkRow(
                   label: saved.name,
                   icon: Icons.bookmark_outline,
-                  arrow: false,
+                  arrow: null,
                   onPressed: (_) {
                     Navigator.pop(popup);
                     if (edit.active) edit.useLayout(saved);
@@ -93,7 +93,7 @@ class _BarsTab extends StatelessWidget {
               ConsoleLinkRow(
                 label: 'Save this layout',
                 icon: Icons.add,
-                arrow: false,
+                arrow: null,
                 onPressed: (_) {
                   Navigator.pop(popup);
                   _save(context);

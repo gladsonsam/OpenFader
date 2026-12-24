@@ -102,7 +102,7 @@ On the computer:
 
 On the phone or tablet:
 
-1. Tap **Search** on Connections and connect to the computer, or open the browser address. If the computer does not appear, use **Connect by address**.
+1. Tap **Discover** on Connections and connect to the computer, or open the browser address. If the computer does not appear, use **Add manually**.
 2. Enter the password if asked.
 3. If the phone shows **View only**, tap **Device waiting** on the computer and choose **Full access**.
 

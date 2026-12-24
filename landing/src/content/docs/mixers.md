@@ -21,10 +21,10 @@ If you try OpenFader with a mixer marked "testing needed", try it with [Work off
 OpenFader can compare your mixer with what it expects. The check only reads. It changes nothing on the mixer.
 
 1. Connect to the mixer.
-2. Open **Settings**, then **Diagnostics**.
+2. Open **Settings**, **Help**, then **Diagnostics**.
 3. Press **Check** next to **Check this mixer**. It can take up to five minutes, and it waits while somebody moves a control.
 4. Press **Save result** and look at the file.
-5. Use **Report a bug** in [Settings](/docs/settings#about--support) and attach the file.
+5. Use **Report a bug** in [Help](/docs/settings#help) and attach the file.
 
 The file holds the model, the firmware version and the settings that did not match. It holds no channel or scene names, no network addresses and no serial numbers. OpenFader never sends it anywhere.
 
@@ -44,7 +44,7 @@ Controls the mixer does not have are hidden. A control that cannot be used right
 | Effects on / bypass | Inserts | No | Inserts | Inserts |
 | Input routing | Yes | Yes | Yes | Yes |
 | Output routing | Yes | Yes | Yes | Yes |
-| Mixer's own scenes | 64 snapshot slots | Stored show and show files | Scenes, snippets, cues, presets | Recall in **Settings**, **Console controls** |
+| Mixer's own scenes | 64 snapshot slots | Stored show and show files | Scenes, snippets, cues, presets | Recall in **Settings**, **This mixer**, **Console controls** |
 | Automatic virtual soundcheck | Testing needed | Testing needed | Testing needed | Testing needed |
 
 "Inserts" means OpenFader can take out an effect that is used as an insert and bring it back. See [On and bypass](/docs/effects#on-and-bypass).
@@ -64,6 +64,6 @@ Your device and the mixer need to be on the same network and subnet. If your net
 
 **X Air.** Some setups answer on port 10023 instead of 10024. OpenFader tries both.
 
-**DL32S.** Loading the mixer's state after connecting can take up to 90 seconds. **Search** can miss it the first time, so add it by IP address. A few control ranges come from Mackie's manual rather than testing.
+**DL32S.** Loading the mixer's state after connecting can take up to 90 seconds. **Discover** can miss it the first time, so add it by IP address. A few control ranges come from Mackie's manual rather than testing.
 
 **WING.** Preamp controls only appear when the channel's source is a local or AES50 input.

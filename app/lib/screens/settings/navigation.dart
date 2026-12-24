@@ -1,29 +1,25 @@
 part of '../settings.dart';
 
+/// The pages at the left of the open one.
 class _Sidebar extends StatelessWidget {
   final List<Widget> rows;
   final Widget search;
 
   /// In place of the rows while searching.
   final Widget? results;
-  final VoidCallback onHome;
-  final Future<void> Function()? onQuit;
-  const _Sidebar({
-    required this.rows,
-    required this.onHome,
-    required this.search,
-    this.results,
-    this.onQuit,
-  });
+  const _Sidebar({required this.rows, required this.search, this.results});
+
+  static const _width = AppDesign.touchTarget * 6;
 
   @override
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
-    // Without the height to hold still, the search moves with the sections.
+    // Without the height to hold still, the search moves with the pages.
     final short = AppDesign.landscapePhone(MediaQuery.sizeOf(context));
+    const gap = SizedBox(height: AppDesign.spaceXs);
     return Container(
-      width: short ? AppDesign.touchTarget * 5 : 260,
-      padding: const EdgeInsets.all(AppDesign.spaceMd),
+      width: _width,
+      padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
       decoration: BoxDecoration(
         color: palette.headerBg,
         border: Border(right: BorderSide(color: palette.line)),
@@ -31,88 +27,23 @@ class _Sidebar extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (!short || results != null) ...[
-            search,
-            const SizedBox(height: AppDesign.spaceMd),
-          ],
+          if (!short || results != null) ...[search, gap],
           Expanded(
             child:
                 results ??
                 SingleChildScrollView(
+                  padding: const EdgeInsets.only(bottom: AppDesign.spaceMd),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if (short) ...[
-                        search,
-                        const SizedBox(height: AppDesign.spaceMd),
-                      ],
+                      if (short) ...[search, gap],
                       ConsoleSections(children: rows),
                     ],
                   ),
                 ),
           ),
-          if (onQuit != null) ...[
-            const SizedBox(height: AppDesign.spaceMd),
-            _SettingsQuit(onQuit: onQuit!),
-          ],
         ],
       ),
     );
   }
-}
-
-class _OverviewBrand extends StatelessWidget {
-  final VoidCallback onHome;
-  const _OverviewBrand({required this.onHome});
-  @override
-  Widget build(BuildContext context) => Semantics(
-    button: true,
-    label: 'Open Connections home',
-    onTap: onHome,
-    excludeSemantics: true,
-    child: ConsoleFocus(
-      onTap: onHome,
-      child: GestureDetector(
-        onTap: onHome,
-        behavior: HitTestBehavior.opaque,
-        child: Padding(
-          padding: const EdgeInsets.only(left: AppDesign.spaceSm),
-          child: Row(
-            children: [
-              BrandLogo(size: 54, semanticsLabel: 'OpenFader'),
-              const SizedBox(width: AppDesign.spaceMd),
-              Text(
-                'OpenFader',
-                style: AppDesign.text(
-                  family: AppDesign.font,
-                  size: AppDesign.controlLabel,
-                  weight: FontWeight.w600,
-                  color: ConsolePalette.of(context).text,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    ),
-  );
-}
-
-class _SettingsQuit extends StatelessWidget {
-  const _SettingsQuit({required this.onQuit});
-  final Future<void> Function() onQuit;
-
-  @override
-  Widget build(BuildContext context) => Tooltip(
-    message: 'Stop recording and close OpenFader',
-    child: ConsoleSections(
-      children: [
-        _SectionRow(
-          icon: Icons.power_settings_new,
-          label: 'Quit OpenFader',
-          onTap: () => _runSettingsAction(context, onQuit),
-        ),
-      ],
-    ),
-  );
 }

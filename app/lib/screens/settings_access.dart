@@ -7,8 +7,16 @@ import 'settings_access_passcode.dart';
 
 /// Reads only the injected policy contract; no engine or AppStore dependency.
 class AccessLimitsDetail extends StatefulWidget {
-  const AccessLimitsDetail({super.key, required this.store});
+  const AccessLimitsDetail({
+    super.key,
+    required this.store,
+    required this.page,
+  });
   final AccessLimitsStore store;
+
+  /// Puts the rows on a page, with what is rarely needed in its menu.
+  final Widget Function(List<ConsoleMoreAction> more, List<Widget> children)
+  page;
 
   @override
   State<AccessLimitsDetail> createState() => _AccessLimitsDetailState();
@@ -28,7 +36,9 @@ class _AccessLimitsDetailState extends State<AccessLimitsDetail> {
       await action();
     } catch (error) {
       if (mounted) {
-        setState(() => _error = 'Could not save access policy. ${plainError(error)}');
+        setState(
+          () => _error = 'Could not save access policy. ${plainError(error)}',
+        );
       }
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -38,111 +48,112 @@ class _AccessLimitsDetailState extends State<AccessLimitsDetail> {
   Future<void> _passcode(AccessPasscodeAction action) =>
       _run(() => editAccessPasscode(context, widget.store, action));
 
+  void _about() => showConsoleDialog<void>(
+    context,
+    builder: (_) => const ConsoleToolPanel(
+      title: 'About access limits',
+      children: [
+        Flexible(
+          child: SingleChildScrollView(
+            child: ConsoleText(
+              'Limits apply only to this device and remain saved across mixers and offline sessions. The passcode protects these settings; it does not secure the mixer.\n\n'
+              'Scene and show recalls, library changes, uploads and offline pushes are blocked while any limit is active. Restrict all and Clear all affect only controls available on the current mixer; other saved restrictions remain.\n\n'
+              'If you forget the passcode, uninstall and reinstall the app to reset it. This can delete local mixes, presets and settings; export them first. Reset preferences and Reset all app data do not unlock it.\n\n'
+              'Limits do not cover master routing beyond advertised output patches, oscillator, presets or shows as separate families, mute/view groups, group assignment, Masters, Overview, Devices, Settings or I/O Patchbay. Input routing covers advertised patches and source controls. Mic preamps cover input gain and 48V; trim and polarity are separate. Output patching covers advertised physical and USB send patches. Destination limits include advertised patch endpoints; individual limits require identified destinations. Stereo pairing follows the mixer’s reported pairs and link state. Input faders and group actions can still affect limited outputs; this is not mix isolation.',
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+
+  void _lock() {
+    if (widget.store.accessLocked) {
+      _passcode(AccessPasscodeAction.unlock);
+    } else if (widget.store.accessHasPasscode) {
+      _run(widget.store.lockAccess);
+    } else {
+      _passcode(AccessPasscodeAction.set);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final palette = ConsolePalette.of(context);
-    final options = widget.store.accessOptions;
-    final locked = widget.store.accessLocked;
-    final blocked = widget.store.blockedAccess;
-    final titleStyle = AppDesign.text(
-        family: AppDesign.font,
-        size: AppDesign.sectionTitle,
-        weight: FontWeight.w600,
-        color: palette.text);
-    final detailStyle = AppDesign.text(
-        family: AppDesign.font, size: AppDesign.body, color: palette.mutedText, height: 1.4);
-    Widget key(String label, VoidCallback? onPressed) => ConsoleKey(
-        label: label, expand: true, onPressed: _saving ? null : onPressed);
-    return DefaultTextStyle(
-      style: AppDesign.text(family: AppDesign.font, color: palette.text, size: AppDesign.controlLabel),
-      child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: AppDesign.spaceMd,
-          children: [
-        if (widget.store.serverAccessSummary case final summary?)
-          Text(summary, style: detailStyle.copyWith(color: palette.text)),
-        ConsoleGroupColumns(most: 2, children: [ConsoleGroup(
-          title: locked ? 'Limits locked' : 'Limits unlocked',
-          end: ConsoleKey(
-            label: locked ? 'Unlock' : 'Lock',
-            icon: locked ? Icons.lock_open_outlined : Icons.lock_outline,
-            onPressed: _saving
-                ? null
-                : () {
-                    if (locked) {
-                      _passcode(AccessPasscodeAction.unlock);
-                    } else if (widget.store.accessHasPasscode) {
-                      _run(widget.store.lockAccess);
-                    } else {
-                      _passcode(AccessPasscodeAction.set);
-                    }
-                  },
+    final store = widget.store;
+    final locked = store.accessLocked;
+    final blocked = store.blockedAccess;
+    // One that is on can be turned off without the mixer that has it.
+    final options = [
+      for (final option in store.accessOptions)
+        if (option.available || blocked.contains(option.key)) option,
+    ];
+    return widget.page(
+      [
+        if (!locked && !_saving) ...[
+          ConsoleMoreAction(
+            'Restrict all',
+            Icons.block,
+            (_) => _run(() => store.setAllAccessBlocked(true)),
           ),
+          ConsoleMoreAction(
+            'Clear all',
+            Icons.clear_all,
+            (_) => _run(() => store.setAllAccessBlocked(false)),
+          ),
+          if (store.accessHasPasscode) ...[
+            ConsoleMoreAction(
+              'Change passcode',
+              Icons.password,
+              (_) => _passcode(AccessPasscodeAction.change),
+            ),
+            ConsoleMoreAction(
+              'Remove passcode',
+              Icons.no_encryption_outlined,
+              (_) => _passcode(AccessPasscodeAction.remove),
+            ),
+          ],
+        ],
+        ConsoleMoreAction(
+          'About access limits',
+          Icons.info_outline,
+          (_) => _about(),
+        ),
+      ],
+      [
+        if (store.serverAccessSummary case final summary?)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceLg),
+            child: ConsoleText(summary),
+          ),
+        ConsoleSections(
           children: [
-            if (!locked && widget.store.accessHasPasscode)
-              ConsoleKeys(fill: true, children: [
-                key('Change passcode',
-                    () => _passcode(AccessPasscodeAction.change)),
-                key('Remove passcode',
-                    () => _passcode(AccessPasscodeAction.remove)),
-              ]),
+            ConsoleLinkRow(
+              label: locked ? 'Unlock' : 'Lock',
+              value: locked ? 'Locked' : 'Unlocked',
+              onPressed: _saving ? null : (_) => _lock(),
+            ),
           ],
         ),
-        ConsoleGroup(title: 'Restrict controls', children: [
-          if (_error != null) ConsoleFeedback(message: _error),
-          ConsoleKeys(fill: true, children: [
-            key(
-                'Restrict all',
-                locked
-                    ? null
-                    : () => _run(() => widget.store.setAllAccessBlocked(true))),
-            key(
-                'Clear all',
-                locked
-                    ? null
-                    : () => _run(() => widget.store.setAllAccessBlocked(false))),
-          ]),
-          ConsoleSectionColumn(children: [
-            for (final option in options)
-              Tooltip(
-                message: option.coverage,
-                child: ConsolePreferenceRow(
-                  inset: 0,
-                  label: option.label,
-                  description:
-                      option.available ? null : 'Not currently available',
-                  trailing: ConsoleSwitch(
+        if (options.isNotEmpty)
+          ConsoleSections(
+            children: [
+              for (final option in options)
+                Tooltip(
+                  message: option.coverage,
+                  child: ConsoleSwitchLine(
                     label: option.label,
                     value: blocked.contains(option.key),
-                    onChanged: _saving ||
-                            locked ||
-                            (!option.available && !blocked.contains(option.key))
+                    onChanged: _saving || locked
                         ? null
-                        : (value) => _run(() =>
-                            widget.store.setAccessBlocked(option.key, value)),
+                        : (value) => _run(
+                            () => store.setAccessBlocked(option.key, value),
+                          ),
                   ),
                 ),
-              ),
-          ]),
-        ]),
-        ConsoleSections(children: [ExpansionTile(
-          // Its open state must not share a place with the scroll offset.
-          key: const PageStorageKey('about-access-limits'),
-          tilePadding:
-              const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
-          childrenPadding: const EdgeInsets.fromLTRB(AppDesign.spaceMd, 0,
-              AppDesign.spaceMd, AppDesign.spaceMd),
-          title: Semantics(button: true, child: Text('About access limits', style: titleStyle)),
-          children: [
-            Text(
-                'Limits apply only to this device and remain saved across mixers and offline sessions. The passcode protects these settings; it does not secure the mixer.\n\n'
-                'Scene and show recalls, library changes, uploads and offline pushes are blocked while any limit is active. Restrict all and Clear all affect only controls available on the current mixer; other saved restrictions remain.\n\n'
-                'If you forget the passcode, uninstall and reinstall the app to reset it. This can delete local mixes, presets and settings; export them first. Reset preferences and Reset all app data do not unlock it.\n\n'
-                'Limits do not cover master routing beyond advertised output patches, oscillator, presets or shows as separate families, mute/view groups, group assignment, Masters, Overview, Devices, Settings or I/O Patchbay. Input routing covers advertised patches and source controls. Mic preamps cover input gain and 48V; trim and polarity are separate. Output patching covers advertised physical and USB send patches. Destination limits include advertised patch endpoints; individual limits require identified destinations. Stereo pairing follows the mixer’s reported pairs and link state. Input faders and group actions can still affect limited outputs; this is not mix isolation.',
-                style: detailStyle),
-          ],
-        )]),
-      ])]),
+            ],
+          ),
+        ConsoleFeedback(message: _error),
+      ],
     );
   }
 }

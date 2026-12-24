@@ -28,7 +28,8 @@ acyclic and avoid accidentally coupling primitives to the whole library.
   `accent` (also the text colour of `quiet`). Icon-only: `ConsoleIconButton`.
 - What a page is for stays on it, in fixed places. Something set now and then
   is a `ConsoleLinkRow` (name, value, arrow) that opens a `ConsoleToolPanel`
-  over the page, so nothing under it moves. Nothing opens in place.
+  over the page, so nothing under it moves. Nothing opens in place. A switch
+  among such rows is a `ConsoleSwitchLine`.
 - What is needed rarely: `ConsoleMoreKey`, the three dots at the right end of
   the first row. One on a surface, with every such action in its menu. In a
   panel it stands in `ConsolePanelHeading`, before the key that closes it.

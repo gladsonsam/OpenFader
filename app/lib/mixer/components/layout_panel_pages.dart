@@ -366,7 +366,7 @@ class _PagesTab extends StatelessWidget {
           ),
           ConsoleLinkRow(
             label: page.hidden ? 'Show page' : 'Hide page',
-            arrow: false,
+            arrow: null,
             unavailableReason: 'One page has to stay',
             onPressed: edit.canHidePage
                 ? (_) => edit.hidePage(!page.hidden)

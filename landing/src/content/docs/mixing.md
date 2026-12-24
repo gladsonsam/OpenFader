@@ -58,7 +58,7 @@ On a computer, select a channel and use these keys. They work on the selected ch
 | Shift+F10 or the menu key | Same as holding it |
 | Escape | Back to the strips, or close the open page |
 
-The same list is in **Settings**, **About & Support**, **Keyboard**.
+The same list is in **Settings**, **Help**, **Keyboard**.
 
 ## Undo
 
@@ -104,7 +104,7 @@ Hold a key in a bar or a page in the sidebar to start editing at that place.
 - **Bars:** choose which keys go in the **Toolbar**, in the **Sidebar** or **Not on a bar**. You can also pin channels to every page and add a bar with the meters of all channels.
 - **Buttons:** add a button to the page, to the sidebar or to a strip. See [Your own buttons](/docs/own-pages#your-own-buttons).
 
-To keep a layout under a name, use **Saved layouts** in **Bars**. To save it to a file or go back to an earlier one, use **Settings**, **Mixes & layouts**.
+To keep a layout under a name, use **Saved layouts** in **Bars**. To save it to a file or go back to an earlier one, use **Settings**, **Mixer page**, **Layout files**.
 
 ## Several channels
 
@@ -159,7 +159,7 @@ DCAs show up as their own strips when the mixer has them.
 
 ## Channel names
 
-Tap a channel name on the mixer to open its settings. Hold it to change the icon. To name many channels, choose **All channel names** there. The same list is **Channel names** in **Edit mixer**, **Pages**. You can choose what tap, double tap and hold do in **Settings**, **Appearance & controls**, under **Touching a channel name**.
+Tap a channel name on the mixer to open its settings. Hold it to change the icon. To name many channels, choose **All channel names** there. The same list is **Channel names** in **Edit mixer**, **Pages**. You can choose what tap, double tap and hold do in **Settings**, **Look and controls**, **Touching a channel name**.
 
 ## Stereo pairs
 
@@ -177,4 +177,4 @@ For a bigger view of levels, tap **Tools**, then **Meters**.
 
 ![The Meters screen](/screenshots/ipad-2026-11-07/meters-framed.png)
 
-Peak hold time, clip hold and meter refresh rate are in **Settings**, **Appearance & controls**.
+Peak hold time, clip hold and meter refresh rate are in **Settings**, **Look and controls**, **Meters**.

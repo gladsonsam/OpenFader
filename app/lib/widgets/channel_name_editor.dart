@@ -733,7 +733,7 @@ class _NameEditorState extends State<_NameEditor> {
           value: value,
           icon: icon,
           leading: leading,
-          arrow: navigates,
+          arrow: navigates ? Icons.chevron_right : null,
           unavailableReason: reason,
           end: end,
           onPressed: run == null ? null : (_) => run());

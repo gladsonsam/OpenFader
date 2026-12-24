@@ -1,64 +1,121 @@
 part of '../settings.dart';
 
-/// Where Settings was left: the section, and how far each one was scrolled.
+/// Where Settings was left: the page, and how far each one was scrolled.
 class SettingsPlace {
   SettingsSection? _page;
-  SettingsSection _section = SettingsSection.connections;
+  SettingsSection _section = SettingsSection.mixer;
+
+  /// Of [SettingsSection.setup].
+  String _group = '';
   final _scrolls = PageStorageBucket();
 }
 
-/// A setting that search finds. [row] is the label of its row, or the title
-/// of its group. [words] are other names for it.
+/// A setting that search finds. [row] is the label of its row, or the name of
+/// its page. [words] are other names for it.
 /// A [link] leads out of Settings.
 typedef _Found = ({
   SettingsSection section,
+  String group,
   String row,
   String words,
+
+  /// The mixer has it, not this device.
+  bool ofMixer,
   SettingsLink? link,
 });
 
 /// Keep the names here the same as on the pages.
 const _settingsRows = <(SettingsSection, List<(String, String)>)>[
+  (SettingsSection.mixer, [('Stored LAN settings', 'network ip address')]),
   (
-    SettingsSection.connections,
-    [
-      ('Find mixers automatically', 'discover search network'),
-      ('Reconnect to the last mixer', 'automatic connect'),
-      ('Start on', 'open startup screen'),
-      ('Saved mixers', 'recent forget address'),
-      ('Available mixer types', 'supported model brand'),
-    ],
+    SettingsSection.access,
+    [('Access limits', 'lock passcode restrict password children')],
   ),
   (
     SettingsSection.layout,
     [('Edit mixer', 'layout strips pages bars buttons meters customize')],
   ),
-  (SettingsSection.mixer, [('Stored LAN settings', 'network ip address')]),
+  (SettingsSection.setups, [('Setups', 'layout name person venue')]),
   (
-    SettingsSection.mixes,
+    SettingsSection.layoutFiles,
     [
-      ('Setups', 'layout name person venue'),
       ('Save to a file', 'layout export'),
       ('Share', 'layout send'),
       ('Open a file', 'layout import load'),
       ('Starting layouts', 'front of house monitors template reset default'),
       ('Go back to previous layout', 'undo restore'),
       ('Earlier layouts', 'backup history restore'),
-      ('Local mixes', 'import export saved offline'),
-      ('Back up changes automatically', 'backup'),
     ],
   ),
   (
-    SettingsSection.backup,
+    SettingsSection.look,
+    [
+      ('Interface size', 'text zoom scale larger smaller'),
+      ('Keep screen awake', 'sleep display'),
+    ],
+  ),
+  (
+    SettingsSection.theme,
+    [
+      ('Appearance', 'dark light theme mode night'),
+      ('High contrast', 'black white readable sunlight'),
+      ('Accent color', 'theme colour'),
+    ],
+  ),
+  (
+    SettingsSection.meters,
+    [
+      ('Refresh rate', 'meter speed battery'),
+      ('Peak hold', 'meter'),
+      ('Hold clip indicators', 'meter red'),
+    ],
+  ),
+  (
+    SettingsSection.names,
+    [
+      ('Touching a channel name', 'gesture rename mute solo'),
+      ('Tap', 'channel name'),
+      ('Double tap', 'channel name'),
+      ('Hold', 'channel name'),
+    ],
+  ),
+  (
+    SettingsSection.faders,
+    [
+      ('Larger fader touch targets', 'big buttons size'),
+      ('Select on fader touch', 'channel'),
+      ('Follow last solo', 'pfl'),
+      ('Same channel on devices', 'follow select sync'),
+      ('Exclusive solo', 'pfl one'),
+    ],
+  ),
+  (
+    SettingsSection.startup,
+    [
+      ('Start on', 'open startup screen'),
+      ('Find mixers automatically', 'discover search network'),
+      ('Reconnect to the last mixer', 'automatic connect'),
+      ('Close to tray', 'desktop window'),
+      ('Start at sign-in in the tray', 'desktop login startup'),
+    ],
+  ),
+  (
+    SettingsSection.files,
     [
       ('Export backup', 'save file copy shows scenes layouts presets mixes'),
       ('Import backup', 'restore add file open'),
     ],
   ),
   (
-    SettingsSection.access,
-    [('Access limits', 'lock passcode restrict password children')],
+    SettingsSection.mixes,
+    [
+      ('Local mixes', 'export saved offline'),
+      ('Import mix', 'add file open'),
+      ('Open offline mixer', 'work'),
+      ('Back up automatically', 'backup mixes'),
+    ],
   ),
+  (SettingsSection.saved, [('Saved mixers', 'recent forget address')]),
   (
     SettingsSection.data,
     [
@@ -72,34 +129,21 @@ const _settingsRows = <(SettingsSection, List<(String, String)>)>[
     ],
   ),
   (
-    SettingsSection.appearance,
-    [
-      ('Appearance', 'dark light theme mode night'),
-      ('High contrast', 'black white readable sunlight'),
-      ('Accent color', 'theme colour'),
-      ('Interface size', 'text zoom scale larger smaller'),
-      ('Keep screen awake', 'sleep display'),
-      ('Refresh rate', 'meter speed'),
-      ('Peak hold', 'meter'),
-      ('Hold clip indicators', 'meter red'),
-      ('Touching a channel name', 'tap double hold gesture rename mute solo'),
-      ('Larger fader touch targets', 'big buttons size'),
-      ('Select on fader touch', 'channel'),
-      ('Follow last solo', 'pfl'),
-      ('Same channel on devices', 'follow select sync'),
-      ('Exclusive solo', 'pfl one'),
-      ('Close to tray', 'desktop window'),
-      ('Start at sign-in in the tray', 'desktop login startup'),
-    ],
-  ),
-  (
-    SettingsSection.about,
+    SettingsSection.help,
     [
       ('Report a bug', 'support problem issue'),
       ('Request a feature', 'support idea'),
       ('Export diagnostics', 'log support'),
-      ('Connection help', 'reconnect appear problem'),
-      ('Keyboard', 'keys shortcuts'),
+    ],
+  ),
+  (
+    SettingsSection.connectionHelp,
+    [('Connection help', 'reconnect appear problem')],
+  ),
+  (SettingsSection.keyboard, [('Keyboard', 'keys shortcuts')]),
+  (
+    SettingsSection.about,
+    [
       ('Source code', 'project'),
       ('Contributors', 'project'),
       ('Licences & credits', 'license project'),
@@ -107,21 +151,30 @@ const _settingsRows = <(SettingsSection, List<(String, String)>)>[
   ),
 ];
 
-/// The groups in Mixer setup, with what is in them.
-Map<String, String> _mixerRows(SettingsStore store) {
-  final groups = <String, Set<String>>{};
-  for (final control in store.mixerSetupControls) {
-    (groups[_mixerSetupGroup(control)] ??= {})
-      ..add(control.label)
-      ..add(control.targetLabel);
-  }
-  for (final action in store.setup.setupActions) {
-    if (action.id != 'bus_link') groups[action.label] = {action.group};
-  }
-  return {
-    for (final MapEntry(:key, :value) in groups.entries) key: value.join(' '),
-  };
-}
+/// What the mixer itself can set: the row, other names for it, and the group
+/// that has the row, or none where it is on the page of the mixer.
+List<(String, String, String)> _mixerRows(SettingsStore store) => [
+  for (final MapEntry(key: title, value: group) in _setupGroups(store).entries)
+    if (group.alone)
+      (
+        group.actions.firstOrNull?.label ?? title,
+        '$title ${group.controls.firstOrNull?.targetLabel ?? ''}',
+        '',
+      )
+    else ...[
+      (
+        title,
+        {
+          for (final control in group.controls) ...[
+            control.label,
+            control.targetLabel,
+          ],
+        }.join(' '),
+        title,
+      ),
+      for (final action in group.actions) (action.label, title, title),
+    ],
+];
 
 /// Settings with every word of [query] in them. Names come before other words.
 List<_Found> _findSettings(
@@ -135,8 +188,6 @@ List<_Found> _findSettings(
   const onDesktop = {'Close to tray', 'Start at sign-in in the tray'};
   // Without files of its own a browser has none of these.
   const withFiles = {
-    'Local mixes',
-    'Back up changes automatically',
     'Export backup',
     'Import backup',
     'App storage',
@@ -145,7 +196,6 @@ List<_Found> _findSettings(
     'Export diagnostics',
   };
   const ofLayout = {
-    'Setups',
     'Save to a file',
     'Share',
     'Open a file',
@@ -154,17 +204,33 @@ List<_Found> _findSettings(
   };
   final files = store.mixes.unavailableReason == null;
   final layout = store.layouts.unavailable == null;
+  _Found own(
+    SettingsSection section,
+    String row, {
+    String words = '',
+    String group = '',
+    bool ofMixer = false,
+  }) => (
+    section: section,
+    group: group,
+    row: row,
+    words: words,
+    ofMixer: ofMixer,
+    link: null,
+  );
   final all = <_Found>[
     for (final link in links)
       (
-        section: SettingsSection.about,
+        section: SettingsSection.help,
+        group: '',
         row: link.label,
         words: '${link.words} ${link.place ?? ''}',
+        ofMixer: false,
         link: link,
       ),
     for (final (section, rows) in _settingsRows) ...[
       if (!rows.any((row) => row.$1 == section.label))
-        (section: section, row: section.label, words: '', link: null),
+        own(section, section.label),
       for (final (row, words) in rows)
         if ((desktop || !onDesktop.contains(row)) &&
             (files || !withFiles.contains(row)) &&
@@ -173,18 +239,24 @@ List<_Found> _findSettings(
             (row != 'Go back to previous layout' ||
                 store.layouts.hasPrevious) &&
             (row != 'Earlier layouts' || store.layouts.backups.isNotEmpty) &&
-            (row != 'Keyboard' || _KeyboardKeys.useful) &&
-            (row != 'Saved mixers' || store.recents.items.isNotEmpty) &&
             (row != 'Stored LAN settings' || store.storedLan.lanOffered) &&
             (row != 'Exclusive solo' || store.exclusiveSoloScope != null))
-          (section: section, row: row, words: words, link: null),
+          own(
+            section,
+            row,
+            words: words,
+            ofMixer: section == SettingsSection.mixer,
+          ),
       // What this mixer itself can set.
-      if (section == SettingsSection.mixer && store.mixerConnected) ...[
-        for (final MapEntry(key: row, value: words) in _mixerRows(
-          store,
-        ).entries)
-          (section: section, row: row, words: words, link: null),
-      ],
+      if (section == SettingsSection.mixer && store.mixerConnected)
+        for (final (row, words, group) in _mixerRows(store))
+          own(
+            group.isEmpty ? section : SettingsSection.setup,
+            row,
+            words: words,
+            group: group,
+            ofMixer: true,
+          ),
     ],
   ];
   bool named(_Found found) =>
@@ -196,13 +268,19 @@ List<_Found> _findSettings(
           words.every(
             (word) =>
                 '${found.row} ${found.words} '
-                        '${found.link == null ? found.section.label : ''}'
+                        '${found.link == null ? _pathOf(found) : ''}'
                     .toLowerCase()
                     .contains(word),
           ))
         found,
   ];
 }
+
+/// Where [found] is, under its name in the results.
+String _pathOf(_Found found) => [
+  found.section.parent?.label,
+  if (found.group.isNotEmpty) found.group else found.section.label,
+].nonNulls.where((name) => name != found.row).join(', ');
 
 class _SettingsSearchField extends StatelessWidget {
   final TextEditingController query;
@@ -249,20 +327,45 @@ class _SettingsResults extends StatelessWidget {
         ConsoleSections(
           children: [
             for (final entry in found)
-              _SectionRow(
-                icon: entry.link?.icon ?? entry.section.icon,
-                label: entry.row,
-                detail: entry.link != null
-                    ? entry.link!.place
-                    : entry.row == entry.section.label
-                    ? null
-                    : entry.section.label,
-                chevron: true,
+              _ResultRow(
+                name: entry.row,
+                place: entry.link == null
+                    ? _pathOf(entry)
+                    : entry.link!.place ?? '',
                 onTap: () => onOpen(entry),
               ),
           ],
         ),
     ],
+  );
+}
+
+/// A setting that was found, with the page it is on under it.
+class _ResultRow extends StatelessWidget {
+  final String name, place;
+  final VoidCallback onTap;
+  const _ResultRow({
+    required this.name,
+    required this.place,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    label: place.isEmpty ? name : '$name, $place',
+    onTap: onTap,
+    excludeSemantics: true,
+    child: InkWell(
+      onTap: onTap,
+      child: ConsolePreferenceRow(
+        label: name,
+        description: place.isEmpty ? null : place,
+        inset: AppDesign.spaceLg,
+        minHeight: ConsoleLinkRow.heightOf(context),
+        trailing: const SizedBox.shrink(),
+      ),
+    ),
   );
 }
 
@@ -278,10 +381,8 @@ class _SettingsTarget extends InheritedNotifier<ValueNotifier<String?>> {
 class _Findable extends StatefulWidget {
   final String label;
 
-  /// How far the light goes out to each side of a row without an inset.
-  final double reach;
   final Widget child;
-  const _Findable({required this.label, this.reach = 0, required this.child});
+  const _Findable({required this.label, required this.child});
 
   @override
   State<_Findable> createState() => _FindableState();
@@ -332,8 +433,8 @@ class _FindableState extends State<_Findable>
       children: [
         child!,
         Positioned(
-          left: -widget.reach,
-          right: -widget.reach,
+          left: 0,
+          right: 0,
           top: 0,
           bottom: 0,
           child: IgnorePointer(
