@@ -23,7 +23,7 @@ pub const ROUTING_GROUPS: &[(&str, &str, u8)] = &[
     ("MOD", "Module", 64),
     ("PLAY", "USB player", 4),
     ("AES", "AES/EBU", 2),
-    // 24 user signals and 32 user patches.
+    // 24 user signals and 32 user patches. Firmware 3.0 has 24 patches.
     ("USR", "User signals", 56),
     ("OSC", "Oscillator", 2),
     // Left and right of these have a number each.
@@ -31,6 +31,9 @@ pub const ROUTING_GROUPS: &[(&str, &str, u8)] = &[
     ("MAIN", "Main", 8),
     ("MTX", "Matrix", 16),
 ];
+
+/// User signals and patches of firmware 3.0.
+const OLD_USER_SIGNALS: u8 = 48;
 
 /// Names for the numbers of a source group that counts left and right.
 pub fn side_names(group: &str, label: &str, count: usize) -> Vec<String> {
@@ -159,7 +162,7 @@ impl WingDriver {
             .iter()
             .map(|&(key, label, count)| {
                 let count = match facts {
-                    Some(facts) => facts.sources(key, count),
+                    Some(facts) => self.sources(facts, key, count),
                     // Without a model, its own connectors are unknown.
                     None if matches!(key, "LCL" | "AUX") => 0,
                     None => count,
@@ -170,7 +173,15 @@ impl WingDriver {
             .collect()
     }
 
-    /// Refuse a source this model has no connector for.
+    /// Inputs of a source group on this model and firmware.
+    fn sources(&self, facts: &ModelFacts, group: &str, shared: u8) -> u8 {
+        if group == "USR" && self.has_legacy_dynamics_selectors() {
+            return OLD_USER_SIGNALS;
+        }
+        facts.sources(group, shared)
+    }
+
+    /// Refuse a source this mixer does not have.
     pub(crate) fn check_source(&self, group: &str, index: u8) -> anyhow::Result<()> {
         let shared = ROUTING_GROUPS
             .iter()
@@ -183,7 +194,7 @@ impl WingDriver {
             "WING: source index out of range"
         );
         ensure!(
-            index <= facts.sources(group, shared),
+            index <= self.sources(facts, group, shared),
             "The {} does not have {group} input {index}",
             facts.name
         );

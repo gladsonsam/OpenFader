@@ -25,7 +25,7 @@ pub(crate) async fn fit(
 ) -> Result<Option<FittedScene>> {
     let groups = driver.source_groups();
     let missing = |group: &str, index: u8| {
-        matches!(group, "LCL" | "AUX")
+        matches!(group, "LCL" | "AUX" | "USR")
             && !groups
                 .iter()
                 .any(|(key, _, count)| *key == group && index <= *count)
