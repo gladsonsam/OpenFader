@@ -93,6 +93,8 @@ pub trait Instance {
     fn resize_window(&mut self, width: u32, height: u32) -> (u32, u32) {
         (width, height)
     }
+    /// The window is on a screen with another scale now.
+    fn rescale_window(&mut self, _scale: f64) {}
     fn detach_window(&mut self) {}
 }
 

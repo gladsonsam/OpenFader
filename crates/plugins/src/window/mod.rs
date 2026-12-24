@@ -23,6 +23,7 @@ type Size = (u32, u32);
 /// An open window with the view of one plugin in it.
 pub struct PluginWindow {
     window: Window,
+    scale: f64,
     size: Size,
     /// What the plugin made of the last size, and when that was.
     unfit: Option<(Size, Instant)>,
@@ -38,10 +39,12 @@ impl PluginWindow {
         let title: String = title.chars().filter(|c| !c.is_control()).collect();
         let mut window = Window::open(&title)?;
         // An error leaves no view behind, so the window may go.
-        let (width, height, resizable) = instance.attach_window(window.parent(), window.scale())?;
+        let scale = window.scale();
+        let (width, height, resizable) = instance.attach_window(window.parent(), scale)?;
         window.show((width, height), resizable);
         Ok(Self {
             window,
+            scale,
             size: (width, height),
             unfit: None,
             refused: None,
@@ -69,6 +72,11 @@ impl PluginWindow {
         self.window.look();
         if self.window.closed() {
             return false;
+        }
+        let scale = self.window.scale();
+        if scale != self.scale {
+            self.scale = scale;
+            instance.rescale_window(scale);
         }
         let size = self.window.size();
         if size != self.size {

@@ -1309,6 +1309,15 @@ impl Instance for ClapInstance {
         self.gui_size(&gui).unwrap_or((w, h))
     }
 
+    fn rescale_window(&mut self, scale: f64) {
+        let set_scale = self.ext.gui.and_then(|gui| gui.set_scale);
+        if let (Some(set_scale), true, false) = (set_scale, self.window, cfg!(target_os = "macos"))
+        {
+            // SAFETY: main thread, the window exists. Plugins may ignore it.
+            unsafe { set_scale(self.plugin, scale) };
+        }
+    }
+
     fn detach_window(&mut self) {
         self.close_gui();
     }

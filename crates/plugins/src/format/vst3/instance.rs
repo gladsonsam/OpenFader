@@ -818,6 +818,15 @@ impl Instance for Vst3Instance {
         now.unwrap_or((width, height))
     }
 
+    fn rescale_window(&mut self, scale: f64) {
+        let view = self.parts.view.as_ref();
+        let support = view.and_then(|v| v.view.cast::<IPlugViewContentScaleSupport>());
+        if let (Some(support), false) = (support, cfg!(target_os = "macos")) {
+            // SAFETY: main thread, attached. The plugin asks for its new size.
+            unsafe { support.setContentScaleFactor(scale as f32) };
+        }
+    }
+
     fn detach_window(&mut self) {
         self.close_view();
     }
