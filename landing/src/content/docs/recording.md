@@ -139,15 +139,41 @@ The file or folder is named after the day, the time and the take, for example **
 
 **By marker** makes one folder. Each part in it has the number and name of the marker it starts at, for example **03 Second song.wav**, and what comes before the first marker is **00 Start**. With **Separate tracks** each part is a folder of its own that can be imported. All parts of a stereo mix keep the same level against each other.
 
-Stereo mix combines the tracks at equal level, centered. Tracks you muted are left out. If you soloed tracks, only those are in it. Separate tracks always include all of them. If the combined signal would clip, OpenFader reduces the level of the entire mix to prevent clipping. It does not include the mixer's live fader settings, EQ, dynamics or effects. It does not assume any recorded channel is a master output.
+Stereo mix combines the tracks at equal level, centered. Tracks you muted are left out. If you soloed tracks, only those are in it. Separate tracks always include all of them. If the combined signal would clip, OpenFader reduces the level of the entire mix to prevent clipping. It does not include plugins, or the mixer's live fader settings, EQ, dynamics or effects. It does not assume any recorded channel is a master output.
 
-Exports use 24-bit WAV, with RF64 for files over 4 GiB. Your audio software must support RF64 for those files, and the destination drive must support large files (FAT32 does not). Separate tracks also include the channel names and a file OpenFader needs to import them again.
+Exports use 24-bit WAV, with RF64 for files over 4 GiB. Your audio software must support RF64 for those files, and the destination drive must support large files (FAT32 does not). Separate tracks also include the channel names and a file OpenFader needs to import them again. They have no plugins in them.
+
+**To another computer** is there when a take has plugins, markers or a gain. It makes a folder that keeps them, for **OpenFader take folder** under **Import take**. The other computer needs the same plugins installed.
 
 ## Import a take
 
 Tap **Playback**, then the name of the take, and tap **Import take**. Choose **Multichannel WAV file**, **OpenFader take folder** or **Folder of separate tracks**. A folder of separate tracks must have come from OpenFader. A WAV file can have 1 to 64 channels, in 16, 24 or 32-bit PCM.
 
 Export and import only work on the computer itself, not from a phone.
+
+## Plugins
+
+OpenFader can run VST3 and CLAP effects on the tracks of a take and on live inputs. This is new and has not been tested with many plugins. Try yours before you need them in a show.
+
+Plugins run on the recorder computer, in the desktop app. They are not there in the container. VST2 plugins, 32-bit plugins and instruments do not work.
+
+1. In the recorder, open the menu with the three dots and tap **Plugins**. In **Playback** you get the tracks of the open take, in **Recording** the inputs.
+2. The first time, OpenFader looks for plugins in the usual folders. This can take a while.
+3. Choose a channel and tap **Add plugin**.
+
+A take plays with its plugins. The recording itself never changes: you can turn plugins off or remove them at any time. New recordings are always made without plugins.
+
+If a plugin crashes, its channel goes on without it.
+
+### Live insert
+
+**Live insert** sends an input of the interface through its plugins to an output of the same interface. This adds delay, which the app shows. The delay of the interface comes on top.
+
+Before you turn one on, make sure that the output does not come back into the same input on the mixer. That makes feedback. OpenFader does not check or change anything on the mixer. Start with a low level.
+
+**Stop inserts** turns all of them off at once. It is also there on phones and tablets that are connected to the recorder. Turn on the first live insert before you record, because it cannot be started during a recording. After a restart they are all off.
+
+VST is a registered trademark of Steinberg Media Technologies GmbH.
 
 ## Control the recorder from a phone
 

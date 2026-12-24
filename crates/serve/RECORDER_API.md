@@ -52,6 +52,37 @@ path of a disk that is not connected. After replacing the disk, choose the
 folder again or create that file. The host never records in another folder
 instead.
 
+## Plugins and live inserts
+
+Plugins run on the recorder computer, in processes of their own
+(`openfader-plugin-host`). `GET /plugins` describes the plugins that are loaded,
+for one take or for the live inputs. `available` is false where that program is
+missing, for example in the container. `POST /plugins/command` takes
+`{"action": string, ...}` and answers `{"ok", "error", "state"}`. The actions are
+in `src/plugins/mod.rs`. Looking for plugins and opening their windows is
+refused for remote devices.
+
+`inserts` in the recorder state describes the live inserts: an input, through
+its plugins, to an output of the same interface. These are actions of
+`POST /command`, with inputs and outputs counted from zero:
+
+- `arm_insert` with `input`, `output`, `level_db` (-60 to 0) and
+  `confirmed: true`, which means that a person has just agreed to this routing.
+  The host does not check the routing of the mixer. The first one cannot be
+  turned on during a recording.
+- `set_insert_level` with `input` and `level_db`.
+- `disarm_insert` with `input`.
+- `inserts_off` turns all off at once. Every connected device may send it; the
+  others need full access. The automation API refuses `arm_insert` and
+  `set_insert_level`.
+
+Nothing turns on again by itself, and nothing about them is saved. Recordings
+hold the input without plugins.
+
+The files are in `plugins/` in the data folder. They are not part of the takes.
+An `export_take` with `format: "native"` also holds the plugins of the take and
+their settings.
+
 ## Desktop lifecycle contract
 
 `openfader-serve --desktop-host` creates a per-user locked descriptor with a random token and loopback endpoint. On macOS it lives under `~/Library/Application Support/OpenFader/Recorder`; on Linux under `$XDG_DATA_HOME/OpenFader/Recorder` or `~/.local/share/OpenFader/Recorder`; on Windows the bootstrap uses `%LOCALAPPDATA%`. The client verifies owner-only permissions and instance identity before attaching. Recorder requests require `Authorization: Bearer <token>`. Authenticated `POST /shutdown` succeeds only when recording and routing recovery are inactive. A stale descriptor does not authorize terminating another process.

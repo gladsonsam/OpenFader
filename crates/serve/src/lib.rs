@@ -1056,8 +1056,10 @@ async fn recorder_request(
     let transfer = command["args"]["transfer_name"].as_str();
     let transfer = transfer.filter(|_| command["args"]["format"] == "native");
     let transfer = transfer.map(str::to_owned);
-    if let (Some((plugins, take)), Some("enter_soundcheck" | "enter_manual_soundcheck")) =
-        (&plugins, command["action"].as_str())
+    if let (
+        Some((plugins, take)),
+        Some("enter_soundcheck" | "enter_manual_soundcheck" | "listen_take"),
+    ) = (&plugins, command["action"].as_str())
     {
         if let Some(recorder) = &app.recorder {
             plugins.prepare_take(recorder, take).await;
