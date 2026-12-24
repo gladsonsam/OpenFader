@@ -1,6 +1,6 @@
 # openfader-audio
 
-On macOS and Windows, `RecorderService` exposes the following synchronous API
+On Windows, Linux and macOS, `RecorderService` exposes the following synchronous API
 (all fallible methods return `std::io::Result`):
 
 ```rust,ignore
@@ -92,7 +92,5 @@ WAV segments capped below 4 GiB, including 64-channel and high-rate layouts.
 
 Playback, seek, pause, loops, manual output mapping and routing recovery use the
 same host contracts as macOS. Manual virtual soundcheck is independent of a LAN
-mixer. Automatic desk routing still requires a physically verified provider
-profile; in particular, DL32S automatic routing remains unavailable until its
-USB send tap and selector readback are verified. Build checks and synthetic
+mixer. Automatic desk routing is marked "Testing needed" for every mixer. Build checks and synthetic
 tests do not establish physical signal routing or sustained hardware performance.

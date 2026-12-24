@@ -12,7 +12,14 @@ omits `LOCALAPPDATA` from the child environment.
 
 ## Install
 
-Use Node 22.22 or later within the Node 22 line for this module's build tools:
+The module needs Companion 4.3 or later. Download `openfader-local-<version>.tgz`
+from the [releases page](https://github.com/gladsonsam/OpenFader/releases/latest),
+import it in Companion's module management, then add
+**OpenFader Local / Local host**. In the connection settings, choose the full path of the installed `openfader-cli.exe`, normally beside OpenFader.
+Start OpenFader as the same Windows user, then verify that host/mixer status
+variables match the application.
+
+To build it yourself, use Node 22.22 or later within the Node 22 line:
 
 ```sh
 cd scripts/companion
@@ -20,20 +27,6 @@ npm ci --ignore-scripts
 npm test
 npm run package
 ```
-
-Import `openfader-local-1.1.0.tgz` in Companion's module management interface,
-then add **OpenFader Local / Local host**. API 2.0 requires Companion 4.3+;
-Verify the target Companion version before deployment. In the connection settings, choose
-the full path of the installed `openfader-cli.exe`, normally beside OpenFader.
-Start OpenFader as the same Windows user, then verify that host/mixer status
-variables match the application. No bearer token should be entered anywhere.
-The module uses the official `@companion-module/base` API and a compatible archive layout; it does not depend on generic shell-button connections.
-
-The package script reproduces the official module-tools bundle layout using
-esbuild and patched tar 8, then validates the manifest with the official base
-validator. This keeps the repository's GPL-3.0-or-later license and avoids the
-older official packager's vulnerable tar 7 dependency. The runtime dependency is
-only module-base (and its own dependencies).
 
 ## Buttons and feedback
 
@@ -47,10 +40,19 @@ Native snapshot numbering is the provider's numbering; groups start at one.
 
 Add **Host stale or mixer disconnected** feedback to affected buttons. Add strip,
 group or snapshot feedback to the matching action. Recording active feedback
-works independently of a network mixer. Variables expose host/mixer status,
-current snapshot, recorder transport, take ID, recorded frames, recorder-root
-free bytes, additional configured drive capacity, last result, last error and the bounded last response (for marker lists and
-export paths).
+works independently of a network mixer. **Recorder error** lights when the
+recorder reports one.
+
+| Variable | Value |
+| --- | --- |
+| `host`, `mixer` | State of OpenFader and of the mixer |
+| `snapshot`, `snapshot_name` | The current native snapshot |
+| `recording` | State of the recorder |
+| `recording_minutes`, `recording_gib` | Length and size of the recording |
+| `take`, `frames` | The take and its recorded frames |
+| `recorder_free_bytes`, `capacity` | Free space for recordings and on the configured drives |
+| `last_result`, `last_error`, `last_response` | What the last action returned, such as a marker list or an export path |
+
 Feedback older than 3.5 seconds is unavailable; retained stale values never
 light a live mute/snapshot/recording feedback. The module does not infer an
 unsupported snapshot or unavailable recorder value.
@@ -82,10 +84,6 @@ Only explicit drive roots are accepted there. A read-only PowerShell
 there is no cleanup, deletion or relocation action. An empty array disables
 additional drive queries. Recorder storage free bytes come from its own host
 state rather than an assumed C: or D: recording location.
-
-Configure group labels, mute/unmute target arrays and recording channel indices
-from the connected provider and selected audio interface. Keep installation
-configuration in a private local file; verify inventory and routing before use.
 
 ## Live levels
 
