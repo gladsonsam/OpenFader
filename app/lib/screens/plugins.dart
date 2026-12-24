@@ -354,13 +354,14 @@ class _ChannelRow extends StatelessWidget {
         ? null
         : pluginMark(chain);
     final plugins = chain?.slots.map((slot) => slot.plugin.name).join(', ');
-    final value =
+    final state =
         mark ??
         (outputs.isNotEmpty
             ? 'To output ${outputs.join('+')}'
             : chain != null && !chain.on && chain.slots.isNotEmpty
             ? 'Off'
-            : plugins ?? '');
+            : null);
+    final value = state ?? plugins ?? '';
     final icon = mark != null
         ? Icons.warning_amber_outlined
         : outputs.isNotEmpty
@@ -401,6 +402,7 @@ class _ChannelRow extends StatelessWidget {
                 name: name,
                 weight: FontWeight.w600,
                 value: value,
+                whole: state != null,
                 valueTone: mark != null
                     ? ConsoleTextTone.warning
                     : outputs.isNotEmpty

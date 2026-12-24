@@ -199,7 +199,8 @@ class _PluginCatalogState extends State<_PluginCatalog> {
               ? 'The first time takes a few minutes.'
               : null,
           icon: Icons.extension_outlined,
-          loading: true,
+          // The line in the head shows a search.
+          loading: !scan.running,
           framed: false,
         );
       }

@@ -3551,7 +3551,12 @@ class _RecorderPageState extends State<RecorderPage> {
       );
       // The time and the keys keep their places when the page goes from
       // recording to playback.
-      Widget desk(Widget title, Widget clock, Widget transport) {
+      Widget desk(
+        Widget Function({required bool words}) title,
+        Widget clock,
+        Widget transport, {
+        double leastTitle = 0,
+      }) {
         final keys = [
           if (widget.insertStop?.shown == true &&
               RecorderPage.hasStopKey(context))
@@ -3593,6 +3598,7 @@ class _RecorderPageState extends State<RecorderPage> {
           onMixer: widget.onMixer,
           clock: clock,
           title: title,
+          leastTitle: leastTitle,
           device: size.width < _deviceBreakpoint
               ? null
               : ConsoleButton(
@@ -3636,7 +3642,10 @@ class _RecorderPageState extends State<RecorderPage> {
             dim: !recording,
           ),
         );
-        final title = RecorderHelpTap(
+        // A warning can be tapped, however little of it shows.
+        Widget title({required bool words}) => !words && warning.isEmpty
+            ? const SizedBox.shrink()
+            : RecorderHelpTap(
           help: warning.isEmpty
               ? null
               : [?note, if (dropouts > 0) dropoutsHelp(store)].join(' '),
@@ -3773,7 +3782,7 @@ class _RecorderPageState extends State<RecorderPage> {
             : soundcheck
             ? trouble ?? 'The mixer hears the take'
             : null;
-        final title = RecorderFieldKey(
+        Widget title({required bool words}) => RecorderFieldKey(
           label: take == null ? 'Choose take' : 'Choose take, $takeName',
           onPressed: store.pending ? null : () => _openTakes(previewId),
           unavailableReason: recorderWaits,
@@ -3781,6 +3790,7 @@ class _RecorderPageState extends State<RecorderPage> {
           child: Row(
             spacing: AppDesign.spaceSm,
             children: [
+              if (words)
               Flexible(
                 child: RecorderTitle(
                   title: takeName,
@@ -3811,6 +3821,7 @@ class _RecorderPageState extends State<RecorderPage> {
               Expanded(child: stop),
             ],
           ),
+          leastTitle: AppDesign.touchTarget,
         );
       }
 

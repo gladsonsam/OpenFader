@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../core/plugin_access.dart';
@@ -164,13 +166,16 @@ class PluginTitle extends StatelessWidget {
 }
 
 /// A name and, at the right end of its row, what belongs to it. The name gets
-/// the room first, but a [mark] and the start of the [value] stay in sight.
+/// the room first, except beside a [value] that has to be read [whole].
 class PluginNameLine extends StatelessWidget {
   final String name, value;
   final FontWeight? weight;
   final ConsoleTextRole valueRole;
   final ConsoleTextTone valueTone;
-  final Widget? mark;
+  final bool whole;
+
+  /// Before the [value].
+  final Icon? mark;
   const PluginNameLine({
     super.key,
     required this.name,
@@ -178,52 +183,67 @@ class PluginNameLine extends StatelessWidget {
     this.weight,
     this.valueRole = ConsoleTextRole.body,
     this.valueTone = ConsoleTextTone.muted,
+    this.whole = false,
     this.mark,
   });
 
+  /// Of the row, for a name beside a value that can be cut off.
   static const _most = .7;
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, box) => Row(
+  Widget build(BuildContext context) {
+    final title = ConsoleText(
+      name,
+      weight: weight,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      shrinks: false,
+    );
+    if (value.isEmpty) return title;
+    final end = Row(
+      mainAxisSize: MainAxisSize.min,
+      spacing: AppDesign.spaceSm,
       children: [
-        ConstrainedBox(
-          constraints: BoxConstraints(
-            maxWidth: box.maxWidth * (value.isEmpty ? 1 : _most),
-          ),
+        ?mark,
+        Flexible(
           child: ConsoleText(
-            name,
-            weight: weight,
+            value,
+            role: valueRole,
+            tone: valueTone,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            shrinks: false,
+            // Only where the whole row is too short for it.
+            shrinks: whole,
           ),
         ),
-        if (value.isNotEmpty) ...[
-          const SizedBox(width: AppDesign.spaceSm),
-          Expanded(
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              spacing: AppDesign.spaceSm,
-              children: [
-                ?mark,
-                Flexible(
-                  child: ConsoleText(
-                    value,
-                    role: valueRole,
-                    tone: valueTone,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    shrinks: false,
+      ],
+    );
+    return LayoutBuilder(
+      builder: (context, box) => Row(
+        children: whole
+            ? [
+                Expanded(child: title),
+                const SizedBox(width: AppDesign.spaceSm),
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: math.max(0, box.maxWidth - AppDesign.spaceSm),
                   ),
+                  child: end,
+                ),
+              ]
+            : [
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: box.maxWidth * _most),
+                  child: title,
+                ),
+                const SizedBox(width: AppDesign.spaceSm),
+                Expanded(
+                  child: Align(alignment: Alignment.centerRight, child: end),
                 ),
               ],
-            ),
-          ),
-        ],
-      ],
-    ),
-  );
+      ),
+    );
+  }
 }
 
 /// The rows of a list, with a hairline between them. Only those in sight are
