@@ -31,6 +31,8 @@ acyclic and avoid accidentally coupling primitives to the whole library.
   over the page, so nothing under it moves. Nothing opens in place.
 - What is needed rarely: `ConsoleMoreKey`, the three dots at the right end of
   the first row. One on a surface, with every such action in its menu.
+- A processor of a channel or an output: `ConsoleProcessorFrame`. Switch, name
+  and menu over the graph, then a surface for the values.
 - One thing on a page: `ConsoleGroup` (a surface with its name, `end` for a
   switch, `children` below). Stack groups with `AppDesign.spaceMd` between
   them. Inside: `ConsoleSlider(headed: true)` for a value, `ConsoleChoiceRow`,

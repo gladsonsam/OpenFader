@@ -7,7 +7,12 @@ typedef _RtaChoice = ({SpectrumSelection receipt, String position});
 class _EqTab extends StatefulWidget {
   final ChannelStore store;
   final ValueChanged<ChannelFocus> onFocus;
-  const _EqTab({required this.store, required this.onFocus});
+  final List<ConsoleMoreAction> more;
+  const _EqTab({
+    required this.store,
+    required this.onFocus,
+    this.more = const [],
+  });
   @override
   State<_EqTab> createState() => _EqTabState();
 }
@@ -1028,6 +1033,7 @@ class _EqTabState extends State<_EqTab> {
                                         : null),
                               ...parts(onFocus),
                             ])),
+            ...widget.more,
           ],
           note: eq.responseNote,
           graph: _plot(store, eq),

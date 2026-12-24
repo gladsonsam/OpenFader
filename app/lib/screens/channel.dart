@@ -752,8 +752,12 @@ class StripProcessorPanel extends StatelessWidget {
   final int scrollPage;
   final bool besideStrip;
 
+  /// More for the menu of the equalizer.
+  final List<ConsoleMoreAction> eqMore;
+
   const StripProcessorPanel({
     super.key,
+    this.eqMore = const [],
     this.besideStrip = false,
     required this.store,
     required this.selectedTab,
@@ -771,7 +775,7 @@ class StripProcessorPanel extends StatelessWidget {
   Widget _page(ValueChanged<ChannelFocus> onFocus) {
     final tabContent = switch (selectedTab) {
       ChannelTab.input => _InputTab(store: store, onFocus: onFocus),
-      ChannelTab.eq => _EqTab(store: store, onFocus: onFocus),
+      ChannelTab.eq => _EqTab(store: store, onFocus: onFocus, more: eqMore),
       ChannelTab.gate =>
         _DynTab(store: store, onFocus: onFocus, kind: DynKind.gate),
       ChannelTab.comp =>

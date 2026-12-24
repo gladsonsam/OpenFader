@@ -6,7 +6,8 @@ import '../core/destination_controls.dart';
 import '../ui/console.dart';
 
 /// Plots reported engineering values. PEQ shows band positions rather than
-/// inventing a response curve from opaque provider filter-shape enums.
+/// inventing a response curve from opaque provider filter-shape enums. It fills
+/// the place it is given.
 class OutputProcessingGraph extends StatelessWidget {
   final List<DestinationControlVm> controls;
   final String surface;
@@ -20,23 +21,9 @@ class OutputProcessingGraph extends StatelessWidget {
     final palette = ConsolePalette.of(context);
     final graph = _GraphData.from(controls, surface);
     if (graph == null) return const SizedBox.shrink();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: AppDesign.spaceSm,
-      children: [
-        ClipRRect(
-          borderRadius: AppDesign.actionCorners,
-          child: SizedBox(
-            height: 180,
-            child: CustomPaint(painter: _GraphPainter(graph, palette.display)),
-          ),
-        ),
-        if (controls.any((control) => control.authority == 'accepted'))
-          const ConsoleText(
-            'Includes unconfirmed values',
-            tone: ConsoleTextTone.muted,
-          ),
-      ],
+    return CustomPaint(
+      painter: _GraphPainter(graph, palette.display),
+      child: const SizedBox.expand(),
     );
   }
 

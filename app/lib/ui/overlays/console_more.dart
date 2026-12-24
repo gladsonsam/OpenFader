@@ -14,7 +14,16 @@ class ConsoleMoreAction {
 
   /// For a switch: whether it is on now.
   final bool? on;
-  const ConsoleMoreAction(this.label, this.icon, this.onPressed, {this.on});
+
+  /// Overrides the spoken name.
+  final String? semanticLabel;
+  const ConsoleMoreAction(
+    this.label,
+    this.icon,
+    this.onPressed, {
+    this.on,
+    this.semanticLabel,
+  });
 }
 
 /// The three dots. Everything that is not the reason to be on a page is in
@@ -46,7 +55,12 @@ class ConsoleMoreKey extends StatelessWidget {
                   size: AppDesign.iconSize,
                   color: action.on == true ? p.accent : p.mutedText,
                 ),
-                Expanded(child: Text(action.label)),
+                Expanded(
+                  child: Text(
+                    action.label,
+                    semanticsLabel: action.semanticLabel,
+                  ),
+                ),
                 if (action.on == true)
                   Icon(Icons.check, size: AppDesign.iconSize, color: p.accent),
               ],

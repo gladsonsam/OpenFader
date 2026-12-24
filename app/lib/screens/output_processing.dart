@@ -14,6 +14,7 @@ import '../widgets/destination_control_editor.dart';
 import '../widgets/output_processor_presets.dart';
 import '../widgets/output_geq_bank.dart';
 import '../widgets/output_geq_editor.dart';
+import '../widgets/key_listen.dart';
 import '../widgets/output_level_meter.dart';
 import 'output_processing_graph.dart';
 import 'channel.dart'
@@ -41,6 +42,9 @@ class OutputProcessingPage extends StatefulWidget {
 class _OutputProcessingPageState extends State<OutputProcessingPage> {
   late String? _surface = widget.initialSurface;
   bool _modePending = false;
+
+  /// Of a parametric equalizer that the provider describes.
+  String? _band;
   OutputEqEdit? _modeEdit;
 
   void _selectSurface(String value) {
@@ -81,102 +85,128 @@ class _OutputProcessingPageState extends State<OutputProcessingPage> {
     }
   }
 
-  /// Which equalizer this output has.
-  Widget _modePicker(BuildContext context, OutputEqSelector selector) {
+  /// Which equalizer this output has, for the menu of the equalizer. Nothing
+  /// where it cannot be told or changed now.
+  List<ConsoleMoreAction> _modeActions(
+      BuildContext context, OutputEqSelector? selector) {
+    if (selector == null) return const [];
     final mode = selector.control;
     final store = widget.store;
+    if (_modePending ||
+        selector.active == null ||
+        !store.destinationControlIsCurrent(mode)) {
+      return const [];
+    }
     final access = store.controlAccessEpoch;
-    final linked = mode.members.length > 1;
-    return Builder(
-      builder: (anchor) => ConsoleChoiceRow(
-        label: 'EQ type',
-        semanticLabel: linked
+    return [
+      ConsoleMoreAction(
+        'EQ type',
+        Icons.swap_horiz,
+        semanticLabel: mode.members.length > 1
             ? 'EQ type of ${mode.members.map((m) => store.outputTargets[m] ?? m).join(' and ')}'
             : mode.label,
-        value: _modePending ? 'Changing…' : mode.valueLabel ?? '–',
-        onTap: _modePending ||
-                selector.active == null ||
-                !store.destinationControlIsCurrent(mode)
-            ? null
-            : () async {
-                _modeEdit = store.captureOutputEqEdit(mode);
-                final value = await showAnchoredMenu<double>(anchor, [
-                  for (final choice in mode.choices)
-                    CheckedPopupMenuItem(
-                        checked: choice.value == mode.value,
-                        value: choice.value,
-                        child: Text(choice.label))
-                ]);
-                if (!context.mounted || value == null) {
-                  _modeEdit = null;
-                  return;
-                }
-                await _setMode(context, mode, value, access);
-              },
+        (anchor) async {
+          _modeEdit = store.captureOutputEqEdit(mode);
+          final value = await showAnchoredMenu<double>(anchor, [
+            for (final choice in mode.choices)
+              CheckedPopupMenuItem(
+                  checked: choice.value == mode.value,
+                  value: choice.value,
+                  child: Text(choice.label))
+          ]);
+          if (!context.mounted || value == null) {
+            _modeEdit = null;
+            return;
+          }
+          await _setMode(context, mode, value, access);
+        },
       ),
-    );
+    ];
   }
 
-  /// The output, its processors and its level.
-  Widget _head(
-    BuildContext context, {
-    required List<Widget> pages,
-    required Widget? type,
-    required Widget? meter,
-  }) {
+  /// The first row: which output this is, and its level.
+  Widget _head() {
     final store = widget.store;
     final targets = store.outputTargets;
     final target = store.outputProcessingTarget;
-    final output = Builder(
-      builder: (anchor) => ConsoleChoiceRow(
-        label: 'Output',
-        value: targets[target] ?? 'Choose',
-        onTap: _modePending
-            ? null
-            : () async {
-                final value = await showAnchoredMenu<String>(anchor, [
-                  for (final entry in targets.entries)
-                    CheckedPopupMenuItem(
-                        checked: entry.key == target,
-                        value: entry.key,
-                        child: Text(entry.value,
-                            maxLines: 1, overflow: TextOverflow.ellipsis)),
-                ]);
-                if (!mounted ||
-                    value == null ||
-                    _modePending ||
-                    value == store.outputProcessingTarget) {
-                  return;
-                }
-                widget.controlFocus?.value = null;
-                store.openOutputProcessing(value);
-              },
-      ),
-    );
-    final keys = pages.length < 2
-        ? null
-        : ConsoleKeys(fill: true, leastWidth: AppDesign.touchTarget * 1.5, children: pages);
-    return ConsoleSections(children: [
-      Padding(
-        padding: AppDesign.panelPadding,
-        child: LayoutBuilder(
-          builder: (context, box) => Column(
+    return SizedBox(
+      height: ConsolePageRow.height,
+      child: ConsoleSections(children: [
+        SizedBox(
+          // Without the lines of the surface.
+          height: ConsolePageRow.height,
+          child: Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: AppDesign.spaceSm,
             children: [
-              if (box.maxWidth >= AppDesign.narrowBreakpoint)
-                Row(spacing: AppDesign.spaceLg, children: [
-                  Expanded(child: output),
-                  if (keys != null) Expanded(child: keys),
-                  if (type != null) Expanded(child: type),
-                ])
-              else ...[output, ?keys, ?type],
-              ?meter,
+              Expanded(
+                child: ConsoleSelect<String?>(
+                  section: true,
+                  expand: true,
+                  maxWidth: double.infinity,
+                  label: 'Output',
+                  displayLabel: targets[target] ?? 'Choose',
+                  value: target,
+                  options: [
+                    for (final entry in targets.entries)
+                      (entry.key, entry.value),
+                  ],
+                  onChanged: _modePending
+                      ? null
+                      : (value) {
+                          if (!mounted ||
+                              value == null ||
+                              _modePending ||
+                              value == store.outputProcessingTarget) {
+                            return;
+                          }
+                          widget.controlFocus?.value = null;
+                          store.openOutputProcessing(value);
+                        },
+                ),
+              ),
+              if (target != null)
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: AppDesign.spaceMd),
+                    child:
+                        OutputLevelMeter(meter: store.outputMeterFor(target)),
+                  ),
+                ),
             ],
           ),
         ),
-      ),
-    ]);
+      ]),
+    );
+  }
+
+  /// The parts of an equalizer, each with a frequency of its own. The others
+  /// belong to all of it.
+  static Map<String, List<DestinationControlVm>> _bandsOf(
+      List<DestinationControlVm> controls) {
+    final bands = <String, List<DestinationControlVm>>{};
+    for (final control in controls) {
+      final id = control.id;
+      if (id.endsWith('_freq')) {
+        bands[id.substring(0, id.length - 5)] = [];
+      }
+    }
+    for (final control in controls) {
+      final end = control.id.lastIndexOf('_');
+      if (end > 0) bands[control.id.substring(0, end)]?.add(control);
+    }
+    return bands;
+  }
+
+  /// What the names of these controls begin with.
+  static String _shared(List<DestinationControlVm> controls) {
+    final names = [for (final c in controls) c.label.split(' ')];
+    var count = 0;
+    while (names.every((n) =>
+        n.length > count + 1 && n[count] == names.first[count])) {
+      count++;
+    }
+    return names.first.take(count).join(' ');
   }
 
   @override
@@ -232,210 +262,440 @@ class _OutputProcessingPageState extends State<OutputProcessingPage> {
                   band.revision != null &&
                   band.generation != null &&
                   band.preset);
-          bool isGain(DestinationControlVm c) =>
-              RegExp(r'^geq\d+_gain$').hasMatch(c.id);
-          Widget tile(DestinationControlVm control, {bool vertical = false}) =>
+          Widget tile(DestinationControlVm control) =>
               _ControlTile(
                 key: ValueKey((control.target, control.id)),
                 store: store,
                 control: control,
-                vertical: vertical,
               );
           final title = eq?.active == OutputEqKind.graphic
               ? 'Graphic EQ'
+              : surface == 'output_comp'
+              ? 'Compressor'
               : labels[surface] ?? 'Output';
           final power = eq?.active == OutputEqKind.graphic &&
                   strip != null &&
                   strip.supports('eq_on')
               ? strip.paramBool('eq_on')
               : null;
-          final gains = [
-            for (final control in processor)
-              if (surface == 'output_geq' && isGain(control)) control
-          ];
-          final values = [
-            for (final control in processor)
-              if (!gains.contains(control)) control
-          ];
-          // The processor by name, its switch and what applies to all of it.
-          Widget name() => LayoutBuilder(builder: (context, box) {
-                final switchKey = power == null
-                    ? null
-                    : ConsoleSwitch(
-                        label: title,
-                        value: power,
-                        onChanged:
-                            _modePending ? null : (on) => strip!.setEqOn(on),
-                      );
-                final actions = surface == null || surface == 'output_controls'
-                    ? null
-                    : OutputProcessorPresetActions(
-                        store: store,
-                        surface: surface,
-                        more: [
-                          if (surface == 'output_geq' &&
-                              outputGeqBands(processor).isNotEmpty)
-                            OutputGeqDraftActions(store: store),
-                        ]);
-                if (box.maxWidth < AppDesign.narrowBreakpoint) {
-                  return Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      spacing: AppDesign.spaceSm,
-                      children: [
-                        ConsoleGroupTitle(title, end: switchKey),
-                        ?actions,
-                      ]);
-                }
-                return Row(spacing: AppDesign.spaceLg, children: [
-                  Expanded(child: ConsoleGroupTitle(title, end: switchKey)),
-                  if (actions != null) Expanded(child: actions),
-                ]);
-              });
-          Widget body() {
-            if (eq != null && eq.active == null) {
-              return const Center(child: Text('Waiting for EQ mode'));
-            }
-            if (graphic) {
-              return ConsoleSections(children: [
-                Padding(padding: AppDesign.panelPadding, child: name()),
-                Expanded(
-                  child: IgnorePointer(
-                    ignoring: _modePending,
-                    child: OutputGeqBank(
-                      key: ValueKey((
-                        target,
-                        eq!.control.epoch,
-                        eq.control.generation,
-                        eq.control.revision,
-                      )),
-                      store: store,
-                      bands: bands,
-                    ),
-                  ),
-                ),
-              ]);
-            }
-            if (processor.isEmpty) {
-              return const Center(
-                child: Text('Output processing is unavailable.'),
-              );
-            }
-            return SingleChildScrollView(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                spacing: AppDesign.spaceMd,
-                children: [
-                  if (surface != 'output_controls')
-                    ConsoleSections(children: [
-                      ConsoleSectionBody(
-                        children: [
-                          name(),
-                          if (OutputProcessingGraph.draws(
-                              processor, surface!))
-                            OutputProcessingGraph(
-                              controls: processor,
-                              surface: surface,
-                            ),
-                        ],
-                      ),
-                    ]),
-                  if (values.isNotEmpty)
-                    ConsoleGroup(
-                      title: surface == 'output_controls' ? title : 'Settings',
-                      children: [for (final control in values) tile(control)],
-                    ),
-                  if (gains.isNotEmpty)
-                    ConsoleGroup(title: 'Bands', children: [
-                      SizedBox(
-                        height: 310,
-                        child: ListView(
-                          scrollDirection: Axis.horizontal,
-                          children: [
-                            for (final control in gains)
-                              SizedBox(
-                                width: 74,
-                                child: tile(control, vertical: true),
-                              ),
-                          ],
-                        ),
-                      ),
-                    ]),
-                ],
-              ),
-            );
-          }
-
+          final own = surface != null && surface != 'output_controls';
           return InlineFeedbackScope(
             key: ValueKey((target, surface)),
             expand: true,
-            builder: (context) => Scaffold(
-              backgroundColor: ConsolePalette.of(context).page,
-              body: SafeArea(
-                top: false,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.all(AppDesign.spaceMd),
-                      child: _head(
-                        context,
-                        pages: [
-                          for (final item in surfaces)
-                            ConsoleKey(
-                              expand: true,
-                              toggle: true,
-                              on: item == surface,
-                              outlined: true,
-                              horizontalPadding: AppDesign.spaceXs,
-                              label: labels[item] ?? item,
-                              onPressed: () {
-                                if (item != surface) _selectSurface(item);
-                              },
-                            ),
-                        ],
-                        type: eq == null ? null : _modePicker(context, eq),
-                        meter: target == null
-                            ? null
-                            : OutputLevelMeter(
-                                meter: store.outputMeterFor(target),
-                                showCompressorGr:
-                                    surface == 'output_comp' &&
-                                    !stripCompressor,
+            builder: (context) {
+              final actions = [
+                if (own) ...outputProcessorActions(context, store, surface),
+                if (surface == 'output_geq' &&
+                    outputGeqBands(processor).isNotEmpty)
+                  ConsoleMoreAction(
+                    'Draw',
+                    Icons.gesture,
+                    (_) => showOutputGeqEditor(context, store),
+                  ),
+                ..._modeActions(context, eq),
+              ];
+              Widget body() {
+                if (eq != null && eq.active == null) {
+                  return const Center(child: Text('Waiting for EQ mode'));
+                }
+                if (tab != null) {
+                  return StripProcessorPanel(
+                    key: ValueKey((
+                      strip!.connectionEpoch,
+                      target,
+                      tab,
+                      eq?.control.revision
+                    )),
+                    store: strip,
+                    selectedTab: tab,
+                    eqMore: _modeActions(context, eq),
+                    onFocus: (focus) => widget.controlFocus?.value = focus,
+                  );
+                }
+                if (processor.isEmpty) {
+                  return const Center(
+                    child: Text('Output processing is unavailable.'),
+                  );
+                }
+                return _scrolled(
+                  graphic
+                      ? ConsoleProcessorFrame(
+                          title: title,
+                          head: ConsoleProcessorName(
+                            title,
+                            on: power ?? true,
+                            locked: power != null,
+                            onToggle: power == null || _modePending
+                                ? null
+                                : () => strip!.setEqOn(!power),
+                          ),
+                          on: power ?? true,
+                          more: actions,
+                          graph: OutputGeqBank(
+                            key: ValueKey((
+                              target,
+                              eq!.control.epoch,
+                              eq.control.generation,
+                              eq.control.revision,
+                            )),
+                            store: store,
+                            bands: bands,
+                          ),
+                        )
+                      : own
+                      ? _processor(surface, title, processor, actions)
+                      : ConsoleSections(children: [
+                          ConsoleSectionBody(children: [
+                            for (final control in processor) tile(control),
+                          ]),
+                        ]),
+                );
+              }
+
+              return Scaffold(
+                backgroundColor: ConsolePalette.of(context).page,
+                body: SafeArea(
+                  top: false,
+                  child: LayoutBuilder(builder: (context, box) {
+                    final size = MediaQuery.sizeOf(context);
+                    final side = size.width >= AppDesign.phoneBreakpoint ||
+                        AppDesign.landscapePhone(size);
+                    final parts = [
+                      if (surfaces.length > 1)
+                        for (final item in surfaces)
+                          (
+                            label: labels[item] ?? item,
+                            icon: _icons[item] ?? Icons.tune,
+                            open: item == surface,
+                            onOpen: () {
+                              if (item != surface) _selectSurface(item);
+                            },
+                          ),
+                    ];
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.all(AppDesign.spaceMd),
+                          child: _head(),
+                        ),
+                        Expanded(
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              if (side && parts.isNotEmpty)
+                                Container(
+                                  width: (box.maxWidth * 178 / 1823)
+                                          .clamp(128.0, 178.0) +
+                                      AppDesign.spaceMd,
+                                  padding: const EdgeInsets.only(
+                                    left: AppDesign.spaceMd,
+                                    bottom: AppDesign.spaceMd,
+                                  ),
+                                  child: _SideParts(parts),
+                                ),
+                              Expanded(
+                                child: IgnorePointer(
+                                  ignoring: _modePending,
+                                  // The mixer changes its equalizer.
+                                  child: Opacity(
+                                    opacity: _modePending
+                                        ? ConsolePalette.of(context)
+                                            .dimmed(.55)
+                                        : 1,
+                                    child: body(),
+                                  ),
+                                ),
                               ),
-                      ),
-                    ),
-                    Expanded(
-                      child: tab != null && !(eq != null && eq.active == null)
-                          ? IgnorePointer(
-                              ignoring: _modePending,
-                              child: StripProcessorPanel(
-                                key: ValueKey((
-                                  strip!.connectionEpoch,
-                                  target,
-                                  tab,
-                                  eq?.control.revision
-                                )),
-                                store: strip,
-                                selectedTab: tab,
-                                onFocus: (focus) =>
-                                    widget.controlFocus?.value = focus,
-                              ))
-                          : Padding(
-                              padding: const EdgeInsets.fromLTRB(
-                                  AppDesign.spaceMd,
-                                  0,
-                                  AppDesign.spaceMd,
-                                  AppDesign.spaceMd),
-                              child: body(),
-                            ),
-                    ),
-                  ],
+                            ],
+                          ),
+                        ),
+                        if (!side && parts.isNotEmpty) _BottomParts(parts),
+                      ],
+                    );
+                  }),
                 ),
-              ),
-            ),
+              );
+            },
           );
         },
       );
+
+  static const _icons = {
+    'output_peq': Icons.show_chart,
+    'output_geq': Icons.equalizer,
+    'output_comp': Icons.compress,
+    'output_delay': Icons.timer_outlined,
+    'output_controls': Icons.output,
+  };
+
+  /// The page of a processor. The frame in it fills the height.
+  Widget _scrolled(Widget child) => LayoutBuilder(
+        builder: (context, box) => SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(
+            AppDesign.spaceMd,
+            0,
+            AppDesign.spaceMd,
+            AppDesign.spaceMd,
+          ),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              minHeight: math.max(0, box.maxHeight - AppDesign.spaceMd),
+            ),
+            child: child,
+          ),
+        ),
+      );
+
+  /// A processor from what the provider describes: its switch over the graph,
+  /// then one band at a time, then the rest.
+  Widget _processor(
+    String surface,
+    String title,
+    List<DestinationControlVm> controls,
+    List<ConsoleMoreAction> more,
+  ) {
+    final store = widget.store;
+    final target = store.outputProcessingTarget;
+    final grouped = surface == 'output_peq'
+        ? _bandsOf(controls)
+        : const <String, List<DestinationControlVm>>{};
+    final bands = {
+      for (final MapEntry(:key, value: rows) in grouped.entries)
+        if (grouped.length > 1 && rows.length > 1) key: rows,
+    };
+    final gains = [
+      for (final control in controls)
+        if (surface == 'output_geq' &&
+            RegExp(r'^geq\d+_gain$').hasMatch(control.id))
+          control
+    ];
+    final rest = [
+      for (final control in controls)
+        if (!gains.contains(control) &&
+            !bands.values.any((rows) => rows.contains(control)))
+          control
+    ];
+    // One switch for all of it stands before its name.
+    final switches = [
+      for (final control in rest)
+        if (control.isOffOn && control.id.endsWith('_on')) control
+    ];
+    final power = switches.length == 1 ? switches.single : null;
+    rest.remove(power);
+    final listen = surface == 'output_comp' && target != null
+        ? store.keyListenFor(target, gate: false)
+        : null;
+    final band = bands.containsKey(_band) ? _band : bands.keys.firstOrNull;
+    Widget tile(DestinationControlVm control,
+            {bool vertical = false, String? name, bool head = false}) =>
+        _ControlTile(
+          key: ValueKey((control.target, control.id)),
+          store: store,
+          control: control,
+          vertical: vertical,
+          name: name,
+          head: head,
+        );
+    return ConsoleProcessorFrame(
+      title: title,
+      on: power == null || power.value != 0,
+      head: power == null ? null : tile(power, name: title, head: true),
+      end: surface == 'output_comp' && target != null
+          ? Row(mainAxisSize: MainAxisSize.min, children: [
+              OutputReduction(meter: store.outputMeterFor(target)),
+              const SizedBox(width: AppDesign.spaceSm),
+              if (listen != null)
+                KeyListenButton(store: store, control: listen),
+            ])
+          : null,
+      more: more,
+      graph: OutputProcessingGraph.draws(controls, surface)
+          ? OutputProcessingGraph(controls: controls, surface: surface)
+          : null,
+      panels: [
+        if (bands.isNotEmpty) ...[
+          ConsoleKeys(
+            fill: true,
+            most: 8,
+            leastWidth: AppDesign.touchTarget * 2,
+            children: [
+              for (final MapEntry(:key, value: rows) in bands.entries)
+                ConsoleKey(
+                  expand: true,
+                  toggle: true,
+                  outlined: true,
+                  on: key == band,
+                  horizontalPadding: AppDesign.spaceSm,
+                  label: _shared(rows).isEmpty ? key : _shared(rows),
+                  onPressed: () => setState(() => _band = key),
+                ),
+            ],
+          ),
+          ConsoleSections(children: [
+            ConsoleSectionBody(children: [
+              for (final control in bands[band]!)
+                tile(control, name: _within(control, _shared(bands[band]!))),
+            ]),
+          ]),
+        ],
+        if (gains.isNotEmpty)
+          ConsoleSections(children: [
+            SizedBox(
+              height: 310,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                children: [
+                  for (final control in gains)
+                    SizedBox(
+                      width: 74,
+                      child: tile(control, vertical: true),
+                    ),
+                ],
+              ),
+            ),
+          ]),
+        if (rest.isNotEmpty)
+          ConsoleSections(children: [
+            ConsoleSectionBody(
+              children: [for (final control in rest) tile(control)],
+            ),
+          ]),
+      ],
+    );
+  }
+
+  /// The name of a control under the name of its band.
+  static String _within(DestinationControlVm control, String band) {
+    final name = control.label.substring(band.length).trimLeft();
+    return name.isEmpty
+        ? control.label
+        : name[0].toUpperCase() + name.substring(1);
+  }
+}
+
+typedef _Part = ({
+  String label,
+  IconData icon,
+  bool open,
+  VoidCallback onOpen,
+});
+
+/// The processors of an output at the left, where a channel has its own.
+class _SideParts extends StatelessWidget {
+  final List<_Part> parts;
+  const _SideParts(this.parts);
+
+  @override
+  Widget build(BuildContext context) => SingleChildScrollView(
+        child: ConsoleSections(children: [
+          for (final part in parts)
+            SizedBox(
+              height: ConsoleLinkRow.heightOf(context),
+              child: _PartKey(part, side: true),
+            ),
+        ]),
+      );
+}
+
+/// The processors of an output at the foot of a phone.
+class _BottomParts extends StatelessWidget {
+  final List<_Part> parts;
+  const _BottomParts(this.parts);
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ConsolePalette.of(context);
+    return Container(
+      height: AppDesign.touchTarget +
+          MediaQuery.textScalerOf(context).scale(AppDesign.body) * 1.3 +
+          AppDesign.spaceSm,
+      decoration: BoxDecoration(
+        color: p.panel,
+        border: Border(top: BorderSide(color: p.line)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final (index, part) in parts.indexed) ...[
+            if (index > 0) Container(width: 1, color: p.line),
+            Expanded(child: _PartKey(part, side: false)),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _PartKey extends StatelessWidget {
+  final _Part part;
+  final bool side;
+  const _PartKey(this.part, {required this.side});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ConsolePalette.of(context);
+    final color = part.open ? p.accent : p.mutedText;
+    final icon = Icon(part.icon, size: AppDesign.iconSize, color: color);
+    final name = ConsoleShrink(
+      child: Text(
+        part.label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: AppDesign.type(
+          side ? AppDesign.controlLabel : AppDesign.body,
+          weight: FontWeight.w600,
+          color: color,
+        ),
+      ),
+    );
+    return Semantics(
+      button: true,
+      excludeSemantics: true,
+      selected: part.open,
+      label: part.label,
+      onTap: part.onOpen,
+      child: ConsoleFocus(
+        onTap: part.onOpen,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: part.onOpen,
+          child: Container(
+            color: !part.open
+                ? null
+                : side
+                ? p.selectionFill
+                : p.navigationSelected,
+            foregroundDecoration: side
+                ? null
+                : BoxDecoration(
+                    border: Border(
+                      top: BorderSide(
+                        color: part.open
+                            ? p.navigationMark
+                            : p.navigationMark.withValues(alpha: 0),
+                        width: AppDesign.spaceXs,
+                      ),
+                    ),
+                  ),
+            padding: EdgeInsets.symmetric(
+              horizontal: side ? AppDesign.spaceMd : AppDesign.spaceSm,
+            ),
+            child: side
+                ? Row(
+                    spacing: AppDesign.spaceSm,
+                    children: [icon, Expanded(child: name)],
+                  )
+                : Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    spacing: AppDesign.spaceXs,
+                    children: [icon, name],
+                  ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// A drag commits once on release. The captured descriptor is retained so a
@@ -445,11 +705,19 @@ class _ControlTile extends StatefulWidget {
   final OutputProcessingStore store;
   final DestinationControlVm control;
   final bool vertical;
+
+  /// Shown instead of its own name, which is still spoken.
+  final String? name;
+
+  /// The switch of a processor, before the name of it.
+  final bool head;
   const _ControlTile({
     super.key,
     required this.store,
     required this.control,
     this.vertical = false,
+    this.name,
+    this.head = false,
   });
   @override
   State<_ControlTile> createState() => _ControlTileState();
@@ -549,9 +817,19 @@ class _ControlTileState extends State<_ControlTile> {
         control.activeIn(widget.store.outputProcessingControls) == true &&
         widget.store.destinationControlIsCurrent(control);
     final name =
-        '${control.label}'
+        '${widget.name ?? control.label}'
         '${!_pending && control.authority == 'accepted' ? ' (unconfirmed)' : ''}';
     final spoken = '${control.destinationName}, ${control.label}';
+    if (widget.head) {
+      final on = control.available && control.value == 1;
+      return ConsoleProcessorName(
+        name,
+        semanticLabel: spoken,
+        on: on,
+        locked: true,
+        onToggle: enabled ? () => _commit(control, on ? 0 : 1) : null,
+      );
+    }
     if (!control.numeric) {
       if (control.insertSource || control.choices.length > 3) {
         return ConsoleChoiceRow(

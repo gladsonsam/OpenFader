@@ -14,33 +14,17 @@ import '../ui/console.dart';
 import 'channel/graph_touch_surface.dart';
 
 /// Flat and freehand edits share the same local draft. Only Apply writes.
-class OutputGeqDraftActions extends StatelessWidget {
-  final OutputProcessingStore store;
-  const OutputGeqDraftActions({super.key, required this.store});
-
-  void _open(BuildContext context) {
-    final target = store.captureOutputGeqDraftTarget();
-    if (target == null) {
-      InlineFeedbackScope.show(context, 'Graphic EQ unavailable');
-      return;
-    }
-    showConsoleDialog<void>(
-      context,
-      barrierDismissible: false,
-      builder: (_) => _OutputGeqEditor(store: store, target: target),
-    );
+void showOutputGeqEditor(BuildContext context, OutputProcessingStore store) {
+  final target = store.captureOutputGeqDraftTarget();
+  if (target == null) {
+    InlineFeedbackScope.show(context, 'Graphic EQ unavailable');
+    return;
   }
-
-  @override
-  Widget build(BuildContext context) =>
-      InlineFeedbackScope(expand: false, builder: _build);
-
-  Widget _build(BuildContext context) => ConsoleKey(
-        expand: true,
-        onPressed: () => _open(context),
-        icon: Icons.gesture,
-        label: 'Draw',
-      );
+  showConsoleDialog<void>(
+    context,
+    barrierDismissible: false,
+    builder: (_) => _OutputGeqEditor(store: store, target: target),
+  );
 }
 
 class _OutputGeqEditor extends StatefulWidget {
