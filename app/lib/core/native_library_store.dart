@@ -1,3 +1,4 @@
+import 'mixer_file.dart';
 import 'native_library.dart';
 
 /// Returned by the specific request, independently of the last UI notice.
@@ -24,6 +25,20 @@ abstract interface class NativeLibraryStore {
   Future<NativeActionResult> nativeAction(
       Map<String, dynamic> action, Object captured);
   void cancelNativeAction();
+  /// Reads the settings of [kind] from the mixer and asks where to save them.
+  /// What to tell, or null when the person closed the dialog. This and the
+  /// ones below throw a sentence for the person.
+  Future<String?> exportMixerFile(NativeArchiveKind kind, {int? slot});
+
+  /// Null when the person closed the dialog.
+  Future<PickedMixerFile?> pickMixerFile();
+
+  /// What the import replaces is kept on this device first.
+  Future<String> importMixerFile(PickedMixerFile file);
+
+  /// What imports to this kind of mixer replaced, newest first.
+  List<MixerFileBackup> get mixerFileBackups;
+  Future<String> putBackMixerFile(MixerFileBackup backup);
   bool get hasNativeFile;
   Future<void> importNativeFile();
   Future<void> exportNativeFile();

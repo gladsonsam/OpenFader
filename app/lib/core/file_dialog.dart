@@ -29,7 +29,7 @@ Future<T> saveDialog<T>(Future<T> Function() show) => _dialog(
 );
 
 /// Asks where to save [bytes] and saves them. False when the person closed the
-/// dialog. A file that could not be written in full is removed again.
+/// dialog. A browser asks nothing and downloads the file. A file that could not be written in full is removed again.
 Future<bool> saveFileAs({
   required String title,
   required String name,
@@ -46,7 +46,8 @@ Future<bool> saveFileAs({
         bytes: bytes,
       ),
     );
-    return place != null;
+    // A browser gives no place for a download.
+    return kIsWeb || place != null;
   } on FileSystemException catch (error) {
     await _removePart(error.path, bytes, began);
     rethrow;

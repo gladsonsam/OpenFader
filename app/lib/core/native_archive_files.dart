@@ -6,22 +6,25 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:share_plus/share_plus.dart';
 
 import 'file_dialog.dart';
 
-class NativeArchiveFiles {
-  static void _requireLocalStorage() {
-    if (kIsWeb) {
-      throw UnsupportedError(
-          'Native archive storage is unavailable in the browser. Use the desktop app to preserve or export native archives.');
-    }
-  }
+/// A show file that can be saved elsewhere.
+class NativeFile {
+  final String name;
+  final Future<Uint8List> Function() read;
+  const NativeFile(this.name, this.read);
+  NativeFile._of(File file)
+    : name = file.uri.pathSegments.last,
+      read = file.readAsBytes;
+}
 
+class NativeArchiveFiles {
   static const maxBytes = 32 * 1024 * 1024;
 
-  static Future<File?> latest() async {
-    _requireLocalStorage();
+  static Future<NativeFile?> latest() async {
+    // A browser keeps none.
+    if (kIsWeb) return null;
     final documents = await getApplicationDocumentsDirectory();
     final directory = Directory('${documents.path}/native_archives');
     if (!await directory.exists()) return null;
@@ -31,7 +34,8 @@ class NativeArchiveFiles {
         .cast<File>()
         .toList();
     files.sort((a, b) => b.path.compareTo(a.path));
-    return files.firstOrNull;
+    final newest = files.firstOrNull;
+    return newest == null ? null : NativeFile._of(newest);
   }
 
   static Future<Uint8List?> pick() async {
@@ -57,18 +61,22 @@ class NativeArchiveFiles {
     return bytes;
   }
 
-  static Future<File> preserve(List<dynamic> raw, bool Function() valid) async {
-    _requireLocalStorage();
+  /// Keeps the file on this device. A browser has it until the page is closed.
+  static Future<NativeFile> preserve(
+    List<dynamic> raw,
+    bool Function() valid,
+  ) async {
     if (raw.length > maxBytes ||
         raw.any((b) => b is! int || b < 0 || b > 255)) {
       throw StateError('Invalid native archive bytes.');
     }
     final bytes = Uint8List.fromList(raw.cast<int>());
+    final stamp = DateTime.now().microsecondsSinceEpoch;
+    if (kIsWeb) return NativeFile('show-$stamp.zip', () async => bytes);
     final documents = await getApplicationDocumentsDirectory();
     final directory = Directory('${documents.path}/native_archives');
     await directory.create(recursive: true);
     if (!valid()) throw StateError('Native file context changed.');
-    final stamp = DateTime.now().microsecondsSinceEpoch;
     final temporary = File('${directory.path}/show-$stamp.zip.partial');
     final target = File('${directory.path}/show-$stamp.zip');
     var created = false;
@@ -86,26 +94,17 @@ class NativeArchiveFiles {
         }
       }
       if (!valid()) throw StateError('Native file context changed.');
-      return await temporary.rename(target.path);
+      return NativeFile._of(await temporary.rename(target.path));
     } finally {
       if (created && await temporary.exists()) await temporary.delete();
     }
   }
 
-  /// False when the person closed the dialog or the share sheet.
-  static Future<bool> share(File file) async {
-    _requireLocalStorage();
-    if (!Platform.isAndroid && !Platform.isIOS) {
-      return saveFileAs(
-        title: 'Save mixer file',
-        name: file.uri.pathSegments.last,
-        mimeType: 'application/zip',
-        bytes: await file.readAsBytes(),
-      );
-    }
-    return shareFiles(
-      [XFile(file.path)],
-      subject: 'OpenFader native stored-show archive (restore unverified)',
-    );
-  }
+  /// False when the person closed the dialog.
+  static Future<bool> save(NativeFile file) async => saveFileAs(
+    title: 'Save mixer file',
+    name: file.name,
+    mimeType: 'application/zip',
+    bytes: await file.read(),
+  );
 }

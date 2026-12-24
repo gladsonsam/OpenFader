@@ -2988,6 +2988,7 @@ impl Cmd {
                 | Self::SendTapBatch(_)
                 | Self::MonitorGroup(_)
                 | Self::LayerAction(_)
+                | Self::NativeLibrary { .. }
         )
     }
 

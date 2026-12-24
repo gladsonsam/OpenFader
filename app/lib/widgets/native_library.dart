@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:material_ui/material_ui.dart';
 
 import '../core/in_sight.dart';
+import '../core/mixer_file.dart';
 import '../core/native_library.dart';
 import '../core/native_library_policy.dart';
 import '../core/native_library_store.dart';
@@ -301,7 +302,8 @@ class NativeLibraryPanel extends StatelessWidget with _SlotActions {
   final Widget? reported;
   const NativeLibraryPanel({super.key, required this.store, this.reported});
 
-  Future<void> _confirm(
+  /// Null when the person did not go on.
+  Future<NativeActionResult?> _confirm(
     BuildContext context,
     Map<String, dynamic> action,
     String title,
@@ -315,9 +317,8 @@ class NativeLibraryPanel extends StatelessWidget with _SlotActions {
       message: description,
       confirmLabel: 'Continue',
     );
-    if (ok == true && context.mounted) {
-      await store.nativeAction(action, captured);
-    }
+    if (!ok || !context.mounted) return null;
+    return store.nativeAction(action, captured);
   }
 
   Future<void> _capture(BuildContext context) async {
@@ -419,60 +420,56 @@ class NativeLibraryPanel extends StatelessWidget with _SlotActions {
         fieldLabel: 'Name (1-63 bytes, no surrounding space)',
       );
 
-  /// Paste a previously exported local archive document for inspection or
-  /// import. Anything that is not a JSON object is rejected before dispatch;
-  /// schema/kind/node validation happens provider-side with no mixer write
-  /// for inspection.
-  Future<Map<String, dynamic>?> _archivePaste(
+  /// Runs work with a mixer file and tells how it ended. Nothing is told when
+  /// the person closed the file dialog.
+  Future<void> _file(
     BuildContext context,
-    String title,
+    Future<String?> Function() work,
   ) async {
-    final ctl = TextEditingController();
-    final formKey = GlobalKey<FormState>();
-    Map<String, dynamic>? read(String? text) {
-      try {
-        final decoded = jsonDecode(text ?? '');
-        return decoded is Map ? Map<String, dynamic>.from(decoded) : null;
-      } on FormatException {
-        return null;
-      }
-    }
-
+    String? said;
+    var failed = false;
     try {
-      return await showConsoleDialog<Map<String, dynamic>>(
-        context,
-        builder: (context) => ConsoleDialog(
-          title: title,
-          content: SizedBox(
-            width: 480,
-            child: Form(
-              key: formKey,
-              child: TextFormField(
-                controller: ctl,
-                maxLines: 8,
-                validator: (text) => read(text) == null
-                    ? 'This is not an exported file.'
-                    : null,
-                decoration: const InputDecoration(
-                  labelText: 'Paste exported archive JSON',
-                ),
-              ),
-            ),
-          ),
-          actions: consoleDialogActions(
-            context,
-            confirmLabel: 'Continue',
-            onConfirm: () {
-              if (formKey.currentState?.validate() != true) return;
-              Navigator.pop(context, read(ctl.text));
-            },
-          ),
-        ),
-      );
-    } finally {
-      ctl.dispose();
+      said = await work();
+    } catch (error) {
+      said = plainError(error);
+      failed = true;
     }
+    if (said == null || !context.mounted) return;
+    showConsoleFeedback(context, said, problem: failed);
   }
+
+  Future<void> _importFile(
+    BuildContext context,
+    NativeArchiveDescriptor archive,
+  ) => _file(context, () async {
+    final file = await store.pickMixerFile();
+    if (file == null || !context.mounted) return null;
+    final ok = await showConsoleConfirmation(
+      context,
+      title: archive.importConfirmTitle,
+      message:
+          '“${file.name}”. ${archive.importConfirmMessage} '
+          'You can put the present values back.',
+      confirmLabel: 'Import',
+    );
+    return ok ? store.importMixerFile(file) : null;
+  });
+
+  Future<void> _putBack(
+    BuildContext context,
+    MixerFileBackup backup,
+    String label,
+  ) => _file(context, () async {
+    final ok = await showConsoleConfirmation(
+      context,
+      title: 'Put these settings back?',
+      message:
+          'Kept from ${backup.mixer}: $label. They replace the values on the '
+          'mixer, also what was changed since.',
+      confirmLabel: 'Put back',
+    );
+    return ok ? store.putBackMixerFile(backup) : null;
+  });
 
   /// Integer-argument prompt driven by a provider-described copy form.
   Future<Map<String, int>?> _copyArgs(
@@ -869,12 +866,17 @@ class NativeLibraryPanel extends StatelessWidget with _SlotActions {
         (
           label: 'Save show file',
           icon: Icons.save_alt,
-          run: () => _confirm(
-            context,
-            {'op': 'export_file'},
-            'Save the show file?',
-            'The stored show is copied from the mixer to this device. Unsaved edits are not in it, and an exact restore is not confirmed.',
-          ),
+          run: () async {
+            final read = await _confirm(
+              context,
+              {'op': 'export_file'},
+              'Save the show file?',
+              'The stored show is copied from the mixer to this device. Unsaved edits are not in it, and an exact restore is not confirmed.',
+            );
+            if (read == NativeActionResult.confirmed) {
+              await store.exportNativeFile();
+            }
+          },
         ),
       if (store.nativeWritable && view.supports('inspect_file'))
         (
@@ -921,9 +923,11 @@ class NativeLibraryPanel extends StatelessWidget with _SlotActions {
                 ConsoleStatusLine(issue, tone: ConsoleTextTone.danger),
                 Expanded(
                   child: view == null || view.banks.isEmpty
-                      ? const Center(
+                      ? Center(
                           child: ConsoleText(
-                            'The list is no longer available. Close and refresh.',
+                            store.nativeBusy
+                                ? 'Reading the mixer…'
+                                : 'The list is no longer available. Close and refresh.',
                             tone: ConsoleTextTone.muted,
                           ),
                         )
@@ -951,8 +955,15 @@ class NativeLibraryPanel extends StatelessWidget with _SlotActions {
                               max: max,
                             ),
                             onCopy: (form) => _copyArgs(dialog, form),
-                            onArchivePaste: (title) =>
-                                _archivePaste(dialog, title),
+                            backups: store.mixerFileBackups,
+                            onExport: (kind, slot) => _file(
+                              context,
+                              () => store.exportMixerFile(kind, slot: slot),
+                            ),
+                            onImport: (archive) =>
+                                _importFile(context, archive),
+                            onPutBack: (backup, label) =>
+                                _putBack(context, backup, label),
                           ),
                         ),
                 ),
@@ -1338,8 +1349,8 @@ class _SlotNumbersState extends State<_SlotNumbers> {
 
 /// Provider-described desk banks: slot ranges, row labels, operation ids and
 /// argument contracts all come from the descriptor. Slot numbers are shown
-/// verbatim and never remapped to OpenFader local scenes; archive transfers
-/// are local JSON copies, never desk USB images.
+/// verbatim and never remapped to OpenFader local scenes; exported files are
+/// OpenFader files, never desk USB images.
 class _DescriptorBanks extends StatelessWidget {
   final NativeLibraryVm view;
 
@@ -1357,7 +1368,10 @@ class _DescriptorBanks extends StatelessWidget {
   final Future<Map<String, dynamic>?> Function(String title, int min, int max)
   onSlotName;
   final Future<Map<String, int>?> Function(NativeCopyForm form) onCopy;
-  final Future<Map<String, dynamic>?> Function(String title) onArchivePaste;
+  final List<MixerFileBackup> backups;
+  final Future<void> Function(NativeArchiveKind kind, int? slot) onExport;
+  final Future<void> Function(NativeArchiveDescriptor archive) onImport;
+  final Future<void> Function(MixerFileBackup backup, String label) onPutBack;
 
   const _DescriptorBanks({
     required this.view,
@@ -1368,7 +1382,10 @@ class _DescriptorBanks extends StatelessWidget {
     required this.onNewName,
     required this.onSlotName,
     required this.onCopy,
-    required this.onArchivePaste,
+    required this.backups,
+    required this.onExport,
+    required this.onImport,
+    required this.onPutBack,
   });
 
   String _fill(
@@ -1605,7 +1622,8 @@ class _DescriptorBanks extends StatelessWidget {
                   ),
             ],
           ),
-        if (archive != null)
+        // Reading all settings needs the same right as changing them.
+        if (writable && archive != null)
           ConsoleGroup(
             title: 'Files',
             note: 'These are OpenFader files, not mixer USB files.',
@@ -1613,61 +1631,63 @@ class _DescriptorBanks extends StatelessWidget {
               ConsoleKeys(
                 fill: true,
                 children: [
-              for (final kind in archive.kinds)
-                if (kind.slotMin != null && kind.slotMax != null)
-                  btn(
-                    'Export ${kind.label}',
-                    guard(() async {
-                      final input = await onSlotName(
-                        'Export ${kind.label}',
-                        kind.slotMin!,
-                        kind.slotMax!,
-                      );
-                      if (input == null || !context.mounted) return;
-                      await onAction({
-                        'op': archive.exportOp,
-                        'kind': kind.id,
-                        'slot': input['slot'],
-                      });
-                    }),
-                  )
-                else
-                  btn(
-                    'Export ${kind.label}',
-                    guard(() => onAction({'op': archive.exportOp, 'kind': kind.id})),
-                  ),
-              if (view.supports(archive.inspectOp))
-                btn(
-                  'Check a file',
-                  guard(() async {
-                    final doc = await onArchivePaste(
-                      'Check a file',
-                    );
-                    if (doc == null || !context.mounted) return;
-                    await onAction({'op': archive.inspectOp, 'archive': doc});
-                  }),
-                ),
-              if (writable && view.supports(archive.importOp))
-                btn(
-                  'Import a file',
-                  guard(() async {
-                    final doc = await onArchivePaste(
-                      'Import to the mixer',
-                    );
-                    if (doc == null || !context.mounted) return;
-                    await onConfirm(
-                      {'op': archive.importOp, 'archive': doc},
-                      archive.importConfirmTitle,
-                      archive.importConfirmMessage,
-                    );
-                  }),
-                ),
+                  for (final kind in archive.kinds)
+                    btn(
+                      'Export ${kind.label}',
+                      guard(() async {
+                        int? slot;
+                        if (kind.slotMin case final min?) {
+                          final input = await onSlotName(
+                            'Export ${kind.label}',
+                            min,
+                            kind.slotMax!,
+                          );
+                          if (input == null) return;
+                          slot = input['slot'] as int;
+                        }
+                        await onExport(kind, slot);
+                      }),
+                    ),
+                  btn('Import a file', guard(() => onImport(archive))),
                 ],
               ),
+              if (backups.isNotEmpty)
+                ConsoleSectionColumn(
+                  children: [
+                    for (final backup in backups)
+                      _BankRow(
+                        label: _backupLabel(context, backup),
+                        actions: [
+                          (
+                            label: 'Put back',
+                            run: (_) => onPutBack(
+                              backup,
+                              _backupLabel(context, backup),
+                            ),
+                          ),
+                        ],
+                        enabled: ready,
+                      ),
+                  ],
+                ),
             ],
           ),
       ],
     );
+  }
+
+  String _backupLabel(BuildContext context, MixerFileBackup backup) {
+    final words = MaterialLocalizations.of(context);
+    final time = words.formatTimeOfDay(
+      TimeOfDay.fromDateTime(backup.at),
+      alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+    );
+    final day = DateUtils.isSameDay(backup.at, DateTime.now())
+        ? 'Today'
+        : words.formatShortMonthDay(backup.at);
+    final file = backup.file;
+    return '$day $time, before '
+        '${file == null ? 'putting back' : 'importing $file'}';
   }
 }
 

@@ -34,8 +34,9 @@ mixin _AppStoreNativeLibrary on _AppStoreContext {
   Future<Map<String, dynamic>> requestNativeLibrary(
     Object owner,
     Map<String, dynamic> action,
-    NativeLibraryVm? expected,
-  ) async {
+    NativeLibraryVm? expected, {
+    Duration patience = const Duration(seconds: 20),
+  }) async {
     final epoch = engine.syncEpoch;
     if (!engine.connected || epoch == null) {
       return {
@@ -52,7 +53,7 @@ mixin _AppStoreNativeLibrary on _AppStoreContext {
       epoch,
       controlAccessEpoch,
       action['op'] as String,
-      _nowMs() + 20000,
+      _nowMs() + patience.inMilliseconds,
     );
     _nativeRequests[id] = request;
     // One send, no coalescer, offline queue, retry or optimistic inventory.
