@@ -508,6 +508,8 @@ struct Known {
     changed: Option<(Instant, Instant)>,
     /// How many times it is being saved.
     saving: u32,
+    /// Its newest settings went with a crash, since saving was last asked for.
+    lost: bool,
     /// The saved settings could not be loaded. They stay as they are until
     /// the user changes something.
     guarded: bool,
@@ -532,8 +534,14 @@ impl Known {
             && (!self.guarded || self.by_user)
     }
 
+    /// After saving was asked for.
+    fn is_not_saved(&self) -> bool {
+        self.unsaved() || self.saving > 0 || self.lost
+    }
+
     /// The plugin is started again.
     fn restart(&mut self) {
+        self.lost |= self.unsaved();
         self.status = SlotStatus::default();
         self.changed = None;
         self.params.clear();
@@ -973,7 +981,7 @@ impl Service {
                 }
                 self.write_racks();
                 let slots = self.slots.iter().filter(|_| here);
-                let slots = slots.filter(|(_, known)| known.unsaved() || known.saving > 0);
+                let slots = slots.filter(|(_, known)| known.is_not_saved());
                 let names = slots.filter_map(|(id, _)| Some(&self.rack.slot(id)?.1.plugin.name));
                 let names: BTreeSet<&String> = names.collect();
                 let written = match &scope {
@@ -1119,7 +1127,7 @@ impl Service {
             }
         }
         let mut known = slots.iter().filter_map(|slot| self.slots.get(slot));
-        if known.any(|known| known.unsaved() || known.saving > 0) {
+        if known.any(Known::is_not_saved) {
             return Err("The settings of a plugin could not be saved.".into());
         }
         Ok(())
@@ -2038,11 +2046,14 @@ impl Service {
     /// Save what has changed, in all slots or in some; `unknown` also saves
     /// settings that were never saved. Returns the slots that are being saved.
     fn flush(&mut self, only: Option<&[String]>, unknown: bool) -> Vec<String> {
-        let wanted = |slot: &Slot| only.is_none_or(|only| only.contains(&slot.id));
+        let wanted = |slot: &String| only.is_none_or(|only| only.contains(slot));
+        for (_, known) in self.slots.iter_mut().filter(|(slot, _)| wanted(slot)) {
+            known.lost = false;
+        }
         let mut slots = Vec::new();
         for running in self.running.values() {
             if let Some(host) = running.host {
-                let told = running.told.iter().filter(|slot| wanted(slot));
+                let told = running.told.iter().filter(|slot| wanted(&slot.id));
                 slots.extend(told.map(|slot| (slot.clone(), (host, running.number))));
             }
         }
