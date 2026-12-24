@@ -24,17 +24,43 @@ mixin _AppStoreAssignments on _AppStoreContext {
     }
     if (id == 'lr_assign') return _mainMixName(_primaryMainTarget);
     final member = _membership.firstMatch(id)!;
+    if (_dcaWord case final word?) return '$word ${member[1]}';
+    final label = engine.parameterMetadata[id]?['label'] as String?;
+    final identity = 'Control group ${member[1]}';
+    return label == null || label == id ? identity : '$identity, $label';
+  }
+
+  /// What the DCAs are called here, such as VCA. Null where the mixer has no
+  /// word for them.
+  String? get _dcaWord {
     final prefix = engine.topology
         .where((family) => family['kind'] == 'dca')
         .map((family) => family['name_prefix'])
         .whereType<String>()
         .firstOrNull;
-    if (prefix != null && prefix.isNotEmpty) {
-      return '$prefix ${member[1]}';
+    return prefix == null || prefix.isEmpty ? null : prefix;
+  }
+
+  /// The number of a DCA, or the name someone gave it.
+  String _dcaShort(int number) {
+    var left = number - 1;
+    for (final family in engine.topology.where((f) => f['kind'] == 'dca')) {
+      final count = (family['count'] as num).toInt();
+      if (left >= count) {
+        left -= count;
+        continue;
+      }
+      final ch = (family['first'] as num).toInt() + left;
+      final strip = engine.strips.where((s) => s.ch == ch).firstOrNull;
+      if (strip == null) break;
+      final name = strip.name.trim();
+      final own = RegExp(
+        '^(${RegExp.escape(_dcaWord ?? 'DCA')}|DCA)?\\s*0*$number\$',
+        caseSensitive: false,
+      );
+      return name.isEmpty || own.hasMatch(name) ? '$number' : name;
     }
-    final label = engine.parameterMetadata[id]?['label'] as String?;
-    final identity = 'Control group ${member[1]}';
-    return label == null || label == id ? identity : '$identity, $label';
+    return '$number';
   }
 
   bool _assignmentParamApplies(ChannelNameTarget target, String id) {
@@ -61,29 +87,52 @@ mixin _AppStoreAssignments on _AppStoreContext {
     bool includeUnknown = false,
   }) {
     if (!engine.capsReady) return const [];
-    final fields = engine.supportedParams
-        .where((id) => id == 'lr_assign' || _membership.hasMatch(id))
-        .toList()
-      ..sort();
+    bool offered(String id) =>
+        _assignmentParamApplies(target, id) &&
+        (includeUnknown ||
+            _accessParamAllowed(target.channel, id) &&
+                assignmentForChannel(target, id) != null);
+    final dcas = [
+      for (final id in engine.supportedParams)
+        if (_membership.firstMatch(id) case final match?)
+          (int.parse(match[1]!), id),
+    ]..sort((a, b) => a.$1.compareTo(b.$1));
     return [
-      for (final id in fields)
-        if (_assignmentParamApplies(target, id) &&
-            (includeUnknown || _accessParamAllowed(target.channel, id)) &&
-            (includeUnknown || assignmentForChannel(target, id) != null))
+      for (final (number, id) in dcas)
+        if (offered(id))
           ChannelAssignmentChoice(
             id,
             _assignmentLabel(id),
+            kind: _dcaWord ?? 'DCA',
+            short: _dcaShort(number),
           ),
       // Group capability counts alone do not imply this strip is assignable:
       // require its membership snapshot, including false, from the backend.
-      for (var g = 0; g < engine.subgroupCount; g++)
-        if (engine.subgroupAssign.containsKey('${target.channel}:$g') &&
-            (includeUnknown || _groupOpen(target.key, 'subgroup', g)))
-          ChannelAssignmentChoice('subgroup:$g', 'Subgroup ${g + 1}'),
       for (var g = 0; g < engine.muteGroupCount; g++)
         if (engine.muteGroupAssign.containsKey('${target.channel}:$g') &&
             (includeUnknown || _groupOpen(target.key, 'mgroup', g)))
-          ChannelAssignmentChoice('mute_group:$g', engine.muteGroupLabel(g)),
+          ChannelAssignmentChoice(
+            'mute_group:$g',
+            _assignmentLabel('mute_group:$g'),
+            kind: 'Mute groups',
+            short: engine.muteGroupLabel(g),
+          ),
+      if (engine.supportedParams.contains('lr_assign') && offered('lr_assign'))
+        ChannelAssignmentChoice(
+          'lr_assign',
+          _assignmentLabel('lr_assign'),
+          kind: 'Outputs',
+          short: _assignmentLabel('lr_assign'),
+        ),
+      for (var g = 0; g < engine.subgroupCount; g++)
+        if (engine.subgroupAssign.containsKey('${target.channel}:$g') &&
+            (includeUnknown || _groupOpen(target.key, 'subgroup', g)))
+          ChannelAssignmentChoice(
+            'subgroup:$g',
+            'Subgroup ${g + 1}',
+            kind: 'Outputs',
+            short: 'Subgroup ${g + 1}',
+          ),
     ];
   }
 
@@ -126,7 +175,7 @@ mixin _AppStoreAssignments on _AppStoreContext {
         !engine.strips.any(
           (s) => s.ch == target.channel && s.key == target.key,
         )) {
-      return 'Connection or channel changed. Reopen Quick Assign.';
+      return 'Connection or channel changed. Reopen Assign.';
     }
     if (!assignmentsForChannel(target).any((c) => c.id == id) ||
         assignmentForChannel(target, id) == null) {

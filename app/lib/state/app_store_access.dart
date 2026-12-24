@@ -1119,7 +1119,7 @@ mixin _AppStoreAccess on _AppStoreContext {
       'Access limits changed. Reopen this control.',
     );
     _interruptAssignmentEdit(
-      'Access limits changed. Reopen Quick Assign.',
+      'Access limits changed. Reopen Assign.',
     );
     _interruptInputLink();
     _failNameEdits('Access limits changed. Reopen the name editor.');

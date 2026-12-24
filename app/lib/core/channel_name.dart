@@ -92,7 +92,15 @@ List<ChannelColorChoice> channelColorChoices(Map<String, dynamic>? metadata) {
 /// A supported membership action; IDs are supplied by the store, not the UI.
 class ChannelAssignmentChoice {
   final String id, label;
-  const ChannelAssignmentChoice(this.id, this.label);
+
+  /// The heading of its kind, and what it is called under that.
+  final String kind, short;
+  const ChannelAssignmentChoice(
+    this.id,
+    this.label, {
+    required this.kind,
+    required this.short,
+  });
 }
 
 /// A matching state observation is not a correlated command receipt.
