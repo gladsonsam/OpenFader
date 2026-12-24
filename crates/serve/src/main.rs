@@ -45,8 +45,38 @@ Options:
   -h, --help       print this help
 ";
 
+/// Each connection of another device takes two files, and a recording one for
+/// each channel. Some systems allow a program only 256 unless it asks for more.
+#[cfg(unix)]
+fn allow_more_files() {
+    const WANTED: libc::rlim_t = 4096;
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: both calls get a valid structure that outlives them.
+    let done = unsafe {
+        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) != 0 {
+            false
+        } else if limit.rlim_cur >= WANTED.min(limit.rlim_max) {
+            true
+        } else {
+            limit.rlim_cur = WANTED.min(limit.rlim_max);
+            libc::setrlimit(libc::RLIMIT_NOFILE, &limit) == 0
+        }
+    };
+    if !done {
+        eprintln!(
+            "openfader-serve: could not ask for more open files: {}",
+            std::io::Error::last_os_error()
+        );
+    }
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    #[cfg(unix)]
+    allow_more_files();
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let desktop_host = argv.iter().any(|arg| arg == "--desktop-host");
     if desktop_host && argv.len() != 1 {
