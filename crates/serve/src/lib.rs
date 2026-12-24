@@ -1228,13 +1228,15 @@ fn pack_peaks(peaks: &[[f32; 2]]) -> String {
     text
 }
 /// Run blocking take analysis on a bounded worker pool; `kind` names the
-/// worker in the busy and failure replies.
+/// worker in the busy and failure replies. Several devices that open a take at
+/// once wait for each other, for less time than the app waits.
 async fn take_worker<T: Send + 'static, E: std::fmt::Display + Send + 'static>(
     limit: &'static tokio::sync::Semaphore,
     kind: &str,
     work: impl FnOnce() -> Result<T, E> + Send + 'static,
 ) -> Result<T, (StatusCode, Json<serde_json::Value>)> {
-    let Ok(permit) = limit.try_acquire() else {
+    let turn = tokio::time::timeout(Duration::from_secs(2), limit.acquire()).await;
+    let Ok(Ok(permit)) = turn else {
         return Err(error_reply(
             StatusCode::SERVICE_UNAVAILABLE,
             format!("{kind} workers busy"),
