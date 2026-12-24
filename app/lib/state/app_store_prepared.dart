@@ -4,6 +4,7 @@ abstract interface class _AppStorePreparedContract
     implements PreparedShowStore {
   void _pollPrepared(double now);
   void _receivePrepared(Map<String, dynamic> frame);
+  void _interruptPrepared(String message);
 }
 
 class _PreparedRequest {
@@ -593,10 +594,15 @@ mixin _AppStorePrepared on _AppStoreContext {
     }
   }
 
+  @override
+  void _interruptPrepared(String message) {
+    for (final id in _pendingPrepared.keys.toList()) {
+      _failPrepared(id, message);
+    }
+  }
+
   void _closePrepared() {
     _preparedClosed = true;
-    for (final id in _pendingPrepared.keys.toList()) {
-      _failPrepared(id, 'The engine was closed.');
-    }
+    _interruptPrepared('The engine was closed.');
   }
 }

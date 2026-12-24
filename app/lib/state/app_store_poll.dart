@@ -341,6 +341,7 @@ mixin _AppStorePoll on _AppStoreContext {
         // Replies from the previous socket cannot resolve this attachment.
         _libraryRequests.clear();
         _libraryRecalls.clear();
+        _interruptPrepared('The connection changed. Check the mixer.');
         _libraryGeneration++;
       }
       dirty = true;
