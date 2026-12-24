@@ -6,10 +6,13 @@ import 'output_presets.dart';
 List<DestinationControlVm> outputGeqBands(
   Iterable<DestinationControlVm> controls,
 ) => List.unmodifiable(
-  controls.where(
-    (c) => c.surface == 'output_geq' && RegExp(r'^geq\d+_gain$').hasMatch(c.id),
-  ),
+  controls.where((c) => isOutputGeqBand(c.surface, c.id)),
 );
+
+final _bandId = RegExp(r'^geq\d+_gain$');
+
+bool isOutputGeqBand(Object? surface, Object? id) =>
+    surface == 'output_geq' && id is String && _bandId.hasMatch(id);
 
 String? outputGeqDraftError(OutputPresetTarget target) {
   final bands = outputGeqBands(target.controls);

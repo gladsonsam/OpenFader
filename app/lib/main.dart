@@ -130,20 +130,20 @@ class OpenfaderApp extends StatelessWidget {
         final brightness = PrefsService.instance.appearance == 'light'
             ? Brightness.light
             : Brightness.dark;
-        ThemeData theme({bool contrast = false}) =>
-            u4Theme(
-              brightness: brightness,
-              accent: PrefsService.instance.accent,
-              contrast: contrast || PrefsService.instance.highContrast,
-              largeTargets: PrefsService.instance.largeTargets,
-            ).copyWith(visualDensity: density);
+        final theme = u4Theme(
+          brightness: brightness,
+          accent: PrefsService.instance.accent,
+          contrast:
+              PrefsService.instance.highContrast ||
+              // Asked for by the device.
+              MediaQuery.highContrastOf(context),
+          largeTargets: PrefsService.instance.largeTargets,
+        ).copyWith(visualDensity: density);
         return MaterialApp(
           navigatorKey: desktop?.navigatorKey,
           title: 'OpenFader',
           debugShowCheckedModeBanner: false,
-          theme: theme(),
-          // Asked for by the device.
-          highContrastTheme: theme(contrast: true),
+          theme: theme,
           themeAnimationDuration: Duration.zero,
           builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
             value: brightness == Brightness.light
