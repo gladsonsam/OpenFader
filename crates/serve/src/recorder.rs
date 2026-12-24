@@ -847,6 +847,14 @@ fn take_transfer(
                 .ok_or("tracks must be a list of numbers")?,
         ),
     };
+    let split = match &args["split"] {
+        Value::Null => false,
+        value => value.as_bool().ok_or("split must be true or false")?,
+    };
+    if split && (range.is_some() || !matches!((action, format), ("export_take", "tracks" | "mix")))
+    {
+        return Err("only a whole take can be split at its markers".into());
+    }
     // Nobody shall take a whole copy for the part that was asked for.
     if range.is_some() && !matches!((action, format), ("export_take", "tracks" | "mix"))
         || tracks.is_some() && (action, format) != ("export_take", "mix")
@@ -862,6 +870,16 @@ fn take_transfer(
         ("import_take", "tracks") => (Box::new(transfer::import_tracks), file, take),
         ("export_take", "wav") => (Box::new(transfer::export_wav), take, file),
         ("export_take", "native") => (Box::new(transfer::copy_take), take, file),
+        ("export_take", "tracks" | "mix") if split => {
+            let mix = format == "mix";
+            (
+                Box::new(move |from: &Path, to: &Path| {
+                    transfer::export_marked(from, to, mix, tracks.as_deref())
+                }),
+                take,
+                file,
+            )
+        }
         ("export_take", "tracks") => (
             Box::new(move |from: &Path, to: &Path| {
                 transfer::export_tracks_between(from, to, range)
@@ -2072,7 +2090,7 @@ async fn worker_with_config(
                             o.insert("recording_reason".into(), json!(recording_reason));
                             o.insert(
                                 "capabilities".into(),
-                                json!({"recording":recording_reason.is_none(),"soundcheck":cached_backend.as_ref().is_some_and(|(_, available)| *available), "prepare_playback":backend.is_some() || backend_task.is_some(), "listen":backend.is_some() || backend_task.is_some(), "play": backend.is_some(), "pause": backend.is_some(), "seek": backend.is_some() || backend_task.is_some(), "loop": backend.is_some() || backend_task.is_some(), "start_at": backend.is_some() || backend_task.is_some(), "track_mix": backend.is_some() || backend_task.is_some(), "export_part": true, "monitor": cfg!(windows)}),
+                                json!({"recording":recording_reason.is_none(),"soundcheck":cached_backend.as_ref().is_some_and(|(_, available)| *available), "prepare_playback":backend.is_some() || backend_task.is_some(), "listen":backend.is_some() || backend_task.is_some(), "play": backend.is_some(), "pause": backend.is_some(), "seek": backend.is_some() || backend_task.is_some(), "loop": backend.is_some() || backend_task.is_some(), "start_at": backend.is_some() || backend_task.is_some(), "track_mix": backend.is_some() || backend_task.is_some(), "export_part": true, "export_split": true, "monitor": cfg!(windows)}),
                             );
                         }
                         v

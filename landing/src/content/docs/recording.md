@@ -122,11 +122,13 @@ After you go to a control with Tab, Space and the arrows work on that control un
 
 1. If a soundcheck is running, tap **Return to live**. If you are listening to a take, tap **Close**.
 2. Tap the name of the take to open **Takes**, tap the take and tap **Export**.
-3. If you marked a **Loop range** in this take, choose whether to export that part or the **Whole take**. This is how to get one song out of a long take.
+3. If you marked a **Loop range** in this take, choose whether to export that part or the **Whole take**. This is how to get one song out of a long take. If the take has markers, **By marker** exports every part between two markers at once.
 4. Choose **Separate tracks** for one WAV file per channel, or **Stereo mix** for one stereo WAV file.
 5. Pick a folder and wait for the message that the take is exported. Long takes can take several minutes. **Cancel** beside the progress ends the export and removes what was written.
 
 The file or folder is named after the day, the time and the take, for example **2026-12-20 10-02 Take 1 mix.wav**. Separate tracks carry the number and name of the channel, for example **01 Kick.wav**. Keep these names if you want to import the folder again. Older versions of OpenFader cannot import it.
+
+**By marker** makes one folder. Each part in it has the number and name of the marker it starts at, for example **03 Second song.wav**, and what comes before the first marker is **00 Start**. With **Separate tracks** each part is a folder of its own that can be imported. All parts of a stereo mix keep the same level against each other.
 
 Stereo mix combines the tracks at equal level, centered. Tracks you muted are left out. If you soloed tracks, only those are in it. Separate tracks always include all of them. If the combined signal would clip, OpenFader reduces the level of the entire mix to prevent clipping. It does not include the mixer's live fader settings, EQ, dynamics or effects. It does not assume any recorded channel is a master output.
 

@@ -35,6 +35,10 @@ export 'recorder_undo.dart';
 
 part 'recorder_snapshot.dart';
 
+/// What of a take is exported: the marked part, all of it, or all of it with a
+/// new file at each marker.
+enum _ExportPart { marked, whole, split }
+
 /// A place in a take, such as the start of a song. The [label] can be empty.
 class RecorderMarker {
   const RecorderMarker({
@@ -923,6 +927,7 @@ class _RecorderPageState extends State<RecorderPage> {
 
   bool _transferring = false;
   bool _transferStopped = false;
+  bool _openingExport = false;
   String? _transferLabel;
 
   /// The copy may have been started before this page was opened.
@@ -1173,7 +1178,21 @@ class _RecorderPageState extends State<RecorderPage> {
         ? _heardTracks(takeId!)
         : (const <int>[], null);
     final marked = exportsPart ? store.ranges[takeId] : null;
-    var range = marked;
+    // The recorder reads them itself. This only tells whether there are any.
+    final canSplit =
+        exportsPart && caps is Map && caps['export_split'] == true;
+    if (canSplit) {
+      if (_openingExport) return;
+      _openingExport = true;
+      try {
+        await store.readMarkers(takeId!);
+      } finally {
+        _openingExport = false;
+      }
+      if (!mounted) return;
+    }
+    final splits = canSplit && store.markersOf(takeId).isNotEmpty;
+    var part = marked == null ? _ExportPart.whole : _ExportPart.marked;
     String? times;
     if (marked != null) {
       final take = store.takes.where((t) => t['id'] == takeId).firstOrNull;
@@ -1183,21 +1202,24 @@ class _RecorderPageState extends State<RecorderPage> {
             '${_formatTime(marked.$1 / rate, decimals: 0)} to '
             '${_formatTime(marked.$2 / rate, decimals: 0)}';
       } else {
-        range = null;
+        part = _ExportPart.whole;
       }
     }
     final format = await showConsoleSelection<String>(
       context,
       title: importing ? 'Import take' : 'Export take',
-      header: times == null
+      header: times == null && !splits
           ? null
           : StatefulBuilder(
-              builder: (context, setPart) => ConsoleChoicesRow<bool>(
+              builder: (context, setPart) => ConsoleChoicesRow<_ExportPart>(
                 label: 'Part',
-                options: [(true, times!), (false, 'Whole take')],
-                selected: range != null,
-                onSelected: (part) =>
-                    setPart(() => range = part ? marked : null),
+                options: [
+                  if (times != null) (_ExportPart.marked, times),
+                  (_ExportPart.whole, 'Whole take'),
+                  if (splits) (_ExportPart.split, 'By marker'),
+                ],
+                selected: part,
+                onSelected: (chosen) => setPart(() => part = chosen),
               ),
             ),
       options: importing
@@ -1235,6 +1257,8 @@ class _RecorderPageState extends State<RecorderPage> {
             ],
     );
     if (!mounted || format == null) return;
+    final range = part == _ExportPart.marked ? marked : null;
+    final split = part == _ExportPart.split;
     String? selected;
     try {
       if (importing && format == 'wav') {
@@ -1288,7 +1312,7 @@ class _RecorderPageState extends State<RecorderPage> {
         ].join(' ');
         final filename = switch (format) {
           'wav' => '$stem.wav',
-          'mix' => '$stem mix.wav',
+          'mix' => split ? '$stem mix' : '$stem mix.wav',
           'tracks' => '$stem tracks',
           _ => '$stem take',
         };
@@ -1347,6 +1371,7 @@ class _RecorderPageState extends State<RecorderPage> {
             'start_frame': start,
             'end_frame': end,
           },
+          if (split) 'split': true,
           if (format == 'mix' && unheard != null) 'tracks': heard,
         },
       );
