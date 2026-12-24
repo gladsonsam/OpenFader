@@ -126,6 +126,9 @@ abstract final class AppDesign {
   /// Below this height the faders need every row they can get.
   static const shortHeight = 480.0;
 
+  /// From here a strip has room for a larger icon and name.
+  static const tallHeight = 1000.0;
+
   /// A phone on its side: short, but wide enough for the sidebar.
   static bool landscapePhone(Size size) =>
       size.height < shortHeight && size.width >= narrowBreakpoint;

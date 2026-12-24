@@ -14,7 +14,8 @@ import 'processing.dart';
 enum StripNameSize {
   small,
   roomy,
-  large;
+  large,
+  tall;
 
   bool operator >(StripNameSize other) => index > other.index;
   bool operator <(StripNameSize other) => index < other.index;
@@ -94,7 +95,7 @@ class StripPlan {
     required StripPlan Function(StripLayout, StripNameSize most) plan,
   }) {
     final plans = [
-      for (final layout in layouts) plan(layout, StripNameSize.large),
+      for (final layout in layouts) plan(layout, StripNameSize.tall),
     ];
     final size = plans
         .map((plan) => plan.nameSize)
@@ -114,7 +115,7 @@ class StripPlan {
     required bool compact,
     required bool alone,
     required bool editing,
-    StripNameSize most = StripNameSize.large,
+    StripNameSize most = StripNameSize.tall,
   }) {
     final g = MixerGeometry(phone: compact, height: box.maxHeight);
     // On a phone on its side the height goes to the fader: no icon, and one
@@ -133,7 +134,10 @@ class StripPlan {
     final gap = shortSurface ? AppDesign.spaceXs : AppDesign.spaceSm;
     final previews = {...layout.previews};
     var sends = sendsOf(layout);
-    final fullRackHeight = (g.rackH * (3 / layout.faderWeight).clamp(.6, 1.5))
+    // A tall window gives its height to the name and the fader, not to the EQ.
+    final fullRackHeight =
+        (math.min(g.rackH, AppDesign.touchTarget * 3) *
+                (3 / layout.faderWeight).clamp(.6, 1.5))
         .clamp(
           MixerProcessingRack.fullMinHeight +
               (layout.showGainValue ? AppDesign.spaceMd : 0),
@@ -316,7 +320,24 @@ class StripPlan {
               largerNameReserve -
               roomyNameReserve,
         );
-    final (baseIdentityHeight, tapeHeight, nameFontSize) = largerIdentity
+    const tallIdentityHeight = largerIdentityHeight + AppDesign.spaceXl;
+    const tallNameHeight = AppDesign.controlHeight - AppDesign.spaceSm;
+    final tallIdentity =
+        largerIdentity &&
+        most > StripNameSize.large &&
+        box.maxHeight >= AppDesign.tallHeight &&
+        !faderNeedsSpace(
+          extraHeight +
+              tallIdentityHeight -
+              roomyIdentityHeight +
+              tallNameHeight -
+              largerNameHeight +
+              largerNameReserve -
+              roomyNameReserve,
+        );
+    final (baseIdentityHeight, tapeHeight, nameFontSize) = tallIdentity
+        ? (tallIdentityHeight, tallNameHeight, AppDesign.sectionTitle)
+        : largerIdentity
         ? (largerIdentityHeight, largerNameHeight, AppDesign.controlLabel)
         : roomy
         ? (roomyIdentityHeight, roomyNameHeight, AppDesign.controlLabel)
@@ -508,7 +529,9 @@ class StripPlan {
       meterLane: meterLane,
       faces: faces,
       limits: limits,
-      nameSize: largerIdentity
+      nameSize: tallIdentity
+          ? StripNameSize.tall
+          : largerIdentity
           ? StripNameSize.large
           : roomy
           ? StripNameSize.roomy
