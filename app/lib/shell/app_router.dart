@@ -37,7 +37,6 @@ import 'package:url_launcher/url_launcher.dart';
 import '../mixer/geometry.dart';
 
 import '../engine.dart';
-import '../ffi_engine.dart';
 import '../mixer/components/custom_button.dart'
     show buttonActionOn, runButtonAction;
 import '../mixer/components/midi_sheet.dart';
@@ -481,7 +480,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final recorder = _recorder.state['transport'];
     widget.desktop?.updateStatus(
       [
-        engine.connected ? 'Connected, ${engine.driver}' : 'Disconnected',
+        !engine.connected
+            ? 'Disconnected'
+            : engine.noMixer
+            ? 'Working offline'
+            : 'Connected, ${engine.linkName.isEmpty ? engine.model : engine.linkName}',
         if (recorder == 'recording') 'Recording',
         if (recorder == 'playing') 'Playing',
       ].join(', '),
@@ -4083,7 +4086,6 @@ class _EngineTagBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final err = isReal ? null : FfiEngine.lastError?.toString();
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
@@ -4102,7 +4104,7 @@ class _EngineTagBanner extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            isReal ? 'ENGINE: embedded openfader-engine (real)' : 'ENGINE: FAKE sim fallback - native lib missing, desk impossible',
+            isReal ? 'OpenFader is ready.' : 'A part of OpenFader is missing, so no mixer can be reached. Install it again.',
             style: AppDesign.text(
               color: isReal
                   ? ConsolePalette.of(context).onSuccessContainer
@@ -4111,17 +4113,6 @@ class _EngineTagBanner extends StatelessWidget {
               weight: FontWeight.w700,
             ),
           ),
-          if (err != null && err.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 2),
-              child: Text(
-                'FFI: $err',
-                style: AppDesign.text(
-                  color: ConsolePalette.of(context).onErrorContainer,
-                  size: AppDesign.minorText,
-                ),
-              ),
-            ),
         ],
       ),
     );
