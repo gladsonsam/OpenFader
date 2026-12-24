@@ -3142,10 +3142,12 @@ class _RecorderPageState extends State<RecorderPage> {
               !oneBar ||
               size.width >= AppDesign.settingsSidebarBreakpoint);
       // A narrow phone has no room for it beside the words, only More has.
-      final barMarker =
-          !tight ||
-          modes == null ||
-          !wordless && size.width >= _markerBreakpoint;
+      // On a small tablet the key that ends a soundcheck takes its place.
+      final barMarker = tight
+          ? modes == null || !wordless && size.width >= _markerBreakpoint
+          : !(oneBar &&
+                barSoundcheck &&
+                size.width < AppDesign.settingsSidebarBreakpoint);
       void openTools(BuildContext anchor, [Offset? ofTakeAt]) => _openTools(
         anchor,
         ofTakeAt: ofTakeAt,
