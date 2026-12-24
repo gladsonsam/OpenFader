@@ -355,6 +355,8 @@ pub struct Engine {
     known_frames: std::sync::Mutex<known_frames::KnownFrames>,
     checking_desk: AtomicBool,
     repair_dirty: AtomicBool,
+    /// Many strips changed. The search for changes looks at all of them now.
+    look_again: AtomicBool,
     /// Consecutive control-health query failures (see
     /// [`Engine::measure_latency`]): the `link` holds `connected` until
     /// [`POLL_TIMEOUT_STRIKES`] in a row, one lost datagram on venue wifi
@@ -623,6 +625,7 @@ impl Engine {
             known_frames: std::sync::Mutex::default(),
             checking_desk: AtomicBool::new(false),
             repair_dirty: AtomicBool::new(false),
+            look_again: AtomicBool::new(false),
             health_strikes: AtomicU8::new(0),
             silent: AtomicBool::new(false),
             awake_at: std::sync::Mutex::new(std::time::SystemTime::now()),

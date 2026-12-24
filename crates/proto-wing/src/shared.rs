@@ -1,6 +1,6 @@
-//! Monitor, talkback, oscillator, USB player and automix groups of a WING. The mixer describes
-//! each of these settings itself, so only what it has is offered, with its own
-//! range.
+//! Monitor, talkback, oscillator, USB player and automix groups of a WING, and
+//! the switches for all DCAs and all inputs. The mixer describes each of these
+//! settings itself, so only what it has is offered, with its own range.
 use crate::{
     console_metadata::{child, encode, readback_agrees, value_of},
     native::{self, Definition, Kind},
@@ -30,8 +30,14 @@ const OUTPUT: &[Named] = &[
     LEVEL,
     (&["src"], "source", "Source"),
     (&["dim"], "dim_gain", "Dim gain"),
+    (&["pfldim"], "dim_pfl", "Dim on PFL"),
+    (&["lim"], "limiter", "Limiter"),
 ];
-const TALK: &[Named] = &[(&["$on"], "enable", "Talk")];
+const TALK: &[Named] = &[
+    (&["$on"], "enable", "Talk"),
+    (&["busdim"], "dim_buses", "Dim buses"),
+    (&["mondim"], "dim_monitor", "Dim monitor"),
+];
 const OSCILLATOR: &[Named] = &[
     (&["lvl"], "level", "Level"),
     (&["mode"], "waveform", "Waveform"),
@@ -47,6 +53,10 @@ const GROUPS: &[Group] = &[
             (&["$dim"], "dim", "Dim"),
             (&["$mono"], "mono", "Mono"),
             (&["mute"], "mute", "Mute"),
+            (&["chtap"], "channel_mode", "Channel solo"),
+            (&["bustap"], "bus_mode", "Bus solo"),
+            (&["maintap"], "main_mode", "Main solo"),
+            (&["mtxtap"], "matrix_mode", "Matrix solo"),
         ],
     ),
     (
@@ -89,9 +99,42 @@ const GROUPS: &[Group] = &[
             (&["y"], "enable_y", "Enable Y"),
         ],
     ),
+    (
+        "/cfg",
+        "mutes",
+        "Mutes",
+        &[(&["dcamgrp"], "dca_mute", "DCAs as mute groups")],
+    ),
+    (
+        "/io",
+        INPUTS,
+        "Inputs",
+        &[(&["altsw"], "alternate", "Alternate inputs")],
+    ),
 ];
 
-const ROOTS: [&str; 4] = ["/cfg/", "/$ctl/cfg/", "/io/in/OSC/", "/play/"];
+/// Switches the input of many channels at once.
+const INPUTS: &str = "inputs";
+
+/// What the app asks before it changes a setting of this target.
+const QUESTIONS: [(&str, &str); 2] = [
+    (
+        "mutes",
+        "Muting a DCA then mutes its channels like a mute group. This can change what is muted now.",
+    ),
+    (
+        INPUTS,
+        "Switches the input of every channel that has Auto alternate source on. This is heard at once.",
+    ),
+];
+
+const ROOTS: [&str; 5] = [
+    "/cfg/",
+    "/$ctl/cfg/",
+    "/io/in/OSC/",
+    "/io/altsw",
+    "/play/",
+];
 
 const PLAYER_NODE: &str = "/play";
 const PLAYER: (&str, &str) = ("player", "USB player");
@@ -275,6 +318,9 @@ impl Desk for SharedDesk {
                 if *id == "enable" {
                     setting.control.gesture = Some("talkback");
                 }
+                if let Some((_, question)) = QUESTIONS.iter().find(|(of, _)| of == target) {
+                    setting.control.description = (*question).into();
+                }
                 found.extend(self.offer(setting, def));
             }
             if *node == PLAYER_NODE {
@@ -356,6 +402,11 @@ pub fn monitor_page() -> MonitorPage {
 }
 
 impl WingDriver {
+    /// Whether a shared setting changes what channels show.
+    pub fn shared_changes_channels(target: &str) -> bool {
+        target == INPUTS
+    }
+
     /// Follow what the mixer reports by itself.
     pub(crate) fn note_shared(&self) -> impl Fn(Instant, &OscMessage) + Send + 'static {
         let (shared, defs) = (self.shared.clone(), self.shared_defs.clone());
@@ -396,7 +447,9 @@ impl WingDriver {
             .shared
             .write(&desk, (target, id), value, expected, snapshot)
             .await;
-        // The browser of all settings must not trust what it read before.
+        // Neither what was read during the change nor what the browser of all
+        // settings read before can be trusted.
+        self.shared_reads.forget_recent();
         self.native_revision.fetch_add(1, Ordering::AcqRel);
         written
     }
