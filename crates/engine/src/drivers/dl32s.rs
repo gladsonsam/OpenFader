@@ -23,6 +23,9 @@ impl_dyn_driver!(openfader_proto_dl32s::Dl32sDriver {
     fn discovered_name(&self, device: &openfader_transport::discovery::DiscoveredDevice) -> String {
         if device.raw.trim().is_empty() { "Mackie DL mixer".into() } else { device.raw.clone() }
     }
+    fn connection_ended(&self) -> bool {
+        Self::connection_ended(self)
+    }
     fn silent_for(&self) -> std::time::Duration {
         Self::silent_for(self)
     }

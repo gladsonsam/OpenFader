@@ -709,8 +709,7 @@ impl Engine {
                     };
                     if asked {
                         engine.run_link_check().await;
-                        // Whoever asked does not wait for the next attempt.
-                        revival = link::Revival::default();
+                        revival.now();
                     } else {
                         engine.publish_link().await;
                     }

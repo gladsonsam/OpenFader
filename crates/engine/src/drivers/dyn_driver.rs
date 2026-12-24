@@ -81,6 +81,11 @@ pub trait DynDriver: Send + Sync {
     /// has to renew its meter streams lets them end meanwhile, unless they are
     /// how it notices that the mixer is gone. Called again and again.
     fn rest_meters(&self, _rest: bool) {}
+    /// Whether this session certainly cannot come back: its connection is
+    /// closed, or this device has another address now. False when nobody knows.
+    fn connection_ended(&self) -> bool {
+        false
+    }
     /// How long the mixer has left a request without any answer. Zero while
     /// packets come in, or when the provider cannot tell.
     fn silent_for(&self) -> std::time::Duration {

@@ -15,10 +15,16 @@ const REVIVE_ASK_NOW: Duration = Duration::from_millis(500);
 /// A mixer behind an address with a port of its own cannot be asked first. Its
 /// session gets this long to come back by itself.
 const REVIVE_BLIND: Duration = Duration::from_secs(8);
+/// A mixer that answers again gets this long to do so in the session in use,
+/// which is asked at least twice meanwhile. A new one forgets every value and
+/// closes what is open.
+const REVIVE_PATIENCE: Duration = Duration::from_secs(5);
 
 /// What is known about a lost connection that is to be made again.
 pub(super) struct Revival {
     lost: Option<Instant>,
+    /// Since when the mixer answers outside of the session.
+    answers: Option<Instant>,
     /// Not before this, after an attempt that failed.
     next: Option<Instant>,
     pause: openfader_transport::Backoff,
@@ -28,12 +34,22 @@ impl Default for Revival {
     fn default() -> Self {
         Self {
             lost: None,
+            answers: None,
             next: None,
             pause: openfader_transport::Backoff::new(
                 Duration::from_secs(2),
                 Duration::from_secs(30),
             ),
         }
+    }
+}
+
+impl Revival {
+    /// Whoever asked does not wait for the next attempt.
+    pub(super) fn now(&mut self) {
+        let fresh = Self::default();
+        self.next = fresh.next;
+        self.pause = fresh.pause;
     }
 }
 
@@ -390,8 +406,13 @@ impl Engine {
                 self.mixer_answers(REVIVE_ASK_NOW),
                 tokio::time::sleep(LINK_CHECK_PAUSE)
             );
-            // One lost packet is no dead session.
-            if strikes > 1 && answers && self.connection_lifecycle.idle() {
+            // One lost packet is no dead session, and a session that can come
+            // back gets the time for it.
+            if strikes > 1
+                && answers
+                && self.active_drv().connection_ended()
+                && self.connection_lifecycle.idle()
+            {
                 openfader_core::diagnostic!("engine: only the session is dead; connecting again");
                 self.redial(epoch).await;
                 break;
@@ -646,7 +667,8 @@ impl Engine {
 
     /// A session does not survive everything: its socket keeps the address that
     /// this device had when it was opened, and a closed connection stays
-    /// closed. When the mixer answers and the session does not, open a new one.
+    /// closed. Open a new one then, or when the mixer answers for some time and
+    /// the session still does not.
     /// This never gives up, and needs no client to ask for it.
     pub(super) async fn revive_link(&self, revival: &mut Revival) {
         if self.reads_suspended.load(Ordering::Acquire) || !self.connection_lifecycle.idle() {
@@ -667,12 +689,17 @@ impl Engine {
         if revival.next.is_some_and(|at| now < at) {
             return;
         }
-        let answers = if link.ip.parse::<IpAddr>().is_ok() {
-            self.mixer_answers(REVIVE_ASK).await
-        } else {
+        let ready = if link.ip.parse::<IpAddr>().is_err() {
             now.duration_since(lost) >= REVIVE_BLIND
+        } else if self.mixer_answers(REVIVE_ASK).await {
+            let since = *revival.answers.get_or_insert(now);
+            now.duration_since(since) >= REVIVE_PATIENCE
+        } else {
+            revival.answers = None;
+            return;
         };
-        if !answers || !self.connection_lifecycle.idle() {
+        let ready = ready || self.active_drv().connection_ended();
+        if !ready || !self.connection_lifecycle.idle() {
             return;
         }
         openfader_core::diagnostic!("engine: the mixer is back but the session is not; connecting again");

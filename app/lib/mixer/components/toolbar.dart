@@ -852,7 +852,7 @@ class MixerSilentLane extends StatelessWidget {
     this.onTap,
   });
 
-  static const _text = 'Mixer not answering';
+  static const text = 'Mixer not answering';
 
   @override
   Widget build(BuildContext context) {
@@ -867,7 +867,7 @@ class MixerSilentLane extends StatelessWidget {
         child: Semantics(
           liveRegion: true,
           button: onTap != null,
-          label: _text,
+          label: text,
           excludeSemantics: true,
           onTap: onTap,
           child: Material(
@@ -888,7 +888,7 @@ class MixerSilentLane extends StatelessWidget {
                     ),
                   Flexible(
                     child: Text(
-                      _text,
+                      text,
                       maxLines: 2,
                       textAlign: wide ? TextAlign.start : TextAlign.end,
                       overflow: TextOverflow.ellipsis,
