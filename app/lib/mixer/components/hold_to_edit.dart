@@ -12,11 +12,19 @@ class HoldToEdit extends StatefulWidget {
 
   final MixerController controller;
   final VoidCallback onEdit;
+
+  /// False where holding [child] has a meaning of its own.
+  final bool held;
+
+  /// Whether the second mouse button does it too.
+  final bool clicked;
   final Widget child;
   const HoldToEdit({
     super.key,
     required this.controller,
     required this.onEdit,
+    this.held = true,
+    this.clicked = false,
     required this.child,
   });
 
@@ -42,11 +50,17 @@ class _HoldToEditState extends State<HoldToEdit> {
       excludeFromSemantics: true,
       gestures: {
         // The child keeps a tap in progress when this comes or goes.
-        if (widget.controller.canHoldToEdit)
+        if (widget.held && widget.controller.canHoldToEdit)
           LongPressGestureRecognizer:
               GestureRecognizerFactoryWithHandlers<LongPressGestureRecognizer>(
                 () => LongPressGestureRecognizer(duration: HoldToEdit.delay),
                 (recognizer) => recognizer.onLongPress = _edit,
+              ),
+        if (widget.clicked && widget.controller.canHoldToEdit)
+          TapGestureRecognizer:
+              GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
+                TapGestureRecognizer.new,
+                (recognizer) => recognizer.onSecondaryTap = _edit,
               ),
       },
       child: widget.child,

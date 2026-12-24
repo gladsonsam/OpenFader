@@ -100,7 +100,7 @@ If a page has a channel the connected mixer does not have, that channel is left 
 
 **Edit mixer** changes what the mixer screen shows. The mix does not change while you edit. **Undo** and **Redo** step through your changes, **Cancel** drops them and **Done** keeps them.
 
-Hold a key in a bar or a page in the sidebar to start editing at that place.
+Hold a key in a bar, a page in the sidebar or a button of your own to start editing at that place.
 
 - **Strips:** choose what a strip shows. **This page** or **Every page** sets where it counts. **Start from** has ready-made strips: **Full**, **Essential**, **Monitor** and **Phone**.
 - **Channels:** choose the channels of the page and their order. **Add a space** puts a gap between strips.

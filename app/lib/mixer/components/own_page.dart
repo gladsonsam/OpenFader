@@ -671,7 +671,7 @@ class OwnPageState extends State<OwnPage> {
     final view = _keepPiece(index, tile, channel);
     final piece = switch (tile.control) {
       // Only to look at. On the others a hand rests, so they are held by the
-      // name, and buttons can act while they are held.
+      // name, and a button knows by itself whether it acts while it is held.
       PieceKind.meter || PieceKind.meters || PieceKind.eq => HoldToEdit(
         controller: controller,
         onEdit: () => edit.beginAtPiece(tile),

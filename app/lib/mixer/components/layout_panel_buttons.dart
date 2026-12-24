@@ -16,8 +16,25 @@ class _ButtonsTab extends StatelessWidget {
     child: const Icon(Icons.add),
   );
 
+  /// Offers what can be changed about the button a hold asked for, once it is
+  /// on screen.
+  void _arrive(BuildContext anchor, ButtonPlace place, CustomButton button) {
+    final edit = controller.edit;
+    final spot = (channel: null, row: null, key: null, button: button.id);
+    if (!edit.isAt(spot)) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!anchor.mounted || !edit.arrive(spot)) return;
+      await Scrollable.ensureVisible(anchor, alignment: .5);
+      if (anchor.mounted) {
+        await showButtonOptions(anchor, controller, place, button);
+      }
+    });
+  }
+
   Widget _tile(ButtonPlace place, CustomButton button, {String? on}) => Builder(
-    builder: (anchor) => _Tile(
+    builder: (anchor) {
+      _arrive(anchor, place, button);
+      return _Tile(
       label: [
         if (button.many) button.title,
         for (final action in button.steps) buttonActionLabel(action),
@@ -62,7 +79,8 @@ class _ButtonsTab extends StatelessWidget {
             const Icon(Icons.touch_app_outlined, size: AppDesign.iconSize),
         ],
       ),
-    ),
+    );
+    },
   );
 
   Widget _place(String label, ButtonPlace place) {

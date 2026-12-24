@@ -20,8 +20,14 @@ typedef _EditState = ({
   PageSize? size,
 });
 
-/// What an edit was opened at: a row of one strip, or a key of the bars.
-typedef EditSpot = ({String? channel, StripElement? row, BarItem? key});
+/// What an edit was opened at: a row of one strip, a key of the bars, or an own
+/// button by its id.
+typedef EditSpot = ({
+  String? channel,
+  StripElement? row,
+  BarItem? key,
+  String? button,
+});
 
 /// Edit mode of the mixer. Every change makes a new [MixerSetup]; undo and
 /// redo walk the list of them. Nothing here is sent to the mixer, and nothing
@@ -161,12 +167,21 @@ class LayoutEdit {
       return;
     }
     begin();
-    if (_active) _spot = (channel: channel.key, row: row, key: null);
+    if (!_active) return;
+    _spot = (channel: channel.key, row: row, key: null, button: null);
   }
 
   void beginAtKey(BarItem key) {
     begin(EditTab.bars);
-    if (_active) _spot = (channel: null, row: null, key: key);
+    if (!_active) return;
+    _spot = (channel: null, row: null, key: key, button: null);
+  }
+
+  /// For a button that is not a piece of its page.
+  void beginAtButton(String id) {
+    begin(EditTab.buttons);
+    if (!_active) return;
+    _spot = (channel: null, row: null, key: null, button: id);
   }
 
   int? _atPiece;

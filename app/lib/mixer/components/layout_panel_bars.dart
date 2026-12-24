@@ -711,7 +711,7 @@ class _BarZonesState extends State<_BarZones> {
 
   /// Offers the places of the key a hold asked for, once it is on screen.
   void _arrive(BuildContext anchor, BarItem item, String? note) {
-    final spot = (channel: null, row: null, key: item);
+    final spot = (channel: null, row: null, key: item, button: null);
     if (!edit.isAt(spot)) return;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!anchor.mounted || !edit.arrive(spot)) return;
