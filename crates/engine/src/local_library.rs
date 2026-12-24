@@ -75,7 +75,9 @@ const LIBRARY_VERSION_V1: u64 = 1;
 /// Generous explicit resource guards. Every bound ERRORS (never silent
 /// truncation); each is far above any real desk (largest topology: sim at
 /// 77 strips; 999 numbered slots is the protocol range itself).
-pub const MAX_FILE_BYTES: usize = 8 << 20;
+/// The file holds about 90 scenes of a large mixer. Every change copies the
+/// whole library in memory, so it must not grow without an end.
+pub const MAX_FILE_BYTES: usize = 16 << 20;
 pub const MAX_NUMBERED_SCENES: usize = 999;
 pub const MAX_SHOWS: usize = 512;
 pub const MAX_SCENES_PER_SHOW: usize = 512;
@@ -1809,8 +1811,7 @@ pub fn prepare_file(
 ) -> Result<PreparedFile, String> {
     validate_candidate(numbered, shows)?;
     let doc = build_library_doc(numbered, shows);
-    let bytes =
-        serde_json::to_vec_pretty(&doc).map_err(|e| format!("library serialize failed: {e}"))?;
+    let bytes = serde_json::to_vec(&doc).map_err(|e| format!("library serialize failed: {e}"))?;
     if bytes.len() > MAX_FILE_BYTES {
         return Err(format!(
             "Shows and snapshots together are too large to keep, the limit is {} MB",
