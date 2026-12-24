@@ -139,7 +139,7 @@ class RecorderMonitorController extends ChangeNotifier {
 
   /// Why per-input monitor settings cannot be changed now, or null.
   String? get editReason {
-    if (!store.connected) return noRecorderComputer;
+    if (!store.connected) return recorderGone(store);
     if (_outputs.isEmpty) {
       return _outputsError ?? 'The recorder computer has no output for monitoring.';
     }
@@ -247,7 +247,7 @@ class RecorderMonitorPanel extends StatelessWidget {
       final enabled = controller.monitoredCount;
       final ready = store.connected && enabled > 0 && endpoint != null;
       final startReason = !store.connected
-          ? noRecorderComputer
+          ? recorderGone(store)
           : config.channels.isEmpty
           ? 'Choose an audio interface with inputs.'
           : outputs.isEmpty

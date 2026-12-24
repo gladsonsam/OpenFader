@@ -100,6 +100,11 @@ abstract class RecorderStore extends ChangeNotifier {
 const noRecorderInterface = 'No interface found. Connect one to the computer.';
 const noRecorderComputer =
     'No connection to the recorder computer. Check that it is on.';
+
+/// Why nothing answers: on the computer that records it is no connection.
+String recorderGone(RecorderStore store) => store.recorderComputer == null
+    ? 'The recorder does not answer. Reopen OpenFader.'
+    : noRecorderComputer;
 const recorderViewOnly = 'View only. Access is given on the recorder computer.';
 const monitoringStopped = 'Monitoring stopped. Start it again.';
 const recorderWaits = 'Waiting for the recorder…';
@@ -110,10 +115,12 @@ String? recorderBusy(RecorderStore store) {
   final s = store.state;
   final mode = '${s['input_mode']}';
   return !store.connected
-      ? noRecorderComputer
+      ? recorderGone(store)
       : s['available'] != true
       ? recorderReason(s['unavailable_reason']) ??
-            'The recorder does not run. Reopen OpenFader on its computer.'
+            (store.recorderComputer == null
+                ? 'The recorder does not run. Reopen OpenFader.'
+                : 'The recorder does not run. Reopen OpenFader on its computer.')
       : s['transport'] == 'recording'
       ? 'Stop recording first.'
       : s['listening'] == true
@@ -1268,7 +1275,7 @@ class _RecorderPageState extends State<RecorderPage> {
         throw StateError(
           store.connected
               ? 'Stop the recorder, then try again.'
-              : noRecorderComputer,
+              : recorderGone(store),
         );
       }
       if (_transferStopped) throw const _TransferStopped();
@@ -2373,7 +2380,7 @@ class _RecorderPageState extends State<RecorderPage> {
           ? s['sample_rate']
           : take?['sample_rate'] ?? s['sample_rate'] ?? device?['sample_rate'];
       final recordReason = !store.connected
-          ? noRecorderComputer
+          ? recorderGone(store)
           : !store.canOperate
           ? recorderViewOnly
           : s['available'] != true
@@ -2437,7 +2444,7 @@ class _RecorderPageState extends State<RecorderPage> {
           (prepared || playbackView && !soundcheck && !recovery);
       final marked = loops ? store.ranges[previewId] : null;
       final playReason = !store.connected
-          ? noRecorderComputer
+          ? recorderGone(store)
           : !store.canOperate
           ? recorderViewOnly
           : recovery
@@ -2643,6 +2650,7 @@ class _RecorderPageState extends State<RecorderPage> {
                 ),
               ...RecorderInterface.keys(
                 chosen: device != null,
+                gone: recorderGone(store),
                 onDevice: openDevice,
                 monitor: monitorState,
                 onMonitor: openMonitor,
@@ -3017,6 +3025,7 @@ class _RecorderPageState extends State<RecorderPage> {
           format: deviceFormat,
           onDevice: openDevice,
           note: audioNote,
+          gone: recorderGone(store),
           oneLine: cramped && playbackView,
           monitor: monitorState == null
               ? null
@@ -3077,7 +3086,7 @@ class _RecorderPageState extends State<RecorderPage> {
         action: canRecover || cutShort ? 'Recover' : null,
         onAction: canRecover || cutShort ? _openFailedTake : null,
         message: !store.connected
-            ? noRecorderComputer
+            ? recorderGone(store)
             // The last failure is no news while the next try runs.
             : _startingRecord
             ? null

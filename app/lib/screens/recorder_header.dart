@@ -3,7 +3,6 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../ui/console.dart';
-import 'recorder.dart' show noRecorderComputer;
 
 /// Digit sizes of the timecode well. Recording shows one large counter;
 /// playback keeps a slim one beside the transport keys.
@@ -352,6 +351,7 @@ class RecorderInterface extends StatelessWidget {
     super.key,
     required this.device,
     required this.note,
+    required this.gone,
     this.format,
     this.onDevice,
     this.monitor,
@@ -374,6 +374,9 @@ class RecorderInterface extends StatelessWidget {
   /// Instead of the name while there is something to know.
   final String? note;
 
+  /// Why the keys cannot be used while they have nothing to open.
+  final String gone;
+
   /// Input monitor state; null hides the monitor group.
   final RecorderMonitorSummary? monitor;
   final VoidCallback? onMonitor;
@@ -381,6 +384,7 @@ class RecorderInterface extends StatelessWidget {
   /// The two keys, also for a page without room for this surface.
   static List<Widget> keys({
     required bool chosen,
+    required String gone,
     required VoidCallback? onDevice,
     required RecorderMonitorSummary? monitor,
     required VoidCallback? onMonitor,
@@ -396,7 +400,7 @@ class RecorderInterface extends StatelessWidget {
           ? 'Change audio interface'
           : 'Choose audio interface',
       onPressed: onDevice,
-      unavailableReason: noRecorderComputer,
+      unavailableReason: gone,
     ),
     if (monitor != null)
       RecorderKey(
@@ -404,7 +408,7 @@ class RecorderInterface extends StatelessWidget {
         semanticLabel: monitor.active ? 'Input monitor, on' : 'Input monitor',
         selected: monitor.active,
         onPressed: onMonitor,
-        unavailableReason: noRecorderComputer,
+        unavailableReason: gone,
       ),
   ];
 
@@ -460,6 +464,7 @@ class RecorderInterface extends StatelessWidget {
             _monitorGroup(context, m),
           ...keys(
             chosen: device != null,
+            gone: gone,
             onDevice: onDevice,
             monitor: m,
             onMonitor: onMonitor,
