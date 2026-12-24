@@ -95,6 +95,7 @@ class _RecorderSetupPanelState extends State<RecorderSetupPanel> {
     if (!store.connected) return 'Reconnect the recorder computer first.';
     if (s['available'] != true) return 'The recorder is unavailable.';
     if (s['transport'] != 'stopped') return 'Stop recording or playback first.';
+    if (s['listening'] == true) return 'Close playback first.';
     if (s['input_mode'] != 'live') return 'Return to live inputs first.';
     if (store.pending) return 'Wait for the current operation.';
     return null;
@@ -295,7 +296,9 @@ class _RecorderSetupPanelState extends State<RecorderSetupPanel> {
       message = 'Playing. Stop to change setup';
     } else if (mode != 'live') {
       icon = Icons.tune;
-      message = 'Soundcheck. Return to live to change setup';
+      message = s['listening'] == true
+          ? 'Close playback to change setup'
+          : 'Soundcheck. Return to live to change setup';
     } else if (inputs <= 0) {
       icon = Icons.usb_off;
       message = 'This interface has no inputs';

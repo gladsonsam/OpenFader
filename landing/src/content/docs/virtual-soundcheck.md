@@ -35,7 +35,7 @@ To finish, tap **Return to live**. On a phone on its side this is the lit **Soun
 ## Run a manual soundcheck
 
 1. On the mixer, patch the channels you want to the playback channels of the interface, and turn output levels down to a safe level.
-2. In the recorder, open a take and tap **Play**.
+2. In the recorder, open a take and tap **Start** beside **Soundcheck**. On a phone on its side the key is called **Soundcheck**.
 3. In **Manual playback**, choose an output for each track. Each output can only be used once.
 4. Tap **Play with this mapping**.
 

@@ -53,7 +53,11 @@ Naming does not change the routing of the mixer.
 
 1. Tap **Playback** at the top.
 2. Tap the name of the take to open **Takes**, then tap **Open** beside one.
-3. Tap **Play**. OpenFader prepares the mixer, or asks you to confirm which outputs to use. See [Virtual soundcheck](/docs/virtual-soundcheck).
+3. Tap **Play**.
+
+If OpenFader can switch the inputs of your mixer, the take plays through the mixer. See [Virtual soundcheck](/docs/virtual-soundcheck). Otherwise you hear the take from the recorder computer. If its interface has more than two outputs, choose **Listen here** or **Through the mixer** first.
+
+**Listen here** needs no mixer. All tracks play at equal level, centered, on the first two outputs of the interface. If that is the interface of a mixer, they arrive on its first two USB inputs. The interface can have another sample rate than the take. Tap **Close** when you are done. On Windows the output needs an ASIO driver.
 
 While a take is ready to play:
 
@@ -69,7 +73,7 @@ On mixers with snapshots, **More** also has **Link mixer snapshot**. The snapsho
 
 ## Export a take
 
-1. If a soundcheck is running, tap **Return to live**.
+1. If a soundcheck is running, tap **Return to live**. If you are listening to a take, tap **Close**.
 2. Open **Takes**, tap the take and tap **Export**.
 3. Choose **Separate tracks** for one WAV file per channel, or **Stereo mix** for one stereo WAV file.
 4. Pick a folder and wait for the message that the take is exported. Long takes can take several minutes. **Cancel** beside the progress ends the export and removes what was written.
@@ -115,6 +119,7 @@ To let someone join by scanning a code, see [Joining with a code](/docs/joining)
 | Message | What to do |
 | --- | --- |
 | No usable ASIO interfaces found... | Install the interface's 64-bit ASIO driver, connect it, close other audio programs, then tap **Refresh**. |
-| No interface is set to ... Hz, the take's rate. | Set the interface to that sample rate, then press **Play** again. |
+| The take is ... Hz, ... runs at ... Hz. | A soundcheck needs the same sample rate. Set the interface to it, then press **Play** again. |
+| No audio output with an ASIO driver found... | Install the ASIO driver of your interface. The normal Windows outputs cannot play takes. |
 | ...layout changed; refresh and select the interface again | You changed the settings of the interface. Refresh and pick it again. |
 | Recorder computer unavailable. Check that it is on. | The recorder is not running. Restart OpenFader on the recorder computer. |

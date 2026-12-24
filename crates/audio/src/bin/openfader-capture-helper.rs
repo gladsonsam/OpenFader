@@ -97,7 +97,14 @@ fn main() {
                 .as_str()
                 .ok_or_else(|| io::Error::other("missing take_id"))?;
             let take = service.load_take(id)?;
-            if let Some(mapping) = request.get("output_mapping").filter(|v| !v.is_null()) {
+            let listening = request["listen"] == true;
+            if listening {
+                service.listen()?;
+            }
+            if let Some(mapping) = request
+                .get("output_mapping")
+                .filter(|v| !v.is_null() && !listening)
+            {
                 let mapping: Vec<Option<usize>> = serde_json::from_value(mapping.clone())?;
                 if mapping.len() != usize::from(take.channels) {
                     return Err(io::Error::other("mapping must include every take track"));
