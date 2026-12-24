@@ -959,6 +959,9 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
     async fn log_scene_writes(&self, on: bool) -> anyhow::Result<()> {
         openfader_proto_xair::XAirDriver::log_scene_writes(self, on).await
     }
+    async fn scene_setting_taken(&self, strip: StripId, param: &str) -> bool {
+        openfader_proto_xair::XAirDriver::scene_setting_taken(self, strip, param).await
+    }
     async fn confirm_scene_writes(&self, check: &(dyn Fn() -> anyhow::Result<()> + Send + Sync)) -> anyhow::Result<()> {
         openfader_proto_xair::XAirDriver::confirm_scene_writes(self, check).await
     }
