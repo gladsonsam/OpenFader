@@ -1,5 +1,6 @@
 //! Optional live console identity. Saved connection aliases belong to the client.
 use serde::{Deserialize, Serialize};
+use std::{future::Future, time::Duration};
 
 /// An unsolicited console notification is only a hint to verify, never a
 /// source of display data. A lost notification or resume has no known name.
@@ -55,4 +56,84 @@ pub enum Receipt {
         #[serde(skip)]
         model: &'static str,
     },
+}
+
+/// The characters every mixer shows.
+pub const PRINTABLE: &str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+
+/// A mixer whose name is one plain setting.
+pub trait NamedMixer: Sync {
+    const RULES: Rules;
+    /// Which connection this is, and the model at its other end. `None` while
+    /// there is none.
+    fn connected(&self) -> Option<(u64, &'static str)>;
+    fn read(&self) -> impl Future<Output = anyhow::Result<String>> + Send;
+    /// `check` is asked right before the name leaves.
+    fn write(
+        &self,
+        name: &str,
+        check: &(dyn Fn() -> anyhow::Result<()> + Send + Sync),
+    ) -> impl Future<Output = anyhow::Result<()>> + Send;
+}
+
+/// Read the name, or change it once and read it again.
+pub async fn act<M: NamedMixer>(
+    mixer: &M,
+    action: &Action,
+    authorize: &(dyn Fn() -> bool + Send + Sync),
+) -> Receipt {
+    let Some((generation, model)) = mixer.connected() else {
+        return Receipt::Rejected;
+    };
+    let current = || mixer.connected() == Some((generation, model)) && authorize();
+    let verified = |name: String| Receipt::Verified {
+        rules: Rules {
+            // A longer name than the known limit shows that more is possible.
+            max_utf8_bytes: M::RULES.max_utf8_bytes.max(name.len()),
+            ..M::RULES
+        },
+        snapshot: Snapshot { generation, name },
+        model,
+    };
+    if !current() {
+        return Receipt::Rejected;
+    }
+    let before = match mixer.read().await {
+        Ok(name) if current() && !name.chars().any(char::is_control) => name,
+        _ => return Receipt::Rejected,
+    };
+    let Action::Rename { expected, name } = action else {
+        return verified(before);
+    };
+    let rules = Rules {
+        max_utf8_bytes: M::RULES.max_utf8_bytes.max(before.len()),
+        ..M::RULES
+    };
+    if expected.generation != generation
+        || expected.name != before
+        || *name == before
+        || !rules.accepts(name)
+    {
+        return Receipt::Rejected;
+    }
+    let check = || {
+        anyhow::ensure!(current(), "The connection changed");
+        Ok(())
+    };
+    if mixer.write(name, &check).await.is_err() {
+        return Receipt::Uncertain;
+    }
+    // It is read again until the mixer has it, and never sent twice.
+    for delay in [40, 120, 300] {
+        tokio::time::sleep(Duration::from_millis(delay)).await;
+        if !current() {
+            return Receipt::Uncertain;
+        }
+        match mixer.read().await {
+            Ok(now) if now == *name && current() => return verified(now),
+            Ok(now) if now != before => return Receipt::Uncertain,
+            _ => {}
+        }
+    }
+    Receipt::Uncertain
 }

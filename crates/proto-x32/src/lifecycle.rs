@@ -175,6 +175,7 @@ impl X32Driver {
         let note_shared = self.note_shared();
         let note_inserts = self.note_inserts();
         let mut reported_fx = crate::fx::ReportedFx::default();
+        let (name_changes, endpoint) = (self.name_changes.clone(), info.addr.clone());
         let updates = tokio::spawn(async move {
             // After lost messages no route and no solo is known any more.
             let read_all_again = || {
@@ -218,6 +219,14 @@ impl X32Driver {
                     },
                 };
                 if unsolicited {
+                    if let (crate::mixer_setup::NAME, [OscType::String(name)]) =
+                        (msg.addr.as_str(), msg.args.as_slice())
+                    {
+                        name_changes.send_replace(openfader_core::mixer_name::Change {
+                            endpoint: endpoint.clone(),
+                            name: Some(name.clone()),
+                        });
+                    }
                     reported_headamps.reported(&msg);
                     // The console loaded a scene, snippet or cue.
                     if msg.addr.starts_with("/-show/") || msg.addr.starts_with("/-action/") {

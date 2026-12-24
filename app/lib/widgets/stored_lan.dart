@@ -167,7 +167,7 @@ class _StoredLanDialogState extends State<_StoredLanDialog> {
                   else
                     ..._confirmation(snapshot, review, palette),
                   if (!snapshot.editable)
-                    const Text('Read only')
+                    const Text('View only')
                   else if (error != null)
                     Text(
                       error,

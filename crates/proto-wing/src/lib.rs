@@ -21,6 +21,7 @@ mod key_listen;
 mod lifecycle;
 pub mod mapping;
 mod meters;
+mod mixer_setup;
 pub mod models;
 pub mod native;
 pub mod outputs;
@@ -80,6 +81,7 @@ pub struct WingDriver {
     strip_writes: Vec<tokio::sync::Mutex<()>>,
     updates: broadcast::Sender<ParamUpdate>,
     last_control: Arc<Mutex<Option<Instant>>>,
+    name_changes: watch::Sender<openfader_core::mixer_name::Change>,
 }
 impl Default for WingDriver {
     fn default() -> Self {
@@ -111,6 +113,7 @@ impl WingDriver {
             strip_writes: (0..mapping::STRIPS).map(|_| Default::default()).collect(),
             updates: broadcast::channel(2048).0,
             last_control: Arc::new(Mutex::new(None)),
+            name_changes: watch::channel(Default::default()).0,
         }
     }
     /// A driver that describes this model without a connection.

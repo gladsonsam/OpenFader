@@ -14,6 +14,7 @@ mod inbound;
 mod input_processors;
 mod lifecycle;
 mod mapping;
+mod mixer_setup;
 pub mod models;
 pub mod native;
 mod observed;
@@ -68,6 +69,7 @@ pub struct X32Driver {
     inserts: Arc<openfader_core::effect_inserts::EffectInserts>,
     pub(crate) native: std::sync::Mutex<native::NativeState>,
     scene_names: Arc<Mutex<native::SceneNames>>,
+    name_changes: tokio::sync::watch::Sender<openfader_core::mixer_name::Change>,
 }
 
 impl Default for X32Driver {
@@ -95,6 +97,7 @@ impl X32Driver {
             inserts: Default::default(),
             native: std::sync::Mutex::new(native::NativeState::default()),
             scene_names: Default::default(),
+            name_changes: tokio::sync::watch::channel(Default::default()).0,
         }
     }
 
