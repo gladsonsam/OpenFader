@@ -457,6 +457,7 @@ impl Engine {
                 | Cmd::MixerCheck { .. }
                 | Cmd::ConsoleControls { .. }
                 | Cmd::SceneFile { .. }
+                | Cmd::SharedGroups(_)
         ))
         .then(|| WriteGuard::new(&self.writes_in_flight, &self.writes_begun));
         // Opportunistic expiry: release stale holds before any check so a
@@ -560,6 +561,9 @@ impl Engine {
             )),
             Cmd::LocalGroup(request) => Ok(Some(
                 self.apply_local_group(request, writer, policy_revision).await,
+            )),
+            Cmd::SharedGroups(request) => Ok(Some(
+                self.apply_shared_groups(request, writer, policy_revision).await,
             )),
             Cmd::MixDraft(request) => {
                 if matches!(request.operation.as_str(), "apply" | "cancel") {

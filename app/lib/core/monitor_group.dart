@@ -42,6 +42,37 @@ class MonitorGroup {
     return List.unmodifiable(result);
   }
 
+  /// Null when one of them is damaged. None is ever left out silently.
+  static List<MonitorGroup>? readList(Object? data) {
+    if (data is! List) return null;
+    final groups = <MonitorGroup>[];
+    final ids = <String>{};
+    for (final Object? row in data) {
+      if (row is! Map) return null;
+      if (row
+          case {
+            'id': final String id,
+            'name': final String name,
+            'strips': final List strips,
+          }
+          when strips.every((key) => key is String)) {
+        final pairs = readPairs(row);
+        if (pairs == null) return null;
+        final group = MonitorGroup(
+          id: id,
+          name: name,
+          strips: List<String>.from(strips),
+          pairs: pairs,
+        );
+        if (!group.valid || !ids.add(id)) return null;
+        groups.add(group);
+      } else {
+        return null;
+      }
+    }
+    return List.unmodifiable(groups);
+  }
+
   bool get _orderedPairs {
     var start = 0;
     for (final (first, second) in pairs) {
@@ -65,8 +96,9 @@ class MonitorGroup {
       strips.toSet().length == strips.length &&
       _orderedPairs;
 
-  bool matches(MonitorGroup other) =>
-      id == other.id &&
+  bool matches(MonitorGroup other) => id == other.id && sameContent(other);
+
+  bool sameContent(MonitorGroup other) =>
       name == other.name &&
       listEquals(strips, other.strips) &&
       listEquals(pairs, other.pairs);

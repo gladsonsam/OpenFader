@@ -25,6 +25,8 @@ class _GroupNote extends StatelessWidget {
 Future<void> showLocalGroups(BuildContext context, LocalGroupStore store, LocalGroupMenu menu) async {
   if (!store.localGroupsCurrent(menu)) return;
   try {
+    await _offerSharing(context, store, menu);
+    if (!context.mounted || !store.localGroupsCurrent(menu)) return;
     await showConsoleDialog<void>(
       context,
       barrierDismissible: false,
@@ -32,6 +34,25 @@ Future<void> showLocalGroups(BuildContext context, LocalGroupStore store, LocalG
     );
   } finally {
     store.closeLocalGroups(menu);
+  }
+}
+
+/// Asks once about the groups that are saved on this device only.
+Future<void> _offerSharing(BuildContext context, LocalGroupStore store, LocalGroupMenu menu) async {
+  try {
+    final groups = store.groupsToShare(menu);
+    if (groups.isEmpty) return;
+    final share = await showConsoleConfirmation(
+      context,
+      title: 'Share your groups?',
+      message:
+          '${groups.map((group) => group.name).join(', ')}\n\n'
+          'Every device of this mixer can then use them. Otherwise they stay on this device.',
+      confirmLabel: 'Share',
+    );
+    if (store.localGroupsCurrent(menu)) await store.shareGroups(menu, share: share);
+  } on MonitorGroupException catch (e) {
+    if (context.mounted) showConsoleFeedback(context, e.message, problem: true);
   }
 }
 
@@ -43,6 +64,8 @@ class _InputGroups extends StatefulWidget {
   @override
   State<_InputGroups> createState() => _InputGroupsState();
 }
+
+const _notYours = 'You may not change shared groups';
 
 class _InputGroupsState extends State<_InputGroups> {
   LocalGroupStore get store => widget.store;
@@ -241,6 +264,7 @@ class _InputGroupsState extends State<_InputGroups> {
   /// The open group, and what can be done with it as a whole.
   Widget _head(MonitorGroup target, bool live) {
     final canEdit = live && !busy && receipt == null;
+    final mayEdit = store.canEditLocalGroup(menu, target);
     final thresholds =
         menu.compatible(target) &&
         store.processorGroups.unavailable(menu, target.strips) == null;
@@ -262,7 +286,8 @@ class _InputGroupsState extends State<_InputGroups> {
                   expand: true,
                   label: 'Edit',
                   semanticLabel: 'Edit group',
-                  onPressed: canEdit ? () => _edit(target) : null,
+                  onPressed: canEdit && mayEdit ? () => _edit(target) : null,
+                  unavailableReason: mayEdit ? null : _notYours,
                 ),
                 ConsoleKey(
                   expand: true,
@@ -358,7 +383,12 @@ class _InputGroupsState extends State<_InputGroups> {
                             ConsoleKey(
                               expand: true,
                               label: linksChanged ? 'Edit group' : 'Read again',
-                              onPressed: linksChanged ? () => _edit(selected) : () => _read(selected),
+                              onPressed: !linksChanged
+                                  ? () => _read(selected)
+                                  : store.canEditLocalGroup(menu, selected)
+                                  ? () => _edit(selected)
+                                  : null,
+                              unavailableReason: _notYours,
                             ),
                         ],
                         children: [

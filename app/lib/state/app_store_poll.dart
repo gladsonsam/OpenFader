@@ -501,6 +501,10 @@ mixin _AppStorePoll on _AppStoreContext {
           _receiveLocalGroup(e);
           continue;
         }
+        if (e['type'] == 'shared_groups') {
+          if (_receiveSharedGroups(e)) dirty = true;
+          continue;
+        }
         if (e['type'] == 'monitor_group_result') {
           _receiveMonitorGroup(e);
           continue;

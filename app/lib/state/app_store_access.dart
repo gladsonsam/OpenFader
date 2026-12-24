@@ -1214,6 +1214,7 @@ mixin _AppStoreAccess on _AppStoreContext {
     if (cmd == 'local_group' || cmd == 'processor_group') {
       return _localGroupCommandAllowed(command);
     }
+    if (cmd == 'shared_groups') return _sharedGroupsAllowed(command);
     if (cmd == 'gain_compensation') return _gainCommandAllowed(command);
     if (cmd == 'fx_param_guarded' || cmd == 'fx_set_type_guarded') {
       return _fxCommandAllowed(command);
@@ -1484,6 +1485,7 @@ mixin _AppStoreAccess on _AppStoreContext {
         !json.contains('"send_tap_batch"') &&
         !json.contains('"local_group"') &&
         !json.contains('"processor_group"') &&
+        !json.contains('"shared_groups"') &&
         !json.contains('"gain_compensation"') &&
         !json.contains('"monitor_group"') && !json.contains('"feedback_eq"')) {
       return _api.cmd(clientId, Cmds.bindLiveEdit(json, engine.syncEpoch));
