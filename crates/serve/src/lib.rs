@@ -1036,19 +1036,46 @@ async fn recorder_waveform(
     static LIMIT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
     let id = id.to_owned();
     let worker_id = id.clone();
+    let packed = request["packed"] == true;
     match take_worker(&LIMIT, "waveform", move || {
-        openfader_audio::waveform_preview(&root, &worker_id, start, end, buckets)
+        let preview = openfader_audio::waveform_preview(&root, &worker_id, start, end, buckets)?;
+        let channels: serde_json::Value = if packed {
+            preview.channels.iter().map(|c| pack_peaks(c)).collect()
+        } else {
+            serde_json::json!(preview.channels)
+        };
+        std::io::Result::Ok(
+            serde_json::json!({"take_id":worker_id,"start_frame":preview.start_frame,"end_frame":preview.end_frame,"buckets":preview.buckets,"complete":preview.complete,"channels":channels}),
+        )
     })
     .await
     {
-        Ok(preview) => (
-            StatusCode::OK,
-            Json(
-                serde_json::json!({"take_id":id,"start_frame":preview.start_frame,"end_frame":preview.end_frame,"buckets":preview.buckets,"complete":preview.complete,"channels":preview.channels}),
-            ),
-        ),
+        Ok(reply) => (StatusCode::OK, Json(reply)),
         Err(reply) => reply,
     }
+}
+/// Lowest and highest of each step as 16-bit little-endian pairs, in base64. A
+/// drawing needs no more, and as numbers in text they take eight times as much.
+fn pack_peaks(peaks: &[[f32; 2]]) -> String {
+    const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let bytes: Vec<u8> = peaks
+        .iter()
+        .flatten()
+        .flat_map(|value| ((value * 32767.0).round() as i16).to_le_bytes())
+        .collect();
+    let mut text = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for part in bytes.chunks(3) {
+        let at = |i: usize| u32::from(part.get(i).copied().unwrap_or(0));
+        let bits = (at(0) << 16) | (at(1) << 8) | at(2);
+        for digit in 0..4 {
+            text.push(if digit > part.len() {
+                '='
+            } else {
+                char::from(DIGITS[((bits >> (18 - 6 * digit)) & 63) as usize])
+            });
+        }
+    }
+    text
 }
 /// Run blocking take analysis on a bounded worker pool; `kind` names the
 /// worker in the busy and failure replies.

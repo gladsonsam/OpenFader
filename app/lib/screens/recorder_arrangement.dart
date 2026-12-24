@@ -1617,6 +1617,29 @@ class _TimelinePainter extends CustomPainter {
       old.loopEnd != loopEnd;
 }
 
+/// One line from top to bottom for each step of [values], around [middle].
+Float32List _waveLines(
+  Float32List values, {
+  required double left,
+  required double step,
+  required double middle,
+  required double amp,
+  required double gain,
+  required double least,
+}) {
+  final lines = Float32List(values.length * 2);
+  for (var i = 0; i + 1 < values.length; i += 2) {
+    final x = left + step * (i / 2 + .5);
+    final top = middle - (values[i + 1] * gain).clamp(-1, 1) * amp;
+    final bottom = middle - (values[i] * gain).clamp(-1, 1) * amp;
+    lines[i * 2] = x;
+    lines[i * 2 + 1] = top;
+    lines[i * 2 + 2] = x;
+    lines[i * 2 + 3] = math.max(bottom, top + least);
+  }
+  return lines;
+}
+
 /// The waveforms, in a layer that a scroll does not paint again.
 class _WavesPainter extends CustomPainter {
   const _WavesPainter({
@@ -1652,39 +1675,22 @@ class _WavesPainter extends CustomPainter {
       ) {
         wave.color = colors[channel];
         final values = channels[channel];
-        if (values is! List || values.isEmpty) continue;
-        final y =
-            _RecorderArrangementState.rulerHeight +
-            channel * laneHeight +
-            laneHeight / 2;
-        // One line from top to bottom for each pair.
-        final lines = Float32List(values.length * 4);
-        var at = 0;
-        for (var i = 0; i < values.length; i++) {
-          final pair = values[i];
-          if (pair is! List ||
-              pair.length != 2 ||
-              pair[0] is! num ||
-              pair[1] is! num) {
-            continue;
-          }
-          final frame = start + (end - start) * (i + .5) / values.length;
-          final x = frame / frames * size.width;
-          final top =
-              y -
-              ((pair[1] as num).toDouble() * waveformGain).clamp(-1, 1) * amp;
-          final bottom =
-              y -
-              ((pair[0] as num).toDouble() * waveformGain).clamp(-1, 1) * amp;
-          lines[at++] = x;
-          lines[at++] = top;
-          lines[at++] = x;
-          // A silent or very quiet bucket still needs a visible center line.
-          lines[at++] = math.max(bottom, top + 1);
-        }
+        if (values is! Float32List || values.isEmpty) continue;
         canvas.drawRawPoints(
           PointMode.lines,
-          Float32List.sublistView(lines, 0, at),
+          _waveLines(
+            values,
+            left: start / frames * size.width,
+            step: (end - start) / (values.length / 2) / frames * size.width,
+            middle:
+                _RecorderArrangementState.rulerHeight +
+                channel * laneHeight +
+                laneHeight / 2,
+            amp: amp,
+            gain: waveformGain,
+            // A silent or very quiet step still needs a visible center line.
+            least: 1,
+          ),
           wave,
         );
       }
@@ -1726,11 +1732,7 @@ class _OverviewPainter extends CustomPainter {
       final channels = chunk['channels'];
       final start = chunk['start_frame'];
       final end = chunk['end_frame'];
-      if (channels is! List ||
-          channels.isEmpty ||
-          channels.first is! List ||
-          start is! num ||
-          end is! num) {
+      if (channels is! List || start is! num || end is! num) {
         continue;
       }
       for (
@@ -1738,36 +1740,21 @@ class _OverviewPainter extends CustomPainter {
         channel < math.min(laneCount, channels.length);
         channel++
       ) {
-        if (channels[channel] is! List) continue;
-        final values = channels[channel] as List;
-        for (var i = 0; i < values.length; i++) {
-          final pair = values[i];
-          if (pair is! List ||
-              pair.length != 2 ||
-              pair[0] is! num ||
-              pair[1] is! num) {
-            continue;
-          }
-          final x =
-              (start + (end - start) * (i + .5) / values.length) /
-              frames *
-              size.width;
-          c.drawLine(
-            Offset(
-              x,
-              size.height / 2 -
-                  ((pair[1] as num).toDouble() * waveformGain).clamp(-1, 1) *
-                      amp,
-            ),
-            Offset(
-              x,
-              size.height / 2 -
-                  ((pair[0] as num).toDouble() * waveformGain).clamp(-1, 1) *
-                      amp,
-            ),
-            paint,
-          );
-        }
+        final values = channels[channel];
+        if (values is! Float32List || values.isEmpty) continue;
+        c.drawRawPoints(
+          PointMode.lines,
+          _waveLines(
+            values,
+            left: start / frames * size.width,
+            step: (end - start) / (values.length / 2) / frames * size.width,
+            middle: size.height / 2,
+            amp: amp,
+            gain: waveformGain,
+            least: 0,
+          ),
+          paint,
+        );
       }
     }
   }

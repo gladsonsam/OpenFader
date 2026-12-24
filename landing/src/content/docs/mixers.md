@@ -41,13 +41,13 @@ Controls the mixer does not have are hidden. A control that cannot be used right
 | | X Air | DL32S | X32 / M32 | WING |
 | --- | --- | --- | --- | --- |
 | Effects slots | 4 | 4 | 8 | 16 |
-| Effects on / bypass | No | No | No | No |
+| Effects on / bypass | Inserts | No | Inserts | Inserts |
 | Input routing | Yes | Yes | Yes | Yes |
 | Output routing | Yes | Yes | Yes | Yes |
 | Mixer's own scenes | 64 snapshot slots | Stored show and show files | Scenes, snippets, cues, presets | Recall in **Settings**, **Console controls** |
 | Automatic virtual soundcheck | Testing needed | Testing needed | Testing needed | Testing needed |
 
-"Effects on / bypass: No" means OpenFader cannot switch a whole effects slot on or off yet. You can still change the effect and its settings.
+"Inserts" means OpenFader can take out an effect that is used as an insert and bring it back. See [On and bypass](/docs/effects#on-and-bypass).
 
 ## Connection details
 

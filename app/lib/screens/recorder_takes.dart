@@ -152,6 +152,8 @@ class _RecorderTakesState extends State<_RecorderTakes> {
                         detail: [
                           if (date.isNotEmpty) date,
                           if (tracks > 0) '$tracks tracks',
+                          if (take['manifest'] case final Map manifest)
+                            ?recorderBits(manifest['capture_sample_format']),
                           if (!complete) 'Recovery needed',
                         ].join(', '),
                         duration: complete ? widget.durationOf(take) : '',

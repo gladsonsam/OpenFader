@@ -310,15 +310,18 @@ impl Bank {
 }
 
 impl InputRoute {
-    // One extra selector per channel, in parallel with the active one.
-    // Keep the bank checks on either side of the two stored selections.
+    // Both stored selections and the bank, read together. The bank is read
+    // once more after them.
     async fn for_preamp(session: &OscSession, channel: u16) -> anyhow::Result<Self> {
         let bank_path = format!("/ch/{channel:02}/preamp/rtnsw");
         let analog_path = format!("/ch/{channel:02}/config/insrc");
         let usb_path = input::config_rtnsrc(channel);
-        let bank = input::source_selector(&session.query(&bank_path).await?, 1)?;
-        let (analog, usb) =
-            tokio::try_join!(session.query(&analog_path), session.query(&usb_path))?;
+        let (bank, analog, usb) = tokio::try_join!(
+            session.query(&bank_path),
+            session.query(&analog_path),
+            session.query(&usb_path)
+        )?;
+        let bank = input::source_selector(&bank, 1)?;
         anyhow::ensure!(
             input::source_selector(&session.query(&bank_path).await?, 1)? == bank,
             "xair: preamp bank changed while reading"

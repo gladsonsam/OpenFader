@@ -134,6 +134,29 @@ impl RequestCache {
     }
 }
 
+/// Changes when a take is added, changed or removed, so that the list of takes
+/// is asked for only then. `growing` is the one being recorded: its manifest is
+/// written every few seconds.
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+fn takes_revision(root: &Path, growing: Option<&str>) -> Option<String> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut takes: Vec<_> = std::fs::read_dir(root)
+        .ok()?
+        .filter_map(|entry| {
+            let entry = entry.ok()?;
+            let manifest = std::fs::metadata(entry.path().join("manifest.json")).ok()?;
+            let name = entry.file_name();
+            let settled = growing.is_none_or(|take| name != take);
+            let state = settled.then(|| (manifest.modified().ok(), manifest.len()));
+            Some((name, state))
+        })
+        .collect();
+    takes.sort();
+    let mut hash = DefaultHasher::new();
+    takes.hash(&mut hash);
+    Some(format!("{:016x}", hash.finish()))
+}
+
 #[derive(Clone)]
 pub struct Recorder {
     tx: tokio::sync::mpsc::UnboundedSender<Message>,
@@ -268,6 +291,48 @@ struct MonitorHandoff {
     error: Option<String>,
 }
 
+/// A take whose recording has been asked for and has not begun.
+struct OpeningTake {
+    id: String,
+    /// Its folder, when this start is the one that makes it.
+    dir: Option<PathBuf>,
+    ended: Option<oneshot::Receiver<()>>,
+}
+impl OpeningTake {
+    fn new(root: &Path, id: &str, ended: Option<oneshot::Receiver<()>>) -> Self {
+        let plain = Path::new(id).file_name() == Some(std::ffi::OsStr::new(id));
+        Self {
+            id: id.to_owned(),
+            dir: Some(root.join(id)).filter(|dir| plain && dir.symlink_metadata().is_err()),
+            ended,
+        }
+    }
+    /// Take away what a start that came to nothing has made of the take, once
+    /// its helper is gone. A take with audio stays.
+    async fn discard(self) {
+        let (Some(dir), Some(mut ended)) = (self.dir, self.ended) else {
+            return;
+        };
+        let clean = move || {
+            if dir.symlink_metadata().is_ok() {
+                if let Err(e) = openfader_audio::discard_unstarted(&dir) {
+                    eprintln!("the take that did not start stays: {e}");
+                }
+            }
+        };
+        if tokio::time::timeout(Duration::from_secs(1), &mut ended)
+            .await
+            .is_ok()
+        {
+            clean();
+        } else {
+            tokio::spawn(async move {
+                let _ = ended.await;
+                clean();
+            });
+        }
+    }
+}
 async fn release_monitor_for_playback(c: crate::capture_client::CaptureClient) -> MonitorHandoff {
     let result: Result<Value, String> = async {
         let status = c.status().await?;
@@ -609,6 +674,97 @@ fn changed_track_mix(
     Ok((take.to_owned(), mix))
 }
 
+/// A take being copied into or out of the recordings. It runs beside the
+/// recorder, which goes on answering: three hours of many tracks take minutes.
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+struct Transfer {
+    id: String,
+    cmd: Value,
+    owner: Option<RecorderPermit>,
+    replies: Vec<oneshot::Sender<Value>>,
+    task: tokio::task::JoinHandle<Result<(), String>>,
+    progress: std::sync::Arc<openfader_audio::transfer::Progress>,
+}
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+impl Transfer {
+    fn answer(self, ended: Result<Result<(), String>, tokio::task::JoinError>) -> (String, Answer) {
+        let error = match ended {
+            Ok(Ok(())) => None,
+            Ok(Err(e)) => Some(e),
+            Err(e) => Some(e.to_string()),
+        };
+        let response = json!({"ok":error.is_none(),"request_id":self.id,"error":error});
+        for reply in self.replies {
+            let _ = reply.send(response.clone());
+        }
+        (self.id, (self.cmd, response, self.owner))
+    }
+    fn to_json(&self) -> Value {
+        let (done, total) = self.progress.bytes();
+        json!({
+            "action": self.cmd["action"],
+            "take_id": self.cmd["args"]["take_id"],
+            "done_bytes": done,
+            "total_bytes": total,
+            "waiting": self.progress.held(),
+        })
+    }
+}
+
+/// What a transfer command does, checked but not started.
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+fn take_transfer(
+    root: &Path,
+    action: &str,
+    args: &Value,
+) -> Result<impl FnOnce() -> Result<(), String> + Send + 'static, String> {
+    use openfader_audio::transfer;
+    let safe = |s: &str| {
+        let device = s.split('.').next().unwrap_or("").to_ascii_uppercase();
+        let numbered = |prefix: &str| {
+            device
+                .strip_prefix(prefix)
+                .is_some_and(|n| n.len() == 1 && matches!(n.as_bytes()[0], b'1'..=b'9'))
+        };
+        !s.is_empty()
+            && !s.starts_with('.')
+            && s.len() <= 128
+            && s.bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.'))
+            && !s.ends_with('.')
+            && !matches!(device.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+            && !numbered("COM")
+            && !numbered("LPT")
+    };
+    let (Some(take), Some(name), Some(format)) = (
+        args["take_id"].as_str(),
+        args["transfer_name"].as_str(),
+        args["format"].as_str(),
+    ) else {
+        return Err("valid take_id, transfer_name and format required".into());
+    };
+    if !safe(take) || !safe(name) || take.eq_ignore_ascii_case("transfers") {
+        return Err("valid take_id, transfer_name and format required".into());
+    }
+    let transfers = root.join("transfers");
+    std::fs::create_dir_all(&transfers).map_err(|e| e.to_string())?;
+    transfer::reject_link(&transfers).map_err(|e| e.to_string())?;
+    let file = transfers.join(name);
+    let take = root.join(take);
+    type CopyTake = fn(&Path, &Path) -> std::io::Result<openfader_audio::TakeManifest>;
+    let (run, from, to): (CopyTake, PathBuf, PathBuf) = match (action, format) {
+        ("import_take", "wav") => (transfer::import_wav, file, take),
+        ("import_take", "native") => (transfer::copy_take, file, take),
+        ("import_take", "tracks") => (transfer::import_tracks, file, take),
+        ("export_take", "wav") => (transfer::export_wav, take, file),
+        ("export_take", "native") => (transfer::copy_take, take, file),
+        ("export_take", "tracks") => (transfer::export_tracks, take, file),
+        ("export_take", "mix") => (transfer::export_mix, take, file),
+        _ => return Err("unsupported take transfer format".into()),
+    };
+    Ok(move || run(&from, &to).map(|_| ()).map_err(|e| e.to_string()))
+}
+
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 async fn worker(
     root: PathBuf,
@@ -691,6 +847,7 @@ async fn worker_with_config(
     let mut measured_take: Option<String> = None;
     let mut measured_bytes: Option<u64> = None;
     let mut measured_error: Option<String> = None;
+    let mut takes_known: Option<String> = None;
     let mut generation = 0u64;
     type Pending = (
         String,
@@ -699,6 +856,8 @@ async fn worker_with_config(
         tokio::task::JoinHandle<Result<(crate::capture_client::CaptureClient, Value), String>>,
     );
     let mut pending: Option<Pending> = None;
+    let mut opening_take: Option<OpeningTake> = None;
+    let mut transfer: Option<Transfer> = None;
     let mut client: Option<crate::capture_client::CaptureClient> = None;
     let mut capture_status: Option<Value> = None;
     let mut capture_error: Option<String> = None;
@@ -815,7 +974,24 @@ async fn worker_with_config(
     guard_poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         if !rx_open && backend_task.is_none() && queued_stops.is_empty() {
+            if let Some(transfer) = &transfer {
+                transfer.progress.stop();
+            }
             break;
+        }
+        if let Some(transfer) = &transfer {
+            // A recording and playback have the disk to themselves.
+            transfer.progress.hold(
+                pending.is_some()
+                    || backend_task.is_some()
+                    || (client.is_some()
+                        && capture_status
+                            .as_ref()
+                            .is_some_and(|status| status["transport"] == "recording"))
+                    || cached_backend
+                        .as_ref()
+                        .is_some_and(|(state, _)| state.transport == "playing"),
+            );
         }
         if resume_monitor
             .as_ref()
@@ -1035,16 +1211,23 @@ async fn worker_with_config(
             queued = async { queued_stops.remove(0) }, if backend_task.is_none() && !queued_stops.is_empty() => (queued.0, queued.1, None),
             completion = async { (&mut pending.as_mut().unwrap().3).await }, if pending.is_some() => {
                 let (id, cmd, replies, _) = pending.take().unwrap();
+                let begun = opening_take.take();
                 let response = match completion {
                     Ok(Ok((c, status))) => { client = Some(c); capture_status = Some(status); capture_error = None; json!({"ok":true,"request_id":id,"error":null}) },
                     other => {
                         let error = format!("capture failed: {}", match other { Ok(Err(e)) => e, Err(e) => e.to_string(), _ => unreachable!() });
                         capture_error = Some(error.clone());
+                        if let Some(begun) = begun { begun.discard().await; }
                         json!({"ok":false,"request_id":id,"error":error})
                     },
                 };
                 requests.insert(id, (cmd, response.clone(), None));
                 for reply in replies { let _ = reply.send(response.clone()); }
+                continue;
+            },
+            ended = async { (&mut transfer.as_mut().unwrap().task).await }, if transfer.is_some() => {
+                let (id, answer) = transfer.take().unwrap().answer(ended);
+                requests.insert(id, answer);
                 continue;
             },
             completion = async { (&mut monitor_pending.as_mut().unwrap().3).await }, if monitor_pending.is_some() => {
@@ -1096,7 +1279,8 @@ async fn worker_with_config(
             },
             request = rx.recv(), if rx_open => match request { Some(v) => v, None => { rx_open = false; continue; } },
         };
-        if disk_checked.elapsed() >= Duration::from_secs(2) {
+        let disk_due = disk_checked.elapsed() >= Duration::from_secs(2);
+        if disk_due {
             disk_checked = Instant::now();
             match openfader_audio::available_storage_bytes(&root) {
                 Ok(bytes) => {
@@ -1135,6 +1319,15 @@ async fn worker_with_config(
                     measured_error = None;
                 }
             }
+        }
+        // The take that the recorder is writing now.
+        let growing = measured_take.as_deref().filter(|_| {
+            capture_status
+                .as_ref()
+                .is_some_and(|status| status["transport"] == "recording")
+        });
+        if disk_due || request["op"] == "takes" {
+            takes_known = takes_revision(&root, growing);
         }
         let current_generation = engine.as_ref().map(|e| e.connection_generation());
         // A monitor-only helper owns the audio stream without owning a take.
@@ -1251,7 +1444,7 @@ async fn worker_with_config(
                 }
                 Ok(s) => match request["op"].as_str().unwrap_or("") {
                     "shutdown" => {
-                        if backend_task.is_some()
+                        let answer = if backend_task.is_some()
                             || pending.is_some()
                             || monitor_pending.is_some()
                             || s.status().transport == "recording"
@@ -1291,7 +1484,21 @@ async fn worker_with_config(
                         } else {
                             shutting_down = true;
                             json!({"ok":true})
+                        };
+                        if answer["ok"] == true {
+                            if let Some(mut copying) = transfer.take() {
+                                // Half a copy is removed before the program ends.
+                                copying.progress.stop();
+                                if let Ok(ended) =
+                                    tokio::time::timeout(Duration::from_secs(5), &mut copying.task)
+                                        .await
+                                {
+                                    let (id, answer) = copying.answer(ended);
+                                    requests.insert(id, answer);
+                                }
+                            }
                         }
+                        answer
                     }
                     "monitor_status" => {
                         if let Some(c) = &client {
@@ -1643,6 +1850,11 @@ async fn worker_with_config(
                             o.insert("take_storage_bytes".into(), json!(measured_bytes));
                             o.insert("take_storage_error".into(), json!(measured_error));
                             o.insert("transfer_directory".into(), json!(root.join("transfers")));
+                            o.insert("takes_revision".into(), json!(takes_known));
+                            o.insert(
+                                "transfer".into(),
+                                json!(transfer.as_ref().map(Transfer::to_json)),
+                            );
                             o.insert("disk_space_error".into(), json!(disk_space_error));
                             let recording_reason = if !helper.as_ref().is_some_and(|p| p.is_file())
                             {
@@ -1815,7 +2027,7 @@ async fn worker_with_config(
                     }
                     "takes" => match s.takes() {
                         Ok(v) => {
-                            json!({"takes":v.into_iter().map(|(id,manifest)| json!({"id":id,"manifest":manifest})).collect::<Vec<_>>()})
+                            json!({"takes":v.into_iter().map(|(id,manifest)| json!({"id":id,"manifest":manifest})).collect::<Vec<_>>(),"revision":takes_known})
                         }
                         Err(e) => json!({"takes":[],"error":e.to_string()}),
                     },
@@ -1848,6 +2060,13 @@ async fn worker_with_config(
                             let p = pending.as_mut().unwrap();
                             if p.1 == *cmd {
                                 p.2.push(reply);
+                                continue;
+                            }
+                            json!({"ok":false,"request_id":id,"error":"request_id already used for a different command"})
+                        } else if transfer.as_ref().is_some_and(|t| t.id == id) {
+                            let t = transfer.as_mut().unwrap();
+                            if t.cmd == *cmd && t.owner == permit {
+                                t.replies.push(reply);
                                 continue;
                             }
                             json!({"ok":false,"request_id":id,"error":"request_id already used for a different command"})
@@ -2792,7 +3011,7 @@ async fn worker_with_config(
                                         let opening = if client.is_none() {
                                             helper.clone().filter(|p| p.is_file()).map(|path| {
                                                 generation = generation.wrapping_add(1);
-                                                let prep =
+                                                let mut prep =
                                                     crate::capture_client::CaptureClient::prepare(
                                                         path,
                                                         device,
@@ -2800,6 +3019,11 @@ async fn worker_with_config(
                                                         generation,
                                                         asked + Duration::from_secs(30),
                                                     );
+                                                opening_take = Some(OpeningTake::new(
+                                                    &root,
+                                                    take,
+                                                    prep.take_ended(),
+                                                ));
                                                 (generation, prep)
                                             })
                                         } else {
@@ -2942,8 +3166,33 @@ async fn worker_with_config(
                                     }
                                 }
                                 "stop" => {
+                                    // Meant for the start of one take only: nothing
+                                    // else that runs by now may end with it.
+                                    if let Some(only) = args["only_take"].as_str() {
+                                        let opening = pending.is_some()
+                                            && opening_take.as_ref().is_some_and(|o| o.id == only);
+                                        let recording =
+                                            capture_status.as_ref().is_some_and(|status| {
+                                                status["transport"] == "recording"
+                                                    && status["selected_take_id"] == only
+                                            });
+                                        if !opening && !recording {
+                                            let response =
+                                                json!({"ok":true,"request_id":id,"error":null});
+                                            requests.insert(
+                                                id.to_owned(),
+                                                (cmd.clone(), response.clone(), permit.clone()),
+                                            );
+                                            let _ = reply.send(response);
+                                            continue;
+                                        }
+                                    }
                                     if let Some((id, cmd, replies, task)) = pending.take() {
                                         task.abort();
+                                        // Before the answer, so that no list shows it.
+                                        if let Some(begun) = opening_take.take() {
+                                            begun.discard().await;
+                                        }
                                         let response = json!({"ok":false,"request_id":id,"error":"capture cancelled"});
                                         requests.insert(id, (cmd, response.clone(), None));
                                         for reply in replies {
@@ -3057,6 +3306,16 @@ async fn worker_with_config(
                                         }
                                     }
                                 }
+                                "delete_take" | "set_take_gain" | "recover_take"
+                                    if transfer.as_ref().is_some_and(|t| {
+                                        t.cmd["args"]["take_id"] == args["take_id"]
+                                    }) =>
+                                {
+                                    Err("This take is being copied. Wait until it is done.".into())
+                                }
+                                "import_take" | "export_take" if transfer.is_some() => {
+                                    Err("Another take is being copied. Wait until it is done.".into())
+                                }
                                 "delete_take" => {
                                     if capture_active
                                         || s.status().transport != "stopped"
@@ -3120,75 +3379,26 @@ async fn worker_with_config(
                                     Err("stop transport before transferring takes".to_string())
                                 }
                                 "import_take" | "export_take" => {
-                                    let safe = |s: &str| {
-                                        !s.is_empty()
-                                            && !s.starts_with('.')
-                                            && s.len() <= 128
-                                            && s.bytes().all(|c| {
-                                                c.is_ascii_alphanumeric()
-                                                    || matches!(c, b'-' | b'_' | b'.')
-                                            })
-                                            && !s.ends_with('.')
-                                            && !matches!(
-                                                s.split('.')
-                                                    .next()
-                                                    .unwrap_or("")
-                                                    .to_ascii_uppercase()
-                                                    .as_str(),
-                                                "CON"
-                                                    | "PRN"
-                                                    | "AUX"
-                                                    | "NUL"
-                                                    | "COM1"
-                                                    | "COM2"
-                                                    | "COM3"
-                                                    | "COM4"
-                                                    | "COM5"
-                                                    | "COM6"
-                                                    | "COM7"
-                                                    | "COM8"
-                                                    | "COM9"
-                                                    | "LPT1"
-                                                    | "LPT2"
-                                                    | "LPT3"
-                                                    | "LPT4"
-                                                    | "LPT5"
-                                                    | "LPT6"
-                                                    | "LPT7"
-                                                    | "LPT8"
-                                                    | "LPT9"
-                                            )
-                                    };
-                                    match (
-                                        args["take_id"].as_str(),
-                                        args["transfer_name"].as_str(),
-                                        args["format"].as_str(),
-                                    ) {
-                                        (Some(take), Some(name), Some(format))
-                                            if safe(take)
-                                                && safe(name)
-                                                && !take.eq_ignore_ascii_case("transfers") =>
-                                        {
-                                            let transfers = root.join("transfers");
-                                            std::fs::create_dir_all(&transfers).map_err(|e| e.to_string()).and_then(|_| {
-                                                openfader_audio::transfer::reject_link(&transfers).map_err(|e| e.to_string())?;
-                                                let transfer = transfers.join(name);
-                                                let take = root.join(take);
-                                                match (action, format) {
-                                                    ("import_take", "wav") => openfader_audio::transfer::import_wav(&transfer, &take),
-                                                    ("import_take", "native") => openfader_audio::transfer::copy_take(&transfer, &take),
-                                                    ("import_take", "tracks") => openfader_audio::transfer::import_tracks(&transfer, &take),
-                                                    ("export_take", "wav") => openfader_audio::transfer::export_wav(&take, &transfer),
-                                                    ("export_take", "native") => openfader_audio::transfer::copy_take(&take, &transfer),
-                                                    ("export_take", "tracks") => openfader_audio::transfer::export_tracks(&take, &transfer),
-                                                    ("export_take", "mix") => openfader_audio::transfer::export_mix(&take, &transfer),
-                                                    _ => return Err("unsupported take transfer format".to_string()),
-                                                }.map(|_| ()).map_err(|e| e.to_string())
-                                            })
-                                        }
-                                        _ => {
-                                            Err("valid take_id, transfer_name and format required"
-                                                .to_string())
+                                    match take_transfer(&root, action, args) {
+                                        Err(e) => Err(e),
+                                        Ok(run) => {
+                                            let progress = std::sync::Arc::<
+                                                openfader_audio::transfer::Progress,
+                                            >::default();
+                                            let reported = progress.clone();
+                                            transfer = Some(Transfer {
+                                                id: id.to_owned(),
+                                                cmd: cmd.clone(),
+                                                owner: permit,
+                                                replies: vec![reply],
+                                                task: tokio::task::spawn_blocking(move || {
+                                                    openfader_audio::transfer::with_progress(
+                                                        &reported, run,
+                                                    )
+                                                }),
+                                                progress,
+                                            });
+                                            continue;
                                         }
                                     }
                                 }

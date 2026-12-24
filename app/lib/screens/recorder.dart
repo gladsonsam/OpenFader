@@ -49,6 +49,9 @@ abstract class RecorderStore extends ChangeNotifier {
   Future<void> remoteAction(String action, [String? value]);
   bool get connected;
   bool get pending;
+
+  /// Whether a recording that was asked for takes long to begin.
+  bool get startIsSlow;
   String? get error;
   String? get recordingAccessHint => null;
   Map<String, dynamic> get state;
@@ -61,12 +64,20 @@ abstract class RecorderStore extends ChangeNotifier {
   Map<int, String> get channelNames;
   Future<void> command(String action, [Map<String, dynamic> args = const {}]);
 
+  /// Copies a take into or out of the recordings, which can take minutes. The
+  /// recorder goes on meanwhile and tells how far it is in `state['transfer']`.
+  /// Null when it is done, and why not otherwise.
+  Future<String?> transferTake(String action, Map<String, dynamic> args);
+
   /// Asks the host for live input levels in `state['live_peaks']` while a
   /// setup view shows them. Best effort: never sets [error] or [pending].
   void setInputMeter(bool wanted);
   Future<bool> quitHost();
   Future<bool> refreshDevices();
   Future<Map<String, dynamic>> inspectTake(String takeId);
+
+  /// The extrema between two frames. `channels` holds a [Float32List] for each
+  /// one, with the lowest and highest value of each step in turn.
   Future<Map<String, dynamic>> waveform(
     String takeId,
     int start,
@@ -106,6 +117,16 @@ int recorderChannelCount(dynamic value) {
   }
   return 0;
 }
+
+/// What the interface delivered, from the host's `capture_sample_format` of a
+/// running recording or a take. Null where nobody noted it.
+String? recorderBits(dynamic format) => switch (format) {
+  'I8' || 'U8' => '8-bit',
+  'I16' || 'U16' => '16-bit',
+  // The file holds 24 bits of the larger ones.
+  String() => '24-bit',
+  _ => null,
+};
 
 /// A name that no take has yet, also after some were deleted.
 String nextTakeName(List<Map<String, dynamic>> takes) {
@@ -569,6 +590,8 @@ class _RecorderPageState extends State<RecorderPage> {
   RecorderStore get store => widget.store;
   String? _draftId, _draftName, _draftDeviceId;
   bool _startingRecord = false, _stoppingRecord = false;
+  String? _startingId;
+  bool _cancelledStart = false;
   int? _loopStart, _loopEnd;
   Object? _loopTake;
   String? _previewTakeId;
@@ -666,9 +689,12 @@ class _RecorderPageState extends State<RecorderPage> {
         ? path.basenameWithoutExtension(source)
         : path.basename(path.normalize(source));
     setState(() {
-      _previewTakeId = id;
-      _draftId = _draftName = _draftDeviceId = null;
-      _forgetLoop();
+      // A recording or playback that began meanwhile stays in view.
+      if (_canPrepare) {
+        _previewTakeId = id;
+        _draftId = _draftName = _draftDeviceId = null;
+        _forgetLoop();
+      }
       _importNames = {..._importNames, id: name};
     });
     try {
@@ -760,8 +786,76 @@ class _RecorderPageState extends State<RecorderPage> {
     }
   }
 
-  bool _transferBusy = false;
+  bool _transferring = false;
   String? _transferLabel;
+
+  /// The copy may have been started before this page was opened.
+  bool get _transferBusy =>
+      _transferring ||
+      _localTransferAvailable && store.state['transfer'] is Map;
+
+  String _transferText() {
+    final transfer = store.state['transfer'];
+    if (transfer is! Map) return _transferLabel ?? 'Transferring take…';
+    final importing = transfer['action'] == 'import_take';
+    final done = transfer['done_bytes'], total = transfer['total_bytes'];
+    final share = done is num && total is num && total > 0
+        ? ' ${(done * 100 / total).floor()}%'
+        : '';
+    if (transfer['waiting'] == true) {
+      return '${importing ? 'Import' : 'Export'} paused$share';
+    }
+    return '${importing ? 'Importing' : 'Exporting'} take…$share';
+  }
+
+  /// Copies [source] and counts up the label, for the parts of a transfer that
+  /// this app does itself.
+  Future<void> _copyCounted(
+    String source,
+    String destination,
+    String label,
+  ) async {
+    var total = 0, done = 0, shown = -1;
+    if (await FileSystemEntity.isDirectory(source)) {
+      await for (final child in Directory(
+        source,
+      ).list(recursive: true, followLinks: false)) {
+        if (child is File) total += await child.length();
+      }
+    } else if (await FileSystemEntity.isFile(source)) {
+      total = await File(source).length();
+    }
+    await _copyTransfer(source, destination, (bytes) {
+      done += bytes;
+      final share = total == 0 ? 0 : (done * 100 / total).floor().clamp(0, 100);
+      if (share == shown || !mounted) return;
+      shown = share;
+      setState(() => _transferLabel = '$label $share%');
+    });
+  }
+
+  /// Puts a finished export where it belongs. On the same disk that is a new
+  /// name for it. Anywhere else it is copied.
+  Future<void> _placeExport(String staged, String destination) async {
+    if (await FileSystemEntity.type(destination, followLinks: false) !=
+        FileSystemEntityType.notFound) {
+      throw StateError('$destination already exists. Choose another folder.');
+    }
+    try {
+      switch (await FileSystemEntity.type(staged, followLinks: false)) {
+        case FileSystemEntityType.file:
+          await File(staged).rename(destination);
+          return;
+        case FileSystemEntityType.directory:
+          await Directory(staged).rename(destination);
+          return;
+        default:
+      }
+    } on FileSystemException {
+      // Another disk.
+    }
+    await _copyCounted(staged, destination, 'Saving export to destination…');
+  }
 
   bool get _localTransferAvailable =>
       !kIsWeb &&
@@ -797,7 +891,11 @@ class _RecorderPageState extends State<RecorderPage> {
     }
   }
 
-  Future<void> _copyTransfer(String source, String destination) async {
+  Future<void> _copyTransfer(
+    String source,
+    String destination,
+    void Function(int bytes) copied,
+  ) async {
     final type = await FileSystemEntity.type(source, followLinks: false);
     if (type == FileSystemEntityType.link ||
         type == FileSystemEntityType.notFound) {
@@ -815,11 +913,18 @@ class _RecorderPageState extends State<RecorderPage> {
       final target = File(destination);
       await target.create(exclusive: true);
       try {
-        final sink = target.openWrite();
+        final output = await target.open(mode: FileMode.writeOnly);
         try {
-          await sink.addStream(File(source).openRead());
+          await for (final part in File(source).openRead()) {
+            // A recording and playback have the disk to themselves.
+            while (mounted && store.state['transport'] != 'stopped') {
+              await Future<void>.delayed(const Duration(milliseconds: 200));
+            }
+            await output.writeFrom(part);
+            copied(part.length);
+          }
         } finally {
-          await sink.close();
+          await output.close();
         }
       } catch (_) {
         await target.delete();
@@ -832,6 +937,7 @@ class _RecorderPageState extends State<RecorderPage> {
           await _copyTransfer(
             child.path,
             path.join(destination, path.basename(child.path)),
+            copied,
           );
         }
       } catch (_) {
@@ -916,7 +1022,7 @@ class _RecorderPageState extends State<RecorderPage> {
     }
     if (!mounted || selected == null) return;
     setState(() {
-      _transferBusy = true;
+      _transferring = true;
       _transferLabel = importing ? 'Importing take…' : 'Exporting take…';
     });
     String? staged;
@@ -956,7 +1062,11 @@ class _RecorderPageState extends State<RecorderPage> {
       final name = 'transfer-$nonce';
       staged = path.join(root, name);
       if (importing) {
-        await _copyTransfer(await _withoutLinks(selected), staged);
+        await _copyCounted(
+          await _withoutLinks(selected),
+          staged,
+          'Reading take…',
+        );
         safeToClean = true;
       }
       final id = importing
@@ -975,16 +1085,16 @@ class _RecorderPageState extends State<RecorderPage> {
         );
       }
       safeToClean = false;
-      await store.command(importing ? 'import_take' : 'export_take', {
-        'take_id': id,
-        'transfer_name': name,
-        'format': format,
-      });
-      if (store.error != null) {
+      final problem = await store.transferTake(
+        importing ? 'import_take' : 'export_take',
+        {'take_id': id, 'transfer_name': name, 'format': format},
+      );
+      if (problem != null) {
         failed = true;
-        // The recorder answers in order. Once it is heard again, it is done
-        // with this copy. The file it was made from stays.
-        safeToClean = importing && store.connected && !store.pending;
+        // Once the recorder is heard again and copies nothing, it is done with
+        // this file. What it was made from stays.
+        safeToClean = store.connected && store.state['transfer'] == null;
+        _fail(problem);
         return;
       }
       // The host acknowledged the transfer. A failed destination copy can
@@ -995,7 +1105,7 @@ class _RecorderPageState extends State<RecorderPage> {
         if (mounted) {
           setState(() => _transferLabel = 'Saving export to destination…');
         }
-        await _copyTransfer(staged, destination);
+        await _placeExport(staged, destination);
         _snapshotMessage('Take exported to $destination');
       } else {
         await _selectImportedTake(id, selected, format);
@@ -1032,7 +1142,7 @@ class _RecorderPageState extends State<RecorderPage> {
       }
       if (mounted) {
         setState(() {
-          _transferBusy = false;
+          _transferring = false;
           _transferLabel = null;
         });
       }
@@ -1427,7 +1537,6 @@ class _RecorderPageState extends State<RecorderPage> {
   bool get _canPrepare =>
       store.canOperate &&
       store.connected &&
-      !_transferBusy &&
       !store.pending &&
       store.state['available'] == true &&
       store.state['input_mode'] == 'live' &&
@@ -1471,6 +1580,8 @@ class _RecorderPageState extends State<RecorderPage> {
     final name = _draftName ?? nextTakeName(store.takes);
     setState(() {
       _startingRecord = true;
+      _startingId = id;
+      _cancelledStart = false;
       _draftId = id;
       _draftName = name;
       _draftDeviceId = deviceId;
@@ -1480,8 +1591,10 @@ class _RecorderPageState extends State<RecorderPage> {
     if (!mounted) return;
     setState(() {
       _startingRecord = false;
-      if (store.error != null &&
-          !store.pending &&
+      if (_cancelledStart && _previewTakeId == id && !_takeAvailable(id)) {
+        _previewTakeId = null;
+      }
+      if ((_cancelledStart || store.error != null && !store.pending) &&
           store.state['transport'] == 'stopped') {
         // What was begun of this take may lie on the disk already.
         if (named) {
@@ -1492,6 +1605,13 @@ class _RecorderPageState extends State<RecorderPage> {
       }
     });
     _observeCapture();
+  }
+
+  /// Gives up a start that hangs. Only that take ends with it.
+  Future<void> _cancelStart() async {
+    if (!_startingRecord || _cancelledStart) return;
+    setState(() => _cancelledStart = true);
+    await store.command('stop', {'only_take': _startingId});
   }
 
   Future<void> _stopRecord() async {
@@ -1586,6 +1706,9 @@ class _RecorderPageState extends State<RecorderPage> {
                   Text(
                     'Manifest: ${manifest['frames']} frames, ${manifest['sample_rate']} Hz, ${manifest['channels']} channels, complete ${manifest['complete']}',
                   ),
+                  if (recorderBits(manifest['capture_sample_format'])
+                      case final bits?)
+                    Text('Recorded from the interface in $bits'),
                   for (final h in data['wav_headers'] as List)
                     Text(
                       'WAV ${h['file']}: ${h['channels']} channels, ${h['bits_per_sample']} bit, ${h['sample_rate']} Hz, ${h['frames']} frames',
@@ -1704,10 +1827,14 @@ class _RecorderPageState extends State<RecorderPage> {
             : !live
             ? 'Return to live inputs and stop playback to open another take.'
             : null,
-        importTake: _transferBusy || !live || store.pending
+        importTake: _transferBusy
+            ? 'Wait for the transfer to finish.'
+            : !live || store.pending
             ? 'Return to live inputs to import.'
             : null,
-        export: _transferBusy || !live || store.pending
+        export: _transferBusy
+            ? 'Wait for the transfer to finish.'
+            : !live || store.pending
             ? 'Return to live inputs to export.'
             : null,
         linkSnapshot: _editingLink || _startingPlay || store.pending || !live
@@ -1817,7 +1944,9 @@ class _RecorderPageState extends State<RecorderPage> {
               'export',
               'Export take',
               enabled: canExport,
-              reason: 'Return to live inputs first.',
+              reason: _transferBusy
+                  ? 'Wait for the transfer to finish.'
+                  : 'Return to live inputs first.',
             ),
           if (_linksSnapshots)
             _menuItem(
@@ -1840,7 +1969,9 @@ class _RecorderPageState extends State<RecorderPage> {
           'delete',
           'Delete take…',
           enabled: _canPrepare && !_transferBusy,
-          reason: 'Return to live inputs and stop first.',
+          reason: _transferBusy
+              ? 'Wait for the transfer to finish.'
+              : 'Return to live inputs and stop first.',
         ),
       ],
       // A soundcheck has its own key for this.
@@ -2092,7 +2223,7 @@ class _RecorderPageState extends State<RecorderPage> {
           : null;
       final format = [
         ?kHz,
-        '24-bit',
+        ?recorderBits(s['capture_sample_format']),
         if (channels > 0) '$channels ch',
       ].join(', ');
       final remaining = recorderRemainingLabel(
@@ -2291,7 +2422,9 @@ class _RecorderPageState extends State<RecorderPage> {
                 Expanded(
                   child: RecorderTitle(
                     title: recordTitle,
-                    detail: cramped && remaining != null
+                    detail: _startingRecord && store.startIsSlow
+                        ? 'Waiting for the interface…'
+                        : cramped && remaining != null
                         ? '$remaining left, $format'
                         : format,
                   ),
@@ -2333,9 +2466,24 @@ class _RecorderPageState extends State<RecorderPage> {
         final keyWidth = tight ? null : _recordKeyWidth;
         // While it starts or stops the key says so. A second tap does nothing,
         // so tapping twice never ends a take that was just begun.
-        final record = _startingRecord || _stoppingRecord
+        final record = _startingRecord && store.startIsSlow && !_cancelledStart
             ? ConsoleKey(
-                label: _startingRecord ? 'Starting…' : 'Stopping…',
+                label: 'Cancel',
+                semanticLabel: 'Cancel recording start',
+                size: ConsoleKeySize.hero,
+                height: keyHeight,
+                expand: tight,
+                width: keyWidth,
+                onPressed: store.canOperate ? _cancelStart : null,
+                unavailableReason: 'Recording requires full access.',
+              )
+            : _startingRecord || _stoppingRecord
+            ? ConsoleKey(
+                label: _cancelledStart && _startingRecord
+                    ? 'Cancelling…'
+                    : _startingRecord
+                    ? 'Starting…'
+                    : 'Stopping…',
                 size: ConsoleKeySize.hero,
                 height: keyHeight,
                 expand: tight,
@@ -2665,7 +2813,10 @@ class _RecorderPageState extends State<RecorderPage> {
                   child: CircularProgressIndicator(strokeWidth: 2),
                 ),
                 Expanded(
-                  child: ConsoleText(_transferLabel ?? 'Transferring take…'),
+                  child: ListenableBuilder(
+                    listenable: store.live,
+                    builder: (_, _) => ConsoleText(_transferText()),
+                  ),
                 ),
               ],
             ),
@@ -2797,10 +2948,12 @@ class _RecorderPageState extends State<RecorderPage> {
             ConsoleKey(
               label: 'Import take',
               icon: Icons.file_upload_outlined,
-              onPressed: _canPrepare
+              onPressed: _canPrepare && !_transferBusy
                   ? () => _transferTake(importing: true)
                   : null,
-              unavailableReason: 'Return to live inputs to import.',
+              unavailableReason: _transferBusy
+                  ? 'Wait for the transfer to finish.'
+                  : 'Return to live inputs to import.',
             ),
         ],
       ),

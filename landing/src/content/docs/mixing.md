@@ -25,7 +25,7 @@ A fader showing `-` is still waiting for the mixer.
 ### Faders
 
 - **Drag the fader cap** up or down. Only the cap moves the fader, so you can still scroll the strips sideways without bumping a level.
-- **Tap the cap** to select the channel. Its level shows in the top bar.
+- **Tap the cap**, or beside it, to select the channel. Its level shows in the top bar.
 - **Hold the cap, then drag** to move it in fine steps.
 - **Double-tap the cap** to set it to unity (0 dB). This works when the level is already within 12 dB of it.
 - **Tap the level in the top bar** to type an exact value, from -60 to +10 dB.
@@ -35,6 +35,7 @@ The meter is green below -12 dB and amber from -12 dB to 0 dB, with a clip light
 ### Mute, solo and pan
 
 - Tap **Mute**. It turns red when the channel is muted.
+- Hold **Mute** to lock it, so that nobody taps it by accident. Hold it again to unlock it.
 - Tap **Solo**. **Clear solos** turns every solo off. It is in the sidebar, or in the top bar while a channel is soloed.
 - Drag the pan bar left or right. It snaps to centre, and a double-tap centres it.
 
@@ -57,13 +58,16 @@ On a computer, select a channel and use these keys. They work on the selected ch
 | Shift+F10 or the menu key | Same as holding it |
 | Escape | Back to the strips, or close the open page |
 
+The same list is in **Settings**, **About & Support**, **Keyboard**.
+
 ## Undo
 
 Tap **Tools**, then **Undo** to take back your last change. The tile shows what it takes back, for example **Lead Vocal fader**. Tap again for the change before it, up to 50. The tile is there only while there is something to take back.
 
-- It works for faders, mutes, pan, sends, EQ, gate and compressor. One drag is one change.
+- It works for faders, mutes, pan, sends, EQ, gate and compressor, also on outputs. One drag is one change.
+- **Copy mix** and **Pre/post** for a whole mix are one change each.
 - It takes back only what you changed on this device. If something was changed again since, for example on another device, it stays as it is and a notice says so.
-- Gain, phantom power, routing and scenes are not taken back.
+- Gain, phantom power, routing and scenes are not taken back. A prepared show has its own **Undo** in [Scenes](/docs/scenes#preparing-a-show).
 - The list is empty after a recall and when the mixer disconnects.
 
 To have it at hand, add a button for it in **Edit mixer**, **Buttons**, or give it a key on a [MIDI control surface](/docs/midi).
@@ -92,13 +96,24 @@ If a page has a channel the connected mixer does not have, that channel is left 
 
 **Edit mixer** changes what the mixer screen shows. The mix does not change while you edit. **Undo** and **Redo** step through your changes, **Cancel** drops them and **Done** keeps them.
 
+Hold a key in a bar or a page in the sidebar to start editing at that place.
+
 - **Strips:** choose what a strip shows. **This page** or **Every page** sets where it counts. **Start from** has ready-made strips: **Full**, **Essential**, **Monitor** and **Phone**.
 - **Channels:** choose the channels of the page and their order. **Add a space** puts a gap between strips.
-- **Pages:** make, order, color, hide and delete pages. **Channel names**, **Several channels** and **Group members** are here too.
+- **Pages:** make, order, color, hide and delete pages. **Channel names**, [Several channels](#several-channels) and **Group members** are here too.
 - **Bars:** choose which keys go in the **Toolbar**, in the **Sidebar** or **Not on a bar**. You can also pin channels to every page and add a bar with the meters of all channels.
 - **Buttons:** add a button to the page, to the sidebar or to a strip. See [Your own buttons](/docs/own-pages#your-own-buttons).
 
 To keep a layout under a name, use **Saved layouts** in **Bars**. To save it to a file or go back to an earlier one, use **Settings**, **Mixes & layouts**.
+
+## Several channels
+
+Change many channels in one step.
+
+1. Tap a channel name on the mixer, then **Several channels**. It is also in **Edit mixer**, **Pages**.
+2. Tap the strips. **All** and **None** choose them together.
+3. Choose what to change: **Color**, **Groups**, the **Fader** in steps, **Mute** or **Settings**.
+4. Tap **Undo** to take back the last change, or **Done** to finish.
 
 ## Monitor mixes
 
@@ -108,12 +123,15 @@ Pick a bus and the faders turn into sends to that bus, so you can mix someone's 
 2. The top bar now reads **Send to** and the name of the bus. The main strip becomes the master of that bus.
 3. To go back to the main mix, pick the main output again.
 
-**Mix tools**, under the list of mixes, has actions for the open mix, such as **Copy mix**, **Presets** and **Groups**. Which ones you get depends on the mixer.
+**Mix tools**, under the list of mixes, has actions for the open mix. Which ones you get depends on the mixer.
 
 - **Copy mix** copies the level, pan, pre/post and on/off of every send to another mix. You see the changes first and choose the channels.
 - **Pre/post** sets all sends of the mix at once. It reads **Mixed** when they differ.
+- **Presets** saves the mix on this device and brings it back. You can also import and export presets.
+- **Groups** moves several channels of the mix together. **On faders** puts the groups on the faders.
+- **Mix draft** is for the main mix. Change levels and mutes without sending them, compare them with the mixer, then apply what you choose.
 
-Both ask before they change anything. **Undo** takes them back in one step.
+**Copy mix** and **Pre/post** ask before they change anything. **Undo** takes each back in one step.
 
 Musicians can control their own mix from a phone. See [Joining with a code](/docs/joining).
 

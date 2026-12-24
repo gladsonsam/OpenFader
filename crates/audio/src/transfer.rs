@@ -1,11 +1,97 @@
 //! Local filesystem transfer of complete takes. Callers must enforce access control.
 use crate::{header, invalid, publish, read_manifest, ChannelLayout, TakeManifest, TakeWriter};
 use std::{
+    cell::RefCell,
     fs::{self, File, OpenOptions},
     io::{self, BufWriter, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        Arc,
+    },
+    time::Duration,
 };
+
+/// How far a transfer is, and what it is told meanwhile. A long take is tens
+/// of gigabytes, so whoever starts one keeps this and asks.
+#[derive(Default)]
+pub struct Progress {
+    done: AtomicU64,
+    total: AtomicU64,
+    hold: AtomicBool,
+    stop: AtomicBool,
+}
+impl Progress {
+    /// Bytes handled, and how many there are. Both are 0 before it begins.
+    pub fn bytes(&self) -> (u64, u64) {
+        let total = self.total.load(Ordering::Relaxed);
+        (self.done.load(Ordering::Relaxed).min(total), total)
+    }
+    /// Leaves the disk to a recording or to playback for as long as it is set.
+    pub fn hold(&self, on: bool) {
+        self.hold.store(on, Ordering::Relaxed);
+    }
+    pub fn held(&self) -> bool {
+        self.hold.load(Ordering::Relaxed)
+    }
+    /// Ends the transfer. What it wrote so far is removed.
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+    fn advance(&self, bytes: u64) -> io::Result<()> {
+        self.done.fetch_add(bytes, Ordering::Relaxed);
+        loop {
+            if self.stop.load(Ordering::Relaxed) {
+                return Err(io::Error::other("transfer cancelled"));
+            }
+            if !self.held() {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+thread_local! {
+    static PROGRESS: RefCell<Option<Arc<Progress>>> = const { RefCell::new(None) };
+}
+
+/// Runs `transfer` on this thread and reports how far it is in `progress`.
+pub fn with_progress<T>(progress: &Arc<Progress>, transfer: impl FnOnce() -> T) -> T {
+    struct Clear;
+    impl Drop for Clear {
+        fn drop(&mut self) {
+            PROGRESS.with(|slot| slot.borrow_mut().take());
+        }
+    }
+    PROGRESS.with(|slot| *slot.borrow_mut() = Some(progress.clone()));
+    let _clear = Clear;
+    transfer()
+}
+fn begin(total: u64) {
+    PROGRESS.with(|slot| {
+        if let Some(progress) = slot.borrow().as_ref() {
+            progress.total.store(total, Ordering::Relaxed);
+        }
+    });
+}
+fn advance(bytes: u64) -> io::Result<()> {
+    PROGRESS.with(|slot| match slot.borrow().as_ref() {
+        Some(progress) => progress.advance(bytes),
+        None => Ok(()),
+    })
+}
+/// Says at once that the disk is too full, not after an hour of writing.
+fn room(destination: &Path, bytes: u64) -> io::Result<()> {
+    let free = destination.parent().map(crate::available_storage_bytes);
+    match free {
+        Some(Ok(free)) if free < bytes => Err(io::Error::new(
+            io::ErrorKind::StorageFull,
+            format!("no space left on device: {bytes} bytes needed, {free} available"),
+        )),
+        _ => Ok(()),
+    }
+}
 
 // Keep the original error kind while exposing the operation and exact path.
 // An OS error alone cannot distinguish encoder I/O from publication failures.
@@ -353,9 +439,11 @@ pub fn import_wav(source: &Path, destination: &Path) -> io::Result<TakeManifest>
     let mut input = File::open(source)?;
     let wav = parse(&mut input)?;
     input.seek(SeekFrom::Start(wav.offset))?;
+    let layout = ChannelLayout::new(wav.channels)?;
+    room(destination, wav.frames.saturating_mul(layout.frame_bytes()))?;
+    begin(wav.frames * u64::from(wav.channels) * u64::from(wav.bits / 8));
     let tmp = stage(destination)?;
     let staged = tmp.0.join("content");
-    let layout = ChannelLayout::new(wav.channels)?;
     let mut writer =
         TakeWriter::create_with_layout(&staged, wav.rate, layout.max_segment_frames(), layout)?;
     let bytes = usize::from(wav.bits / 8);
@@ -369,6 +457,7 @@ pub fn import_wav(source: &Path, destination: &Path) -> io::Result<TakeManifest>
         let samples: Vec<i32> = raw[..n].chunks_exact(bytes).map(pcm_to_24).collect();
         writer.append_interleaved(&samples)?;
         left -= frames as u64;
+        advance(n as u64)?;
     }
     let mut m = writer.finish()?;
     m.channel_names = wav.names;
@@ -383,8 +472,11 @@ pub fn copy_take(source: &Path, destination: &Path) -> io::Result<TakeManifest> 
     let tmp = stage(destination)?;
     let staged = tmp.0.join("content");
     fs::create_dir(&staged)?;
+    let frame_bytes = u64::from(m.channels) * 3;
+    begin(m.frames * frame_bytes);
     for s in &m.segments {
         fs::copy(source.join(&s.file), staged.join(&s.file))?;
+        advance(s.frames * frame_bytes)?;
     }
     crate::annotations::copy_sidecars(source, &staged)?;
     publish(&staged, &m)?;
@@ -469,6 +561,8 @@ pub fn import_tracks(source: &Path, destination: &Path) -> io::Result<TakeManife
         inputs.push((file, usize::from(wav.bits / 8)));
         names.push(name);
     }
+    room(destination, frames.saturating_mul(layout.frame_bytes()))?;
+    begin(frames * inputs.iter().map(|(_, bytes)| *bytes as u64).sum::<u64>());
     let tmp = stage(destination)?;
     let staged = tmp.0.join("content");
     let mut writer =
@@ -486,6 +580,12 @@ pub fn import_tracks(source: &Path, destination: &Path) -> io::Result<TakeManife
         }
         writer.append_interleaved(&samples)?;
         remaining -= count as u64;
+        advance(
+            inputs
+                .iter()
+                .map(|(_, bytes)| (count * *bytes) as u64)
+                .sum(),
+        )?;
     }
     let mut manifest = writer.finish()?;
     if has_names {
@@ -518,6 +618,9 @@ pub fn export_tracks(source: &Path, destination: &Path) -> io::Result<TakeManife
         None
     };
     let mono = ChannelLayout::new(1)?;
+    let bytes = m.frames * u64::from(m.channels) * 3;
+    room(destination, bytes)?;
+    begin(bytes);
     let tmp = stage(destination)?;
     let staged = tmp.0.join("content");
     fs::create_dir(&staged)?;
@@ -564,6 +667,7 @@ pub fn export_tracks(source: &Path, destination: &Path) -> io::Result<TakeManife
                 output.write_all(&track[..frames * 3])?;
             }
             remaining -= frames as u64;
+            advance((frames * channels * 3) as u64)?;
         }
     }
     for mut file in outputs {
@@ -608,6 +712,8 @@ pub fn export_wav(source: &Path, destination: &Path) -> io::Result<TakeManifest>
         8 + names.len() + (names.len() % 2)
     };
     let pad = (data % 2) as usize;
+    room(destination, data)?;
+    begin(data);
     let tmp = stage(destination)?;
     let staged = tmp.0.join("content");
     let mut out = OpenOptions::new()
@@ -626,6 +732,7 @@ pub fn export_wav(source: &Path, destination: &Path) -> io::Result<TakeManifest>
             crate::take_gain::block(&mut block[..count], audio_gain);
             out.write_all(&block[..count])?;
             remaining -= count as u64;
+            advance(count as u64)?;
         }
     }
     if pad != 0 {
@@ -670,6 +777,7 @@ fn visit_mix(
                 visit(sum)?;
             }
             remaining -= frames as u64;
+            advance((frames * frame_bytes) as u64)?;
         }
     }
     Ok(())
@@ -681,6 +789,9 @@ pub fn export_mix(source: &Path, destination: &Path) -> io::Result<TakeManifest>
     no_target(destination)?;
     let m = validate_take(source)?;
     let audio_gain = crate::take_gain::linear(&m)?;
+    room(destination, m.frames.saturating_mul(6))?;
+    // Once for the peak, once for the mix.
+    begin(m.frames * u64::from(m.channels) * 3 * 2);
     let mut peak = 0i64;
     visit_mix(source, &m, |sum| {
         peak = peak.max(sum.abs());
