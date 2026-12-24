@@ -966,6 +966,7 @@ impl Engine {
             }
             None => Ok(()),
         };
+        self.end_glide().await;
         // The first provider call that may write follows. A later failure
         // cannot prove that the mixer stayed unchanged, even with no echo.
         if let Some(progress) = progress {

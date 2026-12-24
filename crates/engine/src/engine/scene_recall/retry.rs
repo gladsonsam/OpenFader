@@ -51,7 +51,9 @@ impl Engine {
             Ok::<_, anyhow::Error>(())
         };
         check()?;
-        self.end_glide().await;
+        // Levels that still move from another recall go on when this one is
+        // refused, and end when it begins to write.
+        let _still = self.pause_glide().await;
         let drv = self.drv(&access.driver);
         // A long fade needs somebody to follow it, and a mixer that tells when
         // a hand takes a fader.

@@ -122,6 +122,32 @@ pub(in crate::engine) struct Glide {
     began: Instant,
     /// Another recall started.
     replaced: AtomicBool,
+    pause: std::sync::Mutex<Pause>,
+    goes_on: Notify,
+}
+
+/// The time that the levels stood still for another recall.
+#[derive(Default)]
+struct Pause {
+    since: Option<Instant>,
+    total: Duration,
+}
+
+/// The levels stand still as long as this is held.
+pub(super) struct Standstill(Option<Arc<Glide>>);
+
+impl Drop for Standstill {
+    fn drop(&mut self) {
+        if let Some(glide) = &self.0 {
+            {
+                let mut pause = glide.pause.lock().unwrap();
+                if let Some(since) = pause.since.take() {
+                    pause.total += since.elapsed();
+                }
+            }
+            glide.goes_on.notify_waiters();
+        }
+    }
 }
 
 impl Glide {
@@ -136,7 +162,35 @@ impl Glide {
             rows,
             began: Instant::now(),
             replaced: AtomicBool::new(false),
+            pause: Default::default(),
+            goes_on: Notify::new(),
         })
+    }
+
+    fn stands_still(&self) -> bool {
+        self.pause.lock().unwrap().since.is_some() && !self.replaced()
+    }
+
+    /// How long the levels have been on their way.
+    fn elapsed(&self, since: Instant) -> Duration {
+        let pause = self.pause.lock().unwrap();
+        let still = pause.since.map_or(Duration::ZERO, |since| since.elapsed());
+        since.elapsed().saturating_sub(pause.total + still)
+    }
+
+    /// Permission to write this level, as soon as the levels move.
+    async fn turn<'a>(&self, row: &'a Row) -> tokio::sync::MutexGuard<'a, ()> {
+        loop {
+            let goes_on = self.goes_on.notified();
+            if self.stands_still() {
+                goes_on.await;
+                continue;
+            }
+            let writing = row.writing.lock().await;
+            if !self.stands_still() {
+                return writing;
+            }
+        }
     }
 
     pub(in crate::engine) fn replaced(&self) -> bool {
@@ -176,19 +230,20 @@ impl Glide {
             .collect()
     }
 
-    /// The mixer reports this level of a strip.
-    fn reported(&self, strip: u16, value: f32) {
+    /// The mixer reports this level of a strip. True for an own step.
+    fn reported(&self, strip: u16, value: f32) -> bool {
         let rows: Vec<&Row> = self
             .rows
             .values()
             .filter(|row| !row.follows && row.members.contains(&strip))
             .collect();
         if rows.iter().any(|row| row.sent(value)) {
-            return;
+            return true;
         }
         for row in rows {
             row.moved(value);
         }
+        false
     }
 }
 
@@ -408,10 +463,8 @@ impl Engine {
         let Some(strip) = self.master_strip(ch, param) else {
             return;
         };
-        if let Some(glide) = glide {
-            glide.reported(strip, *value);
-        }
-        if recall {
+        let own = glide.is_some_and(|glide| glide.reported(strip, *value));
+        if recall && !own {
             self.note_hand((ch, param), strip, *value, received);
         }
     }
@@ -469,12 +522,28 @@ impl Engine {
         Ok(())
     }
 
+    /// Another recall is reviewed. The levels on their way stand still, and go
+    /// on when it is refused.
+    pub(super) async fn pause_glide(&self) -> Standstill {
+        let glide = self.glide.lock().unwrap().clone();
+        let Some(glide) = glide else {
+            return Standstill(None);
+        };
+        glide.pause.lock().unwrap().since = Some(Instant::now());
+        let still = Standstill(Some(glide.clone()));
+        for row in glide.rows.values() {
+            drop(row.writing.lock().await);
+        }
+        still
+    }
+
     /// Another recall starts. The levels on their way stop where they are.
     pub(in crate::engine) async fn end_glide(&self) {
         let Some(glide) = self.glide.lock().unwrap().take() else {
             return;
         };
         glide.replaced.store(true, Ordering::Release);
+        glide.goes_on.notify_waiters();
         for row in glide.rows.values() {
             drop(row.writing.lock().await);
         }
@@ -493,13 +562,13 @@ impl Engine {
         let began = Instant::now();
         loop {
             check()?;
-            let way = (began.elapsed().as_secs_f32() / fade.as_secs_f32()).min(1.0);
+            let way = (glide.elapsed(began).as_secs_f32() / fade.as_secs_f32()).min(1.0);
             self.glide_step(glide, way, drv.as_ref(), check).await?;
             self.leave_to_hands(glide, drv.as_ref(), check).await?;
             if way >= 1.0 {
                 break;
             }
-            tokio::time::sleep(STEP.min(fade.saturating_sub(began.elapsed()))).await;
+            tokio::time::sleep(STEP.min(fade.saturating_sub(glide.elapsed(began)))).await;
         }
         self.confirm_glide(glide, drv.as_ref(), check).await?;
         // The last hand may have come just now.
@@ -522,7 +591,7 @@ impl Engine {
                 } else {
                     openfader_core::clamp_fader(row.start + (row.target - row.start) * way)
                 };
-                writes.push(self.glide_write(row, value, drv, check));
+                writes.push(self.glide_write(glide, row, value, drv, check));
             }
             futures::future::try_join_all(writes).await?;
         }
@@ -533,12 +602,13 @@ impl Engine {
     /// absolute, and the last one is read back.
     async fn glide_write(
         &self,
+        glide: &Glide,
         row: &Row,
         value: f32,
         drv: &dyn DynDriver,
         check: &(dyn Fn() -> anyhow::Result<()> + Send + Sync),
     ) -> anyhow::Result<()> {
-        let _writing = row.writing.lock().await;
+        let _writing = glide.turn(row).await;
         check()?;
         if !row.sends(value) {
             return Ok(());
@@ -603,7 +673,7 @@ impl Engine {
             let moves = row.moves();
             let Some(seen) = row.rests() else { continue };
             // A command of this app waits for this, and has the last word.
-            let _writing = row.writing.lock().await;
+            let _writing = glide.turn(row).await;
             let strip = StripId(row.strip);
             let Ok(now) = drv.get_fader(strip).await else {
                 continue;
@@ -688,7 +758,7 @@ impl Engine {
             // The first look can be too early for a mixer that is still busy.
             if round > 0 {
                 for row in short {
-                    self.glide_write(row, row.target, drv, check).await?;
+                    self.glide_write(glide, row, row.target, drv, check).await?;
                 }
             }
         }
