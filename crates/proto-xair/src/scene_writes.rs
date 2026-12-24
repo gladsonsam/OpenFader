@@ -68,8 +68,35 @@ impl XAirDriver {
     }
 
     pub async fn log_scene_writes(&self, on: bool) -> anyhow::Result<()> {
-        self.session().await?.as_ref().unwrap().log_writes(on);
+        let session = self.session().await?.as_ref().unwrap().clone();
+        session.log_writes(on);
+        if !on {
+            return Ok(());
+        }
+        // While a link is on, a write can reach the other half of the pair.
+        // Somebody who switches it on and off again must not go unnoticed.
+        let (settings, inputs) = futures::try_join!(
+            session.query_all(&link_settings::LEAVES, READ),
+            session.query_timeout(assignments::CHANNEL_LINKS, READ),
+        )?;
+        let inputs = assignments::channel_links(&inputs)
+            .ok_or_else(|| anyhow::anyhow!("Invalid input links reply"))?;
+        let mut links: std::collections::HashMap<_, _> = settings
+            .into_iter()
+            .map(|(_, reply)| (reply.addr, reply.args))
+            .collect();
+        for (pair, linked) in inputs.into_iter().enumerate() {
+            let (_, address) = assignments::channel_link_address(StripId(pair as u16 * 2))?;
+            links.insert(address, vec![codec::bool_arg(linked)]);
+        }
+        session.watch_settings(links);
         Ok(())
+    }
+
+    /// Whether another client changed a stereo link since the recall began.
+    pub fn scene_links_moved(&self) -> bool {
+        let session = self.health_session.lock().unwrap().1.upgrade();
+        session.is_some_and(|session| session.watched_setting_moved())
     }
 
     /// Set the master of a mute group and do not go on before the mixer shows

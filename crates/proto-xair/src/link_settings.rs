@@ -3,17 +3,18 @@ use openfader_core::link_settings::StereoLinkSettings;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+pub(super) const LEAVES: [&str; 7] = [
+    "/config/buslink/1-2",
+    "/config/buslink/3-4",
+    "/config/buslink/5-6",
+    "/config/linkcfg/preamp",
+    "/config/linkcfg/eq",
+    "/config/linkcfg/dyn",
+    "/config/linkcfg/fdrmute",
+];
+
 impl XAirDriver {
     pub(super) async fn read_link_settings_snapshot(&self) -> anyhow::Result<StereoLinkSettings> {
-        const LEAVES: [&str; 7] = [
-            "/config/buslink/1-2",
-            "/config/buslink/3-4",
-            "/config/buslink/5-6",
-            "/config/linkcfg/preamp",
-            "/config/linkcfg/eq",
-            "/config/linkcfg/dyn",
-            "/config/linkcfg/fdrmute",
-        ];
         let _dispatch = self.bus_dispatch.read().await;
         let generation = self.connection_generation.load(Ordering::Acquire);
         anyhow::ensure!(

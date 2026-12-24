@@ -141,9 +141,18 @@ struct WriteLog {
     /// it afterwards without being asked. That is somebody else's change.
     after: HashMap<String, (std::time::Instant, Option<Vec<OscType>>)>,
     /// Settings that must keep these values, and whether one did not.
-    watched: HashMap<String, Vec<OscType>>,
+    watched: HashMap<String, Watched>,
     moved: bool,
 }
+
+struct Watched {
+    value: Vec<OscType>,
+    /// When this app changed it.
+    ours: Option<std::time::Instant>,
+}
+
+/// A reply from before our own write can arrive this long after it.
+const OLD_REPLY: Duration = Duration::from_secs(2);
 
 /// Below this many writes a log keeps all of them.
 const LOG_TIDY: usize = 4096;
@@ -163,12 +172,21 @@ impl WriteLog {
         last
     }
 
+    /// Any packet with another value tells of a change, also one that answers
+    /// a read.
+    fn watch(&mut self, at: std::time::Instant, msg: &OscMessage) {
+        let Some(watched) = self.watched.get(&msg.addr) else {
+            return;
+        };
+        let old = watched.ours.is_some_and(|ours| at < ours + OLD_REPLY);
+        if !old && !msg.args.is_empty() && watched.value != msg.args {
+            self.moved = true;
+        }
+    }
+
     fn reported(&mut self, at: std::time::Instant, msg: &OscMessage) {
         if msg.args.is_empty() {
             return;
-        }
-        if self.watched.get(&msg.addr).is_some_and(|v| *v != msg.args) {
-            self.moved = true;
         }
         if let Some((sent, value)) = self.after.get_mut(&msg.addr) {
             if at > *sent {
@@ -737,6 +755,9 @@ impl OscSession {
                         // Query replies also enter the ordered receive plane. A
                         // late query caller must not hide a newer desk change.
                         let _ = received_tx.send((received, msg.clone()));
+                        if let Some(log) = written.lock().unwrap().as_mut() {
+                            log.watch(received, &msg);
+                        }
                         let mut guard = pending.lock().await;
                         let query = guard.get(&msg.addr);
                         let matched = query.is_some_and(|q| q.accepts.accepts(&msg));
@@ -910,10 +931,11 @@ impl OscSession {
     }
 
     /// Notice when somebody changes one of these settings while writes are
-    /// logged, even if it changes back.
+    /// logged, even if it changes back. Our own writes do not count.
     pub fn watch_settings(&self, settings: HashMap<String, Vec<OscType>>) {
         if let Some(log) = self.written.lock().unwrap().as_mut() {
-            log.watched = settings;
+            let watched = |(addr, value)| (addr, Watched { value, ours: None });
+            log.watched = settings.into_iter().map(watched).collect();
         }
     }
 
@@ -968,6 +990,12 @@ impl OscSession {
         }
         self.retry.wrote(addr);
         if let Some(log) = self.written.lock().unwrap().as_mut() {
+            if let Some(watched) = log.watched.get_mut(addr) {
+                if watched.value != args {
+                    watched.value = args.to_vec();
+                    watched.ours = Some(std::time::Instant::now());
+                }
+            }
             log.sent.push((addr.to_string(), args.to_vec()));
             if log.sent.len() >= log.tidy_at.max(LOG_TIDY) {
                 log.sent = log.last_sent();
