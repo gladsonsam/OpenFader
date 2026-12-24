@@ -675,7 +675,7 @@ class ShellConnectionStore extends ShellStoreAdapter
     _returningFromSettings = true;
     if (!await WifiNet.openPermissionSettings() && !isDisposed) {
       _returningFromSettings = false;
-      _operationError = 'The settings did not open. Allow OpenFader there to use the network.';
+      _operationError = 'Settings did not open. Open them and allow the network.';
       notifyListeners();
     }
   }
@@ -912,14 +912,14 @@ class ShellConnectionStore extends ShellStoreAdapter
           addr = target;
         } catch (_) {
           _operationError =
-              'This name was not found on the network. Check it, or use the address in numbers.';
+              'That name was not found. Check it, or type the address.';
           return;
         }
       }
       if (cancelled()) return;
       if (!await WifiNet.prepareConnection(addr)) {
         _operationError =
-            'This device could not reach the mixer. Turn on Wi-Fi and join the network of the mixer.';
+            'The mixer was not reached. Join its Wi-Fi network.';
         return;
       }
       if (cancelled()) return;
@@ -1110,8 +1110,7 @@ class ShellConnectionStore extends ShellStoreAdapter
       app.visibleError,
       // A mixer has places for a few apps, and does not say that it is full.
       fallback:
-          'The connection did not work. Close other apps that control the '
-          'mixer, then try again.',
+          'No connection. Close other apps that control the mixer.',
     ),
   );
 

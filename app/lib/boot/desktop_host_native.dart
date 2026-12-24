@@ -423,8 +423,7 @@ class DesktopHost with HostMailbox implements HostTransport, LocalSceneFileEngin
   Future<void> cmd(String clientId, String json) async {
     final socket = _socket;
     if (_stopping || socket == null || socket.readyState != WebSocket.open) {
-      throw StateError('OpenFader stopped working in part. Nothing was changed. Close it and open it '
-          'again.');
+      throw StateError('Part of OpenFader stopped. Close it, then open it again.');
     }
     checkHostCommand(json);
     socket.add(json);

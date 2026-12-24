@@ -575,7 +575,7 @@ class _AutomixSwitchState extends State<_AutomixSwitch> {
     try {
       error = await widget.store.setDestinationControl(control, on ? 1 : 0);
     } catch (failure) {
-      error = failed('Could not change the automix group.', failure);
+      error = failed('The automix group was not changed.', failure);
     }
     if (!mounted) return;
     setState(() {

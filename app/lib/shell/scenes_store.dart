@@ -17,7 +17,7 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
     app.onRecallEnded = (scene, muted) {
       // The own recall tells about itself.
       if (_recallNotice?.pending == true) return;
-      _tell('The recall of $scene stopped${_muted(muted)} · Check levels and routing.');
+      _tell('Recall of $scene stopped${_muted(muted)} · Check levels and routing.');
     };
   }
 
@@ -595,8 +595,7 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
     if (!_canRun || name.trim().isEmpty) return;
     final slot = _freeSlot();
     if (slot == null) {
-      _tell('All 999 snapshots are used. Delete a snapshot '
-          'before saving; nothing was overwritten.');
+      _tell('All 999 snapshots are used. Delete one, then save again.');
       return;
     }
     name = name.trim();

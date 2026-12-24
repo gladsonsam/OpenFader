@@ -200,7 +200,7 @@ class ShellRecorderStore extends RecorderStore {
       'authorized' || 'notDetermined' => null,
       'pending' => 'Allow the microphone in the macOS window, then try again.',
       'denied' =>
-        'Enable OpenFader in System Settings → Privacy & Security → Microphone.',
+        'Allow the microphone in System Settings, Privacy & Security.',
       'restricted' => 'macOS restricts microphone access. Contact your administrator.',
       _ => 'Could not verify microphone access. Check System Settings.',
     };
@@ -304,7 +304,7 @@ class ShellRecorderStore extends RecorderStore {
       if (action == 'allowRecording') {
         if (kIsWeb || !Platform.isMacOS) {
           throw StateError(
-              'Microphone access is managed by the operating system and audio interface driver.');
+              'Allow the microphone in the settings of this device.');
         }
         await _microphonePermission(request: true);
         return;

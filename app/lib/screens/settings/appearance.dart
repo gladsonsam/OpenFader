@@ -30,6 +30,10 @@ class _LookDetailState extends State<_LookDetail> {
     final prefs = store.prefs;
     final own = widget.ownMix;
     final soloScope = own ? null : store.exclusiveSoloScope;
+    // Of the device itself, without the size chosen here.
+    final text =
+        MediaQueryData.fromView(View.of(context)).textScaler.scale(16) / 16;
+    final sizes = PrefsService.interfaceSizesOn(text);
     return ConsoleForm(
       sections: [
         ConsoleFormSection('Look', [
@@ -39,13 +43,17 @@ class _LookDetailState extends State<_LookDetail> {
           ], prefs.setAppearance),
           _switch('High contrast', prefs.highContrast, prefs.setHighContrast),
           _accent(context, prefs),
-          _choice('Interface size', prefs.interfaceSize, const [
-            ('compact', 'Compact'),
-            ('comfortable', 'Comfortable'),
-            ('large', 'Large'),
-            ('larger', 'Larger'),
-            ('largest', 'Largest'),
-          ], prefs.setInterfaceSize),
+          if (sizes.length > 1)
+            _choice('Interface size', prefs.interfaceSizeOn(text), [
+              for (final (size, name) in const [
+                ('compact', 'Compact'),
+                ('comfortable', 'Comfortable'),
+                ('large', 'Large'),
+                ('larger', 'Larger'),
+                ('largest', 'Largest'),
+              ])
+                if (sizes.contains(size)) (size, name),
+            ], prefs.setInterfaceSize),
           _switch('Keep screen awake', prefs.keepAwake, prefs.setKeepAwake),
         ]),
         ConsoleFormSection('Meters', [

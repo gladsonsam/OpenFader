@@ -352,15 +352,13 @@ mixin _AppStorePresets on _AppStoreContext {
     if (!loaded) {
       return channel
           ? null
-          : 'Only the standard ${target.kind.label} model has presets. '
-              'This channel has another one.';
+          : 'Presets need the standard ${target.kind.label} model on this channel.';
     }
     for (final field in _presetFields(target)) {
       if (!engine.valueKnown(target.channel, field) ||
           !ps.confirmedKnown(_maps, target.channel, field) ||
           _presetVerifiedFields[target.channel]?.contains(field) != true) {
-        return 'The mixer has not sent ${_presetSettingLabel(field)}. '
-            'Open channel processing, then reopen presets.';
+        return '${_presetSettingLabel(field)} is not read yet. Open the channel first.';
       }
     }
     return null;
@@ -749,8 +747,7 @@ mixin _AppStorePresets on _AppStoreContext {
       } else if (recall.waiting case final waiting?) {
         if (!waiting.done.isCompleted && now >= waiting.deadline) {
           recall.stop(
-              'The mixer did not confirm ${_presetSettingLabel(waiting.field)}. '
-              'That setting may have changed. Check the mixer.');
+              '${_presetSettingLabel(waiting.field)} is not confirmed. Check the mixer.');
         }
       }
     }

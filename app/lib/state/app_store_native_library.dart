@@ -138,7 +138,7 @@ mixin _AppStoreNativeLibrary on _AppStoreContext {
       );
       _finishNative(entry.key, {
         'status': 'uncertain',
-        'message': 'The connection was interrupted. The change may have been made. Check the mixer.',
+        'message': 'Interrupted. The change may have been made. Check the mixer.',
       });
     }
   }

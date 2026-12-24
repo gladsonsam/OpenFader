@@ -284,17 +284,48 @@ class PrefsService extends ChangeNotifier {
       _read<String>('openfader.interfaceSize') ?? 'comfortable';
   static const _keepAwakeKey = 'openfader.keepAwake';
   bool get keepAwake => _read<bool>(_keepAwakeKey) ?? true;
-  double get textScale => switch (interfaceSize) {
-        'compact' => 0.9,
-        'large' => 1.12,
-        'larger' => 1.3,
-        'largest' => 1.6,
-        _ => 1.0,
-      };
+
+  /// The text of each interface size, from small to large.
+  static const _textScales = {
+    'compact': .9,
+    'comfortable': 1.0,
+    'large': 1.12,
+    'larger': 1.3,
+    'largest': 1.6,
+  };
 
   /// With the text size of the device, up to what the pages have room for.
-  double textScaleWith(double device) =>
-      (textScale * device).clamp(.9, 1.6);
+  static double _scaleOf(String size, double device) =>
+      ((_textScales[size] ?? 1) * device).clamp(.9, 1.6);
+  double textScaleWith(double device) => _scaleOf(interfaceSize, device);
+
+  /// The interface sizes that differ on a device with this text size. Its own
+  /// large text can leave no room for the largest ones.
+  static List<String> interfaceSizesOn(double device) {
+    final sizes = <String>[];
+    for (final size in _textScales.keys) {
+      if (sizes.isNotEmpty &&
+          _scaleOf(size, device) - _scaleOf(sizes.last, device) < .02) {
+        // The usual one stands for those that look the same.
+        if (size == 'comfortable') sizes.last = size;
+        continue;
+      }
+      sizes.add(size);
+    }
+    return sizes;
+  }
+
+  /// The one of [interfaceSizesOn] that looks as the chosen one does.
+  String interfaceSizeOn(double device) {
+    final sizes = interfaceSizesOn(device);
+    return sizes.contains(interfaceSize)
+        ? interfaceSize
+        : sizes.lastWhere(
+            (size) =>
+                _scaleOf(size, device) <= textScaleWith(device),
+            orElse: () => sizes.first,
+          );
+  }
 
   // --- meters ----------------------------------------------------------------
   int get meterRate =>
