@@ -64,6 +64,9 @@ pub struct ParamInfo {
     /// The value as the plugin writes it, unit included.
     pub text: String,
     pub read_only: bool,
+    /// The texts of all steps in order, when they are names to choose from.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<String>,
 }
 
 /// One place in a chain, as the plugin host is told about it.

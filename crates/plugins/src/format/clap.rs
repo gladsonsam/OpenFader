@@ -1022,6 +1022,7 @@ impl Instance for ClapInstance {
                     },
                     text: self.plain_text(info.id, plain),
                     read_only: range.read_only,
+                    choices: Vec::new(),
                 }
             })
             .collect()
