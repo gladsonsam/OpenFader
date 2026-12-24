@@ -2109,6 +2109,31 @@ pub(crate) static SCENE_NODES: &[&str] = &[
     "/headamp/127",
 ];
 
+/// Only later firmware has these. They come first, so that a user input has its
+/// source before a block of inputs changes to it.
+pub(crate) static SCENE_NODES_LATER: &[&str] = &[
+    "/config/userrout/out",
+    "/config/userrout/in",
+    "/config/dp48",
+    "/config/dp48/assign",
+    "/config/dp48/grpname",
+    "/mtx/01/grp",
+    "/mtx/02/grp",
+    "/mtx/03/grp",
+    "/mtx/04/grp",
+    "/mtx/05/grp",
+    "/mtx/06/grp",
+    "/main/st/grp",
+    "/main/m/grp",
+];
+
+pub(crate) static ROUTE_NODES_LATER: &[&str] = &[
+    "/config/userrout/out",
+    "/config/userrout/in",
+    "/config/routing/routswitch",
+    "/config/routing/PLAY",
+];
+
 /// Routing preset node set (.rou file).
 pub(crate) static ROUTE_NODES: &[&str] = &[
     "/config/routing/IN",
