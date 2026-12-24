@@ -420,6 +420,9 @@ struct Return {
     track: Track,
     guard: Guard,
     latency: usize,
+    /// The delay before the last change, and the way from it to the new one.
+    before: usize,
+    turned: f32,
     patience: usize,
     /// Smoothed level, and the fade from silence.
     gain: f32,
@@ -454,6 +457,8 @@ impl Return {
             track: Track::new(rate as u32),
             guard: Guard::new(rate),
             latency: 0,
+            before: 0,
+            turned: 1.0,
             patience: PATIENCE * rate,
             gain: 0.0,
             fade: 0.0,
@@ -538,17 +543,34 @@ impl Return {
             self.track.presence = f32::from(u8::from(covered));
             self.gain = level;
         }
-        if let Some((chain, _)) = wet {
-            self.latency = chain.latency;
-        } else if !covered && self.track.presence == 0.0 {
-            self.latency = 0;
+        let latency = match wet {
+            Some((chain, _)) => chain.latency,
+            None if !covered && self.track.presence == 0.0 => 0,
+            None => self.latency,
+        };
+        if self.fade == 0.0 {
+            (self.latency, self.turned) = (latency, 1.0);
+        } else if self.turned == 1.0 && latency != self.latency {
+            // Heard already: a jump in time would click.
+            self.before = std::mem::replace(&mut self.latency, latency);
+            self.turned = 0.0;
         }
         slot.latency.store(self.latency as u32, Ordering::Relaxed);
 
         let n = block.len();
         let (mut dry, mut processed) = ([0.0; CHUNK], [0.0; CHUNK]);
         let (dry, processed) = (&mut dry[..n], &mut processed[..n]);
+        let near = 100.0 / now.rate as f32;
         self.dry.read(at - self.latency as u64, dry);
+        if self.turned < 1.0 {
+            let mut old = [0.0; CHUNK];
+            let old = &mut old[..n];
+            self.dry.read(at - self.before as u64, old);
+            for (dry, old) in dry.iter_mut().zip(old.iter()) {
+                self.turned = (self.turned + near).min(1.0);
+                *dry = old * (1.0 - self.turned) + *dry * self.turned;
+            }
+        }
         if let Some((chain, index)) = wet {
             chain.wet[index].read(at, processed);
         }
@@ -556,7 +578,6 @@ impl Return {
         let wet = wet.is_some().then_some(&*processed);
         self.track.render(dry, wet, block, now.rate);
 
-        let near = 100.0 / now.rate as f32;
         let mut reason = 0;
         for (sample, dry) in block.iter_mut().zip(dry.iter()) {
             let signal = if sample.is_finite() { *sample } else { 0.0 };
