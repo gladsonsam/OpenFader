@@ -106,7 +106,7 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
 
     // ---- Strips and parameter catalogue ----
     fn param_read_only(&self, param: &str) -> bool {
-        openfader_proto_wing::key_listen_of(param).is_some() || matches!(param, "wing:input_mode" | "wing:source_mode_writable" | "wing:delay_state" | "source" | "wing:eq_bands" | openfader_proto_wing::mapping::GATE_LOADED | openfader_proto_wing::mapping::COMP_LOADED | "eq2_type" | "eq3_type" | "eq4_type" | "eq5_type" | "eq7_type")
+        openfader_proto_wing::key_listen_of(param).is_some() || matches!(param, "wing:input_mode" | "wing:source_mode_writable" | "wing:delay_state" | "source" | "wing:eq_bands" | "wing:eq_types" | openfader_proto_wing::mapping::GATE_LOADED | openfader_proto_wing::mapping::COMP_LOADED | "eq2_type" | "eq3_type" | "eq4_type" | "eq5_type" | "eq7_type")
     }
     fn param_numeric_default(&self, param: &str) -> Option<f32> { (param == "automix_weight").then_some(0.) }
     fn param_step(&self, param: &str) -> Option<f32> { (param == "automix_weight").then_some(openfader_proto_wing::AUTOMIX_WEIGHT_STEP) }

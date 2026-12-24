@@ -222,25 +222,23 @@ impl MixerDriver for WingDriver {
             crate::catalogue::capabilities_without_legacy_dynamics_selectors()
         }
     }
-    fn param_kind_ranges(&self) -> &'static [openfader_core::params::ParamKindRange] {
-        use openfader_core::{params::ParamKindRange, StripKind};
-        &[
-            ParamKindRange {
-                id: "eq6_freq",
-                kind: StripKind::In,
-                min: 50.,
-                max: 20000.,
-            },
-            ParamKindRange {
-                id: "eq6_freq",
-                kind: StripKind::Ret,
-                min: 50.,
-                max: 20000.,
-            },
-        ]
-    }
     fn param_range_overrides(&self) -> &'static [(&'static str, f32, f32)] {
         RANGES
+    }
+    fn param_kind_ranges(&self) -> &'static [openfader_core::params::ParamKindRange] {
+        use openfader_core::{params::ParamKindRange, StripKind};
+        const SHORT_HOLD: &[ParamKindRange] = &[ParamKindRange {
+            id: "gate_hold",
+            kind: StripKind::In,
+            min: 0.,
+            max: 200.,
+        }];
+        // Later firmware holds the gate longer.
+        if self.has_legacy_dynamics_selectors() {
+            SHORT_HOLD
+        } else {
+            &[]
+        }
     }
     fn param_defs(&self) -> &'static [ParamDef] {
         presentation::defs()
@@ -346,6 +344,15 @@ impl MixerDriver for WingDriver {
             } else {
                 6.
             }));
+        }
+        if param == "wing:eq_types" {
+            self.session()?;
+            let (_, kind) = root(strip)?;
+            ensure!(
+                kind != openfader_core::StripKind::Dca,
+                "WING: DCA has no EQ"
+            );
+            return Ok(ParamValue::Float(mapping::outer_types(kind) as f32));
         }
         if let Some((kind, group)) = group_assignment(param) {
             let tags = self.read(&tag_mapping(strip)?).await?;

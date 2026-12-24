@@ -244,9 +244,10 @@ impl Mapping {
             ),
             (WireKind::Bool, ParamValue::Bool(v)) => OscType::Int(i32::from(v)),
             (WireKind::Float(lo, hi), ParamValue::Float(v))
-                if v.is_finite() && v >= *lo && v <= *hi =>
+                if v.is_finite() && v >= *lo - 0.01 && v <= *hi + 0.01 =>
             {
-                OscType::Float(v)
+                // The end of a range can read back a little beyond it.
+                OscType::Float(v.clamp(*lo, *hi))
             }
             (WireKind::Ratio, ParamValue::Float(v)) if RATIOS.contains(&v) => {
                 OscType::String(v.to_string())
@@ -305,10 +306,7 @@ pub fn mapping(strip: StripId, param: &str) -> anyhow::Result<Mapping> {
     let (suffix, wire) = match param {
         "fader" => ("fdr".to_string(), WireKind::Fader),
         "mute" => ("mute".into(), WireKind::Bool),
-        "name" => (
-            "name".into(),
-            WireKind::Text(if kind == StripKind::Dca { 8 } else { 16 }),
-        ),
+        "name" => ("name".into(), WireKind::Text(16)),
         "color" => ("col".into(), WireKind::Color),
         "solo" => ("$solo".into(), WireKind::Bool),
         "pan" if dsp => ("pan".into(), WireKind::Float(-100., 100.)),
@@ -398,21 +396,15 @@ pub fn mapping(strip: StripId, param: &str) -> anyhow::Result<Mapping> {
             };
             let (leaf, wire) = match leaf {
                 "gain" => ("g", WireKind::Float(-15., 15.)),
-                "freq" if n == 1 => ("f", WireKind::Float(20., 2000.)),
-                "freq" if n == bands => ("f", WireKind::Float(50., 20000.)),
                 "freq" => ("f", WireKind::Float(20., 20000.)),
                 "q" => ("q", WireKind::Float(0.44, 10.)),
                 "type" => {
                     model = Some(("eq", "STD"));
                     if n == 1 || n == bands {
+                        let types = if n == 1 { LOW_TYPES } else { HIGH_TYPES };
                         return Ok(Mapping {
                             path: format!("{r}/eq/{band}eq"),
-                            kind: WireKind::Choices(match (n == 1, bands == 8) {
-                                (true, false) => &LOW_TYPES[..2],
-                                (false, false) => &HIGH_TYPES[..2],
-                                (true, true) => LOW_TYPES,
-                                (false, true) => HIGH_TYPES,
-                            }),
+                            kind: WireKind::Choices(&types[..outer_types(kind)]),
                             model,
                         });
                     }
@@ -432,7 +424,8 @@ pub fn mapping(strip: StripId, param: &str) -> anyhow::Result<Mapping> {
                 "thr" => ("thr", WireKind::Float(-80., 0.)),
                 "range" => ("range", WireKind::Float(3., 60.)),
                 "att" => ("att", WireKind::Float(0., 120.)),
-                "hold" => ("hld", WireKind::Float(0., 200.)),
+                // Firmware 3.0 ends at 200 ms.
+                "hold" => ("hld", WireKind::Float(0., 1000.)),
                 "rel" => ("rel", WireKind::Float(4., 4000.)),
                 _ => anyhow::bail!("unsupported WING gate parameter"),
             };
@@ -480,7 +473,15 @@ pub const COMP_MODELS: &[&str] = &[
 pub const EQ_MODELS: &[&str] = &[
     "STD", "SOUL", "E88", "E84", "F110", "PULSAR", "MACH4", "PIA",
 ];
-/// Types of the outer EQ bands. Input strips have only the first two.
+/// How many of the types below the outer EQ bands of a strip have.
+pub fn outer_types(kind: StripKind) -> usize {
+    match kind {
+        StripKind::In => 2,
+        StripKind::Ret => 3,
+        _ => LOW_TYPES.len(),
+    }
+}
+/// Types of the outer EQ bands.
 pub const LOW_TYPES: &[(&str, f32)] = &[
     ("PEQ", 2.),
     ("SHV", 1.),

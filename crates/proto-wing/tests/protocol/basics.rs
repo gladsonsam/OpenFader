@@ -181,6 +181,7 @@ fn every_advertised_parameter_has_metadata_and_only_valid_family_scopes() {
             if matches!(
                 id,
                 "source" | "source_a" | "source_b" | "gain" | "phantom" | "wing:eq_bands"
+                    | "wing:eq_types"
             ) || id.starts_with("dca")
                 || id.starts_with("_mg")
                 || matches!(

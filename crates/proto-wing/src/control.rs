@@ -313,12 +313,8 @@ impl WingDriver {
                     .copied()
                     .context("WING: invalid EQ model")?;
                 ensure!(
-                    kind != openfader_core::StripKind::Ret || model != "MACH4",
-                    "WING: aux EQ does not offer MACH4"
-                );
-                ensure!(
-                    kind != openfader_core::StripKind::Mtx || model != "MACH4",
-                    "WING: matrix EQ does not offer MACH4"
+                    kind == openfader_core::StripKind::In || model != "MACH4",
+                    "WING: only a channel EQ offers MACH4"
                 );
                 ensure!(
                     model != "PIA" || mapping::OUTPUTS.contains(&kind),
