@@ -740,6 +740,7 @@ class ShellRecorderStore extends RecorderStore {
     final id = _requestId();
     _transferring = true;
     _notify();
+    var unheard = 0;
     try {
       while (true) {
         try {
@@ -757,6 +758,16 @@ class ShellRecorderStore extends RecorderStore {
           // Asks for the same transfer again. The recorder knows it by its
           // request ID, so this cannot copy a take twice.
           if (_disposed || begun == null || instance() != begun) rethrow;
+          // A long take goes on for as long as the recorder says that it does.
+          await _freshSnapshot(takes: false);
+          final running = _state['transfer'];
+          if (_connected &&
+              running is Map &&
+              running['take_id'] == args['take_id']) {
+            unheard = 0;
+          } else if (_disposed || ++unheard >= 3) {
+            rethrow;
+          }
         }
       }
     } catch (e) {
