@@ -861,11 +861,13 @@ impl Engine {
                     continue;
                 }
                 let now = drv.get_param(StripId(*strip), field).await?;
-                anyhow::ensure!(
-                    now == json_to_param_value(wanted)?,
-                    "Strip {} has another input than in the scene. Recall the input source too",
-                    strip + 1
-                );
+                if now != json_to_param_value(wanted)? {
+                    return Err(super::providers::Unfit(format!(
+                        "Strip {} has another input than in the scene. Recall the input source too",
+                        strip + 1
+                    ))
+                    .into());
+                }
             }
         }
         check()?;
