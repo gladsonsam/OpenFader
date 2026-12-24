@@ -246,12 +246,16 @@ class U4SettingsPage extends StatefulWidget {
   State<U4SettingsPage> createState() => _U4SettingsPageState();
 }
 
-/// The pages stand beside the open one.
-bool _hasSidebar(Size size) =>
-    size.width >= AppDesign.twoColumnBreakpoint ||
-    AppDesign.landscapePhone(size);
 
 class _U4SettingsPageState extends State<U4SettingsPage> {
+  /// The pages stand beside the open one. On a small phone on its side the bar
+  /// of the app takes the room for that.
+  bool get _hasSidebar {
+    final size = MediaQuery.sizeOf(context);
+    return size.width >= AppDesign.twoColumnBreakpoint ||
+        !widget.embedded && AppDesign.landscapePhone(size);
+  }
+
   late final _place = widget.place ?? SettingsPlace();
 
   /// The open page. Without a sidebar there may be none.
@@ -443,7 +447,7 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final wide = _hasSidebar(MediaQuery.sizeOf(context));
+    final wide = _hasSidebar;
     return PageStorage(
       bucket: _place._scrolls,
       child: _SettingsTarget(notifier: _target, child: _scaffold(wide)),
@@ -534,7 +538,7 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
     List<ConsoleMoreAction> more = const [],
   }) {
     if (widget.embedded) return const SizedBox.shrink();
-    final wide = _hasSidebar(MediaQuery.sizeOf(context));
+    final wide = _hasSidebar;
     final sideways = AppDesign.landscapePhone(MediaQuery.sizeOf(context));
     final palette = ConsolePalette.of(context);
     return Container(
