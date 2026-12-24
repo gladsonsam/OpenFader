@@ -63,6 +63,7 @@ const SETTINGS: &[(&str, (&str, &str), &str, &str)] = &[
     ("monitor.mono", MONITOR, "mono", "Mono"),
     ("monitor.mute", MONITOR, "mute", "Mute"),
     ("monitor.source", MONITOR, "source", "Source"),
+    ("monitor.exclusive", MONITOR, "exclusive", "Exclusive solo"),
     ("talk.enable", TALK, "power", "Talkback"),
     ("talk.source", TALK, "source", "Source"),
     ("talk.a.on", TALK_A, "enable", "Talk"),

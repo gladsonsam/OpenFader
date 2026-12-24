@@ -49,6 +49,12 @@ const GROUPS: &[Group] = &[
             (&["mute"], "mute", "Mute"),
         ],
     ),
+    (
+        "/$ctl/cfg",
+        "monitor",
+        "Monitor",
+        &[(&["soloexcl"], "exclusive", "Exclusive solo")],
+    ),
     ("/cfg/mon/1", "monitor_1", "Monitor 1", OUTPUT),
     ("/cfg/mon/2", "monitor_2", "Monitor 2", OUTPUT),
     ("/cfg/talk", "talkback", "Talkback", &[LEVEL]),
@@ -85,7 +91,7 @@ const GROUPS: &[Group] = &[
     ),
 ];
 
-const ROOTS: [&str; 3] = ["/cfg/", "/io/in/OSC/", "/play/"];
+const ROOTS: [&str; 4] = ["/cfg/", "/$ctl/cfg/", "/io/in/OSC/", "/play/"];
 
 const PLAYER_NODE: &str = "/play";
 const PLAYER: (&str, &str) = ("player", "USB player");
