@@ -10,7 +10,7 @@ Open **Tools**, then **Scenes**. The page has the scenes of one show. A show is 
 Everything else is in the menu with the three dots at the top right:
 
 - **Fade** and **Protected channels** set what a recall does.
-- **Local snapshots:** numbered saves of the whole mix, stored on this device.
+- **Local snapshots:** numbered saves of the mix, stored on this device.
 - **Mixer snapshots:** the scenes stored on the mixer itself, if OpenFader can read them.
 - **Prepared shows**, where your mixer allows it. See [Preparing a show](#preparing-a-show).
 - **Open file** opens a scene or preset file.
@@ -104,6 +104,7 @@ What gets louder is sent last. Faders and mutes work meanwhile and stay as you s
 - A channel that somebody mutes during a recall stays muted, and the others open. If the mixer does not confirm that a channel opened, OpenFader leaves it muted and names it.
 - **X Air, XR, X32 and M32:** a fader that somebody moves during a recall stays where they put it. On an X Air or XR, a muted channel whose fader still moves at the end stays muted, and OpenFader names it.
 - **X32 and M32:** if a scene has one half of a linked pair open and the other muted, both can end up muted, and OpenFader names the channel.
+- **DL32S:** a scene has the inputs, returns, FX returns and VCAs with their sends, the routing and the main fader. It does not have the level, mute and processing of the Aux and subgroup outputs, the main mute and processing, mute groups, or the effects. A recall leaves those as they are.
 - Recall safes on the mixer are separate from **Protected channels**. OpenFader does not read them.
 - Shows, prepared shows and local snapshots stay on this device. To keep a copy or move them to another device, use **Export backup** in **Settings**, **Files**.
 - Scenes cannot be used while an access limit is on, because a recall could change controls you locked.
