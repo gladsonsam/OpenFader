@@ -629,7 +629,11 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
     var busy = false;
     var stopped = false;
     final moved = Stopwatch()..start();
+    // The last position still goes to its own slot after another one is opened.
+    FxSlot? own() =>
+        _raw.where((s) => s.slot == start.algorithm.slot).firstOrNull;
     return (double value) async {
+      if (epoch != _editEpoch) return null;
       if (stopped || !value.isFinite || value < 0 || value > 1) return null;
       latest = (value * steps).round() / steps;
       moved.reset();
@@ -639,9 +643,8 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
         var tried = 0;
         while (latest != null) {
           if (isDisposed ||
-              epoch != _editEpoch ||
               access != controlAccessEpoch ||
-              _cur?.algorithm != before.algorithm) {
+              own()?.algorithm != before.algorithm) {
             stopped = true;
             return null;
           }
@@ -662,7 +665,7 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
               await Future<void>.delayed(
                 Duration(milliseconds: ps.moveRetryMs * tried),
               );
-              final row = isDisposed ? null : _cur;
+              final row = isDisposed ? null : own();
               final now = row?.parameter(before.id);
               final other = pair == null ? null : row?.pairFor(before.id);
               final held = {fxWireValue(before.value), fxWireValue(desired)};
