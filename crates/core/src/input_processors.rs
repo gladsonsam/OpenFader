@@ -2,6 +2,26 @@
 use crate::ParamValue;
 use serde_json::{json, Value};
 
+/// Whether a returned capture is the one that was sent. A browser writes 1.0
+/// as 1, so numbers are compared by their value.
+pub fn same_capture(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(x), Value::Number(y)) => {
+            // Two whole numbers stay exact, however large they are.
+            x == y || (x.is_f64() || y.is_f64()) && x.as_f64() == y.as_f64()
+        }
+        (Value::Array(x), Value::Array(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(x, y)| same_capture(x, y))
+        }
+        (Value::Object(x), Value::Object(y)) => {
+            x.len() == y.len()
+                && x.iter()
+                    .all(|(key, x)| y.get(key).is_some_and(|y| same_capture(x, y)))
+        }
+        _ => a == b,
+    }
+}
+
 /// Strip keys on which a provider supports a guarded processor operation.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]

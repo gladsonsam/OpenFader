@@ -121,7 +121,7 @@ impl Dl32sDriver {
         let (before, _) = capture(session, strip.0, processor, generation)?;
         if let Some(expected) = expected {
             anyhow::ensure!(
-                *expected == before,
+                openfader_core::input_processors::same_capture(expected, &before),
                 "Input processor changed; recall stopped before dispatch"
             );
         }

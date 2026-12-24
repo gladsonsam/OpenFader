@@ -99,7 +99,7 @@ impl X32Driver {
         let snapshot = compose(&before)?;
         if let Some(expected) = expected {
             ensure!(
-                *expected == snapshot,
+                openfader_core::input_processors::same_capture(expected, &snapshot),
                 "Processor or input pair changed. Review again."
             );
         } else {

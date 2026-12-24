@@ -516,7 +516,7 @@ impl XAirDriver {
         connected()?;
         if let Some(guard) = expected {
             anyhow::ensure!(
-                guard == &before.snapshot,
+                openfader_core::input_processors::same_capture(guard, &before.snapshot),
                 "Processor or link changed. Review again."
             );
         }

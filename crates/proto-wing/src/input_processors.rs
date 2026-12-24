@@ -338,7 +338,7 @@ impl WingDriver {
         // one that came before.
         if let Some(expected) = expected {
             ensure!(
-                *expected == before,
+                openfader_core::input_processors::same_capture(expected, &before),
                 "Input processor changed; refresh before dispatch"
             );
         } else {

@@ -83,7 +83,7 @@ impl XAirDriver {
         let snapshot = scope.snapshot(&before)?;
         connected()?;
         ensure!(
-            expected.is_none_or(|v| v == &snapshot),
+            expected.is_none_or(|v| openfader_core::input_processors::same_capture(v, &snapshot)),
             "Processor or input pair changed. Review again."
         );
         let Some((field, requested)) = write else {

@@ -155,7 +155,8 @@ impl Engine {
             if let Some(g) = provider_guard.as_mut() {
                 anyhow::ensure!(
                     // The context alone can be large: it names every choice.
-                    g["engine_context"] == context && g.to_string().len() <= 262_144,
+                    openfader_core::input_processors::same_capture(&g["engine_context"], &context)
+                        && g.to_string().len() <= 262_144,
                     "Input descriptor, access or session changed"
                 );
                 g.as_object_mut()
