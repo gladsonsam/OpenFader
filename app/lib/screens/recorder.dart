@@ -3714,6 +3714,9 @@ class _RecorderPageState extends State<RecorderPage> {
               ],
             ),
           ),
+      ];
+      // This one stays until it is done, so it has a place of its own.
+      final restore = <Widget>[
         if (manualRestore)
           ConsoleGroup(
             title: 'Restore live inputs',
@@ -3769,23 +3772,64 @@ class _RecorderPageState extends State<RecorderPage> {
           InlineFeedbackView(controller: _problem),
           InlineFeedbackView(controller: _feedback),
           Expanded(
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                body,
-                if (notes.isNotEmpty)
-                  Align(
-                    alignment: Alignment.topCenter,
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.all(AppDesign.spaceMd),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        spacing: AppDesign.spaceMd,
-                        children: notes,
+            child: LayoutBuilder(
+              builder: (context, box) {
+                // The ruler, a track and the rows under it stay in view.
+                final kept =
+                    AppDesign.spaceMd * 3 +
+                    AppDesign.touchTarget * 2 +
+                    (roomy ? 0 : ConsoleLinkRow.heightOf(context) * 2);
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (restore.isNotEmpty)
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxHeight: max(
+                            box.maxHeight / 3,
+                            box.maxHeight - kept,
+                          ),
+                        ),
+                        child: SingleChildScrollView(
+                          padding: const EdgeInsets.fromLTRB(
+                            AppDesign.spaceMd,
+                            AppDesign.spaceMd,
+                            AppDesign.spaceMd,
+                            0,
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            spacing: AppDesign.spaceMd,
+                            children: restore,
+                          ),
+                        ),
+                      ),
+                    Expanded(
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          body,
+                          if (notes.isNotEmpty)
+                            Align(
+                              alignment: Alignment.topCenter,
+                              child: SingleChildScrollView(
+                                padding: const EdgeInsets.all(
+                                  AppDesign.spaceMd,
+                                ),
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  spacing: AppDesign.spaceMd,
+                                  children: notes,
+                                ),
+                              ),
+                            ),
+                        ],
                       ),
                     ),
-                  ),
-              ],
+                  ],
+                );
+              },
             ),
           ),
         ],
