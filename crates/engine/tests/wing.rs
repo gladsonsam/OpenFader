@@ -196,11 +196,18 @@ fn wing_scene_scopes_keep_bus_matrix_main_and_fx_recall_independent() {
         ] {
             assert_eq!(driver.param_recall_group(id), Some(expected), "{name} {id}");
         }
-        for id in ["lr_assign", "eq1_gain", "source_a", "other"] {
+        // An input assignment of the DL32S is a source, like on the WING.
+        let assignment = if name == "dl32s" { "source" } else { "source_a" };
+        for (id, like) in [
+            ("lr_assign", "lr_assign"),
+            ("eq1_gain", "eq1_gain"),
+            ("source_a", assignment),
+            ("other", "other"),
+        ] {
             for group in ["sends_bus", "sends_fx", "config", "eq", "source"] {
                 assert_eq!(
                     scope(group).allows_param_for(driver.as_ref(), id),
-                    scope(group).allows_param(id)
+                    scope(group).allows_param(like)
                 );
             }
         }
