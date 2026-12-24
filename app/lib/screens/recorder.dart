@@ -1244,7 +1244,9 @@ class _RecorderPageState extends State<RecorderPage> {
     }
   }
 
-  Future<Map<String, dynamic>?> _soundcheckArguments(
+  /// The arguments, and how many tracks have no input to play through that
+  /// nobody left out on purpose.
+  Future<(Map<String, dynamic>, int)?> _soundcheckArguments(
     String takeId,
     Map<String, dynamic> take,
     String deviceId,
@@ -1298,19 +1300,38 @@ class _RecorderPageState extends State<RecorderPage> {
                   recorded.where((other) => other == source).length == 1,
             );
     if (coversInputs || coversSavedSubset) {
-      return {'take_id': takeId, 'expected_device_id': deviceId};
+      final silent = saved is List
+          ? 0
+          : recorded
+                .where(
+                  (source) =>
+                      source != '' &&
+                      !available.any((lane) => sources[lane] == source),
+                )
+                .length;
+      return ({'take_id': takeId, 'expected_device_id': deviceId}, silent);
     }
     final names = recorderChannelNames(take);
     final sourceNames = store.state['capture_source_names'];
-    final mapping = List<int?>.generate(channels, (track) {
-      if (hasMapping) {
-        final lane = available
-            .where((lane) => sources[lane] == recorded[track])
-            .firstOrNull;
-        if (lane != null) return lane;
+    final mapping = List<int?>.generate(
+      channels,
+      (track) => hasMapping
+          ? available
+                .where((lane) => sources[lane] == recorded[track])
+                .firstOrNull
+          : null,
+    );
+    // The rest by position, where that input is still free.
+    final taken = mapping.whereType<int>().toSet();
+    for (var track = 0; track < channels; track++) {
+      if (mapping[track] == null &&
+          // Left out on purpose the last time.
+          !(saved is List && hasMapping && recorded[track] == '') &&
+          track < available.length &&
+          taken.add(available[track])) {
+        mapping[track] = available[track];
       }
-      return track < available.length ? available[track] : null;
-    });
+    }
     if (!mounted) return null;
     final confirmed = await showConsoleDialog<List<int?>>(
       context,
@@ -1319,7 +1340,8 @@ class _RecorderPageState extends State<RecorderPage> {
         header: const [
           ConsoleText(
             'OpenFader switches these inputs for playback and restores them '
-            'when you return live. Unassigned tracks are silent.',
+            'when you return live. Tracks without an input and inputs without '
+            'a track are silent.',
             role: ConsoleTextRole.caption,
             tone: ConsoleTextTone.muted,
           ),
@@ -1349,13 +1371,16 @@ class _RecorderPageState extends State<RecorderPage> {
         !_takeAvailable(takeId)) {
       return null;
     }
-    return {
-      'take_id': takeId,
-      'expected_device_id': deviceId,
-      'mapping_confirmed': true,
-      'capture_mapping': confirmed,
-      'expected_capture_sources': sources,
-    };
+    return (
+      {
+        'take_id': takeId,
+        'expected_device_id': deviceId,
+        'mapping_confirmed': true,
+        'capture_mapping': confirmed,
+        'expected_capture_sources': sources,
+      },
+      0,
+    );
   }
 
   /// Whether takes can be tied to snapshots of the connected mixer from here.
@@ -1436,8 +1461,12 @@ class _RecorderPageState extends State<RecorderPage> {
           device['sample_rate'] == takeRate;
       if (!devices.any(matchesRate)) {
         _fail(
-          'No interface is set to $takeRate Hz, the take’s rate. Change the '
-          'interface rate in the system audio settings, then press Play again.',
+          devices.length == 1
+              ? 'The take is $takeRate Hz, ${devices.single['name']} runs at '
+                    '${devices.single['sample_rate']} Hz. Set the interface to '
+                    '$takeRate Hz, then press Play again.'
+              : 'No interface runs at $takeRate Hz, the rate of the take. Set '
+                    'one to it, then press Play again.',
         );
         return;
       }
@@ -1477,8 +1506,9 @@ class _RecorderPageState extends State<RecorderPage> {
       if (caps['soundcheck'] == true) {
         // The provider revalidates its routing profile and physical state on
         // every entry. Playback never recalls a mixer scene or processing.
-        final args = await _soundcheckArguments(takeId, take ?? {}, deviceId!);
-        if (args == null || !mounted) return;
+        final entry = await _soundcheckArguments(takeId, take ?? {}, deviceId!);
+        if (entry == null || !mounted) return;
+        final (args, silent) = entry;
         // Whoever has just mapped the tracks was told what happens.
         if (args['mapping_confirmed'] != true) {
           final confirmed = await showConsoleConfirmation(
@@ -1486,7 +1516,12 @@ class _RecorderPageState extends State<RecorderPage> {
             title: 'Replace the live inputs?',
             message:
                 'The mixer plays “${_takeName(take ?? {})}” instead of its '
-                'live inputs until you tap Return to live.',
+                'live inputs until you tap Return to live.'
+                '${silent == 0
+                    ? ''
+                    : silent == 1
+                    ? ' One track has no input here and stays silent.'
+                    : ' $silent tracks have no input here and stay silent.'}',
             confirmLabel: 'Play take',
             danger: true,
           );

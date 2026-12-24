@@ -23,7 +23,7 @@ Otherwise the **Manual playback** window opens and shows the reason. Manual play
 
 1. In the recorder, tap **Playback**, then the name of the take, and tap **Open** beside a take.
 2. Tap **Play**. Pick a playback interface if asked.
-3. If **Map tracks to mixer inputs** opens, choose the input for each track and tap **Save mapping and play**. Unassigned tracks are silent. Otherwise OpenFader asks before it replaces the live inputs. Tap **Play take**.
+3. If **Map tracks to mixer inputs** opens, choose the input for each track and tap **Save mapping and play**. Tracks without an input and inputs without a track are silent. Otherwise OpenFader asks before it replaces the live inputs. Tap **Play take**.
 4. Tap **Mixer** at the top left to work on EQ, dynamics and levels.
 
 OpenFader saves your live input patching, switches the inputs to the playback channels and starts the take. Your faders, mutes and processing work as normal.
