@@ -177,10 +177,16 @@ String recordingProblem(String error) {
       ? ended('computer too slow')
       : low.contains('channel layout')
       ? ended('audio inputs changed')
+      : low.contains('sample rate changed')
+      ? ended('sample rate of the interface changed')
+      : low.contains('requested by the asio driver')
+      ? ended('settings of the interface changed')
       : low.contains('device failed')
       ? ended('audio interface lost')
       : low.contains('recorder failed')
       ? ended('recorder failed')
+      : low.contains('program ended')
+      ? ended('OpenFader or the computer was shut down')
       : saved
       ? 'The recording was cut short. The take is saved.'
       : low.contains('interrupted')

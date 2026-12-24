@@ -244,8 +244,40 @@ fn publish(dir: &Path, manifest: &TakeManifest) -> io::Result<()> {
     File::open(dir)?.sync_all()?;
     Ok(())
 }
+/// Held by the process that writes a take, until its last file is closed. The
+/// host can end earlier, and nothing else may change the take meanwhile.
+pub(crate) struct RecordingLock {
+    path: PathBuf,
+    _file: File,
+}
+impl Drop for RecordingLock {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+const RECORDING_LOCK: &str = "recording.lock";
+pub(crate) fn lock_recording(dir: &Path) -> io::Result<RecordingLock> {
+    let path = dir.join(RECORDING_LOCK);
+    transfer::reject_existing_link(&path)?;
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&path)?;
+    file.try_lock().map_err(|e| match e {
+        fs::TryLockError::WouldBlock => io::Error::new(
+            io::ErrorKind::WouldBlock,
+            "This take is still being saved. Try again in a moment.",
+        ),
+        fs::TryLockError::Error(e) => e,
+    })?;
+    Ok(RecordingLock { path, _file: file })
+}
+
 /// What a take can hold before its first audio frame.
-const WITHOUT_AUDIO: [&str; 6] = [
+const WITHOUT_AUDIO: [&str; 7] = [
+    RECORDING_LOCK,
     "manifest.tmp",
     "annotations.lock",
     "capture-integrity.jsonl",
@@ -505,6 +537,27 @@ impl TakeWriter {
         publish(&self.dir, &self.manifest)?;
         Ok(self.manifest)
     }
+}
+/// Save every take that was cut short, because the program or the computer
+/// ended. Returns how many were saved, and whether some are left: one that is
+/// still being written is not touched.
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+pub fn save_interrupted(root: &Path) -> io::Result<(usize, bool)> {
+    let mut service = RecorderService::new(root)?;
+    let (mut saved, mut left) = (0, false);
+    for (id, manifest) in service.takes()? {
+        if manifest.complete || manifest.frames == 0 || id.starts_with('.') {
+            continue;
+        }
+        match service.recover_take(&id) {
+            Ok(_) => saved += 1,
+            Err(e) => {
+                left = true;
+                eprintln!("take {id} was not saved by itself: {e}");
+            }
+        }
+    }
+    Ok((saved, left))
 }
 /// Restore only bytes committed in the manifest; never invent missing samples.
 pub fn recover(dir: impl AsRef<Path>) -> io::Result<TakeManifest> {

@@ -17,6 +17,8 @@ use tokio::sync::oneshot;
 // A full set of bounded input labels may exceed a telemetry-sized message.
 const MAX_MESSAGE: usize = 512 * 1024;
 const OP_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long a helper may write what is left of a take once nobody listens.
+const FINISH_TIMEOUT: Duration = Duration::from_secs(60);
 const IPC_CLOSED: &str = "capture transport closed";
 const IPC_TIMEOUT: &str = "capture transport timeout";
 pub fn transport_closed(error: &str) -> bool {
@@ -73,6 +75,8 @@ impl CaptureClient {
                     return Ok(());
                 }
                 let mut sequence = 0u64;
+                // Whether a take can be open in the helper.
+                let mut recording = false;
                 loop {
                     let request = match rx.recv_timeout(Duration::from_millis(20)) {
                         Ok(request) => request,
@@ -102,6 +106,14 @@ impl CaptureClient {
                     // owned; only terminal operations end the session.
                     let terminal = (result.is_err() && request.terminal)
                         || request.state == "STOPPED" && result.is_ok();
+                    if request.state == "RECORDING" {
+                        recording = result
+                            .as_ref()
+                            .map_or_else(|error| transport_recoverable(error), |_| true);
+                    }
+                    if matches!(request.state, "RECORDING_STOPPED" | "STOPPED") && result.is_ok() {
+                        recording = false;
+                    }
                     if request.state == "STOPPED" && result.is_ok() {
                         if let Err(error) = child.stop(request.deadline) {
                             result = Err(format!("capture helper exit unconfirmed: {error}"));
@@ -112,12 +124,16 @@ impl CaptureClient {
                         break;
                     }
                 }
+                if recording {
+                    // A kill would cost the last seconds of the take.
+                    let _ = child.finish(Instant::now() + FINISH_TIMEOUT);
+                }
                 Ok(())
             };
             // Dropping the ready sender also reports spawn failures to the caller.
             let _ = run();
             flag.store(true, Ordering::Release);
-            // The helper has exited here.
+            // The helper has exited here, and its take is closed.
             drop(ended_tx);
         });
         CapturePreparation {

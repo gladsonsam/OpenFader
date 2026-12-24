@@ -397,6 +397,13 @@ fn main() {
         let _ = send(response);
         return;
     }
+    // Closing the terminal or logging out asks every program to end at once.
+    // The take is finished first: `run` ends when the host is gone.
+    #[cfg(unix)]
+    for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP, libc::SIGPIPE] {
+        // SAFETY: ignoring a signal installs no handler.
+        unsafe { libc::signal(signal, libc::SIG_IGN) };
+    }
     if let Err(error) = run() {
         let _ = send(json!({"state":"ERROR","error":error.to_string()}));
         std::process::exit(1);

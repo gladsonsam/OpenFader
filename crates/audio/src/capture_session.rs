@@ -19,8 +19,6 @@ use std::{
     time::Duration,
 };
 
-pub(super) type Frame = [i32; MAX_CHANNELS];
-
 /// A nonblocking monitor sink. Kept as a trait so the callback can be tested
 /// without a real monitor runtime or audio device.
 pub(super) trait Tap: Send {
@@ -33,7 +31,7 @@ impl Tap for MonitorTap {
 }
 
 pub(super) enum Control {
-    AttachRecorder(rtrb::Producer<Frame>, RecorderSignal),
+    AttachRecorder(rtrb::Producer<i32>, RecorderSignal),
     AttachMonitor(Box<dyn Tap>),
     DetachRecorder,
     DetachMonitor,
@@ -45,7 +43,7 @@ pub(super) enum Control {
 pub(super) enum Retired {
     /// The whole recorder slot, including its shared signal Arcs, so no
     /// reference count is touched on the callback thread.
-    Recorder((rtrb::Producer<Frame>, RecorderSignal)),
+    Recorder((rtrb::Producer<i32>, RecorderSignal)),
     Monitor(Box<dyn Tap>),
     AttachedRecorder,
     AttachedMonitor,
@@ -69,6 +67,8 @@ pub(super) struct StreamSignal {
     pub failed: Arc<AtomicBool>,
     pub reason: Arc<AtomicU32>,
     pub native_error: Arc<Mutex<Option<String>>>,
+    /// Short gaps that the stream went on from.
+    pub xruns: Arc<AtomicU64>,
 }
 
 impl StreamSignal {
@@ -115,7 +115,7 @@ pub(super) struct CaptureCallback {
     pub(super) control_rx: rtrb::Consumer<Control>,
     pub(super) retired_tx: rtrb::Producer<Retired>,
     pub(super) signal: Arc<StreamSignal>,
-    pub(super) recorder: Option<(rtrb::Producer<Frame>, RecorderSignal)>,
+    pub(super) recorder: Option<(rtrb::Producer<i32>, RecorderSignal)>,
     pub(super) monitor: Option<Box<dyn Tap>>,
     /// A retired sink that could not be handed back yet. Keeping it here
     /// avoids deallocating it on the callback thread.
@@ -214,7 +214,8 @@ impl CaptureCallback {
             if let Some((producer, signal)) = &mut self.recorder {
                 if !signal.failed.load(Ordering::Relaxed) {
                     signal.clock.observe_first_frame();
-                    if producer.push(frame).is_err() {
+                    // A frame goes in as a whole or not at all.
+                    if producer.push_entire_slice(&frame[..self.channels]).is_err() {
                         signal.xruns.fetch_add(1, Ordering::Relaxed);
                         signal.reason.store(2, Ordering::Release);
                         signal.failed.store(true, Ordering::Release);
@@ -299,7 +300,7 @@ impl ControlLink {
 
     fn attach_recorder(
         &mut self,
-        producer: rtrb::Producer<Frame>,
+        producer: rtrb::Producer<i32>,
         signal: RecorderSignal,
     ) -> io::Result<()> {
         self.command(
@@ -402,7 +403,7 @@ impl CaptureSession {
 
     pub(super) fn attach_recorder(
         &mut self,
-        producer: rtrb::Producer<Frame>,
+        producer: rtrb::Producer<i32>,
         signal: RecorderSignal,
     ) -> io::Result<()> {
         self.control.attach_recorder(producer, signal)
@@ -463,6 +464,7 @@ mod tests {
             failed: Arc::new(AtomicBool::new(false)),
             reason: Arc::new(AtomicU32::new(0)),
             native_error: Arc::new(Mutex::new(None)),
+            xruns: Arc::new(AtomicU64::new(0)),
         })
     }
 
@@ -530,7 +532,7 @@ mod tests {
     fn feeds_recorder_and_monitor_verbatim_after_attach_ack() {
         let (mut control_tx, control_rx) = rtrb::RingBuffer::new(8);
         let (retired_tx, mut retired_rx) = rtrb::RingBuffer::new(8);
-        let (recorder_tx, mut recorder_rx) = rtrb::RingBuffer::<Frame>::new(4);
+        let (recorder_tx, mut recorder_rx) = rtrb::RingBuffer::<i32>::new(4);
         let signal = stream_signal();
         let recorder_signal = recorder_signal();
         let frames: Frames = Arc::new(Mutex::new(Vec::new()));
@@ -563,8 +565,9 @@ mod tests {
             retired_rx.pop().unwrap(),
             Retired::AttachedMonitor
         ));
-        let first = recorder_rx.pop().unwrap();
-        let second = recorder_rx.pop().unwrap();
+        let (mut first, mut second) = ([0; 2], [0; 2]);
+        recorder_rx.pop_entire_slice(&mut first).unwrap();
+        recorder_rx.pop_entire_slice(&mut second).unwrap();
         assert_eq!(first[0], super::super::capture_sample(256i32));
         assert_eq!(first[1], super::super::capture_sample(512i32));
         assert_eq!(second[0], super::super::capture_sample(-256i32));
@@ -582,7 +585,7 @@ mod tests {
     fn recorder_overflow_fails_only_the_recorder() {
         let (mut control_tx, control_rx) = rtrb::RingBuffer::new(8);
         let (retired_tx, _) = rtrb::RingBuffer::new(8);
-        let (recorder_tx, mut recorder_rx) = rtrb::RingBuffer::<Frame>::new(1);
+        let (recorder_tx, mut recorder_rx) = rtrb::RingBuffer::<i32>::new(1);
         let signal = stream_signal();
         let recorder_signal = recorder_signal();
         let frames: Frames = Arc::new(Mutex::new(Vec::new()));
@@ -610,7 +613,7 @@ mod tests {
         cb.process(&[512i32]);
         cb.process(&[768i32]);
         assert_eq!(
-            recorder_rx.pop().unwrap()[0],
+            recorder_rx.pop().unwrap(),
             super::super::capture_sample(256i32)
         );
         assert!(recorder_rx.pop().is_err());
@@ -625,7 +628,7 @@ mod tests {
     fn detach_returns_sinks_outside_the_callback() {
         let (mut control_tx, control_rx) = rtrb::RingBuffer::new(8);
         let (retired_tx, mut retired_rx) = rtrb::RingBuffer::new(8);
-        let (recorder_tx, mut recorder_rx) = rtrb::RingBuffer::<Frame>::new(4);
+        let (recorder_tx, mut recorder_rx) = rtrb::RingBuffer::<i32>::new(4);
         let signal = stream_signal();
         let recorder_signal = recorder_signal();
         let frames: Frames = Arc::new(Mutex::new(Vec::new()));

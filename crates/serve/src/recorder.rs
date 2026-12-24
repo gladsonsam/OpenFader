@@ -48,28 +48,45 @@ fn keep_ended_take(
         }
         return;
     }
-    let Some(take) = recording_take.take() else {
+    let Some(take) = recording_take.clone() else {
         return;
     };
     let Some(error) = capture_error.as_mut() else {
+        *recording_take = None;
         return;
     };
-    let closed = crate::capture_client::transport_closed(error);
-    if !closed && !error.contains("recover take") {
+    let lost = crate::capture_client::transport_closed(error)
+        || crate::capture_client::transport_recoverable(error);
+    if !lost && !error.contains("recover take") {
+        *recording_take = None;
         return;
     }
-    let holds_audio = service.takes().is_ok_and(|takes| {
-        takes
-            .iter()
-            .any(|(id, manifest)| *id == take && !manifest.complete && manifest.frames > 0)
-    });
-    if !holds_audio {
-        return;
-    }
-    match service.recover_take(&take) {
-        Ok(_) if closed => *error = "recording ended: recorder failed; take saved".into(),
-        Ok(_) => *error = error.replace("recover take", "take saved"),
-        Err(e) => eprintln!("take {take} was not saved by itself: {e}"),
+    let saved = match service.take(&take) {
+        // The recorder finished it, only its answer came late or never.
+        Ok(manifest) if manifest.complete => {
+            if lost && status.is_some() {
+                *capture_error = None;
+                *recording_take = None;
+                return;
+            }
+            true
+        }
+        Ok(_) => match service.recover_take(&take) {
+            Ok(_) => true,
+            // It is still being written. The next look finds it.
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return,
+            Err(e) => {
+                eprintln!("take {take} was not saved by itself: {e}");
+                false
+            }
+        },
+        Err(_) => false,
+    };
+    *recording_take = None;
+    if saved && lost {
+        *error = "recording ended: recorder failed; take saved".into();
+    } else if saved {
+        *error = error.replace("recover take", "take saved");
     }
 }
 
@@ -562,6 +579,8 @@ fn write_preference(
 // Monitor preferences are one versioned document beside the capture-device
 // preference. No channel layout or endpoint is inferred when restoring.
 const MONITOR_CONFIG_SCHEMA: u32 = 1;
+/// How long a recording that failed may take to write what it still holds.
+const SAVE_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long one `input_meter` request keeps setup metering running.
 const METER_LEASE: Duration = Duration::from_secs(10);
 struct SavedMonitor {
@@ -882,6 +901,34 @@ async fn worker(
             }
         }
     });
+    let recordings = root.clone();
+    let done = tx.clone();
+    std::thread::spawn(move || {
+        let mut total = 0;
+        // The recorder of a host that ended may still be writing.
+        for _ in 0..15 {
+            let left = match openfader_audio::save_interrupted(&recordings) {
+                Ok((saved, left)) => {
+                    total += saved;
+                    left
+                }
+                Err(e) => {
+                    eprintln!("interrupted takes were not looked for: {e}");
+                    false
+                }
+            };
+            if !left {
+                break;
+            }
+            std::thread::sleep(Duration::from_secs(4));
+        }
+        if total > 0 {
+            if let Some(tx) = done.upgrade() {
+                let (reply, _) = oneshot::channel();
+                let _ = tx.send((json!({"op":"interrupted_saved"}), reply, None));
+            }
+        }
+    });
     worker_with_config(root, rx, None, Some(engine), backend, Some(tx)).await;
 }
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
@@ -1149,7 +1196,10 @@ async fn worker_with_config(
                 .then_some(monitor_retry_at);
         // Cable or driver loss while monitoring must surface without app
         // polling. A running helper is polled independently of the UI.
-        let monitor_health = (client.is_some() && monitor_pref.is_some() && !shutting_down)
+        // The same finds the end of a recording that nobody watches.
+        let monitor_health = (client.is_some()
+            && (monitor_pref.is_some() || recording)
+            && !shutting_down)
             .then_some(monitor_health_at);
         let playback_guard = backend.as_ref().and_then(|b| b.active_playback_guard());
         let (request, reply, permit) = tokio::select! {
@@ -1644,7 +1694,7 @@ async fn worker_with_config(
                                         // Same finalization as the UI state path.
                                         if let Some(c) = client.take() {
                                             match c
-                                                .stop(Instant::now() + Duration::from_secs(2))
+                                                .stop(Instant::now() + SAVE_TIMEOUT)
                                                 .await
                                             {
                                                 Ok(stopped) => {
@@ -1716,7 +1766,7 @@ async fn worker_with_config(
                                         // Failed capture must release its stream before recovery.
                                         if let Some(c) = client.take() {
                                             match c
-                                                .stop(Instant::now() + Duration::from_secs(2))
+                                                .stop(Instant::now() + SAVE_TIMEOUT)
                                                 .await
                                             {
                                                 Ok(stopped) => {
@@ -2026,6 +2076,12 @@ async fn worker_with_config(
                             );
                         }
                         v
+                    }
+                    "interrupted_saved" => {
+                        if client.is_none() && pending.is_none() && capture_error.is_none() {
+                            capture_error = Some("recording ended: program ended; take saved".into());
+                        }
+                        json!({"ok":true})
                     }
                     "devices" | "refresh_devices" => {
                         if request["op"] == "refresh_devices" {
