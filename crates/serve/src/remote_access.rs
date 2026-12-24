@@ -17,7 +17,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     net::IpAddr,
-    sync::{atomic::Ordering::SeqCst, Arc, Mutex, Weak},
+    sync::{Arc, Mutex, Weak},
     time::{Duration, Instant},
 };
 use subtle::ConstantTimeEq;
@@ -210,31 +210,12 @@ impl Password {
 #[derive(Clone)]
 pub(crate) struct RecorderPermit {
     grant: Weak<()>,
-    /// Set when the microphone must stay allowed as well.
-    host: Option<Weak<crate::RemoteHost>>,
 }
 impl RecorderPermit {
     pub(crate) fn current(&self) -> bool {
         self.grant.strong_count() != 0
     }
-    pub(crate) fn with_microphone(mut self, host: &Arc<crate::RemoteHost>) -> Self {
-        self.host = Some(Arc::downgrade(host));
-        self
-    }
-    /// Why the client may no longer turn on what it asked for.
-    pub(crate) fn withdrawn(&self) -> Option<&'static str> {
-        if !self.current() {
-            return Some(ACCESS_WITHDRAWN);
-        }
-        let allowed = self.host.as_ref().is_none_or(|host| {
-            host.upgrade()
-                .is_some_and(|host| host.microphone_authorized.load(SeqCst))
-        });
-        (!allowed).then_some(MICROPHONE_WITHDRAWN)
-    }
 }
-pub(crate) const ACCESS_WITHDRAWN: &str = "Full access was taken away while a live insert was starting, so all live inserts were turned off.";
-pub(crate) const MICROPHONE_WITHDRAWN: &str = "Microphone access was taken away while a live insert was starting, so all live inserts were turned off.";
 impl PartialEq for RecorderPermit {
     fn eq(&self, other: &Self) -> bool {
         self.grant.ptr_eq(&other.grant)

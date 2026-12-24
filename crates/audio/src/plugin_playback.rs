@@ -8,7 +8,7 @@
 //! Frames are counted from the last seek (`out`, `fed` and so on), so a loop
 //! is one long stream; [`Source::place`] says where in the take a frame is.
 use crate::{
-    plugin_links::{Links, Want},
+    plugin_links::{Links, Want, PLUGIN_LINKS},
     service::{edge_gain, playback_worker_inner, PlaybackCommand, PlaybackPacket},
     TakeManifest, MAX_CHANNELS,
 };
@@ -475,7 +475,13 @@ pub(crate) struct PluginPlayback {
 }
 
 impl PluginPlayback {
-    pub(crate) fn new(dir: &Path, manifest: &TakeManifest, gain: f32, capacity: usize) -> Self {
+    pub(crate) fn new(
+        dir: &Path,
+        links: Option<PathBuf>,
+        manifest: &TakeManifest,
+        gain: f32,
+        capacity: usize,
+    ) -> Self {
         let rate = manifest.sample_rate as usize;
         // About 5 ms. The queue holds about 100 ms, so a changed setting is
         // heard soon. The last 40 ms of it are never spent on waiting: they
@@ -488,7 +494,7 @@ impl PluginPlayback {
         let take = dir.file_name().unwrap_or_default().to_string_lossy();
         let mut new = Self {
             links: Links::new(
-                dir.parent().map(|root| root.join("plugins/links.json")),
+                links,
                 json!({ "take": take }),
                 channels,
                 manifest.sample_rate,
@@ -753,7 +759,17 @@ impl BarePlayback {
         let stop = done.clone();
         let worker = thread::spawn(move || {
             let ready = Arc::new(AtomicBool::new(false));
-            playback_worker_inner(producer, dir, manifest, (at, looping), stop, ready, control)
+            let links = dir.parent().map(|root| root.join(PLUGIN_LINKS));
+            let place = (dir, links);
+            playback_worker_inner(
+                producer,
+                place,
+                manifest,
+                (at, looping),
+                stop,
+                ready,
+                control,
+            )
         });
         Ok(Self {
             consumer,

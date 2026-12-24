@@ -1,5 +1,4 @@
 //! Isolated capture-helper client. All process I/O runs on one dedicated thread.
-use crate::remote_access::{RecorderPermit, ACCESS_WITHDRAWN, MICROPHONE_WITHDRAWN};
 use openfader_audio::{
     process_supervisor::{ChildLine, ProcessSupervisor, SupervisorError},
     DeviceInfo,
@@ -35,10 +34,10 @@ static INSERTS_OFF: AtomicU64 = AtomicU64::new(0);
 pub const NO_ANSWER: &str = "The audio helper did not answer, so all live inserts were turned off.";
 pub const TURNED_OFF: &str = "All live inserts were turned off in the meantime.";
 
-/// Whether this error of a request to arm turned all of them off, for a reason
-/// that every client has to see.
+/// Whether this error of a request to arm turned all of them off, which every
+/// client has to see.
 pub fn ended_all(error: &str) -> bool {
-    [NO_ANSWER, ACCESS_WITHDRAWN, MICROPHONE_WITHDRAWN].contains(&error)
+    error == NO_ANSWER
 }
 
 /// How often all live inserts were turned off. A request to arm one that is
@@ -85,10 +84,11 @@ pub struct CaptureClient {
     cancelled: Arc<AtomicBool>,
 }
 impl CaptureClient {
+    /// `root` is the data folder, and takes are made in `folder`.
     pub fn prepare(
         helper: PathBuf,
         device: DeviceInfo,
-        root: PathBuf,
+        (root, folder): (PathBuf, PathBuf),
         generation: u64,
         deadline: Instant,
     ) -> CapturePreparation {
@@ -105,7 +105,7 @@ impl CaptureClient {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .push(child.line());
-                let prepare = json!({"op":"prepare", "device":device, "root":root, "generation":generation, "request_seq":0u64});
+                let prepare = json!({"op":"prepare", "device":device, "root":root, "take_folder":folder, "generation":generation, "request_seq":0u64});
                 let result = exchange(
                     &mut child, &prepare, "READY", generation, deadline, &flag, true,
                 );
@@ -304,8 +304,8 @@ impl CaptureClient {
     }
     /// Send an input to an output. `asked` is [`inserts_off_count`] when the
     /// user asked for it; the helper refuses it when it has seen a later one.
-    /// `permit` is that of a remote client. When it is not certain that nothing
-    /// is on which should be off, everything is turned off.
+    /// When it is not certain that nothing is on which should be off,
+    /// everything is turned off.
     #[cfg_attr(
         not(any(target_os = "macos", target_os = "windows", target_os = "linux")),
         allow(dead_code)
@@ -314,26 +314,16 @@ impl CaptureClient {
         &self,
         insert: &Value,
         asked: u64,
-        permit: Option<&RecorderPermit>,
         deadline: Instant,
     ) -> Result<Value, String> {
-        let withdrawn = || permit.and_then(RecorderPermit::withdrawn);
         if inserts_off_count() != asked {
             return Err(TURNED_OFF.into());
-        }
-        if let Some(error) = withdrawn() {
-            inserts_off_now();
-            return Err(error.into());
         }
         let command = json!({"op":"arm_insert", "insert":insert, "off_count":asked});
         let result = self.inserts(command, deadline).await;
         if inserts_off_count() != asked {
             inserts_off_now();
             return Err(TURNED_OFF.into());
-        }
-        if let Some(error) = withdrawn() {
-            inserts_off_now();
-            return Err(error.into());
         }
         result.map_err(|_| {
             inserts_off_now();
@@ -529,7 +519,8 @@ mod tests {
         }
     }
     fn prepare(path: PathBuf, deadline: Instant) -> CapturePreparation {
-        CaptureClient::prepare(path, device(), PathBuf::from("/tmp"), 7, deadline)
+        let root = PathBuf::from("/tmp");
+        CaptureClient::prepare(path, device(), (root.clone(), root), 7, deadline)
     }
     #[tokio::test]
     async fn protocol_and_stale_generation() {
