@@ -72,11 +72,7 @@ class OutputReduction extends StatelessWidget {
         return Semantics(
           label: sides == null ? null : 'Reduction, $text',
           excludeSemantics: true,
-          child: Tooltip(
-            message: 'Reduction',
-            excludeFromSemantics: true,
-            child: _Number(text),
-          ),
+          child: _Number(text),
         );
       },
     ),

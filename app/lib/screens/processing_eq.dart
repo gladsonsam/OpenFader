@@ -188,9 +188,7 @@ class _EqTabState extends State<_EqTab> {
         key: ValueKey((epoch, access, key)),
         popUpAnimationStyle: AnimationStyle.noAnimation,
         color: palette.processingPanel,
-        tooltip: measured
-            ? '${frame.label} · ${frame.position}'
-            : store.spectrumNotice ?? label,
+        tooltip: '',
         initialValue: _view,
         onSelected: (view) {
           if (!current()) return;

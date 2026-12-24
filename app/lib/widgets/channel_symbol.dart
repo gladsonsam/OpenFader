@@ -59,6 +59,6 @@ class ChannelIconArtwork extends StatelessWidget {
     };
     return icon.reason == null
         ? artwork
-        : Tooltip(message: icon.reason!, child: artwork);
+        : Semantics(hint: icon.reason!, child: artwork);
   }
 }

@@ -59,8 +59,8 @@ Future<void> _openPresets(
       PopupMenuItem(
         value: 'store',
         enabled: store.fxPresetCaptureError(captured) == null,
-        child: Tooltip(
-          message: store.fxPresetCaptureError(captured) ?? '',
+        child: Semantics(
+          hint: store.fxPresetCaptureError(captured) ?? '',
           child: const Text('Store'),
         ),
       ),
@@ -69,8 +69,8 @@ Future<void> _openPresets(
       PopupMenuItem(
         value: 'copy',
         enabled: store.fxPresetCaptureError(captured) == null,
-        child: Tooltip(
-          message: store.fxPresetCaptureError(captured) ?? '',
+        child: Semantics(
+          hint: store.fxPresetCaptureError(captured) ?? '',
           child: const Text('Copy'),
         ),
       ),

@@ -155,52 +155,45 @@ class _MixerPanState extends State<MixerPan> {
               const CustomSemanticsAction(label: 'Center'): () =>
                   widget.onChanged!(0),
             },
-      child: ConsoleFocus(onStep: widget.onChanged == null ? null : (up) => widget.onChanged!(_nudge(up ? 1 : -1)), child: Tooltip(
-        message: widget.onChanged == null
-            ? 'Pan unavailable'
-            : '${panText(widget.value)}, double-tap to centre',
+      child: ConsoleFocus(onStep: widget.onChanged == null ? null : (up) => widget.onChanged!(_nudge(up ? 1 : -1)), child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
         excludeFromSemantics: true,
-        triggerMode: TooltipTriggerMode.manual,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          excludeFromSemantics: true,
-          child: ConsoleDragArea(
-            onStart:
-                widget.onChanged == null || widget.beginDrag == null
-                ? null
-                : (_) {
-                    _gesture = widget.beginDrag!();
-                    if (_gesture != null) {
-                      setState(() => _drag = _start = widget.value);
-                    }
-                  },
-            onUpdate:
-                widget.onChanged == null || widget.beginDrag == null
-                ? null
-                : (d) {
-                    if (_gesture == null) return;
-                    final next =
-                        ((_drag ?? widget.value) +
-                                d.delta.dx / ((box.maxWidth - 24) * .36))
-                            .clamp(-1.0, 1.0);
-                    setState(() => _drag = next);
-                    _gesture!.move(_snap(next));
-                  },
-            onEnd: (_) => _release(),
-            onCancel: () => _release(cancel: true),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (widget.leadingHitInset > 0)
-                  GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    excludeFromSemantics: true,
-                    onTap: widget.onMeterTap,
-                    child: SizedBox(height: widget.leadingHitInset),
-                  ),
-                Expanded(child: _panFace(context)),
-              ],
-            ),
+        child: ConsoleDragArea(
+          onStart:
+              widget.onChanged == null || widget.beginDrag == null
+              ? null
+              : (_) {
+                  _gesture = widget.beginDrag!();
+                  if (_gesture != null) {
+                    setState(() => _drag = _start = widget.value);
+                  }
+                },
+          onUpdate:
+              widget.onChanged == null || widget.beginDrag == null
+              ? null
+              : (d) {
+                  if (_gesture == null) return;
+                  final next =
+                      ((_drag ?? widget.value) +
+                              d.delta.dx / ((box.maxWidth - 24) * .36))
+                          .clamp(-1.0, 1.0);
+                  setState(() => _drag = next);
+                  _gesture!.move(_snap(next));
+                },
+          onEnd: (_) => _release(),
+          onCancel: () => _release(cancel: true),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (widget.leadingHitInset > 0)
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  excludeFromSemantics: true,
+                  onTap: widget.onMeterTap,
+                  child: SizedBox(height: widget.leadingHitInset),
+                ),
+              Expanded(child: _panFace(context)),
+            ],
           ),
         ),
       ),),

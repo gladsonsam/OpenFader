@@ -314,10 +314,6 @@ class MixerToggle extends StatelessWidget {
       child: GestureDetector(
           excludeFromSemantics: true,
           onSecondaryTap: onLock,
-          child: Tooltip(
-          // Holding locks the key where it can be locked.
-          triggerMode: onLock == null ? null : TooltipTriggerMode.manual,
-          message: mutedBy ?? unavailableReason ?? '$label $channelName',
           child: ConsoleReasonTap(
               reason: onPressed == null ? mutedBy ?? unavailableReason : null,
               child: ConsoleKeyBody(
@@ -338,7 +334,7 @@ class MixerToggle extends StatelessWidget {
               decorate: (button) =>
                   _mark(ConsolePalette.of(context), button),
               // One letter where the word does not fit.
-              child: _ToggleWord(label, short, initial, fontSize))))));
+              child: _ToggleWord(label, short, initial, fontSize)))));
 
   RubberKeySkin _sectionSkin(ConsolePalette p) => RubberKeySkin(
       fill: on

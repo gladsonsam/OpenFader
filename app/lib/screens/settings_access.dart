@@ -138,8 +138,8 @@ class _AccessLimitsDetailState extends State<AccessLimitsDetail> {
           ConsoleSections(
             children: [
               for (final option in options)
-                Tooltip(
-                  message: option.coverage,
+                Semantics(
+                  hint: option.coverage,
                   child: ConsoleSwitchLine(
                     label: option.label,
                     value: blocked.contains(option.key),

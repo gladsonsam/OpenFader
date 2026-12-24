@@ -177,10 +177,7 @@ class OpenfaderApp extends StatelessWidget {
                   onPointerDown: desktop?.pointerDown,
                   onPointerUp: desktop?.pointerEnded,
                   onPointerCancel: desktop?.pointerEnded,
-                  child: TooltipVisibility(
-                    visible: !DesktopIntegration.supported,
-                    child: child!,
-                  ),
+                  child: child!,
                 )),
               ),
             ),

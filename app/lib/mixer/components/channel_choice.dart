@@ -542,28 +542,24 @@ class _ColorPicker extends StatelessWidget {
               button: true,
               selected: color.value == now,
               label: color.label,
-              child: Tooltip(
-                message: color.label,
-                excludeFromSemantics: true,
-                child: InkWell(
-                  borderRadius: AppDesign.radius,
-                  onTap: () async {
-                    Navigator.pop(context);
-                    onDone(await choice.setColor(color.value));
-                  },
-                  child: Container(
-                    width: AppDesign.touchTarget,
-                    height: AppDesign.touchTarget,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      borderRadius: AppDesign.radius,
-                      border: Border.all(
-                        width: 2,
-                        color: color.value == now ? p.text : Colors.transparent,
-                      ),
+              child: InkWell(
+                borderRadius: AppDesign.radius,
+                onTap: () async {
+                  Navigator.pop(context);
+                  onDone(await choice.setColor(color.value));
+                },
+                child: Container(
+                  width: AppDesign.touchTarget,
+                  height: AppDesign.touchTarget,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    borderRadius: AppDesign.radius,
+                    border: Border.all(
+                      width: 2,
+                      color: color.value == now ? p.text : Colors.transparent,
                     ),
-                    child: ChannelColorChip(color, size: AppDesign.space2xl),
                   ),
+                  child: ChannelColorChip(color, size: AppDesign.space2xl),
                 ),
               ),
             ),

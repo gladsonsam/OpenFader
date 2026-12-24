@@ -164,20 +164,16 @@ class _CopyState extends State<_CopyDialog> {
         final to = target == null ? null : item?.to ?? menu.mixes[target]!;
         Widget title(String text, String label) => Flexible(
           flex: text.length.clamp(9, 30),
-          child: Tooltip(
-            message: label,
-            excludeFromSemantics: true,
-            child: Text(
-              text,
-              semanticsLabel: label,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: mixerType(
-                context,
-                16,
-                weight: FontWeight.w600,
-                color: palette.text,
-              ),
+          child: Text(
+            text,
+            semanticsLabel: label,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: mixerType(
+              context,
+              16,
+              weight: FontWeight.w600,
+              color: palette.text,
             ),
           ),
         );

@@ -132,38 +132,35 @@ class _CompactChoicePickerState<T> extends State<CompactChoicePicker<T>> {
       label: label,
       excludeSemantics: true,
       onTap: select == null ? null : () => select(choice),
-      child: Tooltip(
-        message: label,
-        child: InkWell(
-          onTap: select == null ? null : () => select(choice),
-          child: Ink(
-            color: selected ? p.selected : null,
-            height: ConsoleSectionRow.heightOf(context),
-            padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
-            child: Row(
-              children: [
-                Expanded(
-                  child: ConsoleShrink(child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppDesign.type(
-                      AppDesign.controlLabel,
-                      color: select == null
-                          ? p.disabledText
-                          : p.text,
-                      weight: FontWeight.w500,
-                    ),
-                  )),
-                ),
-                if (selected)
-                  Icon(
-                    Icons.check,
-                    size: AppDesign.iconSize,
-                    color: p.accent,
+      child: InkWell(
+        onTap: select == null ? null : () => select(choice),
+        child: Ink(
+          color: selected ? p.selected : null,
+          height: ConsoleSectionRow.heightOf(context),
+          padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
+          child: Row(
+            children: [
+              Expanded(
+                child: ConsoleShrink(child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppDesign.type(
+                    AppDesign.controlLabel,
+                    color: select == null
+                        ? p.disabledText
+                        : p.text,
+                    weight: FontWeight.w500,
                   ),
-              ],
-            ),
+                )),
+              ),
+              if (selected)
+                Icon(
+                  Icons.check,
+                  size: AppDesign.iconSize,
+                  color: p.accent,
+                ),
+            ],
           ),
         ),
       ),

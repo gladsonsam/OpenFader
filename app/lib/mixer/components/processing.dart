@@ -276,15 +276,11 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
         return Semantics(
           button: true,
           label: '${channel.name} $name',
-          child: Tooltip(
-            message: name,
-            excludeFromSemantics: true,
-            child: ConsoleFocus(onTap: () => widget.onOpen(tab), child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () => widget.onOpen(tab),
-              child: const SizedBox.expand(),
-            ),),
-          ),
+          child: ConsoleFocus(onTap: () => widget.onOpen(tab), child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => widget.onOpen(tab),
+            child: const SizedBox.expand(),
+          ),),
         );
       }
 
@@ -306,50 +302,46 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
           label: 'Open ${channel.name} processing',
           excludeSemantics: true,
           onTap: _openCompact,
-          child: Tooltip(
-            message: 'Open ${channel.name} processing',
-            excludeFromSemantics: true,
-            child: ConsoleFocus(onTap: _openCompact, child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: _openCompact,
-              child: Container(
-                clipBehavior: Clip.antiAlias,
-                decoration: rowSurface(context),
-                foregroundDecoration: rowOutline(context),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (shows(StripPreview.gain))
-                      Expanded(
-                        child: Opacity(
-                          opacity: waiting ? .4 : 1,
-                          child: CustomPaint(
-                            painter: _GainPainter(
-                              palette,
-                              amount,
-                              widget.phantom,
-                              _compactPhantomLabelSize,
-                            ),
+          child: ConsoleFocus(onTap: _openCompact, child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: _openCompact,
+            child: Container(
+              clipBehavior: Clip.antiAlias,
+              decoration: rowSurface(context),
+              foregroundDecoration: rowOutline(context),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (shows(StripPreview.gain))
+                    Expanded(
+                      child: Opacity(
+                        opacity: waiting ? .4 : 1,
+                        child: CustomPaint(
+                          painter: _GainPainter(
+                            palette,
+                            amount,
+                            widget.phantom,
+                            _compactPhantomLabelSize,
                           ),
                         ),
                       ),
-                    if (shows(StripPreview.eq))
-                      Expanded(
-                        flex: 2,
-                        child: available(ChannelTab.eq)
-                            ? MixerEqCurve(
-                                channel: channel,
-                                controller: widget.controller,
-                              )
-                            : const SizedBox.shrink(),
-                      ),
-                    if (meters.isNotEmpty)
-                      Expanded(child: Row(children: meters)),
-                  ],
-                ),
+                    ),
+                  if (shows(StripPreview.eq))
+                    Expanded(
+                      flex: 2,
+                      child: available(ChannelTab.eq)
+                          ? MixerEqCurve(
+                              channel: channel,
+                              controller: widget.controller,
+                            )
+                          : const SizedBox.shrink(),
+                    ),
+                  if (meters.isNotEmpty)
+                    Expanded(child: Row(children: meters)),
+                ],
               ),
-            ),),
-          ),
+            ),
+          ),),
         );
       }
       // The parts are drawn right next to each other. A target is taller than
@@ -596,10 +588,7 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
                         },
                     ),
             },
-            child: Tooltip(
-              message: waiting ? 'Reading the preamp' : '',
-              child: child,
-            ),
+            child: child,
           ),
         ),
       ),),
@@ -631,50 +620,46 @@ class MixerEqPreview extends StatelessWidget {
     button: true,
     label: '${channel.name} EQ',
     value: compact && phantom == true ? '48V on' : null,
-    child: Tooltip(
-      message: 'Open ${channel.name} EQ',
-      excludeFromSemantics: true,
-      child: ClipRect(
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            MixerEqCurve(channel: channel, controller: controller),
-            if (compact && phantom != null)
-              Positioned(
-                top: 3,
-                right: 5,
-                child: IgnorePointer(
-                  child: ExcludeSemantics(
-                    child: Text(
-                      '48V',
-                      style:
-                          mixerType(
-                            context,
-                            phantomLabelSize,
-                            color: phantom == true
-                                ? ConsolePalette.of(context).display.phantom
-                                : ConsolePalette.of(context).display.mutedText,
-                            weight: FontWeight.w700,
-                          ).copyWith(
-                            backgroundColor: ConsolePalette.of(context).display.eqBg,
-                          ),
-                    ),
+    child: ClipRect(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          MixerEqCurve(channel: channel, controller: controller),
+          if (compact && phantom != null)
+            Positioned(
+              top: 3,
+              right: 5,
+              child: IgnorePointer(
+                child: ExcludeSemantics(
+                  child: Text(
+                    '48V',
+                    style:
+                        mixerType(
+                          context,
+                          phantomLabelSize,
+                          color: phantom == true
+                              ? ConsolePalette.of(context).display.phantom
+                              : ConsolePalette.of(context).display.mutedText,
+                          weight: FontWeight.w700,
+                        ).copyWith(
+                          backgroundColor: ConsolePalette.of(context).display.eqBg,
+                        ),
                   ),
                 ),
               ),
-            Material(
-              color: Colors.transparent,
-              child: InkWell(
-                onTap: onOpen,
-                overlayColor: WidgetStateProperty.resolveWith(
-                  (states) => states.contains(WidgetState.pressed)
-                      ? ConsolePalette.of(context).text.withValues(alpha: .16)
-                      : null,
-                ),
+            ),
+          Material(
+            color: Colors.transparent,
+            child: InkWell(
+              onTap: onOpen,
+              overlayColor: WidgetStateProperty.resolveWith(
+                (states) => states.contains(WidgetState.pressed)
+                    ? ConsolePalette.of(context).text.withValues(alpha: .16)
+                    : null,
               ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     ),
   );

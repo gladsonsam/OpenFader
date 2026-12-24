@@ -868,8 +868,8 @@ class _FxMeter extends StatelessWidget {
         String db(double level) => level > 0
             ? (20 * math.log(level) / math.ln10).toStringAsFixed(1)
             : '−∞';
-        return Tooltip(
-          message: !sample.available
+        return Semantics(
+          hint: !sample.available
               ? '$label has no level yet'
               : sample.inferred
               ? '$label · Order unverified'
@@ -1259,8 +1259,8 @@ class _NativeFxDetail extends StatelessWidget {
     bool isOn(DestinationControlVm control) =>
         control.value == control.choices.last.value;
 
-    Widget state(DestinationControlVm control) => Tooltip(
-      message: control.description,
+    Widget state(DestinationControlVm control) => Semantics(
+      hint: control.description,
       child: control.isOffOn
           ? ConsoleSwitchRow(
               label: name(control),
@@ -1300,8 +1300,8 @@ class _NativeFxDetail extends StatelessWidget {
           )
         : _parameter(context, control, name(control));
     Widget tapped(DestinationControlVm control) => _WithTap(
-      tap: Tooltip(
-        message: 'Tap tempo for ${control.destinationName}',
+      tap: Semantics(
+        hint: 'Tap tempo for ${control.destinationName}',
         child: ConsoleKey(
           label: 'Tap',
           semanticLabel: taps == 1 ? 'Tap tempo' : 'Tap ${control.label}',
@@ -1331,8 +1331,8 @@ class _NativeFxDetail extends StatelessWidget {
           : _FxName(controls.first.targetName ?? controls.first.targetLabel),
       power: power == null
           ? null
-          : Tooltip(
-              message: power.description,
+          : Semantics(
+              hint: power.description,
               child: ConsoleSwitch(
                 label: name(power),
                 value: isOn(power),
@@ -1517,8 +1517,8 @@ class _SlotDetail extends StatelessWidget {
   Widget? _power(BuildContext context) {
     if (slot.effect case final effect?) {
       final on = effect.on;
-      return Tooltip(
-        message: effect.inserts ?? '',
+      return Semantics(
+        hint: effect.inserts ?? '',
         child: ConsoleReasonTap(
           reason: effect.reason,
           child: ConsoleSwitch(
@@ -1673,12 +1673,7 @@ class _MixerName extends StatelessWidget {
     if (name == null) return child;
     return Semantics(
       hint: 'On the mixer: $name',
-      child: Tooltip(
-        message: 'On the mixer: $name',
-        excludeFromSemantics: true,
-        triggerMode: TooltipTriggerMode.manual,
-        child: child,
-      ),
+      child: child,
     );
   }
 }

@@ -1,18 +1,18 @@
 part of '../settings.dart';
 
 class _IconBtn extends StatelessWidget {
-  final String tooltip;
+  final String label;
   final FutureOr<void> Function() onTap;
   final Widget child;
   const _IconBtn({
-    required this.tooltip,
+    required this.label,
     required this.onTap,
     required this.child,
   });
 
   @override
   Widget build(BuildContext context) => ConsoleIconButton(
-    label: tooltip,
+    label: label,
     filled: true,
     onPressed: () => _runSettingsAction(context, onTap),
     child: child,
@@ -20,18 +20,18 @@ class _IconBtn extends StatelessWidget {
 }
 
 class _IconBtnInline extends StatelessWidget {
-  final String tooltip;
+  final String label;
   final FutureOr<void> Function() onTap;
   final IconData icon;
   const _IconBtnInline({
-    required this.tooltip,
+    required this.label,
     required this.onTap,
     this.icon = Icons.close,
   });
 
   @override
   Widget build(BuildContext context) => ConsoleIconButton(
-    label: tooltip,
+    label: label,
     onPressed: () => _runSettingsAction(context, onTap),
     child: Icon(
       icon,

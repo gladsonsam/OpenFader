@@ -42,11 +42,15 @@ RULES = {
         r"(?:sizeOf\(context\)\.width|maxWidth|\.width)\s*[<>]=?\s*[0-9]{3,4}\b",
         "use AppDesign breakpoint tokens",
     ),
+    "hover-tip": (
+        r"\bTooltip\w*\(|\btooltip:(?!\s*'')",
+        "the app has no hover tips; pass tooltip: '' to a menu button",
+    ),
 }
 PATTERNS = {k: re.compile(v[0]) for k, v in RULES.items()}
 
 # Action labels are read at a glance. A label that needs a sentence belongs in
-# a subtitle, tooltip or the dialog body. These are hard invariants rather than
+# a subtitle or the dialog body. These are hard invariants rather than
 # baseline entries so a new long label cannot be ratcheted in.
 LABEL_WORDS = 5
 LABEL_CHARS = 36
@@ -138,7 +142,7 @@ def check():
         print(
             f"{f}:{n}: [long-label] {text!r} ({words} words) - use at most "
             f"{LABEL_WORDS} words / {LABEL_CHARS} characters; move detail to a "
-            "subtitle, tooltip or dialog body"
+            "subtitle or dialog body"
         )
     lower = sum(1 for f, rs in base.items() for r, n in rs.items() if cur.get(f, {}).get(r, 0) < n)
     gone = [f for f in base if not (ROOT / f).exists()]

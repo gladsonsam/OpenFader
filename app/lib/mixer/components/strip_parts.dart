@@ -30,19 +30,16 @@ class StripReading extends StatelessWidget {
     excludeSemantics: true,
     label: label,
     onTap: onTap,
-    child: Tooltip(
-      message: label,
-      child: _Well(
-        child: Material(
-          type: MaterialType.transparency,
-          child: InkWell(
-            onTap: onTap,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppDesign.spaceXs,
-              ),
-              child: child,
+    child: _Well(
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppDesign.spaceXs,
             ),
+            child: child,
           ),
         ),
       ),

@@ -620,8 +620,8 @@ class _InputTab extends StatelessWidget {
       ],
     );
 
-    Widget phantomKey(BuildContext context) => Tooltip(
-        message:
+    Widget phantomKey(BuildContext context) => Semantics(
+        hint:
             phantomReason ??
             (phantom == null
                 ? 'Waiting for 48V'
@@ -649,8 +649,8 @@ class _InputTab extends StatelessWidget {
 
     final polarityKey = KeyedSubtree(
       key: ValueKey(polarity),
-      child: Tooltip(
-        message: pre.invert ? 'Polarity inverted' : 'Polarity normal',
+      child: Semantics(
+        hint: pre.invert ? 'Polarity inverted' : 'Polarity normal',
         child: ConsoleKey(
           label: 'Polarity',
           expand: true,

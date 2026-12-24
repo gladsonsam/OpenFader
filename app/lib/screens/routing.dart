@@ -1302,27 +1302,24 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                         span.first - _firstColumn,
                         span.end - _firstColumn,
                       ))
-                        Tooltip(
-                          message: source.label,
-                          child: _gridCell(
-                            p,
-                            Container(
-                              width: _cell,
-                              height: _header,
-                              alignment: Alignment.center,
-                              padding: const EdgeInsets.all(AppDesign.spaceXs),
-                              color: _sameSource(activeSource, source)
-                                  ? p.selected
-                                  : p.well,
-                              child: Text(
-                                source.label,
-                                textAlign: TextAlign.center,
-                                maxLines: _headerLines,
-                                overflow: TextOverflow.ellipsis,
-                                style: AppDesign.text(
-                                  size: AppDesign.minorText,
-                                  weight: FontWeight.w600,
-                                ),
+                        _gridCell(
+                          p,
+                          Container(
+                            width: _cell,
+                            height: _header,
+                            alignment: Alignment.center,
+                            padding: const EdgeInsets.all(AppDesign.spaceXs),
+                            color: _sameSource(activeSource, source)
+                                ? p.selected
+                                : p.well,
+                            child: Text(
+                              source.label,
+                              textAlign: TextAlign.center,
+                              maxLines: _headerLines,
+                              overflow: TextOverflow.ellipsis,
+                              style: AppDesign.text(
+                                size: AppDesign.minorText,
+                                weight: FontWeight.w600,
                               ),
                             ),
                           ),

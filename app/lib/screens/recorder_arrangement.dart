@@ -1155,8 +1155,8 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                             Positioned(
                               top: rulerHeight + 8,
                               right: 8,
-                              child: Tooltip(
-                                message: _peakError!,
+                              child: Semantics(
+                                hint: _peakError!,
                                 child: ConsoleButton(
                                   label: 'Retry waveform',
                                   icon: Icons.refresh,

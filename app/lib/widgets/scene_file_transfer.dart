@@ -9,8 +9,8 @@ extension _FileTransferActions on _SceneFileEditorState {
     );
     return PopupMenuButton<VoidCallback>(
       enabled: !_busy,
-      icon: const Icon(Icons.more_horiz),
-      tooltip: 'File actions',
+      icon: const Icon(Icons.more_horiz, semanticLabel: 'File actions'),
+      tooltip: '',
       onSelected: (action) {
         if (mounted && identical(_current, report)) action();
       },

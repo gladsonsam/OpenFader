@@ -107,8 +107,10 @@ Read this before changing a screen, panel or mixer strip.
 - Labels name the action or value in at most 5 words and 36 characters. Prefer
   one or two words; the surface supplies context. Shared-width labels use
   `maxLines: 1` with ellipsis, or wrap in their own lane. Move explanation to a
-  subtitle, tooltip, helper line or dialog body; never a sentence in a button,
+  subtitle, helper line or dialog body; never a sentence in a button,
   tab, chip or strip label. The guard rejects longer literal action labels.
+- The app has no hover tips. Do not add a `Tooltip`; pass `tooltip: ''` to a
+  Flutter control that makes one by itself.
 - Semantics are part of the layout: every action and toggle exposes its role
   and name, a disabled control exposes why it is disabled, and the visible body
   is not the only pointer target. Do not rely on color alone.

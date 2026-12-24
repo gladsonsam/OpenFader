@@ -963,24 +963,21 @@ class _NameEditorState extends State<_NameEditor> {
         label: label,
         button: true,
         selected: selected,
-        child: Tooltip(
-            message: label,
-            excludeFromSemantics: true,
-            child: InkWell(
-                onTap: onTap,
-                borderRadius: BorderRadius.circular(AppDesign.fieldRadius),
-                child: Container(
-                    width: size,
-                    height: size,
-                    padding: const EdgeInsets.all(AppDesign.spaceXs),
-                    decoration: BoxDecoration(
-                        color: color,
-                        borderRadius:
-                            BorderRadius.circular(AppDesign.fieldRadius),
-                        border: Border.all(
-                            color: selected ? p.selectedLine : p.line,
-                            width: selected ? 3 : 1)),
-                    child: child))));
+        child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(AppDesign.fieldRadius),
+            child: Container(
+                width: size,
+                height: size,
+                padding: const EdgeInsets.all(AppDesign.spaceXs),
+                decoration: BoxDecoration(
+                    color: color,
+                    borderRadius:
+                        BorderRadius.circular(AppDesign.fieldRadius),
+                    border: Border.all(
+                        color: selected ? p.selectedLine : p.line,
+                        width: selected ? 3 : 1)),
+                child: child)));
   }
 
   Widget _iconPage() {
@@ -1007,28 +1004,24 @@ class _NameEditorState extends State<_NameEditor> {
         selected: selected,
         enabled: enabled,
         hint: error,
-        child: Tooltip(
-          message: label,
-          excludeFromSemantics: true,
-          child: Material(
-            color: selected ? p.selected : p.well,
-            shape: RoundedRectangleBorder(
-              borderRadius: AppDesign.actionCorners,
-              side: BorderSide(color: selected ? p.accent : p.line, width: selected ? 2 : 1),
-            ),
-            child: InkWell(
-              borderRadius: AppDesign.actionCorners,
-              onTap: !enabled ? null : () => _run(() => _saveIcon(selection)),
-              child: SizedBox.square(
-                dimension: size,
-                child: Stack(alignment: Alignment.center, children: [
-                  Padding(padding: const EdgeInsets.all(AppDesign.spaceSm),
-                      child: ChannelIconArtwork(widget.store.resolveChannelIcon(target, selection))),
-                  if (selected)
-                    Positioned(right: 0, top: 0, child: Icon(Icons.check_circle,
-                        size: AppDesign.removeIconSize, color: p.accent)),
-                ]),
-              ),
+        child: Material(
+          color: selected ? p.selected : p.well,
+          shape: RoundedRectangleBorder(
+            borderRadius: AppDesign.actionCorners,
+            side: BorderSide(color: selected ? p.accent : p.line, width: selected ? 2 : 1),
+          ),
+          child: InkWell(
+            borderRadius: AppDesign.actionCorners,
+            onTap: !enabled ? null : () => _run(() => _saveIcon(selection)),
+            child: SizedBox.square(
+              dimension: size,
+              child: Stack(alignment: Alignment.center, children: [
+                Padding(padding: const EdgeInsets.all(AppDesign.spaceSm),
+                    child: ChannelIconArtwork(widget.store.resolveChannelIcon(target, selection))),
+                if (selected)
+                  Positioned(right: 0, top: 0, child: Icon(Icons.check_circle,
+                      size: AppDesign.removeIconSize, color: p.accent)),
+              ]),
             ),
           ),
         ),
@@ -1073,7 +1066,7 @@ class _NameEditorState extends State<_NameEditor> {
     final enabled = !_pending && widget.store.iconEditError(widget.target) == null;
     final current = _iconSelection;
     Widget choice(String label, ChannelIconSelection value, String hint) =>
-        Expanded(child: Tooltip(message: hint, child: ConsoleButton(
+        Expanded(child: Semantics(hint: hint, child: ConsoleButton(
           label: label,
           selected: current == value,
           onPressed: !enabled ? null : () => _run(() => _saveIcon(value)),

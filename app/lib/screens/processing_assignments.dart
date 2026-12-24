@@ -87,7 +87,7 @@ class _InputGroups extends StatelessWidget {
                 );
               },
       );
-      return error == null ? button : Tooltip(message: error, child: button);
+      return error == null ? button : Semantics(hint: error, child: button);
     }
 
     void toggleMain() {

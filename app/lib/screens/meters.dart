@@ -204,17 +204,13 @@ class _U4MetersPageState extends State<U4MetersPage> {
     );
   }
 
-  Widget _strip(BridgeLadder ladder, double width, double height) => Tooltip(
-    excludeFromSemantics: true,
-    message: [ladder.sub, ?ladder.label].join(' '),
-    child: _opens(
-      ladder,
-      _Ladder(
-        ladder: ladder,
-        tap: widget.store.tapOf(ladder.ch),
-        width: width,
-        height: height,
-      ),
+  Widget _strip(BridgeLadder ladder, double width, double height) => _opens(
+    ladder,
+    _Ladder(
+      ladder: ladder,
+      tap: widget.store.tapOf(ladder.ch),
+      width: width,
+      height: height,
     ),
   );
 
@@ -413,8 +409,8 @@ class _PhysicalLadderState extends State<_PhysicalLadder> {
   }
 
   @override
-  Widget build(BuildContext context) => Tooltip(
-    message: !_status.available
+  Widget build(BuildContext context) => Semantics(
+    hint: !_status.available
         ? '${widget.port.label} unavailable'
         : _status.inferred
         ? '${widget.port.label} · Socket mapping unverified'

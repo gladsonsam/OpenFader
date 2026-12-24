@@ -210,7 +210,7 @@ class ConsoleKey extends StatelessWidget {
   final double? height;
   final IconData? icon;
 
-  /// Shown as tooltip and semantic hint while [onPressed] is null.
+  /// Told on a tap, and to screen readers, while [onPressed] is null.
   final String? unavailableReason;
 
   /// Overrides the spoken name (defaults to [label]).
@@ -316,104 +316,101 @@ class ConsoleKey extends StatelessWidget {
       label: reason == null || name.endsWith(reason)
           ? name
           : '$name, $reason',
-      child: Tooltip(
-        message: reason ?? '',
-        child: ConsoleReasonTap(
-          reason: reason,
-          child: ConsolePressFeedback(
-            enabled: onPressed != null && !section,
-            child: SizedBox(
-              width: width,
-              height: math.max(AppDesign.touchTarget, visual),
-              child: Center(
-                widthFactor: width == null ? 1 : null,
-                child: TextButton(
-                  onPressed: onPressed,
-                  style:
-                      TextButton.styleFrom(
-                        backgroundColor: Colors.transparent,
-                        foregroundColor: skin.text,
-                        disabledForegroundColor: p.disabledText,
-                        minimumSize: Size(
-                          width ?? (expand || section ? double.infinity : 0),
-                          visual,
-                        ),
-                        maximumSize: Size(width ?? double.infinity, visual),
-                        padding: EdgeInsets.symmetric(
-                          horizontal: horizontalPadding,
-                        ),
-                        tapTargetSize: MaterialTapTargetSize.padded,
-                        shape: RoundedRectangleBorder(borderRadius: radius),
-                        textStyle: AppDesign.type(
-                          size == ConsoleKeySize.hero
-                              ? AppDesign.entryValue
-                              : AppDesign.controlLabel,
-                          weight: FontWeight.w600,
-                        ),
-                      ).copyWith(
-                        animationDuration: MediaQuery.disableAnimationsOf(context)
-                            ? Duration.zero
-                            : ConsoleMotion.state,
-                        backgroundBuilder: rubberBackground(
-                          skin,
-                          disabledSkin: section
-                              ? RubberKeySkin(
-                                  fill: p.rowSurface,
-                                  text: p.disabledText,
-                                )
-                              : on && outlined
-                              // What was chosen stays to be seen.
-                              ? RubberKeySkin(
-                                  fill: p.keyFill,
-                                  text: p.disabledText,
-                                  border: p.disabledText,
-                                  borderWidth: p.selectedWidth,
-                                )
-                              : skin.disabled(p),
-                          radius: radius,
+      child: ConsoleReasonTap(
+        reason: reason,
+        child: ConsolePressFeedback(
+          enabled: onPressed != null && !section,
+          child: SizedBox(
+            width: width,
+            height: math.max(AppDesign.touchTarget, visual),
+            child: Center(
+              widthFactor: width == null ? 1 : null,
+              child: TextButton(
+                onPressed: onPressed,
+                style:
+                    TextButton.styleFrom(
+                      backgroundColor: Colors.transparent,
+                      foregroundColor: skin.text,
+                      disabledForegroundColor: p.disabledText,
+                      minimumSize: Size(
+                        width ?? (expand || section ? double.infinity : 0),
+                        visual,
+                      ),
+                      maximumSize: Size(width ?? double.infinity, visual),
+                      padding: EdgeInsets.symmetric(
+                        horizontal: horizontalPadding,
+                      ),
+                      tapTargetSize: MaterialTapTargetSize.padded,
+                      shape: RoundedRectangleBorder(borderRadius: radius),
+                      textStyle: AppDesign.type(
+                        size == ConsoleKeySize.hero
+                            ? AppDesign.entryValue
+                            : AppDesign.controlLabel,
+                        weight: FontWeight.w600,
+                      ),
+                    ).copyWith(
+                      animationDuration: MediaQuery.disableAnimationsOf(context)
+                          ? Duration.zero
+                          : ConsoleMotion.state,
+                      backgroundBuilder: rubberBackground(
+                        skin,
+                        disabledSkin: section
+                            ? RubberKeySkin(
+                                fill: p.rowSurface,
+                                text: p.disabledText,
+                              )
+                            : on && outlined
+                            // What was chosen stays to be seen.
+                            ? RubberKeySkin(
+                                fill: p.keyFill,
+                                text: p.disabledText,
+                                border: p.disabledText,
+                                borderWidth: p.selectedWidth,
+                              )
+                            : skin.disabled(p),
+                        radius: radius,
+                      ),
+                    ),
+                child: ExcludeSemantics(
+                  child: Row(
+                    mainAxisSize: width == null
+                        ? MainAxisSize.min
+                        : MainAxisSize.max,
+                    mainAxisAlignment: trailing == null
+                        ? MainAxisAlignment.center
+                        : MainAxisAlignment.spaceBetween,
+                    children: [
+                      Flexible(
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (icon != null) ...[
+                              Icon(icon, size: AppDesign.removeIconSize),
+                              const SizedBox(width: AppDesign.spaceSm),
+                            ],
+                            Flexible(
+                              child:
+                                  glyph ??
+                                  switch (fit) {
+                                    final fit? => ConsoleSharedText(
+                                      label,
+                                      fit,
+                                    ),
+                                    null => ConsoleShrink(child: Text(
+                                    label,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  )),
+                                  },
+                            ),
+                          ],
                         ),
                       ),
-                  child: ExcludeSemantics(
-                    child: Row(
-                      mainAxisSize: width == null
-                          ? MainAxisSize.min
-                          : MainAxisSize.max,
-                      mainAxisAlignment: trailing == null
-                          ? MainAxisAlignment.center
-                          : MainAxisAlignment.spaceBetween,
-                      children: [
-                        Flexible(
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (icon != null) ...[
-                                Icon(icon, size: AppDesign.removeIconSize),
-                                const SizedBox(width: AppDesign.spaceSm),
-                              ],
-                              Flexible(
-                                child:
-                                    glyph ??
-                                    switch (fit) {
-                                      final fit? => ConsoleSharedText(
-                                        label,
-                                        fit,
-                                      ),
-                                      null => ConsoleShrink(child: Text(
-                                      label,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    )),
-                                    },
-                              ),
-                            ],
-                          ),
-                        ),
-                        if (trailing != null) ...[
-                          const SizedBox(width: AppDesign.spaceSm),
-                          trailing!,
-                        ],
+                      if (trailing != null) ...[
+                        const SizedBox(width: AppDesign.spaceSm),
+                        trailing!,
                       ],
-                    ),
+                    ],
                   ),
                 ),
               ),

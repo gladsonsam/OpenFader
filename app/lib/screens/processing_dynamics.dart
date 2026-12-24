@@ -715,16 +715,13 @@ class _ParameterChoices extends StatelessWidget {
         ));
     // Expose the menu action and its current choice as one focusable control.
     // The visible caption and the long-press hint must not read twice.
-    final control = Tooltip(
-        message: label,
-        excludeFromSemantics: true,
-        child: MergeSemantics(
-            child: Semantics(
-                label: edit?.paired == true ? '$label, linked pair' : label,
-                value: _choiceText(store, leaf, fallback),
-                button: true,
-                enabled: enabled,
-                child: button)));
+    final control = MergeSemantics(
+        child: Semantics(
+            label: edit?.paired == true ? '$label, linked pair' : label,
+            value: _choiceText(store, leaf, fallback),
+            button: true,
+            enabled: enabled,
+            child: button));
     return valueOnly ? control : _ValueRow(label: label, child: control);
   }
 }

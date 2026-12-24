@@ -571,70 +571,61 @@ class _MixerFaderState extends State<MixerFader> {
                         ),
                         child: cap,
                       ),
-                      child: Tooltip(
-                        message: native != null
-                            ? label
-                            : !canUnity
-                            ? '$label, unity reset requires an unmuted level within 12 dB of 0'
-                            : '$label, double-tap for unity',
-                        excludeFromSemantics: true,
-                        triggerMode: TooltipTriggerMode.manual,
-                        child: RawGestureDetector(
-                          gestures: {
-                            EagerGestureRecognizer:
-                                GestureRecognizerFactoryWithHandlers<
-                                  EagerGestureRecognizer
-                                >(
-                                  () => EagerGestureRecognizer(
-                                    allowedButtonsFilter: (buttons) =>
-                                        buttons == kPrimaryButton,
-                                  ),
-                                  (_) {},
+                      child: RawGestureDetector(
+                        gestures: {
+                          EagerGestureRecognizer:
+                              GestureRecognizerFactoryWithHandlers<
+                                EagerGestureRecognizer
+                              >(
+                                () => EagerGestureRecognizer(
+                                  allowedButtonsFilter: (buttons) =>
+                                      buttons == kPrimaryButton,
                                 ),
-                          },
-                          child: Listener(
-                            behavior: HitTestBehavior.opaque,
-                            onPointerDown: (event) =>
-                                _down(event, position, geometry.travel),
-                            onPointerMove: _move,
-                            onPointerUp: _up,
-                            onPointerCancel: _cancel,
-                            child: Padding(
-                              padding: EdgeInsets.all(geometry.touchPad),
-                              // Enlarge only while held; selection keeps only
-                              // its outline.
-                              child: TweenAnimationBuilder<double>(
-                                tween: Tween(end: _held ? 1 : 0),
-                                duration:
-                                    MediaQuery.disableAnimationsOf(context)
-                                    ? Duration.zero
-                                    : const Duration(milliseconds: 40),
-                                curve: Curves.easeOutCubic,
-                                builder: (_, held, cap) =>
-                                    ValueListenableBuilder<double>(
-                                      valueListenable: _drag,
-                                      builder: (_, drag, cap) =>
-                                          Transform.scale(
-                                            scale:
-                                                1 +
-                                                held *
-                                                    (geometry.heldScaleAt(
-                                                          _held
-                                                              ? drag
-                                                              : position,
-                                                        ) -
-                                                        1),
-                                            child: cap,
-                                          ),
-                                      child: cap,
-                                    ),
-                                child: RepaintBoundary(
-                                  child: CustomPaint(
-                                    painter: MixerCapPainter(
-                                      palette: ConsolePalette.of(context),
-                                      pale: ch.master,
-                                      live: !NotLive.of(context),
-                                    ),
+                                (_) {},
+                              ),
+                        },
+                        child: Listener(
+                          behavior: HitTestBehavior.opaque,
+                          onPointerDown: (event) =>
+                              _down(event, position, geometry.travel),
+                          onPointerMove: _move,
+                          onPointerUp: _up,
+                          onPointerCancel: _cancel,
+                          child: Padding(
+                            padding: EdgeInsets.all(geometry.touchPad),
+                            // Enlarge only while held; selection keeps only
+                            // its outline.
+                            child: TweenAnimationBuilder<double>(
+                              tween: Tween(end: _held ? 1 : 0),
+                              duration:
+                                  MediaQuery.disableAnimationsOf(context)
+                                  ? Duration.zero
+                                  : const Duration(milliseconds: 40),
+                              curve: Curves.easeOutCubic,
+                              builder: (_, held, cap) =>
+                                  ValueListenableBuilder<double>(
+                                    valueListenable: _drag,
+                                    builder: (_, drag, cap) =>
+                                        Transform.scale(
+                                          scale:
+                                              1 +
+                                              held *
+                                                  (geometry.heldScaleAt(
+                                                        _held
+                                                            ? drag
+                                                            : position,
+                                                      ) -
+                                                      1),
+                                          child: cap,
+                                        ),
+                                    child: cap,
+                                  ),
+                              child: RepaintBoundary(
+                                child: CustomPaint(
+                                  painter: MixerCapPainter(
+                                    palette: ConsolePalette.of(context),
+                                    pale: ch.master,
+                                    live: !NotLive.of(context),
                                   ),
                                 ),
                               ),
@@ -845,76 +836,73 @@ class MixerFaderCell extends StatelessWidget {
                     valueListenable: controller.store.controlGroupNoteOf(
                       isMaster ? -1 : chIndex ?? -1,
                     ),
-                    builder: (context, group, _) => Tooltip(
-                      message: group.detail,
-                      child: MixerFader(
-                        key: ValueKey((faderScope, ready & 1)),
-                        channel: ch,
-                        shared: members.isNotEmpty,
-                        level: controller.faderNoteOf(chIndex, isMaster),
-                        sign: personalMixValid == null
-                            ? null
-                            : _MutedSign(controller, ch, ready),
-                        compact: compact,
-                        showMeter: showMeter,
-                        showScale: showScale,
-                        framed: framed,
-                        beginFine:
-                            faderScope == null
-                            ? null
-                            : (initial) {
-                                if (!current()) return null;
-                                final move = controller.beginFineFader(
-                                  ch,
-                                  faderScope,
-                                  initial,
-                                );
-                                return move == null
-                                    ? null
-                                    : (travel, {nudge}) => current()
-                                          ? move(travel, nudge: nudge)
-                                          : null;
-                              },
-                        beginPositionEdit: () {
-                          final write = controller.beginPositionEdit(ch);
-                          return (value) {
-                            if (current()) write(value);
-                          };
-                        },
-                        onHeldChanged: controller.setFaderHeld,
-                        onTouch: () =>
-                            onControlFocus?.call(MixerReadoutControl.volume),
-                        onPosition: (v) {
-                          onControlFocus?.call(MixerReadoutControl.volume);
-                          // Pointer-down and accessibility actions select
-                          // explicitly. Moving two held caps must not alternate
-                          // global selection and rebuild the entire mixer.
-                          if (current()) {
-                            controller.setPosition(
-                              ch,
-                              v,
-                              scope: faderScope,
-                              selectChannel: false,
-                            );
-                          }
-                        },
-                        onSelect: () {
-                          if (!current()) return;
-                          onControlFocus?.call(MixerReadoutControl.volume);
-                          if (personalMixValid == null) {
-                            controller.selectFader(ch);
-                          } else {
-                            controller.selectMonitorSource(ch);
-                          }
-                        },
-                        canUnity: () =>
-                            personalMixValid == null && controller.canUnity(ch),
-                        onUnity: () {
-                          if (!current()) return;
-                          onControlFocus?.call(MixerReadoutControl.volume);
-                          controller.unity(ch, scope: faderScope);
-                        },
-                      ),
+                    builder: (context, group, _) => MixerFader(
+                      key: ValueKey((faderScope, ready & 1)),
+                      channel: ch,
+                      shared: members.isNotEmpty,
+                      level: controller.faderNoteOf(chIndex, isMaster),
+                      sign: personalMixValid == null
+                          ? null
+                          : _MutedSign(controller, ch, ready),
+                      compact: compact,
+                      showMeter: showMeter,
+                      showScale: showScale,
+                      framed: framed,
+                      beginFine:
+                          faderScope == null
+                          ? null
+                          : (initial) {
+                              if (!current()) return null;
+                              final move = controller.beginFineFader(
+                                ch,
+                                faderScope,
+                                initial,
+                              );
+                              return move == null
+                                  ? null
+                                  : (travel, {nudge}) => current()
+                                        ? move(travel, nudge: nudge)
+                                        : null;
+                            },
+                      beginPositionEdit: () {
+                        final write = controller.beginPositionEdit(ch);
+                        return (value) {
+                          if (current()) write(value);
+                        };
+                      },
+                      onHeldChanged: controller.setFaderHeld,
+                      onTouch: () =>
+                          onControlFocus?.call(MixerReadoutControl.volume),
+                      onPosition: (v) {
+                        onControlFocus?.call(MixerReadoutControl.volume);
+                        // Pointer-down and accessibility actions select
+                        // explicitly. Moving two held caps must not alternate
+                        // global selection and rebuild the entire mixer.
+                        if (current()) {
+                          controller.setPosition(
+                            ch,
+                            v,
+                            scope: faderScope,
+                            selectChannel: false,
+                          );
+                        }
+                      },
+                      onSelect: () {
+                        if (!current()) return;
+                        onControlFocus?.call(MixerReadoutControl.volume);
+                        if (personalMixValid == null) {
+                          controller.selectFader(ch);
+                        } else {
+                          controller.selectMonitorSource(ch);
+                        }
+                      },
+                      canUnity: () =>
+                          personalMixValid == null && controller.canUnity(ch),
+                      onUnity: () {
+                        if (!current()) return;
+                        onControlFocus?.call(MixerReadoutControl.volume);
+                        controller.unity(ch, scope: faderScope);
+                      },
                     ),
                   ),
                 ),

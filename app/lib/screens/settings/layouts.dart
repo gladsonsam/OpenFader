@@ -238,7 +238,7 @@ class _LayoutSetups extends StatelessWidget {
         },
         end: Builder(
           builder: (anchor) => _IconBtnInline(
-            tooltip: 'Rename or delete ${setup.name}',
+            label: 'Rename or delete ${setup.name}',
             icon: Icons.more_horiz,
             onTap: () => _more(context, anchor, setup, used),
           ),

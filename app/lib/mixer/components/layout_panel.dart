@@ -689,46 +689,43 @@ class _Tile extends StatelessWidget {
       toggled: on,
       label: name,
       onTap: enabled ? onTap : null,
-      child: Tooltip(
-        message: name,
-        child: Material(
-          color: selected
-              ? p.keyFill
-              : off || !enabled
-              ? Colors.transparent
-              : p.keyFill,
-          clipBehavior: Clip.antiAlias,
-          shape: RoundedRectangleBorder(
-            borderRadius: AppDesign.actionCorners,
-            side: BorderSide(
-              color: selected ? p.selectedLine : p.keyBorder,
-              width: selected ? p.selectedWidth : 1,
-            ),
+      child: Material(
+        color: selected
+            ? p.keyFill
+            : off || !enabled
+            ? Colors.transparent
+            : p.keyFill,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: AppDesign.actionCorners,
+          side: BorderSide(
+            color: selected ? p.selectedLine : p.keyBorder,
+            width: selected ? p.selectedWidth : 1,
           ),
-          child: InkWell(
-            onTap: enabled ? onTap : null,
-            child: SizedBox(
-              height: height,
-              child: Stack(
-                children: [
-                  Positioned.fill(
-                    child: Opacity(
-                      opacity: faded ? p.dimmed(.4) : 1,
-                      child: _face(p, color),
+        ),
+        child: InkWell(
+          onTap: enabled ? onTap : null,
+          child: SizedBox(
+            height: height,
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: Opacity(
+                    opacity: faded ? p.dimmed(.4) : 1,
+                    child: _face(p, color),
+                  ),
+                ),
+                if (enabled && (off || note != null))
+                  Positioned(
+                    top: AppDesign.spaceXs / 2,
+                    right: AppDesign.spaceXs / 2,
+                    child: Icon(
+                      off ? Icons.visibility_off : Icons.warning_amber,
+                      size: AppDesign.caption,
+                      color: off ? p.mutedText : p.amber,
                     ),
                   ),
-                  if (enabled && (off || note != null))
-                    Positioned(
-                      top: AppDesign.spaceXs / 2,
-                      right: AppDesign.spaceXs / 2,
-                      child: Icon(
-                        off ? Icons.visibility_off : Icons.warning_amber,
-                        size: AppDesign.caption,
-                        color: off ? p.mutedText : p.amber,
-                      ),
-                    ),
-                ],
-              ),
+              ],
             ),
           ),
         ),

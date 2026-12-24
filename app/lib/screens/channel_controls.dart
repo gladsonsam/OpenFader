@@ -4,8 +4,8 @@ class _LinkedEditIcon extends StatelessWidget {
   const _LinkedEditIcon();
 
   @override
-  Widget build(BuildContext context) => Tooltip(
-      message: 'Edits the linked pair',
+  Widget build(BuildContext context) => Semantics(
+      hint: 'Edits the linked pair',
       child: Padding(
           padding: const EdgeInsets.only(left: AppDesign.spaceXs),
           child: Icon(Icons.link,

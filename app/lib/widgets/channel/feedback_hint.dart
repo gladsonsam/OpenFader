@@ -227,8 +227,8 @@ class _FeedbackHintState extends State<_FeedbackHint> {
         if (rect != null)
           Positioned.fromRect(
             rect: rect,
-            child: Tooltip(
-              message: 'Possible feedback · $_range',
+            child: Semantics(
+              hint: 'Possible feedback · $_range',
               child: ConsoleButton(
                 key: ValueKey((
                   widget.frame.ch,

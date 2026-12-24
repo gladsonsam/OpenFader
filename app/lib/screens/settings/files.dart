@@ -134,7 +134,7 @@ class _MixesDetail extends StatelessWidget {
                 detail: mix.mixerModel,
                 keys: [
                   _IconBtnInline(
-                    tooltip: 'Export ${mix.name}',
+                    label: 'Export ${mix.name}',
                     icon: Icons.download_outlined,
                     onTap: () async {
                       await store.exportMix(mix);
@@ -142,7 +142,7 @@ class _MixesDetail extends StatelessWidget {
                     },
                   ),
                   _IconBtnInline(
-                    tooltip: 'Delete ${mix.name}',
+                    label: 'Delete ${mix.name}',
                     onTap: () => confirm(
                       title: 'Delete ${mix.name}?',
                       body: 'This local mix will be removed from this device. Your connected mixer will not change.',
@@ -183,7 +183,7 @@ class _SavedMixers extends StatelessWidget {
             detail: mixer.detail,
             keys: [
               _IconBtnInline(
-                tooltip: 'Forget ${mixer.title}',
+                label: 'Forget ${mixer.title}',
                 onTap: () => confirm(
                   title: 'Forget ${mixer.title}?',
                   body: 'Remove this saved address from this device. Your mixes will stay.',

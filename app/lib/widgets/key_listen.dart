@@ -150,59 +150,54 @@ class _KeyListenButtonState extends State<KeyListenButton>
       enabled: canTap,
       toggled: active,
       onTap: canTap ? toggle : null,
-      child: Tooltip(
-        message: hint,
-        excludeFromSemantics: true,
-        triggerMode: TooltipTriggerMode.manual,
-        child: Listener(
-          onPointerCancel: (_) {
-            if (_held) _stop();
-          },
-          child: ConsoleFocus(
+      child: Listener(
+        onPointerCancel: (_) {
+          if (_held) _stop();
+        },
+        child: ConsoleFocus(
+          onTap: canTap ? toggle : null,
+          child: GestureDetector(
+            excludeFromSemantics: true,
+            behavior: HitTestBehavior.opaque,
             onTap: canTap ? toggle : null,
-            child: GestureDetector(
-              excludeFromSemantics: true,
-              behavior: HitTestBehavior.opaque,
-              onTap: canTap ? toggle : null,
-              onLongPressStart: (_) {
-                if (canTap && !active) {
-                  _held = true;
-                  unawaited(_start());
-                }
-              },
-              onLongPressEnd: (_) {
-                if (_held) _stop();
-              },
-              child: Container(
-                width: 48,
-                height: 48,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  borderRadius: AppDesign.radius,
-                  color: active ? palette.amber : null,
-                ),
-                child: _busy
-                    ? SizedBox.square(
-                        dimension: 18,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: active ? palette.page : palette.accent,
-                        ),
-                      )
-                    : Icon(
-                        _failed
-                            ? Icons.warning_amber_rounded
-                            : Icons.headphones,
-                        color: active
-                            ? palette.page
-                            : _failed
-                            ? palette.amber
-                            : canTap
-                            ? palette.text
-                            : palette.mutedText,
-                        size: AppDesign.iconSize,
-                      ),
+            onLongPressStart: (_) {
+              if (canTap && !active) {
+                _held = true;
+                unawaited(_start());
+              }
+            },
+            onLongPressEnd: (_) {
+              if (_held) _stop();
+            },
+            child: Container(
+              width: 48,
+              height: 48,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                borderRadius: AppDesign.radius,
+                color: active ? palette.amber : null,
               ),
+              child: _busy
+                  ? SizedBox.square(
+                      dimension: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: active ? palette.page : palette.accent,
+                      ),
+                    )
+                  : Icon(
+                      _failed
+                          ? Icons.warning_amber_rounded
+                          : Icons.headphones,
+                      color: active
+                          ? palette.page
+                          : _failed
+                          ? palette.amber
+                          : canTap
+                          ? palette.text
+                          : palette.mutedText,
+                      size: AppDesign.iconSize,
+                    ),
             ),
           ),
         ),

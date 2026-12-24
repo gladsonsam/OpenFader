@@ -260,8 +260,8 @@ class _RemapExclusions extends StatelessWidget {
       (reasons[row.value] ??= []).add(plainKey(row.key));
     }
     final detail = reasons.entries.map((e) => '${e.key} · ${e.value.join(', ')}').join('\n');
-    return Tooltip(
-      message: detail,
+    return Semantics(
+      hint: detail,
       child: Text(
         reasons.entries.map((e) => '${e.value.length} ${e.key.toLowerCase()}').join(' · '),
         style: mixerType(context, AppDesign.caption, color: ConsolePalette.of(context).mutedText),

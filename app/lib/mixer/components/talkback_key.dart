@@ -128,37 +128,33 @@ class _TalkbackKeyState extends State<TalkbackKey> {
         if (_ready) _gesture.tap(_mode);
       },
       excludeSemantics: true,
-      child: Tooltip(
-        message: widget.name,
-        triggerMode: TooltipTriggerMode.manual,
-        child: ConsoleFocus(
-          onTap: _tap,
-          onPress: _mode == TalkbackModePreference.momentary ? _press : null,
-          onRelease: _release,
-          child: RawGestureDetector(
-            behavior: HitTestBehavior.opaque,
-            excludeFromSemantics: true,
-            gestures: {
-              TapGestureRecognizer:
-                  GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
-                    TapGestureRecognizer.new,
-                    (recognizer) => recognizer.onTap = _tap,
-                  ),
-              // Long enough to tell it from a scroll. It then stays held however
-              // the finger moves.
-              LongPressGestureRecognizer:
-                  GestureRecognizerFactoryWithHandlers<
-                    LongPressGestureRecognizer
-                  >(
-                    () => LongPressGestureRecognizer(duration: _holdDelay),
-                    (recognizer) => recognizer
-                      ..onLongPress = _press
-                      ..onLongPressUp = _release
-                      ..onLongPressCancel = _cancel,
-                  ),
-            },
-            child: IgnorePointer(child: widget.builder(context, on)),
-          ),
+      child: ConsoleFocus(
+        onTap: _tap,
+        onPress: _mode == TalkbackModePreference.momentary ? _press : null,
+        onRelease: _release,
+        child: RawGestureDetector(
+          behavior: HitTestBehavior.opaque,
+          excludeFromSemantics: true,
+          gestures: {
+            TapGestureRecognizer:
+                GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
+                  TapGestureRecognizer.new,
+                  (recognizer) => recognizer.onTap = _tap,
+                ),
+            // Long enough to tell it from a scroll. It then stays held however
+            // the finger moves.
+            LongPressGestureRecognizer:
+                GestureRecognizerFactoryWithHandlers<
+                  LongPressGestureRecognizer
+                >(
+                  () => LongPressGestureRecognizer(duration: _holdDelay),
+                  (recognizer) => recognizer
+                    ..onLongPress = _press
+                    ..onLongPressUp = _release
+                    ..onLongPressCancel = _cancel,
+                ),
+          },
+          child: IgnorePointer(child: widget.builder(context, on)),
         ),
       ),
     );

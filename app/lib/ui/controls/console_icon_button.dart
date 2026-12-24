@@ -27,36 +27,33 @@ class ConsoleIconButton extends StatelessWidget {
       selected: selected,
       label: label,
       onTap: onPressed,
-      child: Tooltip(
-        message: label,
-        child: SizedBox.square(
-          dimension: AppDesign.touchTarget,
-          child: ConsolePressFeedback(
-              enabled: onPressed != null,
-              child: Material(
-                animationDuration: MediaQuery.disableAnimationsOf(context)
-                    ? Duration.zero
-                    : ConsoleMotion.state,
-                color: selected
-                    ? palette.selected
-                    : filled
-                        ? palette.chip
-                        : Colors.transparent,
-                shape: RoundedRectangleBorder(
-                    borderRadius: AppDesign.actionCorners,
-                    side: filled
-                        ? BorderSide(
-                            color: selected ? palette.accent : palette.line)
-                        : BorderSide.none),
-                child: InkWell(
-                    onTap: onPressed,
-                    borderRadius: AppDesign.actionCorners,
-                    child: Center(
-                        child: ConsoleDimmed(
-                            dimmed: onPressed == null,
-                            child: child))),
-              )),
-        ),
+      child: SizedBox.square(
+        dimension: AppDesign.touchTarget,
+        child: ConsolePressFeedback(
+            enabled: onPressed != null,
+            child: Material(
+              animationDuration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : ConsoleMotion.state,
+              color: selected
+                  ? palette.selected
+                  : filled
+                      ? palette.chip
+                      : Colors.transparent,
+              shape: RoundedRectangleBorder(
+                  borderRadius: AppDesign.actionCorners,
+                  side: filled
+                      ? BorderSide(
+                          color: selected ? palette.accent : palette.line)
+                      : BorderSide.none),
+              child: InkWell(
+                  onTap: onPressed,
+                  borderRadius: AppDesign.actionCorners,
+                  child: Center(
+                      child: ConsoleDimmed(
+                          dimmed: onPressed == null,
+                          child: child))),
+            )),
       ),
     );
   }

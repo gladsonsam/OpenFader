@@ -491,19 +491,16 @@ class MixerToolbar extends StatelessWidget {
                                 onTap: () =>
                                     onNavigate(MixerDestination.connect),
                                 excludeSemantics: true,
-                                child: Tooltip(
-                                  message: controller.connectionDisplayName,
-                                  child: InkWell(
-                                    onTap: () =>
-                                        onNavigate(MixerDestination.connect),
-                                    child: Align(
-                                      alignment: Alignment.centerRight,
-                                      child: FittedBox(
-                                        fit: BoxFit.scaleDown,
-                                        child: _MixerConnectionStatus(
-                                          controller: controller,
-                                          compact: compact,
-                                        ),
+                                child: InkWell(
+                                  onTap: () =>
+                                      onNavigate(MixerDestination.connect),
+                                  child: Align(
+                                    alignment: Alignment.centerRight,
+                                    child: FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: _MixerConnectionStatus(
+                                        controller: controller,
+                                        compact: compact,
                                       ),
                                     ),
                                   ),
@@ -1903,18 +1900,15 @@ class _BrandButton extends StatelessWidget {
           button: true,
           label: 'OpenFader - $label',
           onTap: onHome,
-          child: Tooltip(
-            message: label,
-            child: InkWell(
-              borderRadius: BorderRadius.circular(10),
-              onTap: onHome,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppDesign.spaceXs,
-                  vertical: AppDesign.spaceXs / 2,
-                ),
-                child: logo,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(10),
+            onTap: onHome,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppDesign.spaceXs,
+                vertical: AppDesign.spaceXs / 2,
               ),
+              child: logo,
             ),
           ),
         ),

@@ -189,20 +189,17 @@ class _Swatch extends StatelessWidget {
       selected: selected,
       label: label,
       onTap: tap,
-      child: Tooltip(
-        message: label,
-        child: Material(
-          color: Colors.transparent,
-          clipBehavior: Clip.antiAlias,
-          shape: RoundedRectangleBorder(
-            borderRadius: AppDesign.radius,
-            side: BorderSide(
-              color: selected ? p.text : Colors.transparent,
-              width: 2,
-            ),
+      child: Material(
+        color: Colors.transparent,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: AppDesign.radius,
+          side: BorderSide(
+            color: selected ? p.text : Colors.transparent,
+            width: 2,
           ),
-          child: InkWell(onTap: tap, child: child),
         ),
+        child: InkWell(onTap: tap, child: child),
       ),
     );
   }

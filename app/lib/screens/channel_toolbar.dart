@@ -123,45 +123,42 @@ class ChannelToolbar extends StatelessWidget {
         }
         final renameAction = target == null ? null : rename;
         final description = target == null ? title : 'Rename $title';
-        final name = Tooltip(
-                          message: description,
-                          excludeFromSemantics: true,
-                          child: Semantics(
-                              button: renameAction != null,
-                              excludeSemantics: true,
-                              label: description,
-                              onTap: renameAction,
-                              child: InkWell(
-                                  onTap: renameAction,
-                                  child: SizedBox(
-                                      height: AppDesign.touchTarget,
-                                      child: Column(
-                                          mainAxisAlignment:
-                                              MainAxisAlignment.center,
-                                          crossAxisAlignment: stacked
-                                              ? CrossAxisAlignment.center
-                                              : CrossAxisAlignment.start,
-                                          spacing: compact && !stacked ? AppDesign.spaceXs / 2 : 0,
-                                          children: [
-                                            ConsoleShrink(child: Text(
-                                                heading,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: overStyle)),
-                                            LayoutBuilder(
-                                                builder: (context, room) => ConsoleShrink(child: Text(
-                                                    consoleTextFits(
-                                                            context,
-                                                            caption,
-                                                            captionStyle,
-                                                            room.maxWidth)
-                                                        ? caption
-                                                        : shortCaption,
-                                                    maxLines: 1,
-                                                    overflow:
-                                                        TextOverflow.ellipsis,
-                                                    style: captionStyle))),
-                                          ])))));
+        final name = Semantics(
+            button: renameAction != null,
+            excludeSemantics: true,
+            label: description,
+            onTap: renameAction,
+            child: InkWell(
+                onTap: renameAction,
+                child: SizedBox(
+                    height: AppDesign.touchTarget,
+                    child: Column(
+                        mainAxisAlignment:
+                            MainAxisAlignment.center,
+                        crossAxisAlignment: stacked
+                            ? CrossAxisAlignment.center
+                            : CrossAxisAlignment.start,
+                        spacing: compact && !stacked ? AppDesign.spaceXs / 2 : 0,
+                        children: [
+                          ConsoleShrink(child: Text(
+                              heading,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: overStyle)),
+                          LayoutBuilder(
+                              builder: (context, room) => ConsoleShrink(child: Text(
+                                  consoleTextFits(
+                                          context,
+                                          caption,
+                                          captionStyle,
+                                          room.maxWidth)
+                                      ? caption
+                                      : shortCaption,
+                                  maxLines: 1,
+                                  overflow:
+                                      TextOverflow.ellipsis,
+                                  style: captionStyle))),
+                        ]))));
         final sends = used == null;
         Widget value(Alignment alignment) => focus == null
             ? _FaderValue(
@@ -513,7 +510,6 @@ class _HomeButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => _ToolButton(
       label: 'Return to Mixer',
-      tooltip: 'Mixer',
       semanticTap: true,
       onPressed: onHome,
       child: SvgPicture.string(
@@ -527,7 +523,6 @@ class _HomeButton extends StatelessWidget {
 /// 44 px chip-styled button; [semanticTap] also exposes the tap action.
 class _ToolButton extends StatelessWidget {
   final String label;
-  final String? tooltip;
   final bool semanticTap;
   final Widget child;
   final VoidCallback onPressed;
@@ -535,7 +530,6 @@ class _ToolButton extends StatelessWidget {
       {required this.label,
       required this.child,
       required this.onPressed,
-      this.tooltip,
       this.semanticTap = false});
 
   @override
@@ -543,23 +537,20 @@ class _ToolButton extends StatelessWidget {
       button: true,
       label: label,
       onTap: semanticTap ? onPressed : null,
-      child: Tooltip(
-          message: tooltip ?? label,
-          excludeFromSemantics: true,
-          child: SizedBox(
-              width: 44,
-              height: 44,
-              child: InkWell(
-                  borderRadius: BorderRadius.circular(10),
-                  onTap: onPressed,
-                  child: Container(
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                          color: ConsolePalette.of(context).chip,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                              color: ConsolePalette.of(context).linePanel)),
-                      child: child)))));
+      child: SizedBox(
+          width: 44,
+          height: 44,
+          child: InkWell(
+              borderRadius: BorderRadius.circular(10),
+              onTap: onPressed,
+              child: Container(
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                      color: ConsolePalette.of(context).chip,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                          color: ConsolePalette.of(context).linePanel)),
+                  child: child))));
 }
 
 class _FaderValue extends StatefulWidget {

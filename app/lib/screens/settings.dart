@@ -576,7 +576,7 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
         children: [
           if (showBack) ...[
             _IconBtn(
-              tooltip: _page == null
+              label: _page == null
                   ? 'Back to previous screen'
                   : 'Back to ${_page!.parent?.label ?? 'Settings'}',
               onTap: () => _back(wide: false),
@@ -605,7 +605,7 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
           ),
           ConsoleMoreKey(actions: more),
           _IconBtn(
-            tooltip: 'Close Settings',
+            label: 'Close Settings',
             onTap: widget.onClose,
             child: Icon(
               Icons.close,

@@ -79,8 +79,8 @@ class ConsoleSelect<T> extends StatelessWidget {
     final change = onChanged;
     // A menu takes null for closed without a choice. In a record, null is a
     // choice like any other.
-    final menu = PopupMenuButton<(T,)>(
-      tooltip: label,
+    return PopupMenuButton<(T,)>(
+      tooltip: '',
       initialValue: (value,),
       enabled: onChanged != null,
       popUpAnimationStyle: AnimationStyle.noAnimation,
@@ -136,11 +136,6 @@ class ConsoleSelect<T> extends StatelessWidget {
           ]),
         )),
       ),
-    );
-    // The name is told already.
-    return TooltipTheme(
-      data: TooltipTheme.of(context).copyWith(excludeFromSemantics: true),
-      child: menu,
     );
   }
 }

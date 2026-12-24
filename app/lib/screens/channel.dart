@@ -1211,15 +1211,12 @@ class _NavPreview extends StatelessWidget {
                 ? (kind == DynKind.gate ? meters?.gateIn : meters?.compIn) ??
                       double.nan
                 : store.levelDb.value;
-            return Tooltip(
-              message: store.dynamicsMetersUnavailableReason ?? '',
-              child: IgnorePointer(
-                child: U4DynGraph(
-                  dyn: dyn,
-                  levelDb: db,
-                  color: color,
-                  onThreshold: (_) {},
-                ),
+            return IgnorePointer(
+              child: U4DynGraph(
+                dyn: dyn,
+                levelDb: db,
+                color: color,
+                onThreshold: (_) {},
               ),
             );
           },

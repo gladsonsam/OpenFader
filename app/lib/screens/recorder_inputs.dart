@@ -694,18 +694,12 @@ class _InputGridState extends State<_InputGrid> {
             excludeSemantics: true,
             onTap: () => _toggle(index),
             onLongPress: () => _openEditor(index),
-            child: Tooltip(
-              message: source == null
-                  ? '${index + 1}, $name'
-                  : '${index + 1}, $name\nFrom $source',
-              triggerMode: TooltipTriggerMode.manual,
-              child: _InputTile(
-                number: index + 1,
-                name: name,
-                source: source,
-                monitored: monitored,
-                store: store,
-              ),
+            child: _InputTile(
+              number: index + 1,
+              name: name,
+              source: source,
+              monitored: monitored,
+              store: store,
             ),
           ),
         ),

@@ -153,9 +153,6 @@ ThemeData u4Theme({
         shape: shape),
     bottomSheetTheme: BottomSheetThemeData(
         backgroundColor: p.page, surfaceTintColor: Colors.transparent),
-    tooltipTheme: TooltipThemeData(
-        decoration: BoxDecoration(color: p.control, borderRadius: AppDesign.radius),
-        textStyle: AppDesign.type(12, height: AppDesign.textHeight)),
     sliderTheme: theme.sliderTheme.copyWith(
         // A touch on the track never jumps to that value.
         allowedInteraction: SliderInteraction.slideOnly,

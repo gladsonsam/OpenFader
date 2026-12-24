@@ -402,65 +402,62 @@ class _RecorderSetupPanelState extends State<RecorderSetupPanel> {
       hint: reason,
       excludeSemantics: true,
       onTap: onTap,
-      child: Tooltip(
-        message: reason == null ? name : '$name\n$reason',
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            onTap: onTap,
-            child: Container(
-              // A line around the row shows the one in use.
-              margin: const EdgeInsets.all(AppDesign.spaceXs / 2),
-              foregroundDecoration: BoxDecoration(
-                borderRadius: AppDesign.radius,
-                border: selected
-                    ? Border.all(color: p.selectedLine, width: p.selectedWidth)
-                    : null,
-              ),
-              constraints: const BoxConstraints(
-                minHeight: AppDesign.toolbarCompactHeight,
-              ),
-              child: Padding(
-                padding: AppDesign.controlPadding,
-                child: Row(
-                  spacing: AppDesign.spaceMd,
-                  children: [
-                    Icon(
-                      selected
-                          ? Icons.radio_button_checked
-                          : Icons.radio_button_unchecked,
-                      size: AppDesign.iconSize,
-                      color: selected ? p.accent : p.mutedText,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          child: Container(
+            // A line around the row shows the one in use.
+            margin: const EdgeInsets.all(AppDesign.spaceXs / 2),
+            foregroundDecoration: BoxDecoration(
+              borderRadius: AppDesign.radius,
+              border: selected
+                  ? Border.all(color: p.selectedLine, width: p.selectedWidth)
+                  : null,
+            ),
+            constraints: const BoxConstraints(
+              minHeight: AppDesign.toolbarCompactHeight,
+            ),
+            child: Padding(
+              padding: AppDesign.controlPadding,
+              child: Row(
+                spacing: AppDesign.spaceMd,
+                children: [
+                  Icon(
+                    selected
+                        ? Icons.radio_button_checked
+                        : Icons.radio_button_unchecked,
+                    size: AppDesign.iconSize,
+                    color: selected ? p.accent : p.mutedText,
+                  ),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        ConsoleText(
+                          name,
+                          weight: FontWeight.w600,
+                          tone: tone,
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        Wrap(
+                          spacing: AppDesign.spaceMd,
+                          children: [
+                            for (final part in detail)
+                              ConsoleText(
+                                part,
+                                role: ConsoleTextRole.smallLabel,
+                                tone: ConsoleTextTone.muted,
+                                maxLines: 1,
+                              ),
+                          ],
+                        ),
+                      ],
                     ),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          ConsoleText(
-                            name,
-                            weight: FontWeight.w600,
-                            tone: tone,
-                            maxLines: 3,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          Wrap(
-                            spacing: AppDesign.spaceMd,
-                            children: [
-                              for (final part in detail)
-                                ConsoleText(
-                                  part,
-                                  role: ConsoleTextRole.smallLabel,
-                                  tone: ConsoleTextTone.muted,
-                                  maxLines: 1,
-                                ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
           ),
