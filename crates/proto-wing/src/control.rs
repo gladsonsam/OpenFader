@@ -485,9 +485,18 @@ impl WingDriver {
         let mut left = (0..STRIPS as u16)
             .map(|strip| Ok(format!("{}/$solo", root(StripId(strip))?.0)))
             .collect::<anyhow::Result<Vec<_>>>()?;
+        // Only what is on now goes off. A solo that somebody presses
+        // meanwhile stays.
+        if let Ok(replies) = session.query_all(&left, QUERY_TIMEOUT).await {
+            keep_on(&mut left, &replies);
+        }
+        self.ensure_current(&session)?;
         // The mixer reports nothing by itself, so a lost packet would leave a
         // solo on without a word.
         for _ in 0..3 {
+            if left.is_empty() {
+                return Ok(());
+            }
             {
                 // Not held for the answers, which other controls would wait for.
                 let _guard = self.writes.write().await;
@@ -498,18 +507,23 @@ impl WingDriver {
             }
             let replies = session.query_all(&left, QUERY_TIMEOUT).await?;
             self.ensure_current(&session)?;
-            let on: Vec<bool> = replies
-                .iter()
-                .map(|(_, reply)| !matches!(reply.args.last(), Some(OscType::Int(0))))
-                .collect();
-            let mut on = on.into_iter();
-            left.retain(|_| on.next().unwrap_or(true));
-            if left.is_empty() {
-                return Ok(());
-            }
+            keep_on(&mut left, &replies);
+        }
+        if left.is_empty() {
+            return Ok(());
         }
         anyhow::bail!("WING: {} solos are still on", left.len())
     }
+}
+
+/// Leave out the solos that the mixer shows as off.
+fn keep_on(solos: &mut Vec<String>, replies: &[(std::time::Instant, rosc::OscMessage)]) {
+    let mut replies = replies.iter();
+    solos.retain(|_| {
+        replies
+            .next()
+            .is_none_or(|(_, reply)| !matches!(reply.args.last(), Some(OscType::Int(0))))
+    });
 }
 
 /// Whether two values can be the same step of the mixer's own scale.
