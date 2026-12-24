@@ -19,7 +19,11 @@ enum StripElement {
   ),
   sends(label: 'Sends', description: 'Levels to chosen mixes', optional: true),
   pan(label: 'Pan', description: 'Balance control'),
-  groups(label: 'Groups', description: 'DCA and mute groups', optional: true),
+  groups(
+    label: 'Groups',
+    description: 'DCA, VCA and mute groups',
+    optional: true,
+  ),
   buttons(label: 'Button', description: 'Button you add', optional: true),
   mute(label: 'Mute', description: 'Mute button'),
   fader(label: 'Fader', description: 'Level control', mandatory: true),

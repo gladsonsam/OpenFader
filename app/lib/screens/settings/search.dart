@@ -48,7 +48,7 @@ const _settingsRows = <(SettingsSection, List<(String, String)>)>[
     SettingsSection.layout,
     [
       ('Edit mixer', 'layout strips pages bars buttons meters customize'),
-      ('New setup', 'setups layout name person venue'),
+      ('New layout', 'setup name person venue'),
       ('Front of house', 'starting layouts template reset default'),
       ('Save to a file', 'layout export'),
       ('Open a file', 'layout import load'),
@@ -153,7 +153,7 @@ List<_Found> _findSettings(
   };
   const ofLayout = {
     'Save to a file',
-    'New setup',
+    'New layout',
     'Front of house',
     'Share',
     'Open a file',

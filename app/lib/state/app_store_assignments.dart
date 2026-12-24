@@ -3,6 +3,7 @@ part of 'app_store.dart';
 // Captured-channel membership edits. No selection-dependent setters or timers.
 abstract interface class _AppStoreAssignmentsContract {
   String _assignmentLabel(String id);
+  String? get _dcaWord;
   bool _groupOpen(String strip, String family, int group);
   void _pollAssignmentEdit(double now);
   void _receiveAssignmentEvent(Map<String, dynamic> event);
@@ -32,6 +33,7 @@ mixin _AppStoreAssignments on _AppStoreContext {
 
   /// What the DCAs are called here, such as VCA. Null where the mixer has no
   /// word for them.
+  @override
   String? get _dcaWord {
     final prefix = engine.topology
         .where((family) => family['kind'] == 'dca')

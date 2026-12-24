@@ -1713,7 +1713,8 @@ mixin _AppStoreStrips on _AppStoreContext {
         return reported;
       }
     }
-    return 'BUS ${index + 1}';
+    final label = strip == null ? _routes[key]?.label : null;
+    return label ?? 'BUS ${index + 1}';
   }
 
   @override

@@ -74,8 +74,17 @@ class MonitorPart {
   DestinationControlVm? get enable => control('enable');
 
   /// Where talkback goes, a switch for each.
-  Iterable<DestinationControlVm> get destinations =>
-      controls.where((control) => control.id.startsWith('to_'));
+  Iterable<DestinationControlVm> get destinations => controls.where(
+    (control) => control.id.startsWith('to_') || _assigns(control),
+  );
+
+  static bool _assigns(DestinationControlVm control) =>
+      control.id.startsWith('assign_');
+
+  /// The name of a destination, without the word for sending to it.
+  static String labelOf(DestinationControlVm control) => _assigns(control)
+      ? control.label.replaceFirst('Assign ', '')
+      : control.label;
 
   /// Null for a control without a range.
   ControlLaw? law(DestinationControlVm control) => control.numeric

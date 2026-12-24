@@ -208,6 +208,11 @@ impl_dyn_driver!(openfader_proto_dl32s::Dl32sDriver {
         self.set_output_route_guarded(id, source, expected, context).await
     }
 
+    // ---- Monitoring ----
+    fn monitor_page(&self) -> openfader_core::shared_controls::MonitorPage {
+        openfader_proto_dl32s::monitor_page()
+    }
+
     // ---- Recording and soundcheck ----
     async fn recorder_descriptor(&self) -> anyhow::Result<Option<RecorderDescriptor>> {
         let mapping = self.recorder_capture_mapping().await?;

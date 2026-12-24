@@ -20,7 +20,7 @@ class _LayoutDetail extends StatelessWidget {
     final backups = ready ? layouts.backups : const <LayoutBackup>[];
     return ConsoleForm(
       sections: [
-        ConsoleFormSection('Layout', [
+        ConsoleFormSection('Edit', [
           _Line(
             'Edit mixer',
             icon: Icons.chevron_right,
@@ -29,17 +29,17 @@ class _LayoutDetail extends StatelessWidget {
           ),
         ]),
         if (ready) ...[
-          ConsoleFormSection('Setups', [
+          ConsoleFormSection('Layouts', [
             for (final setup in layouts.setups)
               _Line(
                 setup.name,
-                semanticLabel: 'Setup ${setup.name}',
+                semanticLabel: 'Layout ${setup.name}',
                 value: setup.id == layouts.setup ? 'In use' : '',
                 icon: Icons.more_horiz,
                 onTap: (key) => _setup(context, key, setup),
               ),
             _Line(
-              'New setup',
+              'New layout',
               icon: Icons.add,
               onTap: (_) async {
                 final name = await _name(context);
@@ -164,8 +164,8 @@ class _LayoutDetail extends StatelessWidget {
   Future<String?> _name(BuildContext context, [LayoutSetup? setup]) async {
     final name = await showConsoleTextInput(
       context,
-      title: setup == null ? 'New setup' : 'Rename setup',
-      fieldLabel: 'Setup name',
+      title: setup == null ? 'New layout' : 'Rename layout',
+      fieldLabel: 'Layout name',
       hintText: 'Person or venue',
       initialValue: setup?.name ?? '',
       confirmLabel: setup == null ? 'Add' : 'Rename',
@@ -203,9 +203,9 @@ class _LayoutDetail extends StatelessWidget {
             if (fit != null) {
               final use = await showConsoleConfirmation(
                 context,
-                title: 'Use this setup?',
+                title: 'Use this layout?',
                 message: '“${setup.name}” was made on another mixer. $fit',
-                confirmLabel: 'Use setup',
+                confirmLabel: 'Use layout',
               );
               if (use != true) return;
             }
@@ -227,8 +227,8 @@ class _LayoutDetail extends StatelessWidget {
             final delete = await showConsoleConfirmation(
               context,
               title: 'Delete “${setup.name}”?',
-              message: 'Its layout stays in Earlier layouts for a while.',
-              confirmLabel: 'Delete setup',
+              message: 'It stays in Earlier layouts for a while.',
+              confirmLabel: 'Delete layout',
             );
             if (delete != true) return;
             await layouts.deleteSetup(setup);
