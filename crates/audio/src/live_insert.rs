@@ -40,12 +40,15 @@ type Frame = [i32; MAX_CHANNELS];
 const CHUNK: usize = 256;
 /// Largest block a device may ask for.
 const LARGEST: usize = 8192;
-/// Late blocks in a row until a chain is given up.
-const MOST_MISSES: u32 = 8;
+/// Late blocks in a row until a chain is given up, and the least time for it as
+/// a part of a second: with small blocks a short hiccup is many of them.
+const MOST_MISSES: usize = 8;
+const LEAST_TIME: usize = 25;
 /// A chain that is late again and again without that is given up too. A late
-/// block costs `LATE`, a good one pays back 1: more than every ninth is too much.
-const LATE: u32 = 8;
-const MOST_LATE: u32 = 32 * LATE;
+/// frame costs `LATE`, a good one pays back 1: more than every ninth is too much.
+const LATE: usize = 8;
+const MOST_LATE: usize = 32;
+const LEAST_LATE_TIME: usize = 6;
 /// A louder sample is a fault of the plugin, +24 dBFS.
 const LOUDEST: f32 = 15.848_932;
 const LOWEST_DB: f64 = -60.0;
@@ -279,8 +282,11 @@ struct Chain {
     /// It has the frames for this callback.
     good: bool,
     primed: bool,
-    misses: u32,
-    late: u32,
+    /// It was of use before, so it has no excuse for a slow start.
+    proven: bool,
+    /// Frames it was late for: in a row, and in all.
+    missed: usize,
+    late: usize,
     /// Frames it was waited for before it was of use.
     waited: usize,
     dead: bool,
@@ -308,7 +314,8 @@ impl Chain {
             longest: rate,
             good: false,
             primed: false,
-            misses: 0,
+            proven: false,
+            missed: 0,
             late: 0,
             waited: 0,
             dead: false,
@@ -389,20 +396,26 @@ impl Chain {
             return false;
         }
         self.good = self.from <= play && self.to >= play + frames as u64;
+        let most = (MOST_MISSES * frames).max(rate / LEAST_TIME);
         let mut missed = false;
         if self.good {
-            self.primed = true;
-            self.misses = 0;
-            self.late = self.late.saturating_sub(1);
+            (self.primed, self.proven) = (true, true);
+            self.missed = 0;
+            self.late = self.late.saturating_sub(frames);
             self.waited = self.waited.saturating_sub(frames);
         } else if self.primed {
             missed = true;
-            self.misses += 1;
-            self.late += LATE;
-            self.dead = self.misses >= MOST_MISSES || self.late >= MOST_LATE;
+            self.missed += frames;
+            self.late += LATE * frames;
+            let late = (MOST_LATE * frames).max(rate / LEAST_LATE_TIME);
+            self.dead = self.missed >= most || self.late >= LATE * late;
         } else {
             self.waited += frames;
             self.dead = self.waited > 2 * rate + self.latency;
+        }
+        // All places can be taken before that; then nothing is sent or missed.
+        if let (true, Some(sent)) = (self.proven, self.sent.front()) {
+            self.dead |= play.saturating_sub(sent.start) >= most as u64;
         }
         if !self.dead {
             self.send(at, frames, planes);
