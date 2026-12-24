@@ -6,6 +6,7 @@
 library;
 
 import '../core/plain_error.dart';
+import '../core/recorder_error.dart';
 import '../boot/host_transport.dart';
 import '../core/app_window.dart';
 import '../core/client_policy.dart';
@@ -2724,6 +2725,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     },
   );
 
+  /// The end of a recording that the recorder page has shown already.
+  Object? _seenEnd;
+
   /// A recording or playback in the background, named in the toolbar.
   BarActivity? _activity(BuildContext context) {
     if (widget.api is! HostTransport) return null;
@@ -2731,11 +2735,30 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final state = _recorder.state;
     final mode = '${state['input_mode']}';
     void open() => _go(AppTab.recorder);
+    final ended = state['capture_error'];
+    if (_tab == AppTab.recorder) _seenEnd = ended;
+    if (recorderLastMinutes(state) case final minutes?) {
+      return (
+        label: 'Recording, $minutes min of disk left',
+        icon: Icons.warning_amber_outlined,
+        color: palette.amber,
+        onOpen: open,
+      );
+    }
     if (state['transport'] == 'recording') {
       return (
         label: 'Recording',
         icon: Icons.fiber_manual_record,
         color: palette.readable(palette.meterRed),
+        onOpen: open,
+      );
+    }
+    // It ended by itself, and nobody has looked since.
+    if (recordingEnded(ended) && ended != _seenEnd) {
+      return (
+        label: 'Recording stopped',
+        icon: Icons.warning_amber_outlined,
+        color: palette.amber,
         onOpen: open,
       );
     }

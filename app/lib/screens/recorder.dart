@@ -990,6 +990,22 @@ class _RecorderPageState extends State<RecorderPage> {
     }
   }
 
+  /// When the take was recorded and its name, as a file name on any system.
+  String _exportStem(String id) {
+    final take = store.takes.where((take) => take['id'] == id).firstOrNull;
+    final name = String.fromCharCodes(
+      (take == null ? id : _takeName(take))
+          .replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1f\x7f]'), '-')
+          .trim()
+          .runes
+          .take(50),
+    ).replaceAll(RegExp(r'[. ]+$'), '');
+    return [
+      _takeDay(id).replaceAll(':', '-'),
+      name,
+    ].where((part) => part.isNotEmpty).join(' ');
+  }
+
   Future<void> _transferTake({required bool importing, String? takeId}) async {
     if (_transferBusy || store.pending) return;
     if (store.state['input_mode'] != 'live' ||
@@ -1079,11 +1095,12 @@ class _RecorderPageState extends State<RecorderPage> {
         );
       }
       if (!importing) {
+        final stem = _exportStem(takeId!);
         final filename = switch (format) {
-          'wav' => '$takeId.wav',
-          'mix' => '$takeId-mix.wav',
-          'tracks' => '$takeId-tracks',
-          _ => '$takeId-native',
+          'wav' => '$stem.wav',
+          'mix' => '$stem mix.wav',
+          'tracks' => '$stem tracks',
+          _ => '$stem take',
         };
         exportDestination = await _freeName(
           await _withoutLinks(selected),
@@ -1562,7 +1579,15 @@ class _RecorderPageState extends State<RecorderPage> {
   static int? _takeMicros(dynamic id) =>
       int.tryParse(RegExp(r'^take-(\d+)').firstMatch('$id')?.group(1) ?? '');
 
+  /// The day of the week too: a service is found by it.
   static String _takeDate(dynamic id) {
+    final day = _takeDay(id);
+    if (day.isEmpty) return '';
+    const names = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    return '${names[DateTime.parse(day).weekday - 1]} $day';
+  }
+
+  static String _takeDay(dynamic id) {
     final micros = _takeMicros(id);
     if (micros == null) return '';
     try {
@@ -1894,6 +1919,11 @@ class _RecorderPageState extends State<RecorderPage> {
             ? 'Return to live inputs to link a snapshot.'
             : null,
         recover: _canPrepare ? null : 'Return to live inputs to recover.',
+        rename: _transferBusy
+            ? 'Wait for the transfer to finish.'
+            : _canPrepare
+            ? null
+            : 'Return to live inputs and stop first.',
       ),
     );
     if (!mounted || choice == null) return;
@@ -1922,6 +1952,8 @@ class _RecorderPageState extends State<RecorderPage> {
         if (id != null) await _editSnapshot(id);
       case RecorderTakeAction.recover:
         if (id != null) await _recoverTake(id);
+      case RecorderTakeAction.rename:
+        if (id != null) await _renameTake(id);
     }
   }
 
@@ -2448,6 +2480,9 @@ class _RecorderPageState extends State<RecorderPage> {
                       ConsoleText(
                         remaining,
                         role: ConsoleTextRole.sectionTitle,
+                        tone: recorderLastMinutes(s) == null
+                            ? ConsoleTextTone.normal
+                            : ConsoleTextTone.warning,
                         maxLines: 1,
                       ),
                       const ConsoleText(
@@ -2780,10 +2815,29 @@ class _RecorderPageState extends State<RecorderPage> {
           !_takeAvailable('${s['selected_take_id']}') &&
           '${s['capture_error']}'.toLowerCase().contains('recover take');
 
+      // The program or the computer ended in the middle of the newest take.
+      // Nothing else tells of it after the next start.
+      final newest = store.takes.isEmpty
+          ? null
+          : store.takes.reduce(
+              (a, b) => _takeTimestamp(b) > _takeTimestamp(a) ? b : a,
+            );
+      final cutShort =
+          newest != null &&
+          newest['complete'] == false &&
+          newest['duration_frames'] is num &&
+          (newest['duration_frames'] as num) > 0 &&
+          newest['id'] != s['selected_take_id'] &&
+          store.canAdminRemote &&
+          store.error == null &&
+          s['capture_error'] == null &&
+          !_startingRecord &&
+          _canPrepare;
+
       final problem = ConsoleFeedback(
         problem: true,
-        action: canRecover ? 'Recover' : null,
-        onAction: canRecover ? _openFailedTake : null,
+        action: canRecover || cutShort ? 'Recover' : null,
+        onAction: canRecover || cutShort ? _openFailedTake : null,
         message: !store.connected
             ? 'Recorder computer unavailable. Check that it is on.'
             // The last failure is no news while the next try runs.
@@ -2801,6 +2855,8 @@ class _RecorderPageState extends State<RecorderPage> {
                         )
                       : s['error'] != null
                       ? recordingProblem('${s['error']}')
+                      : cutShort
+                      ? 'The last recording was cut short.'
                       : null),
       );
 
@@ -2979,6 +3035,23 @@ class _RecorderPageState extends State<RecorderPage> {
     if (confirmed) {
       await store.command('recover_take', {'take_id': id, 'confirm': true});
     }
+  }
+
+  Future<void> _renameTake(String id) async {
+    final take = store.takes.where((take) => take['id'] == id).firstOrNull;
+    if (take == null) return;
+    final old = _takeName(take);
+    final entered = await showConsoleNameDialog(
+      context,
+      title: 'Rename take',
+      confirmLabel: 'Rename',
+      initialValue: old,
+      maxLength: 120,
+      typeOver: true,
+    );
+    final name = entered?.trim() ?? '';
+    if (name.isEmpty || name == old || !mounted) return;
+    await store.command('rename_take', {'take_id': id, 'name': name});
   }
 
   Future<void> _deleteTake(RecorderStore store, String id, String name) async {
@@ -3435,6 +3508,27 @@ class _WebHostingSettingsState extends State<_WebHostingSettings> {
 
 /// Remaining capture time on [freeBytes] of disk for 24-bit WAV segments of
 /// [channels] at [rate]; null when any input is unknown.
+/// How many minutes a running recording still has, once they are few.
+int? recorderLastMinutes(Map state) {
+  final free = state['disk_free_bytes'], rate = state['sample_rate'];
+  final peaks = state['live_peaks'];
+  final known = recorderChannelCount(state);
+  final channels = known > 0
+      ? known
+      : peaks is List
+      ? peaks.length
+      : 0;
+  if (state['transport'] != 'recording' ||
+      free is! num ||
+      rate is! num ||
+      rate <= 0 ||
+      channels <= 0) {
+    return null;
+  }
+  final minutes = (free / (channels * rate * 3) / 60).floor();
+  return minutes < 15 ? minutes : null;
+}
+
 String? recorderRemainingLabel(dynamic freeBytes, int channels, dynamic rate) {
   if (freeBytes is! num || rate is! num || rate <= 0 || channels <= 0) {
     return null;

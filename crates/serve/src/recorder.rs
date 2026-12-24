@@ -31,6 +31,48 @@ fn capture_stop_error(reply: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// Saves a take that ended by itself, for example because the interface was
+/// unplugged. The writer kept what it had, so nobody needs to ask for it. When
+/// it cannot be saved the error goes on asking to recover the take.
+fn keep_ended_take(
+    service: &mut openfader_audio::RecorderService,
+    status: Option<&Value>,
+    recording_take: &mut Option<String>,
+    capture_error: &mut Option<String>,
+) {
+    if let Some(status) = status.filter(|status| status["transport"] == "recording") {
+        if let Some(id) = status["selected_take_id"].as_str() {
+            if recording_take.as_deref() != Some(id) {
+                *recording_take = Some(id.to_owned());
+            }
+        }
+        return;
+    }
+    let Some(take) = recording_take.take() else {
+        return;
+    };
+    let Some(error) = capture_error.as_mut() else {
+        return;
+    };
+    let closed = crate::capture_client::transport_closed(error);
+    if !closed && !error.contains("recover take") {
+        return;
+    }
+    let holds_audio = service.takes().is_ok_and(|takes| {
+        takes
+            .iter()
+            .any(|(id, manifest)| *id == take && !manifest.complete && manifest.frames > 0)
+    });
+    if !holds_audio {
+        return;
+    }
+    match service.recover_take(&take) {
+        Ok(_) if closed => *error = "recording ended: recorder failed; take saved".into(),
+        Ok(_) => *error = error.replace("recover take", "take saved"),
+        Err(e) => eprintln!("take {take} was not saved by itself: {e}"),
+    }
+}
+
 pub(crate) fn recorder_device_matches(
     descriptor: &openfader_engine::drivers::RecorderDescriptor,
     device: &openfader_audio::DeviceInfo,
@@ -870,6 +912,8 @@ async fn worker_with_config(
     let mut pending: Option<Pending> = None;
     let mut opening_take: Option<OpeningTake> = None;
     let mut transfer: Option<Transfer> = None;
+    let mut recording_take: Option<String> = None;
+    let mut awake: Option<crate::awake::Awake> = None;
     let mut client: Option<crate::capture_client::CaptureClient> = None;
     let mut capture_status: Option<Value> = None;
     let mut capture_error: Option<String> = None;
@@ -991,18 +1035,30 @@ async fn worker_with_config(
             }
             break;
         }
+        let recording = client.is_some()
+            && capture_status
+                .as_ref()
+                .is_some_and(|status| status["transport"] == "recording");
+        let playing = cached_backend
+            .as_ref()
+            .is_some_and(|(state, _)| state.transport == "playing");
         if let Some(transfer) = &transfer {
             // A recording and playback have the disk to themselves.
-            transfer.progress.hold(
-                pending.is_some()
-                    || backend_task.is_some()
-                    || (client.is_some()
-                        && capture_status
-                            .as_ref()
-                            .is_some_and(|status| status["transport"] == "recording"))
-                    || cached_backend
-                        .as_ref()
-                        .is_some_and(|(state, _)| state.transport == "playing"),
+            transfer
+                .progress
+                .hold(pending.is_some() || backend_task.is_some() || recording || playing);
+        }
+        if recording || playing || transfer.is_some() {
+            awake.get_or_insert_with(crate::awake::Awake::hold);
+        } else {
+            awake = None;
+        }
+        if let Ok(service) = &mut service {
+            keep_ended_take(
+                service,
+                capture_status.as_ref().filter(|_| client.is_some()),
+                &mut recording_take,
+                &mut capture_error,
             );
         }
         if resume_monitor
@@ -1665,6 +1721,13 @@ async fn worker_with_config(
                             &mut monitor_outputs,
                             &mut monitor_outputs_error,
                         );
+                        // Before the first answer that tells of the end.
+                        keep_ended_take(
+                            s,
+                            capture_status.as_ref().filter(|_| client.is_some()),
+                            &mut recording_take,
+                            &mut capture_error,
+                        );
                         let mut v = capture_status.clone().unwrap_or_else(|| {
                             serde_json::to_value(s.status()).unwrap_or_else(|_| json!({}))
                         });
@@ -2243,6 +2306,7 @@ async fn worker_with_config(
                                 "set_capture_channel_names"
                                     | "configure_monitor"
                                     | "set_take_gain"
+                                    | "rename_take"
                                     | "set_track_mix"
                                     | "annotate"
                                     | "list_annotations"
@@ -3331,7 +3395,7 @@ async fn worker_with_config(
                                         }
                                     }
                                 }
-                                "delete_take" | "set_take_gain" | "recover_take"
+                                "delete_take" | "set_take_gain" | "rename_take" | "recover_take"
                                     if transfer.as_ref().is_some_and(|t| {
                                         t.cmd["args"]["take_id"] == args["take_id"]
                                     }) =>
@@ -3362,6 +3426,18 @@ async fn worker_with_config(
                                     }
                                 }
                                 "set_track_mix" => Ok(()),
+                                "rename_take" => {
+                                    if capture_active || s.status().transport != "stopped" {
+                                        Err("stop recording, playback and monitoring before renaming a take".into())
+                                    } else {
+                                        match (args["take_id"].as_str(), args["name"].as_str()) {
+                                            (Some(id), Some(name)) => {
+                                                s.rename_take(id, name).map_err(|e| e.to_string())
+                                            }
+                                            _ => Err("take_id and name required".into()),
+                                        }
+                                    }
+                                }
                                 "set_take_gain" => {
                                     if capture_active || s.status().transport != "stopped" {
                                         Err("stop recording, playback and monitoring before changing audio gain".into())

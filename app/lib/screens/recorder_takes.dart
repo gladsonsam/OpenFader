@@ -6,7 +6,14 @@ import 'recorder_header.dart';
 
 /// What the person chose in the Takes modal. The caller performs it after the
 /// modal closes so progress and errors show on the recorder page.
-enum RecorderTakeAction { open, importTake, export, linkSnapshot, recover }
+enum RecorderTakeAction {
+  open,
+  importTake,
+  export,
+  linkSnapshot,
+  recover,
+  rename,
+}
 
 typedef RecorderTakeChoice = ({RecorderTakeAction action, String? id});
 
@@ -18,8 +25,9 @@ class RecorderTakeReasons {
     this.export,
     this.linkSnapshot,
     this.recover,
+    this.rename,
   });
-  final String? open, importTake, export, linkSnapshot, recover;
+  final String? open, importTake, export, linkSnapshot, recover, rename;
 }
 
 /// Saved takes in a modal. Rows come from the host, so the list reflects what
@@ -154,7 +162,10 @@ class _RecorderTakesState extends State<_RecorderTakes> {
                           if (tracks > 0) '$tracks tracks',
                           if (take['manifest'] case final Map manifest)
                             ?recorderBits(manifest['capture_sample_format']),
-                          if (!complete) 'Recovery needed',
+                          if (!complete)
+                            widget.recovers
+                                ? 'Recovery needed'
+                                : 'Recover it on the computer',
                         ].join(', '),
                         duration: complete ? widget.durationOf(take) : '',
                         onSelect: complete
@@ -189,9 +200,24 @@ class _RecorderTakesState extends State<_RecorderTakes> {
                     },
                   ),
           ),
-          if (selected != null && (widget.snapshots || widget.transfers))
+          if (selected != null &&
+              (widget.store.canOperate || widget.snapshots || widget.transfers))
             ConsoleSectionRow(
               children: [
+                if (widget.store.canOperate)
+                  Expanded(
+                    child: ConsoleKey(
+                      label: 'Rename',
+                      section: true,
+                      onPressed: reasons.rename == null
+                          ? () => _pop(
+                              RecorderTakeAction.rename,
+                              selected['id'] as String,
+                            )
+                          : null,
+                      unavailableReason: reasons.rename,
+                    ),
+                  ),
                 if (widget.snapshots)
                   Expanded(
                     child: ConsoleKey(
