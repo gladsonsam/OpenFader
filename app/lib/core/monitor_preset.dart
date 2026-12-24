@@ -8,7 +8,7 @@ import 'mix_copy.dart' show MixContribution, MixCopyPreview;
 const kMonitorPresetMaxNameLength = 64;
 const _maxRows = 256;
 const _maxBytes = 124 * 1024;
-const _invalid = FormatException('Invalid monitor preset.');
+const _invalid = FormatException('This monitor preset cannot be read.');
 
 bool _text(Object? value) =>
     value is String &&

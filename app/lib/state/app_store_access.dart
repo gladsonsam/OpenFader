@@ -870,7 +870,7 @@ mixin _AppStoreAccess on _AppStoreContext {
         AccessLimitOption(
           'target:${entry.key}',
           entry.value,
-          'Controls, sends and master selection',
+          'Faders, sends and choosing the mix',
         ),
     ];
     // Keep restrictions editable even when another mixer lacks these identities.
@@ -1454,7 +1454,7 @@ mixin _AppStoreAccess on _AppStoreContext {
       );
     }
     if (PrefsService.instance.accessSaving) {
-      throw StateError('Access policy is changing. Reopen this control.');
+      throw StateError('The access limits are changing. Open this again.');
     }
     final decoded = jsonDecode(json);
     // A level or a setting. Keys that are held still let go.

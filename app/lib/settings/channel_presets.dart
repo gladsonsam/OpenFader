@@ -112,7 +112,7 @@ final class ChannelPresetLibrary {
     });
     if (items.length + unread.length > _maxCount ||
         utf8.encode(data).length > _maxBytes) {
-      throw StateError('Channel preset library full.');
+      throw StateError('There is no more room for channel presets. Delete some first.');
     }
     return data;
   }

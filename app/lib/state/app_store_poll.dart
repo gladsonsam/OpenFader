@@ -92,7 +92,7 @@ mixin _AppStorePoll on _AppStoreContext {
     try {
       await _pollOnce();
     } catch (error) {
-      _stopPresetRecalls('Could not read mixer confirmations. ${plainError(error)}');
+      _stopPresetRecalls('The mixer did not confirm that change. Check the mixer.');
       rethrow;
     } finally {
       _polling = false;
@@ -399,11 +399,11 @@ mixin _AppStorePoll on _AppStoreContext {
       final told = !_toldFailures.add(e.runtimeType);
       // An edit that was made meanwhile still ends here.
       _interruptFxEdits();
-      _stopPresetRecalls('Could not read mixer confirmations. ${plainError(e)}');
+      _stopPresetRecalls('The mixer did not confirm that change. Check the mixer.');
       _interruptAssignmentEdit(
           'The connection was lost. Check the mixer.');
       _failNameEdits(
-          'Connection lost while waiting for the name confirmation. ${plainError(e)}');
+          'The connection was lost. Check the name.');
       final lost = _loseHost();
       if (!told || _transportError.isEmpty) _noteTransportError(e);
       await lost;
@@ -590,7 +590,7 @@ mixin _AppStorePoll on _AppStoreContext {
           _send(Cmds.wholeDestinations());
         }
         if (e['type'] == 'native_controls_invalidated' && frameDirty) {
-          const reason = 'Console settings changed. Reopen this control.';
+          const reason = 'This was changed on the mixer. Open it again.';
           _invalidatePresetOperations(reason);
           _interruptAssignmentEdit(reason);
           _failNameEdits(reason);
@@ -725,7 +725,7 @@ mixin _AppStorePoll on _AppStoreContext {
           }
         }
       } catch (error) {
-        _stopPresetRecalls('Could not read mixer confirmation. ${plainError(error)}');
+        _stopPresetRecalls('The mixer did not confirm that change. Check the mixer.');
         _noteTransportError(plainError(error, fallback: 'An answer of the mixer could not be read.'));
       }
     }

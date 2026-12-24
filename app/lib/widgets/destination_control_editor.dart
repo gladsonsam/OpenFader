@@ -165,7 +165,7 @@ class _DestinationControlEditorState extends State<DestinationControlEditor> {
                 ConsoleStatusLine(
                   _error ??
                       (!current && !_sending
-                          ? 'Setting changed. Reopen to edit.'
+                          ? 'This changed. Open it again.'
                           : null),
                   padding: const EdgeInsets.only(top: AppDesign.spaceXs),
                 ),

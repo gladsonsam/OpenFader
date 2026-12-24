@@ -29,7 +29,7 @@ class SceneFileSource {
 
   static Future<SceneFileSource?> pick(List<SceneFileFormat> formats) async {
     if (kIsWeb) {
-      throw const SceneFileException('Open files in the local app.');
+      throw const SceneFileException('Open files in the app, not in the browser.');
     }
     final extensions = {
       for (final format in formats)
@@ -61,7 +61,7 @@ class SceneFileSource {
       builder.add(chunk);
     }
     final bytes = builder.takeBytes();
-    const unsupported = SceneFileException('Open a UTF-8 text copy.');
+    const unsupported = SceneFileException('This file is not plain text.');
     if (bytes.contains(0)) throw unsupported;
     final bom =
         bytes.length >= 3 &&
@@ -123,7 +123,7 @@ class SceneFileSource {
       try {
         await file.writeAsBytes(bytes, flush: true);
         if (!listEquals(bytes, await file.readAsBytes())) {
-          throw const SceneFileException('Could not verify the saved copy.');
+          throw const SceneFileException('The copy may not be complete. Save it again.');
         }
         return 'Saved ${copyName(i)}';
       } catch (_) {

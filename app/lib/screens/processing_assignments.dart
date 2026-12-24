@@ -575,7 +575,7 @@ class _AutomixSwitchState extends State<_AutomixSwitch> {
     try {
       error = await widget.store.setDestinationControl(control, on ? 1 : 0);
     } catch (failure) {
-      error = 'Could not change the automix group. ${plainError(failure)}';
+      error = failed('Could not change the automix group.', failure);
     }
     if (!mounted) return;
     setState(() {
@@ -1105,7 +1105,7 @@ class _SendDestinationChoiceState extends State<_SendDestinationChoice> {
                     try {
                       error = await store.setDestinationControl(control, value);
                     } catch (failure) {
-                      error = 'Could not change ${control.label}. ${plainError(failure)}';
+                      error = failed('Could not change ${control.label}.', failure);
                     }
                     if (mounted) {
                       setState(() {

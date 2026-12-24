@@ -149,7 +149,7 @@ mixin _AppStoreSendEdits on _AppStoreContext {
       leftAt: _nowMs(),
     );
     if (!_accessParamAllowed(ch, field, command: _sendCommand(edit))) {
-      _reportControlNotice('Only lower this send in Insert mode.');
+      _reportControlNotice('In Insert mode this send can only go down.');
       return true;
     }
     _maps.pending[key] = pending;

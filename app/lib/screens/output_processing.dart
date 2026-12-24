@@ -348,7 +348,7 @@ class _OutputProcessingPageState extends State<OutputProcessingPage> {
                     child: Text(
                       strip?.capabilitiesReady == false
                           ? 'Reading the mixer'
-                          : 'Output processing is unavailable.',
+                          : 'EQ and dynamics are not available now.',
                     ),
                   );
                 }

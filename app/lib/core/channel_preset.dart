@@ -21,7 +21,7 @@ const kChannelPresetMaxNameLength = kProcessorPresetMaxNameLength;
 String? validateChannelPresetName(String name) =>
     validateProcessorPresetName(name);
 
-const _invalid = FormatException('Invalid channel preset.');
+const _invalid = FormatException('This channel preset cannot be read.');
 const _maxFields = 256;
 final _token = RegExp(r'^[a-zA-Z0-9_.-]{1,64}$');
 final _fingerprint = RegExp(r'^[0-9a-f]{64}$');

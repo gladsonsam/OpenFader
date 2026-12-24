@@ -119,7 +119,7 @@ mixin _AppStoreAssignments on _AppStoreContext {
   String? _assignmentUnavailable(ChannelNameTarget target, String id,
       {bool settling = false}) {
     if (target.accessEpoch != controlAccessEpoch) {
-      return 'Local access limits changed. Reopen Quick Assign.';
+      return 'The access limits changed. Open this again.';
     }
     if (!engine.connected ||
         engine.session != target.session ||
@@ -172,12 +172,12 @@ mixin _AppStoreAssignments on _AppStoreContext {
         return 'This assignment is limited on this device.';
       }
       if (engine.locks.containsKey(ch)) {
-        return 'This channel or its stereo partner is locked.';
+        return 'This channel or its linked one is locked by another device.';
       }
       if (_maps.pending.containsKey(ps.pendingKey(ch, 'link')) ||
           _presetEditingBlocked(ch, id) ||
           _maps.pending.containsKey(ps.pendingKey(ch, id))) {
-        return 'A change to this setting is already pending.';
+        return 'The last change is still on its way.';
       }
     }
     return null;
@@ -186,7 +186,7 @@ mixin _AppStoreAssignments on _AppStoreContext {
   @override
   String? assignmentEditError(ChannelNameTarget target, String id) =>
       _assignmentUnavailable(target, id) ??
-      (_assignmentEdit == null ? null : 'An assignment change is pending.');
+      (_assignmentEdit == null ? null : 'The last change is still on its way.');
 
   @override
   Future<ChannelAssignmentResult> assignChannel(
@@ -200,7 +200,7 @@ mixin _AppStoreAssignments on _AppStoreContext {
     if (assignmentForChannel(target, id) != expected || value == expected) {
       return Future.value(
         const ChannelAssignmentResult(
-          'Assignment changed. Review and try again.',
+          'This was changed on the mixer. Check it, then try again.',
         ),
       );
     }
@@ -221,7 +221,7 @@ mixin _AppStoreAssignments on _AppStoreContext {
         fields == null ? null : _linkedEdit(target.channel, id, fields);
     if (fields != null && (guard == null || guard.observed != expected)) {
       return Future.value(const ChannelAssignmentResult(
-          'Assignment changed. Review and try again.'));
+          'This was changed on the mixer. Check it, then try again.'));
     }
     final command = group == null
         ? {
@@ -258,12 +258,12 @@ mixin _AppStoreAssignments on _AppStoreContext {
     if (!identical(_assignmentEdit, edit)) return edit.done.future;
     final dispatchError =
         (relationship != null && !_outputEditCurrent(relationship)
-            ? 'Output relationship changed. Reopen Quick Assign.'
+            ? 'The mixer changed. Open this again.'
             : null) ??
         _assignmentUnavailable(target, id) ??
         (assignmentForChannel(target, id) != expected ||
                 guard?.identity != channelEditContext(target, id)
-            ? 'Assignment changed. Review and try again.'
+            ? 'This was changed on the mixer. Check it, then try again.'
             : null);
     if (dispatchError != null) {
       _interruptAssignmentEdit(dispatchError);
@@ -283,7 +283,7 @@ mixin _AppStoreAssignments on _AppStoreContext {
         onError: (Object error) {
           if (identical(_assignmentEdit, edit)) {
             _interruptAssignmentEdit(
-              'Could not send assignment. ${plainError(error)} Check the mixer.',
+              failed('Could not send the assignment.', error),
             );
           }
         },
@@ -313,7 +313,7 @@ mixin _AppStoreAssignments on _AppStoreContext {
     if (error != null || now >= edit.deadline) {
       _interruptAssignmentEdit(
         error ??
-            'No matching assignment state arrived. The setting may have changed.',
+            'The mixer did not confirm that change. Check the mixer.',
       );
     }
   }

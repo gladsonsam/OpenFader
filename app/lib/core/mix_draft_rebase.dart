@@ -45,7 +45,7 @@ extension MixDraftDocument on MixDraft {
   };
 
   Map<String, Object> detachedDocument() {
-    if (!grid.transferable) throw StateError('This draft has no confirmed source.');
+    if (!grid.transferable) throw StateError('Read Main again before you go on.');
     return {
       ..._format(),
       'law': grid._law.id,

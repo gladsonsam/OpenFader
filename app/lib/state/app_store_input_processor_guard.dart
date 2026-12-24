@@ -35,7 +35,7 @@ extension _InputProcessorGuard on _AppStorePresets {
         }))).catchError((Object error) {
       if (identical(recall.waiting, waiting)) {
         recall.stop(
-            'Could not send processor command. ${plainError(error)} Check the mixer.');
+            failed('That could not be sent.', error));
       }
     }));
     final error = await waiting.done.future;
@@ -53,7 +53,7 @@ extension _InputProcessorGuard on _AppStorePresets {
       ProcessorPresetTarget target, Map<String, dynamic> snapshot, {bool processing = false}) {
     final pair = processing ? _processingPairs[target] : _presetPairs[target];
     if (pair == null && snapshot.containsKey('pair')) {
-      throw StateError('Unexpected linked processor result.');
+      throw StateError('The linked channel did not answer. Check both.');
     }
     pair?.verify(target, snapshot);
     final rows = snapshot['rows'];
@@ -68,7 +68,7 @@ extension _InputProcessorGuard on _AppStorePresets {
             (r) => r is! Map || r['id'] is! String || r['value'] == null) ||
         fields.any((f) => rows.where((r) => r['id'] == f).length != 1)) {
       throw StateError(
-          'The mixer did not send a complete copy of this processor.');
+          'The mixer did not send all settings. Try again.');
     }
   }
 }

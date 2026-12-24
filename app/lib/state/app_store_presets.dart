@@ -208,7 +208,7 @@ mixin _AppStorePresets on _AppStoreContext {
     final familyScopes = family?['params_scope'];
     final kinds = familyScopes is List ? familyScopes : [family?['kind']];
     if (kinds.isEmpty || kinds.any((kind) => kind is! String || kind.isEmpty)) {
-      return 'The mixer has not provided this channel’s processor information.';
+      return 'Wait until the channel is read.';
     }
     // Missing scope metadata must not silently remove a field from a save.
     // Properly scoped rows for other families (for example bands 5/6 on an
@@ -219,7 +219,7 @@ mixin _AppStorePresets on _AppStoreContext {
       if (scopes is! List ||
           scopes.isEmpty ||
           scopes.any((scope) => scope is! String || scope.isEmpty)) {
-        return 'The mixer has not provided complete ${target.kind.label} information.';
+        return 'Wait until the ${target.kind.label} is read.';
       }
     }
     return null;
@@ -312,7 +312,7 @@ mixin _AppStorePresets on _AppStoreContext {
       {bool channel = false}) {
     if (_presetFields(target)
         .any((field) => !_accessParamAllowed(target.channel, field))) {
-      return 'This processor is limited on this device.';
+      return 'This is limited on this device.';
     }
     if (engine.locks.containsKey(target.channel) ||
         _presetDisposed ||
@@ -326,7 +326,7 @@ mixin _AppStorePresets on _AppStoreContext {
         _presetFamily(target.channel)?['key'] != target.family ||
         !engine.strips
             .any((s) => s.ch == target.channel && s.key == target.key)) {
-      return 'The channel changed or is unavailable. Reopen presets.';
+      return 'The channel changed. Open the presets again.';
     }
     // Catalogue revisions advance on every changed capabilities frame.
     if (_presetDomains[target] != _inputCatalogueRevision) {
@@ -336,7 +336,7 @@ mixin _AppStorePresets on _AppStoreContext {
       return 'This channel cannot recall or paste a processor now.';
     }
     if (engine.syncEpoch == null) {
-      return 'Waiting for mixer connection state. Reopen presets after the connection finishes.';
+      return 'The mixer is still connecting. Open the presets again in a moment.';
     }
     final catalogueError = _presetCatalogueError(target);
     if (catalogueError != null) return catalogueError;
@@ -474,7 +474,7 @@ mixin _AppStorePresets on _AppStoreContext {
       });
       final steps = parameterChoices(presentation);
       if (presentation?['available'] == false) {
-        return 'The mixer has not provided the compressor model information.';
+        return 'Wait until the compressor is read.';
       }
       if (steps.isNotEmpty) {
         final index = parameterStepIndex(steps, native);
@@ -582,7 +582,7 @@ mixin _AppStorePresets on _AppStoreContext {
       notifyListeners();
       return null;
     } catch (error) {
-      return 'Could not save preset. ${plainError(error)}';
+      return failed('Could not save preset.', error);
     }
   }
 
@@ -614,7 +614,7 @@ mixin _AppStorePresets on _AppStoreContext {
       if (!_presetDisposed) notifyListeners();
       return null;
     } catch (error) {
-      return 'Could not copy preset. ${plainError(error)}';
+      return failed('Could not copy preset.', error);
     }
   }
 
@@ -622,7 +622,7 @@ mixin _AppStorePresets on _AppStoreContext {
   String? processorPasteError(ProcessorPresetTarget target) =>
       _inputClipboardReadyError(target) ??
       (_inputClipboard == null || !_presetCompatible(target, _inputClipboard!)
-          ? 'Copy a compatible input processor first.'
+          ? 'Copy the settings of a channel of this kind first.'
           : _inputClipboardDomain != _inputFieldDomain(target)
               ? 'The copied processor does not fit this channel. Copy it again.'
               : null);
@@ -642,7 +642,7 @@ mixin _AppStorePresets on _AppStoreContext {
       notifyListeners();
       return null;
     } catch (error) {
-      return 'Could not copy processor. ${plainError(error)}';
+      return failed('Could not copy processor.', error);
     }
   }
 
@@ -679,7 +679,7 @@ mixin _AppStorePresets on _AppStoreContext {
       if (!_presetDisposed) notifyListeners();
       return null;
     } catch (error) {
-      return 'Could not rename preset. ${plainError(error)}';
+      return failed('Could not rename preset.', error);
     }
   }
 
@@ -697,7 +697,7 @@ mixin _AppStorePresets on _AppStoreContext {
       if (!_presetDisposed) notifyListeners();
       return null;
     } catch (error) {
-      return 'Could not delete preset. ${plainError(error)}';
+      return failed('Could not delete preset.', error);
     }
   }
 
@@ -781,7 +781,7 @@ mixin _AppStorePresets on _AppStoreContext {
       if (message is String || snapshot is! Map<String, dynamic>) {
         recall.stop(message is String
             ? plainMessage(message)
-            : 'The mixer did not confirm the processor. Check the mixer.');
+            : 'The mixer did not confirm that change. Check the mixer.');
       } else {
         try {
           _validateInputSnapshot(recall.target, snapshot,

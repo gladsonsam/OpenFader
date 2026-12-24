@@ -84,7 +84,7 @@ final _notes = [
   ),
   (
     _note(r'[^.]*\b((unavailable|access changed) or locked|locked or \w+)\b'),
-    'Not possible now. It is locked, or not open to you.',
+    'Not possible now. It is locked or limited.',
   ),
   (
     _note(r'[^.]*\bbusy\.?$'),

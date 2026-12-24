@@ -368,7 +368,7 @@ mixin _AppStoreFeedbackEq on _AppStoreContext {
         read ? FeedbackEqPhase.refused : FeedbackEqPhase.verify,
         message: message is String && message.isNotEmpty
             ? plainMessage(message)
-            : 'EQ review unavailable.',
+            : 'The EQ cut is not possible now.',
       );
       return;
     }

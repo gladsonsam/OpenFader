@@ -99,11 +99,11 @@ extension LanValueChecks on LanValues {
     final ip = asInt(address);
     final subnet = asInt(mask);
     final router = asInt(gateway);
-    if (ip == null) return 'Enter an IPv4 address.';
-    if (subnet == null) return 'Enter an IPv4 subnet mask.';
+    if (ip == null) return 'Enter an address like 192.168.1.20.';
+    if (subnet == null) return 'Enter a mask like 255.255.255.0.';
     final hosts = 0xffffffff - subnet;
     if (subnet == 0 || hosts < 3 || hosts & (hosts + 1) != 0) {
-      return 'Use a contiguous subnet mask from /1 to /30.';
+      return 'This subnet mask is not valid. Example: 255.255.255.0.';
     }
     bool usable(int value) {
       final first = value ~/ 0x1000000;
@@ -115,13 +115,13 @@ extension LanValueChecks on LanValues {
           host != hosts;
     }
 
-    if (!usable(ip)) return 'Use a host address in this subnet.';
+    if (!usable(ip)) return 'This address does not fit the subnet mask.';
     if (router == null ||
         (router != 0 &&
             (!usable(router) ||
                 router & subnet != ip & subnet ||
                 (mode != LanMode.server && router == ip)))) {
-      return 'Use a gateway on this subnet or 0.0.0.0.';
+      return 'The gateway does not fit the address. Use 0.0.0.0 for none.';
     }
     return null;
   }

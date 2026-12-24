@@ -68,7 +68,8 @@ mixin _AppStoreLibrary on _AppStoreContext {
       _libraryQueries.remove(query);
       if (!query.done.isCompleted) {
         query.done
-            .completeError(StateError('Library status unavailable. ${plainError(error)}'));
+            .completeError(StateError('The shows could not be read. '
+                '${plainError(error, fallback: 'Try again.')}'));
       }
     }));
     return query.done.future;
@@ -355,7 +356,7 @@ mixin _AppStoreLibrary on _AppStoreContext {
         request.done.complete(error is StateError
             ? LocalLibraryCompletion.notDispatched(plainError(error))
             : LocalLibraryCompletion.interrupted(
-                'The library did not answer. ${plainError(error)}'));
+                plainError(error, fallback: 'There was no answer.')));
       }
       if (!_libraryDisposed) notifyListeners();
     }));
@@ -380,7 +381,7 @@ mixin _AppStoreLibrary on _AppStoreContext {
         (result.status == LocalLibraryResultStatus.committed &&
             result.revision <= request.revision)) {
       _interruptLibrary(request,
-          'The library gave an answer that could not be read.');
+          'The answer could not be read.');
       return;
     }
     _checkLibraryRequest(request, _nowMs());
@@ -437,19 +438,19 @@ mixin _AppStoreLibrary on _AppStoreContext {
   void _checkLibraryRequest(_LibraryRequest request, double now) {
     if (_libraryDisposed || request.session != engine.session) {
       _interruptLibrary(
-          request, 'Connection changed while awaiting the library result.');
+          request, 'The connection changed.');
     } else if (now >= request.deadline) {
       _interruptLibrary(
-          request, 'No correlated library result arrived before the deadline.');
+          request, 'There was no answer in time.');
     }
   }
 
   @override
   void _checkLibraryQuery(_LibraryQuery query, double now) {
     final message = _libraryDisposed || query.session != engine.session
-        ? 'Connection changed while awaiting library status.'
+        ? 'The connection changed. Try again.'
         : now >= query.deadline
-            ? 'Library status timed out.'
+            ? 'There was no answer in time. Try again.'
             : null;
     if (message == null) return;
     _libraryQueries.remove(query);
@@ -497,7 +498,8 @@ mixin _AppStoreLibrary on _AppStoreContext {
     }, onError: (Object error) {
       _checkForgetSavedMixers(request, _nowMs());
       _failForgetSavedMixers(request,
-          'Clearing the addresses did not finish. ${plainError(error)} Some may have been cleared.');
+          'Not all addresses may have been removed. '
+              '${plainError(error, fallback: 'Try again.')}');
     }));
     return request.done.future;
   }
@@ -514,17 +516,17 @@ mixin _AppStoreLibrary on _AppStoreContext {
   void _interruptForgetSavedMixers(String message) {
     for (final request in _forgetSavedMixersRequests.values.toList()) {
       _failForgetSavedMixers(request,
-          '$message Some addresses may have been cleared.');
+          '$message Some addresses may have been removed.');
     }
   }
 
   void _checkForgetSavedMixers(_ForgetSavedMixersRequest request, double now) {
     if (_libraryDisposed || request.session != engine.session) {
       _failForgetSavedMixers(request,
-          'The connection changed while the addresses were cleared. Some may have been cleared.');
+          'The connection changed. Some addresses may have been removed.');
     } else if (now >= request.deadline) {
       _failForgetSavedMixers(request,
-          'There was no answer in time. Some addresses may have been cleared.');
+          'There was no answer in time. Some addresses may have been removed.');
     }
   }
 
@@ -543,7 +545,7 @@ mixin _AppStoreLibrary on _AppStoreContext {
         !frame.containsKey('error') ||
         (error != null && error is! String)) {
       _failForgetSavedMixers(request,
-          'The answer could not be read. Some addresses may have been cleared.');
+          'The answer could not be read. Some addresses may have been removed.');
       return;
     }
     _checkForgetSavedMixers(request, _nowMs());
@@ -561,7 +563,7 @@ mixin _AppStoreLibrary on _AppStoreContext {
   Future<void> resetLocalLibraryThen(
       Future<void> Function() clearAppData) async {
     if (_libraryResetting || _libraryDisposed) {
-      throw StateError('A reset is unavailable or already running.');
+      throw StateError('A reset is not possible now, or already runs.');
     }
     _libraryResetting = true;
     final generation = ++_libraryGeneration;
@@ -574,7 +576,8 @@ mixin _AppStoreLibrary on _AppStoreContext {
         if (completion.result == null ||
             _libraryRequests.containsKey(request.id)) {
           throw StateError(
-              'An earlier library change is not confirmed yet. Reset stopped before deleting app data.');
+              'The last change of the shows is not confirmed yet. Nothing was '
+                  'deleted. Try again.');
         }
       }
       for (final request in _libraryRecalls.toList()) {
@@ -605,8 +608,10 @@ mixin _AppStoreLibrary on _AppStoreContext {
       await clearAppData();
     } catch (error) {
       throw StateError(libraryCleared
-          ? 'Partial reset: local scenes and shows were cleared, but remaining app data may be only partly removed. ${plainError(error)}'
-          : 'Reset stopped before clearing other app data. ${plainError(error)}');
+          ? 'Scenes and shows were deleted. The rest may not be. '
+              '${plainError(error, fallback: 'Try again.')}'
+          : 'The reset stopped. Nothing more was deleted. '
+              '${plainError(error, fallback: 'Try again.')}');
     } finally {
       _libraryResetting = false;
       _libraryGeneration++;

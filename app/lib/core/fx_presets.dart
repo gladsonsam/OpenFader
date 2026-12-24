@@ -20,7 +20,7 @@ class FxPresetValues {
         parameters is! Map ||
         parameters.isEmpty ||
         parameters.length > 64) {
-      throw const FormatException('Invalid FX preset values.');
+      throw const FormatException('This FX preset cannot be read.');
     }
     final values = <String, double>{};
     for (final entry in parameters.entries) {
@@ -28,7 +28,7 @@ class FxPresetValues {
           !RegExp(r'^[a-z][a-z0-9_]{0,63}$').hasMatch(entry.key as String) ||
           entry.value is! num ||
           !(entry.value as num).isFinite) {
-        throw const FormatException('Invalid FX preset parameter.');
+        throw const FormatException('This FX preset cannot be read.');
       }
       values[entry.key as String] = (entry.value as num).toDouble();
     }
@@ -72,7 +72,7 @@ class FxPreset {
         driver.isEmpty ||
         driver.length > 64 ||
         json['values'] is! Map<String, dynamic>) {
-      throw const FormatException('Invalid FX preset.');
+      throw const FormatException('This FX preset cannot be read.');
     }
     return FxPreset(
       id: id,

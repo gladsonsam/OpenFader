@@ -66,13 +66,13 @@ mixin _AppStoreOutputPresets on _AppStoreContext {
   String? _outputIdentityError(OutputPresetTarget target) {
     final relationship = _outputRelationships[target];
     if (relationship == null || !_outputEditCurrent(relationship)) {
-      return 'Output relationship changed. Reopen output presets.';
+      return 'The mixer changed. Open the presets again.';
     }
     if (!accessTargetAllowed(target.target) ||
         !accessFamilyAllowed(AccessFamily.masterDsp) ||
         (target.surface == 'output_geq' &&
             !target.controls.every(_accessDestinationAllowed))) {
-      return 'Output processing is limited on this device.';
+      return 'EQ and dynamics of outputs are limited on this device.';
     }
     if (_presetDisposed ||
         !_online ||
@@ -82,7 +82,7 @@ mixin _AppStoreOutputPresets on _AppStoreContext {
         target.session != engine.session ||
         target.driver != engine.driver ||
         _outputPresetTargets[target] != _presetGeneration) {
-      return 'Connection or permissions changed. Reopen output presets.';
+      return 'The connection or access changed. Open the presets again.';
     }
     return null;
   }
@@ -101,7 +101,7 @@ mixin _AppStoreOutputPresets on _AppStoreContext {
           (c) =>
               c.revision == null || c.generation == null || !live.contains(c),
         )) {
-      return 'Output processor changed. Reopen presets; no further settings were sent.';
+      return 'The output was changed. Nothing more was sent. Check it.';
     }
     return null;
   }
@@ -132,7 +132,7 @@ mixin _AppStoreOutputPresets on _AppStoreContext {
     // Include dormant actual values in the witness even though they are not
     // saved as active parameters in the preset.
     if (target.controls.any((c) => !c.available || c.authority != 'verified')) {
-      return 'Waiting for the mixer to provide all output processor settings.';
+      return 'Wait until the output is read.';
     }
     return null;
   }
@@ -140,7 +140,7 @@ mixin _AppStoreOutputPresets on _AppStoreContext {
   String? _outputDraftIdentityError(OutputPresetTarget target) {
     if (_outputDraftContexts[target] != _outputContextRevision ||
         outputProcessingTarget != target.target) {
-      return 'Output selection or permissions changed. Reopen Graphic EQ.';
+      return 'The output or your access changed. Open the Graphic EQ again.';
     }
     return null;
   }
@@ -331,7 +331,7 @@ mixin _AppStoreOutputPresets on _AppStoreContext {
       final changed = _outputIdentityError(target);
       return changed == null ? null : 'Preset saved on this device. $changed';
     } catch (error) {
-      return 'Could not save preset. ${plainError(error)}';
+      return failed('Could not save preset.', error);
     }
   }
 
@@ -361,7 +361,7 @@ mixin _AppStoreOutputPresets on _AppStoreContext {
       await _processorPresets.rename(id, name);
       return null;
     } catch (error) {
-      return 'Could not rename preset. ${plainError(error)}';
+      return failed('Could not rename preset.', error);
     }
   }
 
@@ -377,7 +377,7 @@ mixin _AppStoreOutputPresets on _AppStoreContext {
       await _processorPresets.delete(id);
       return null;
     } catch (error) {
-      return 'Could not delete preset. ${plainError(error)}';
+      return failed('Could not delete preset.', error);
     }
   }
 
@@ -388,7 +388,7 @@ mixin _AppStoreOutputPresets on _AppStoreContext {
       notifyListeners();
       return null;
     } catch (error) {
-      return 'Could not copy processor. ${plainError(error)}';
+      return failed('Could not copy processor.', error);
     }
   }
 
@@ -446,7 +446,7 @@ mixin _AppStoreOutputPresets on _AppStoreContext {
       if (changed != null) throw StateError(changed);
       if (draft == null &&
           (preset == null || !_outputCompatible(target, preset))) {
-        throw StateError('Copy a compatible output processor first.');
+        throw StateError('Copy the settings of an output of this kind first.');
       }
       final advertised = draft == null
           ? target.controls

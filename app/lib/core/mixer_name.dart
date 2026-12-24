@@ -62,7 +62,7 @@ class MixerNameTarget {
   String? validate(String value) {
     if (value.trim().isEmpty) return 'Enter a mixer name.';
     if (utf8.encode(value).length > maxBytes) {
-      return 'Use up to $maxBytes bytes.';
+      return 'This name is too long.';
     }
     final allowed = _alphabet;
     if (_control.hasMatch(value) ||

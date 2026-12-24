@@ -290,7 +290,7 @@ mixin _AppStoreSendTaps on _AppStoreContext, _AppStoreMixCopy, _AppStoreStrips {
         throw const SendTapException('Mute the mix first.');
       }
       if (SendTapReview.refusedBeforeWrite(result)) throw _refusedTaps(menu, result);
-      throw const SendTapException('Review unavailable. Check links and access.');
+      throw const SendTapException('Not possible now. Check links and access.');
     }
     if (!_inputsCurrent(menu, inputs)) {
       throw const SendTapException.reread('Sends changed.');
@@ -298,7 +298,7 @@ mixin _AppStoreSendTaps on _AppStoreContext, _AppStoreMixCopy, _AppStoreStrips {
     final expired = Completer<void>();
     final review = SendTapReview.parse(menu, inputs, tap, result, expired.future);
     if (!menu.live && review.muted != _tapMute(menu.outputs)) {
-      throw const SendTapException.reread('Destination mute changed.');
+      throw const SendTapException.reread('The mute of the mix changed. Review again.');
     }
     if (review.changes > 0) {
       final id = result['preview_id'];

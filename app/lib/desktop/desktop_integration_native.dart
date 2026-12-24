@@ -12,6 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:tray_manager/tray_manager.dart' as tray;
 import 'package:window_manager/window_manager.dart';
 
+import '../core/plain_error.dart';
 import '../ui/console.dart';
 import '../boot/desktop_host.dart';
 import '../settings/settings_file.dart';
@@ -407,7 +408,7 @@ class DesktopIntegration {
           context,
           builder: (context) => ConsoleDialog(
             title: 'Could not quit OpenFader',
-            message: '$error',
+            message: plainError(error, fallback: 'Try again in a moment.'),
             actions: [
               ConsoleButton(
                 label: 'OK',

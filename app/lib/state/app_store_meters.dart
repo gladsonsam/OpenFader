@@ -781,10 +781,10 @@ mixin _AppStoreMeters on _AppStoreContext {
     if (!hasDynamicsMeters) return null;
     final channels = engine.dynamicsMeterChannels;
     if (channels != null && !channels.contains(_channel)) {
-      return 'Processor metering is unavailable for this channel.';
+      return 'This channel has no meters for this.';
     }
     return _dynamicsMeters.value == null
-        ? 'Waiting for processor meter data.'
+        ? 'Waiting for the meters'
         : null;
   }
 

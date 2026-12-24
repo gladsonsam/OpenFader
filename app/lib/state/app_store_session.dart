@@ -127,11 +127,10 @@ mixin _AppStoreSession on _AppStoreContext {
     _interruptDestinationEdits(
         'The connection failed. Check the mixer.');
     _interruptForgetSavedMixers(
-        'The connection failed while clearing addresses. ${plainError(e)}');
+        'The connection was lost.');
     _interruptAllLibrary(
-        'The connection failed during the library change. ${plainError(e)}');
-    _stopPresetRecalls('A connection error interrupted recall. ${plainError(e)} '
-        'The last setting may have changed. Check the mixer.');
+        'The connection was lost.');
+    _stopPresetRecalls('The connection was lost during the recall. Check the mixer.');
     final s = '$e';
     _errorRevision++;
     _transportError = s;
@@ -202,7 +201,7 @@ mixin _AppStoreSession on _AppStoreContext {
     _interruptDestinationEdits(
         'The connection changed. Check the mixer.');
     _interruptAllLibrary(
-        'The connection changed before the library answered.');
+        'The connection changed.');
     _interruptForgetSavedMixers('The connection changed.');
     _presetVerifiedFields.clear();
     _invalidatePresetOperations('Connection changed or lost. Reopen presets.');

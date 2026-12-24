@@ -28,7 +28,7 @@ class _MixerNameRequest {
   MixerNameException get interrupted => MixerNameException(
     operation == 'rename'
         ? 'The mixer did not confirm the new name. Check the mixer.'
-        : 'Could not verify the mixer name.',
+        : 'The name could not be read. Try again.',
   );
 }
 
@@ -52,7 +52,7 @@ mixin _AppStoreMixerName on _AppStoreContext {
         engine.linkState != 'connected' ||
         engine.syncEpoch == null ||
         engine.clientId.isEmpty) {
-      return 'A live mixer connection is required.';
+      return 'Connect a mixer first.';
     }
     final prefs = PrefsService.instance;
     if (!prefs.loaded || prefs.accessSaving || blockedAccess.isNotEmpty ||
@@ -62,7 +62,7 @@ mixin _AppStoreMixerName on _AppStoreContext {
           : 'Not ready yet.';
     }
     if (engine.locks.values.any((owner) => owner != engine.clientId)) {
-      return 'Another device holds a channel lock.';
+      return 'Another device has locked a channel.';
     }
     return null;
   }
@@ -127,7 +127,7 @@ mixin _AppStoreMixerName on _AppStoreContext {
     String? name,
   }) async {
     if (_nameRequest != null) {
-      throw const MixerNameException('Mixer name request in progress.');
+      throw const MixerNameException('The last change is still on its way.');
     }
     _nameTarget = null;
     _nameOwner = null;
@@ -172,7 +172,7 @@ mixin _AppStoreMixerName on _AppStoreContext {
     if (_nameScope != scope) throw request.interrupted;
     if (result['status'] == 'unsupported') {
       throw const MixerNameException(
-        'Name changes are unavailable on this mixer.',
+        'The name of this mixer cannot be changed here.',
       );
     }
     if (result['status'] == 'rejected') {

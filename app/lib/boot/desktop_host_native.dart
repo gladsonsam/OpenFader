@@ -185,7 +185,7 @@ class DesktopHost with HostMailbox implements HostTransport, LocalSceneFileEngin
       );
       if (result['ok'] != true) {
         throw StateError(
-          '${result['error'] ?? "Could not finalize recording"}',
+          '${result['error'] ?? "The recorder did not confirm the stop."}',
         );
       }
     }
@@ -423,7 +423,8 @@ class DesktopHost with HostMailbox implements HostTransport, LocalSceneFileEngin
   Future<void> cmd(String clientId, String json) async {
     final socket = _socket;
     if (_stopping || socket == null || socket.readyState != WebSocket.open) {
-      throw StateError('OpenFader lost its mixer engine. Nothing was changed.');
+      throw StateError('OpenFader stopped working in part. Nothing was changed. Close it and open it '
+          'again.');
     }
     checkHostCommand(json);
     socket.add(json);

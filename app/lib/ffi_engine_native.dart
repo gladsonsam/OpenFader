@@ -85,19 +85,20 @@ class FfiEngine implements LocalSceneFileEngine, LocalMidiEngine {
     try {
       support = await supportFolder();
     } catch (e) {
-      throw FileSystemException(
-          'Could not locate OpenFader application support storage. '
-          'Check app storage access and retry. $e');
+      debugPrint('Application support folder: $e');
+      throw StateError(
+          'OpenFader found no place for its files. Restart this device, then '
+          'open it again.');
     }
     final directory =
         Directory('$support${Platform.pathSeparator}openfader_engine');
     try {
       await directory.create(recursive: true);
     } catch (e) {
-      throw FileSystemException(
-          'Could not create the OpenFader engine data directory. '
-          'Check available storage and folder permissions, then retry. $e',
-          directory.path);
+      debugPrint('Engine folder ${directory.path}: $e');
+      throw StateError(
+          'OpenFader cannot save on this device. Make room on it, then try '
+          'again.');
     }
     // Native boot validates and loads the durable library before publishing
     // its singleton. Never convert a storage/load failure into a fake engine.

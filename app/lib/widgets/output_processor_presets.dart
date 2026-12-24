@@ -47,7 +47,7 @@ List<ConsoleMoreAction> outputProcessorActions(
 ];
 
 const _unavailable =
-    'Output presets are unavailable or settings are changing.';
+    'Presets are not available now.';
 
 class _OutputPresetLibrary extends StatefulWidget {
   final OutputProcessingStore store;
@@ -210,13 +210,13 @@ class _OutputPresetLibraryState extends State<_OutputPresetLibrary> {
                               ? mode.members.length > 1
                                   ? 'Gains and mode · Both outputs'
                                   : 'Gains and mode only'
-                              : 'Processor only · Bypass unchanged'),
+                              : 'Settings only · On and off stay'),
                           const SizedBox(height: 12),
                           ConsoleFeedback(
                               message: error ??
                                   _message ??
                                   (_recallSucceeded
-                                      ? 'Reopen presets to use the updated processor state.'
+                                      ? 'Open the presets again.'
                                       : _recalling
                                           ? 'Stop keeps applied changes.'
                                           : null)),
@@ -294,7 +294,7 @@ class _OutputPresetLibraryState extends State<_OutputPresetLibrary> {
                         onPressed: () {
                           widget.store.cancelOutputPresetRecall();
                           setState(() => _message =
-                              'Cancellation requested. An in-flight setting may still complete.');
+                              'Stopping. The last setting may still arrive.');
                         }),
                   ConsoleButton(
                       label: 'Close',

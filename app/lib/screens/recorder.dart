@@ -586,7 +586,7 @@ Future<Object?> _readJsonPref(String key) async {
 Future<void> _writeJsonPref(String key, Object value) async {
   final prefs = await SharedPreferences.getInstance();
   if (!await prefs.setString(key, jsonEncode(value))) {
-    throw StateError('Preferences write failed');
+    throw StateError('Could not save the setting');
   }
 }
 
@@ -968,7 +968,7 @@ class _RecorderPageState extends State<RecorderPage> {
     try {
       final prefs = await SharedPreferences.getInstance();
       if (!await prefs.setString(_importNamesKey, jsonEncode(_importNames))) {
-        throw StateError('Preferences write failed');
+        throw StateError('Could not save the setting');
       }
       _snapshotMessage('Imported "$name". Ready to play.');
     } catch (_) {
@@ -2143,7 +2143,7 @@ class _RecorderPageState extends State<RecorderPage> {
         }
       }
     } catch (error) {
-      _fail('Playback could not start. ${plainError(error)}');
+      _fail(failed('Playback could not start.', error));
     } finally {
       if (mounted) setState(() => _startingPlay = false);
     }

@@ -18,7 +18,7 @@ Future<void> editAccessPasscode(
   );
   if (values == null) return;
   if (store.accessRevision != revision) {
-    throw StateError('Access policy changed. Reopen the passcode editor.');
+    throw StateError('The access limits changed. Open this again.');
   }
   switch (action) {
     case AccessPasscodeAction.set:

@@ -706,7 +706,7 @@ mixin _AppStoreMixDrafts
             _blockedDraftRows = MixDraft.unavailable(result, grid);
           }
           _draftMessage = _blockedDraftRows.isNotEmpty
-              ? 'No independent inputs'
+              ? 'All inputs are linked or in a group'
               : 'Could not read Main';
         }
       case 'rebase':

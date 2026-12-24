@@ -434,7 +434,7 @@ class FakeSimEngine implements EngineApi {
           'operation': c['operation'],
           'result': {
             'status': 'unsupported',
-            'message': 'Layer actions unavailable on this mixer.',
+            'message': 'Not available without a mixer.',
           },
         }));
         return;
@@ -448,7 +448,7 @@ class FakeSimEngine implements EngineApi {
           'result': {
             'status': 'unavailable',
             'targets': [],
-            'message': 'Gain compensation unavailable',
+            'message': 'Not available without a mixer.',
           },
         }));
         return;
@@ -461,7 +461,7 @@ class FakeSimEngine implements EngineApi {
           'operation': c['operation'],
           'result': {
             'status': 'rejected',
-            'message': 'Feedback EQ requires a live analyzer.',
+            'message': 'Not available without a mixer.',
           },
         }));
         return;
@@ -482,7 +482,7 @@ class FakeSimEngine implements EngineApi {
           'operation': c['operation'],
           'result': {
             'status': 'unsupported',
-            'message': 'Monitor groups require a supported mixer.',
+            'message': 'Not available without a mixer.',
           },
         }));
         return;
@@ -496,7 +496,7 @@ class FakeSimEngine implements EngineApi {
           'members': [],
           'changes': [],
           'status': 'refused',
-          'message': 'Pair review unavailable.',
+          'message': 'Not available without a mixer.',
         }));
         return;
       case 'setup_action':
@@ -507,7 +507,7 @@ class FakeSimEngine implements EngineApi {
           ])
             key: c[key],
           'status': 'refused',
-          'message': 'Setup action unavailable.',
+          'message': 'Not available without a mixer.',
         }));
         return;
       case 'route_step':
@@ -518,7 +518,7 @@ class FakeSimEngine implements EngineApi {
           'epoch': c['epoch'],
           'destination': c['destination'],
           'status': 'refused',
-          'message': 'Route mapping requires a supported mixer.',
+          'message': 'Not available without a mixer.',
         }));
         return;
       case 'mix_copy':
@@ -530,7 +530,7 @@ class FakeSimEngine implements EngineApi {
           'operation': c['operation'],
           'result': {
             'status': 'unsupported',
-            'message': 'Mix copy requires a supported mixer.',
+            'message': 'Not available without a mixer.',
           },
         }));
         return;
@@ -544,7 +544,7 @@ class FakeSimEngine implements EngineApi {
             'offset': 0,
             'total': 0,
             'rows': [],
-            'reason': 'The offline fallback has no received hardware data.',
+            'reason': 'Not available without a mixer.',
           },
         });
         return;
@@ -564,7 +564,7 @@ class FakeSimEngine implements EngineApi {
           'request_id': c['request_id'],
           'result': {
             'ok': false,
-            'message': 'Shows for a mixer require the local Rust engine.',
+            'message': 'Shows cannot be prepared here.',
           },
         }));
         return;
@@ -668,7 +668,7 @@ class FakeSimEngine implements EngineApi {
             'request_id': c['request_id'],
             'list': [],
             'scanned_at': 0,
-            'error': 'Searching for computers is unavailable in the fallback engine.',
+            'error': 'Computers cannot be found here. Install OpenFader again.',
           });
         }
         _emit({'type': 'devices', 'list': [], 'scanned_at': 0});
@@ -681,7 +681,7 @@ class FakeSimEngine implements EngineApi {
               for (final addr in (c['hosts'] as List? ?? const []))
                 {'addr': addr, 'status': 'unsupported'},
           ],
-          'error': 'Hardware discovery is unavailable in the offline fallback',
+          'error': 'Mixers cannot be found here. Install OpenFader again.',
         });
         return;
       case 'destination_param':
@@ -691,7 +691,7 @@ class FakeSimEngine implements EngineApi {
           'epoch': c['epoch'],
           'accepted': false,
           'message':
-              'Destination controls are unavailable in the offline fallback.',
+              'Not available without a mixer.',
         });
         return;
       case 'input_processor':
@@ -777,7 +777,7 @@ class FakeSimEngine implements EngineApi {
             jsonEncode({
               'type': 'error',
               'ch': ch,
-              'message': 'Value is outside the simulation range.',
+              'message': 'That value cannot be used. Check it.',
             }),
           );
           return;
@@ -809,7 +809,7 @@ class FakeSimEngine implements EngineApi {
         _emit({
           'type': 'error',
           'message':
-              'Hardware connections are unavailable in the offline fallback',
+              'Mixers cannot be connected here. Install OpenFader again.',
         });
         return;
       case 'connect':
@@ -817,7 +817,7 @@ class FakeSimEngine implements EngineApi {
           _emit({
             'type': 'error',
             'message':
-                'Hardware connections are unavailable in the offline fallback',
+                'Mixers cannot be connected here. Install OpenFader again.',
           });
           return;
         }

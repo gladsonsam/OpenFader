@@ -134,7 +134,7 @@ final class MonitorPresetLibrary {
     });
     if (items.length + unread.length > _maxCount ||
         utf8.encode(data).length > _maxBytes) {
-      throw StateError('Monitor preset library full.');
+      throw StateError('There is no more room for monitor presets. Delete some first.');
     }
     return data;
   }

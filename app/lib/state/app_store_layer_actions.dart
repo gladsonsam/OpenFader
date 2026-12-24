@@ -183,7 +183,7 @@ mixin _AppStoreLayerActions on _AppStoreContext, _AppStoreMixCopy, _AppStoreStri
       return const LayerActionMenu.disabled('Mixer unavailable.');
     }
     if (allowed.isEmpty) {
-      return const LayerActionMenu.disabled('No eligible strips.');
+      return const LayerActionMenu.disabled('No channels can be changed here.');
     }
     final result = await _requestLayerAction(scope, 'inspect');
     final keys = result['strips'], limit = result['max_steps'], presets = result['levels'];
@@ -238,7 +238,7 @@ mixin _AppStoreLayerActions on _AppStoreContext, _AppStoreMixCopy, _AppStoreStri
         if (mutes.contains(strip.key) || levels.containsKey(strip.key)) strip.key,
     };
     if (strips.isEmpty || limit == 0) {
-      return const LayerActionMenu.disabled('No eligible strips.');
+      return const LayerActionMenu.disabled('No channels can be changed here.');
     }
     return LayerActionMenu(
       Set.unmodifiable(strips),
@@ -352,7 +352,7 @@ mixin _AppStoreLayerActions on _AppStoreContext, _AppStoreMixCopy, _AppStoreStri
   bool _stillCurrent(_LayerRun run) {
     if (!identical(_run, run)) return false;
     if (run.deadline <= _nowMs()) {
-      _stopLayerRun('Review expired. Check the mixer.');
+      _stopLayerRun('This took too long. Check the mixer.');
       return false;
     }
     if (run.scope != _mixScope || !run.current() || !_layerInputsCurrent(run)) {
@@ -584,7 +584,7 @@ extension SceneInputRecall on AppStore {
     final result = await _requestLayerAction(scope, 'inspect', null, scene);
     if (!current()) return const SceneRecallMenu.disabled('Mixer or scene changed.');
     if (result['status'] == 'unsupported') {
-      return const SceneRecallMenu.disabled('Selective recall unavailable on this mixer.');
+      return const SceneRecallMenu.disabled('Selective recall is not possible on this mixer.');
     }
     if (result['status'] != 'available') {
       return SceneRecallMenu.disabled(LayerReview.failure(result));
@@ -821,7 +821,7 @@ extension SceneInputRecall on AppStore {
     final shown = Map<String, String>.unmodifiable(blocked);
     final count = math.min(limit, live.length);
     if (count == 0 || choices.isEmpty) {
-      return SceneRemapMenu.disabled('No independent inputs.', shown);
+      return SceneRemapMenu.disabled('All inputs are linked or in a group.', shown);
     }
     return SceneRemapMenu(
       Map.unmodifiable(

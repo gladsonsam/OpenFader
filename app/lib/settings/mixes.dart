@@ -79,15 +79,15 @@ class LocalMixStore extends ChangeNotifier {
   /// Validation shared by mix and backup imports.
   static MixValidation validateMix(dynamic decoded) {
     if (decoded is! Map<String, dynamic>) {
-      return const MixValidation.bad('Not valid JSON.');
+      return const MixValidation.bad('This file cannot be read.');
     }
     final rawName = decoded['name'];
     if (rawName is! String) {
-      return const MixValidation.bad('Choose a mix JSON file with a name.');
+      return const MixValidation.bad('This is not a mix saved by OpenFader.');
     }
     final name = rawName.trim();
     if (name.isEmpty || name.length > 160) {
-      return const MixValidation.bad('Choose a mix JSON file with a name.');
+      return const MixValidation.bad('This is not a mix saved by OpenFader.');
     }
     return MixValidation.ok(decoded);
   }
@@ -137,7 +137,7 @@ class LocalMixStore extends ChangeNotifier {
     try {
       decoded = jsonDecode(utf8.decode(bytes));
     } catch (_) {
-      return 'Not valid JSON.';
+      return 'This file cannot be read.';
     }
     final check = validateMix(decoded);
     if (check.mix == null) return check.error;

@@ -232,7 +232,7 @@ abstract class ChannelStore extends ChangeNotifier
   Future<String?> setDestinationControl(
     DestinationControlVm control,
     double value,
-  ) async => 'Destination control unavailable.';
+  ) async => 'This is not available now.';
   int get subgroupCount;
   int get muteGroupCount;
   String muteGroupLabel(int g);

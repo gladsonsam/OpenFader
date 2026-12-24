@@ -37,7 +37,8 @@ class _AccessLimitsDetailState extends State<AccessLimitsDetail> {
     } catch (error) {
       if (mounted) {
         setState(
-          () => _error = 'Could not save access policy. ${plainError(error)}',
+          () => _error = 'The access limits were not saved. '
+              '${plainError(error, fallback: 'Try again.')}',
         );
       }
     } finally {

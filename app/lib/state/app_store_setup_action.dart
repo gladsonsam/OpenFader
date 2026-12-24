@@ -51,7 +51,7 @@ mixin _AppStoreSetupAction on _AppStoreContext {
         engine.linkState != 'connected' ||
         engine.syncEpoch == null ||
         engine.clientId.isEmpty) {
-      return 'A live mixer connection is required.';
+      return 'Connect a mixer first.';
     }
     final prefs = PrefsService.instance;
     if (!prefs.loaded ||
@@ -63,7 +63,7 @@ mixin _AppStoreSetupAction on _AppStoreContext {
           : 'Not ready yet.';
     }
     if (engine.locks.values.any((owner) => owner != engine.clientId)) {
-      return 'Another device holds a channel lock.';
+      return 'Another device has locked a channel.';
     }
     return null;
   }
@@ -109,7 +109,7 @@ mixin _AppStoreSetupAction on _AppStoreContext {
         token.isEmpty ||
         scope == null ||
         scope != _setupScope) {
-      throw const SetupException('Review unavailable. Try again.');
+      throw const SetupException('That did not work. Try again.');
     }
     final review = SetupReview.parse(action, result['review']);
     _setupReview = (
@@ -166,7 +166,7 @@ mixin _AppStoreSetupAction on _AppStoreContext {
     final scope = _setupScope;
     if (scope == null) throw SetupException(setupUnavailable!);
     if (_setupRequest != null) {
-      throw const SetupException('Another setup change is busy.');
+      throw const SetupException('The last change is still on its way.');
     }
     final request = _setupRequest = _SetupRequest(
       'setup-${DateTime.now().microsecondsSinceEpoch}-${++_setupSequence}',

@@ -414,7 +414,7 @@ class NativeLibraryPanel extends StatelessWidget with _SlotActions {
   Future<String?> _newName(BuildContext context, String initial) =>
       showConsoleTextInput(
         context,
-        title: 'Rename desk slot',
+        title: 'Rename slot',
         confirmLabel: 'Rename',
         initialValue: initial,
         fieldLabel: 'Name',

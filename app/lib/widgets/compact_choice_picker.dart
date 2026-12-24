@@ -203,7 +203,7 @@ Future<T?> showCompactChoiceDialog<T>({
             const Padding(
               padding: AppDesign.panelPadding,
               child: Text(
-                'The setting or connection changed. Reopen this control.',
+                'This changed. Open it again.',
               ),
             ),
         ],

@@ -108,12 +108,12 @@ abstract class RoutingStore extends ChangeNotifier {
           DestinationControlVm control, double value) async =>
       control == tapControl
           ? setTapControl(control, value)
-          : 'Routing control unavailable.';
+          : 'Routing is not available now.';
   DestinationControlVm? get tapControl => null;
   bool tapIsCurrent(DestinationControlVm control) => false;
   Future<String?> setTapControl(
           DestinationControlVm control, double value) async =>
-      'Routing tap unavailable.';
+      'The tap point is not available now.';
 
   void selectStrip(int strip);
 

@@ -57,7 +57,7 @@ class _ProcessorPresetLibraryState extends State<_ProcessorPresetLibrary> {
         });
       }
     } catch (error) {
-      if (mounted) setState(() => _error = 'Could not load presets. ${plainError(error)}');
+      if (mounted) setState(() => _error = failed('Could not load presets.', error));
     } finally {
       if (mounted) setState(() => _busy = false);
     }

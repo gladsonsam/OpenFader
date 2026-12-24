@@ -367,21 +367,22 @@ class LocalLibraryCompletion {
     final value = result;
     if (value == null) {
       return dispatched
-          ? '$interruption The change may have been saved.'
+          ? '$interruption The change may have been saved. Check the list.'
           : interruption!;
     }
-    final detail = value.error == null ? '' : ' ${plainError(value.error)}';
+    final reason = plainError(value.error, fallback: '');
+    final detail = reason.isEmpty ? '' : ' $reason';
     return switch (value.status) {
       LocalLibraryResultStatus.committed => value.mode ==
               LocalLibraryMode.device
           ? 'Change saved on this device.'
-          : 'Change kept in memory only. It is lost when the app restarts.',
+          : 'This is lost when OpenFader closes. It could not be saved here.',
       LocalLibraryResultStatus.rejected
           when value.error?.startsWith('Could not save') == true =>
         '${plainError(value.error).replaceFirst(RegExp(r'\.$'), '')}.',
-      LocalLibraryResultStatus.rejected => 'The library change was not accepted.$detail',
+      LocalLibraryResultStatus.rejected => 'The change was not made.$detail',
       LocalLibraryResultStatus.uncertain =>
-        'The library change may have been saved.$detail',
+        'The change may have been saved. Check the list.$detail',
     };
   }
 }

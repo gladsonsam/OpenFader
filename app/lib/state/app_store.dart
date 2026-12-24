@@ -384,7 +384,7 @@ class AppStore extends _AppStoreContext
     _disposeFeedbackEq();
     _disposeGain();
     _interruptDestinationEdits(
-      'Connection closed; the destination setting may have changed.',
+      'The connection was lost. Check the mixer.',
     );
     _libraryDisposed = true;
     _interruptAllLibrary('The connection was closed.');

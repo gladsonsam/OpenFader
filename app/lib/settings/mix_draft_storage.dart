@@ -25,7 +25,7 @@ final class MixDraftStorage {
     if (data == null && await prefs.containsKey(_key) ||
         data != null &&
             (data.length > _limit || utf8.encode(data).length > _limit)) {
-      throw const FormatException('Unreadable mix draft');
+      throw const FormatException('The saved draft cannot be read.');
     }
     return data;
   }
@@ -36,7 +36,7 @@ final class MixDraftStorage {
         ? null
         : MixDraftDocument.restore(jsonDecode(raw));
     if (raw != null && draft == null) {
-      throw const FormatException('Unsupported mix draft');
+      throw const FormatException('The saved draft cannot be read.');
     }
     _previous = raw;
     _ready = true;

@@ -257,7 +257,7 @@ extension _InputProcessorRecall on _AppStorePresets {
           (r) => r['id'] == field,
         );
         if (!ps.valuesEqual(row['value'], value)) {
-          throw StateError('Processor did not confirm the change.');
+          throw StateError('The mixer did not confirm that change.');
         }
         confirmed++;
       }

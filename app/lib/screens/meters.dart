@@ -415,7 +415,7 @@ class _PhysicalLadderState extends State<_PhysicalLadder> {
     hint: !_status.available
         ? '${widget.port.label} unavailable'
         : _status.inferred
-        ? '${widget.port.label} · Socket not confirmed'
+        ? '${widget.port.label} · Not read yet'
         : widget.port.label,
     child: Row(
       crossAxisAlignment: CrossAxisAlignment.start,

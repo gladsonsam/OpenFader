@@ -67,7 +67,7 @@ class ShellConsoleControlsStore extends ShellStoreAdapter
       : app.blockedAccess.isNotEmpty
       ? 'View only while access limits are on.'
       : engine.locks.values.any((owner) => owner != engine.clientId)
-      ? 'Another device holds a channel lock.'
+      ? 'Another device has locked a channel.'
       : 'View only.';
   @override
   String? get receipt => _receipt;
@@ -85,7 +85,7 @@ class ShellConsoleControlsStore extends ShellStoreAdapter
       _receipt = null;
       _lastRead = -1000;
       for (final write in _writes.values) {
-        write.finish('Connection changed; inspect the control again.');
+        write.finish('The connection changed. Open this again.');
       }
       _writes.clear();
     }
@@ -219,7 +219,7 @@ class ShellConsoleControlsStore extends ShellStoreAdapter
     final now = _clock.elapsedMilliseconds;
     if (_readId != null && now - _readStarted > 15000) {
       _readId = null;
-      _reason = 'Console controls could not be refreshed.';
+      _reason = 'These settings could not be read. Refresh them.';
       notifyListeners();
     }
     if (_writes.isEmpty && now - _lastRead >= 1000) refresh();
@@ -256,7 +256,7 @@ class ShellConsoleControlsStore extends ShellStoreAdapter
         captured.session != _currentSession ||
         captured.readOnly ||
         revision == null) {
-      return 'Connection, access or control context changed. Refresh before editing.';
+      return 'The connection or access changed. Refresh first.';
     }
     final id = 'console-$_prefix-${++_serial}';
     final pending = _writes[id] = _Write();
@@ -284,7 +284,7 @@ class ShellConsoleControlsStore extends ShellStoreAdapter
   void dispose() {
     for (final write in _writes.values) {
       write.finish(
-        'Console controls closed; inspect the mixer before retrying.',
+        'This was closed. Check the mixer before you try again.',
       );
     }
     _writes.clear();
