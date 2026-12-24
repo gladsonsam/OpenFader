@@ -54,10 +54,15 @@ class ConsoleProcessorFrame extends StatelessWidget {
     page * .5 - AppDesign.controlBarMinHeight,
   );
 
-  static double _headHeight(BuildContext context) =>
-      math.max(AppDesign.controlHeight, ConsoleSectionRow.heightOf(context));
+  /// As much room over the key of the name as beside it.
+  static double _headHeight(BuildContext context) => math.max(
+    AppDesign.landscapePhone(MediaQuery.sizeOf(context))
+        ? AppDesign.controlHeight
+        : AppDesign.controlHeight + AppDesign.spaceMd,
+    ConsoleSectionRow.heightOf(context),
+  );
 
-  /// The switch and name of the processor over its graph.
+  /// The name of the processor over its graph.
   Widget _head(BuildContext context) => SizedBox(
     height: _headHeight(context),
     child: Padding(
@@ -175,6 +180,9 @@ class ConsoleProcessorName extends StatelessWidget {
             label: title,
             semanticLabel: semanticLabel,
             toggle: true,
+            size: AppDesign.landscapePhone(MediaQuery.sizeOf(context))
+                ? ConsoleKeySize.compact
+                : ConsoleKeySize.regular,
             on: on,
             unavailableReason: 'Not available now',
             onPressed: onToggle,
