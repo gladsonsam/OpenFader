@@ -206,7 +206,7 @@ mixin _AppStoreSession on _AppStoreContext {
     _interruptForgetSavedMixers('The connection changed.');
     _presetVerifiedFields.clear();
     _invalidatePresetOperations('Connection changed or lost. Reopen presets.');
-    _interruptAssignmentEdit('Connection changed or lost. Reopen Quick Assign.');
+    _interruptAssignmentEdit('Connection changed or lost. Reopen Assign.');
     _interruptSetting('The mixer changed');
     _clearUndo();
     _failNameEdits('Connection changed or lost. Reopen the name editor.');
