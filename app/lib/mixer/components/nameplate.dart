@@ -218,8 +218,8 @@ class MixerNameplate extends StatelessWidget {
                   _rename(context),
               const CustomSemanticsAction(label: 'Change icon'): () =>
                   _rename(context, icons: true),
-              if (onMembers case final show?)
-                const CustomSemanticsAction(label: 'Show its channels'): show,
+              const CustomSemanticsAction(label: 'Show its channels'):
+                  ?onMembers,
             },
       onTapHint: readOnly ? null : opens,
       label: [

@@ -591,14 +591,12 @@ class _Fitter {
       buttons: _buttons(surface.buttons),
       unseen: {
         for (final MapEntry(:key, :value) in surface.unseen.entries)
-          if (mix(key) case final id?)
-            id: [for (final key in value) ?strip(key)],
+          ?mix(key): [for (final key in value) ?strip(key)],
       },
       me: {
         for (final MapEntry(:key, :value) in surface.me.entries)
-          if (mix(key) case final id?)
-            // Empty is for none of the channels.
-            if (value.isEmpty ? '' : strip(value) case final me?) id: me,
+          // Empty is for none of the channels.
+          ?mix(key): ?(value.isEmpty ? '' : strip(value)),
       },
     );
   }
