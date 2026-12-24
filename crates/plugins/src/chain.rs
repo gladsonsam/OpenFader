@@ -1212,6 +1212,8 @@ impl Chain {
 
     /// Until the plugins have every value set so far, for a short time at most.
     fn catch_up(&mut self) {
+        // What was turned in their windows a moment ago counts too.
+        self.events = self.pump();
         let limit = Instant::now() + Duration::from_millis(500);
         let mut sent = false;
         while self.waker.is_some() && Instant::now() < limit {
