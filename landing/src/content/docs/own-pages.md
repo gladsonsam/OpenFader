@@ -60,7 +60,7 @@ A button does one thing or several at once, for example mute the whole band.
 3. Tap what the button should do, such as a **Mute** key on a strip. The list key in the top bar has the rest: mute groups, pages, mixes, effects, scenes and **Undo**.
 4. Tap more to add steps, or tap one again to take it off. Then tap **OK**.
 
-To change a button, tap it in **Buttons**. **Steps** and **Name** are there for a button with several steps. **Only while held** makes it work while you hold it. **Remove** takes it away.
+To change a button, hold it on the mixer, or tap it in **Buttons**. **Steps** and **Name** are there for a button with several steps. **Only while held** makes it work while you hold it. To change such a button, tap it in **Buttons**, or click it with the right mouse button. **Remove** takes it away.
 
 ## Group faders
 

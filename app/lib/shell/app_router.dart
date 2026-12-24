@@ -2985,6 +2985,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                           PrefsService.instance.canStartWith(_mixer.mixerScope),
                       onEngineer: () => _startMixing(StartLayout.frontOfHouse),
                       onMonitors: () => _startMixing(StartLayout.monitors),
+                      onBroadcast: () => _startMixing(StartLayout.broadcast),
                       onSkip: () {
                         // Coming back after a restart must not ask again.
                         _rememberRole('front');

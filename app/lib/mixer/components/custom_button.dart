@@ -10,6 +10,7 @@ import '../custom_buttons.dart';
 import '../store.dart';
 import 'banks.dart';
 import 'button_face.dart';
+import 'hold_to_edit.dart';
 import 'layout_gestures.dart' show EmptySlot;
 
 /// What a button does now. It reads and changes the same things as the normal
@@ -374,6 +375,10 @@ class CustomButtonKey extends StatefulWidget {
   final MixerController controller;
   final CustomButton button;
   final ValueChanged<BuildContext>? onEdit;
+
+  /// Opens the editor at it. Holding the button does it, unless it acts while
+  /// it is held, and so does the second mouse button.
+  final VoidCallback? onHold;
   final double height;
 
   /// For one that is larger than a new one.
@@ -383,6 +388,7 @@ class CustomButtonKey extends StatefulWidget {
     required this.controller,
     required this.button,
     this.onEdit,
+    this.onHold,
     this.fit,
     this.height = CustomButtonMetrics.face,
   });
@@ -784,7 +790,21 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
   }
 
   @override
-  Widget build(BuildContext context) => widget.button.many
+  Widget build(BuildContext context) {
+    final onHold = widget.onHold, button = widget.button;
+    if (onHold == null) return _button(context);
+    return HoldToEdit(
+      controller: widget.controller,
+      onEdit: onHold,
+      held:
+          !button.hold ||
+          !(button.many ? button.switches : _action.kind.switches),
+      clicked: true,
+      child: _button(context),
+    );
+  }
+
+  Widget _button(BuildContext context) => widget.button.many
       ? _buildSteps(context)
       : ListenableBuilder(
           listenable: _ButtonNow.changes(widget.controller, _action),
@@ -1078,6 +1098,7 @@ class CustomButtonStrip extends StatelessWidget {
               key: ValueKey(button.id),
               controller: controller,
               button: button,
+              onHold: () => edit.beginAtButton(button.id),
               onEdit: !edit.active || edit.pointing
                   ? null
                   : (anchor) =>
@@ -1110,6 +1131,7 @@ class StripButtonCell extends StatelessWidget {
         key: ValueKey(button.id),
         controller: controller,
         button: button,
+        onHold: () => controller.edit.beginAtButton(button.id),
       );
     }
     return editing

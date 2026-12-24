@@ -69,9 +69,10 @@ The recorder has [keys of its own](/docs/recording#keyboard). The same lists are
 Tap **Tools**, then **Undo** to take back your last change. The tile shows what it takes back, for example **Lead Vocal fader**. Tap again for the change before it, up to 50. The tile is there only while there is something to take back.
 
 - It works for faders, mutes, pan, sends, EQ, gate and compressor, also on outputs. One drag is one change.
+- It also works for the name, color and icon of a channel, and for putting it in a DCA or mute group.
 - **Copy mix** and **Pre/post** for a whole mix are one change each. So is a paste or a preset on a channel.
 - It takes back only what you changed on this device. If something was changed again since, for example on another device, it stays as it is and a notice says so.
-- Gain, phantom power, routing and scenes are not taken back. A prepared show has its own **Undo** in [Scenes](/docs/scenes#preparing-a-show).
+- Gain, phantom power, stereo links, routing and scenes are not taken back. A prepared show has its own **Undo** in [Scenes](/docs/scenes#preparing-a-show).
 - The list is empty after a recall and when the mixer disconnects.
 
 To have it at hand, add a button for it in **Edit mixer**, **Buttons**, or give it a key on a [MIDI control surface](/docs/midi).
@@ -100,7 +101,7 @@ If a page has a channel the connected mixer does not have, that channel is left 
 
 **Edit mixer** changes what the mixer screen shows. The mix does not change while you edit. **Undo** and **Redo** step through your changes, **Cancel** drops them and **Done** keeps them.
 
-Hold a key in a bar or a page in the sidebar to start editing at that place.
+Hold a key in a bar, a page in the sidebar or a button of your own to start editing at that place.
 
 - **Strips:** choose what a strip shows. **This page** or **Every page** sets where it counts. **Start from** has ready-made strips: **Full**, **Essential**, **Monitor** and **Phone**.
 - **Channels:** choose the channels of the page and their order. **Add a space** puts a gap between strips.

@@ -77,6 +77,7 @@ class _PieceView extends StatelessWidget {
           height: box.maxHeight,
           fit: page.fitOf(tile),
           onEdit: plain ? (_) {} : null,
+          onHold: plain ? null : () => page.edit.beginAtPiece(tile),
         ),
       ),
       (final control, _) when control.ofMix => MixPiece(

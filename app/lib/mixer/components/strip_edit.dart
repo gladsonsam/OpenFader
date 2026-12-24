@@ -250,7 +250,7 @@ class StripEditOverlay extends StatelessWidget {
     StripElement row,
     ValueChanged<BuildContext> show,
   ) {
-    final spot = (channel: channel.key, row: row, key: null);
+    final spot = (channel: channel.key, row: row, key: null, button: null);
     if (!_edit.isAt(spot)) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (anchor.mounted && _edit.arrive(spot)) show(anchor);

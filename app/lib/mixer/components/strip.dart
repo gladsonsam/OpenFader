@@ -511,7 +511,7 @@ class _MixerStripState extends State<MixerStrip> {
           isMaster || personal || chIndex == null || !has(chIndex)
           ? const SizedBox.shrink()
           : build();
-      // Not on what a hand rests on: levels, pan, Mute, Solo and own buttons.
+      // Not on what a hand rests on: levels, pan, Mute and Solo.
       Widget hold(StripElement row, Widget child) => personal || edit != null
           ? child
           : HoldToEdit(

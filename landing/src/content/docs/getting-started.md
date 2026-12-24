@@ -44,11 +44,12 @@ The app opens on the Connections screen and starts looking for mixers straight a
 The app asks this the first time you open a mixer. A device that joined a computer is asked once it has access.
 
 - **Front of house** starts with a layout for mixing the room.
-- **Monitors** starts with a layout for mixing what the band hears.
+- **Monitors** starts with a layout for mixing what the band hears. **Talkback** and **Mix tools** are in its toolbar.
+- **Broadcast** starts with a layout for a stream or a recording.
 - **Musician** opens one mix, with only the controls for that mix. Pick yours from the list.
 - **Skip** opens the mixer without choosing.
 
-**Monitors** and **Skip** are there only while you have not changed the layout of that mixer.
+**Monitors**, **Broadcast** and **Skip** are there only while you have not changed the layout of that mixer.
 
 You can change the layout later. See [Edit mixer](/docs/mixing#edit-mixer).
 

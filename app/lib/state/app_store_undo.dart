@@ -52,6 +52,7 @@ class _UndoStep {
 abstract interface class _AppStoreUndoContract {
   void _noteUndoWrite(Map command);
   void _noteUndoMaster(String output, String field, Object? before);
+  void _noteUndoIcon(int ch, Object before);
   void _noteUndoSends(
     String name,
     List<({String key, String field, Object before, Object after})> sends, {
@@ -83,13 +84,19 @@ mixin _AppStoreUndo on _AppStoreContext {
   final _undoAsked = <Completer<String?>>[];
   bool _undoing = false;
 
+  /// What is put back now by another way than a setting.
+  _UndoKey? _undoingKey;
+
   /// The button that is or was last pressed, and what tells this press from
   /// another one.
   ({Object button, Object press})? _undoPress;
 
   /// All that [run] changes is taken back in one go, also what it only does
-  /// later. Another press of [button] under the same finger belongs to it.
-  T asOneChange<T>(Object button, T Function() run) {
+  /// later. Another press of [button] under the same finger belongs to it. With
+  /// [once] the button is only for this change, and all that is run with it
+  /// belongs to it, also what puts it back.
+  T asOneChange<T>(Object button, T Function() run, {bool once = false}) {
+    if (once) return runZoned(run, zoneValues: {#undoPress: button});
     final last = _undoPress;
     final press = last != null && identical(last.button, button)
         ? last.press
@@ -104,12 +111,17 @@ mixin _AppStoreUndo on _AppStoreContext {
   static final _undoFields = RegExp(
     r'^(fader|mute|pan'
     r'|send\d+_(level|on|pan)|(aux|fx)\d+_(level|mute|pan)'
-    r'|(eq\d*|geq\d*|hpf|lpf|gate|comp)_\w+)$',
+    r'|(eq\d*|geq\d*|hpf|lpf|gate|comp)_\w+'
+    r'|name|color|icon|dca\d+_assign|mute_group:\d+)$',
   );
   static final _undoPart = RegExp(r'^(eq\d+|hpf|lpf)_');
 
-  /// Never preamps, sources, names, assignments or taps. The key of a gate or
-  /// compressor is a source too.
+  /// The icon that this device shows for a channel. It is no setting of the
+  /// mixer.
+  static const _ownIcon = 'own_icon';
+
+  /// Never preamps, sources, links, taps or where a channel goes to. The key of
+  /// a gate or compressor is a source too.
   bool _canUndo(String field) =>
       _undoFields.hasMatch(field) &&
       !field.endsWith('_key_src') &&
@@ -140,9 +152,14 @@ mixin _AppStoreUndo on _AppStoreContext {
       'fader' => ('fader', command['value']),
       'mute' => ('mute', command['muted']),
       'param' || 'param_guarded' => (command['field'], command['value']),
+      'mute_group_assign' => (
+        'mute_group:${command['group']}',
+        command['member'],
+      ),
       _ => (null, null),
     };
     if (ch is! int || field is! String) return;
+    if (_undoingKey == (ch: ch, output: '', field: field)) return;
     final edit = _settingEdit;
     final applied =
         edit != null &&
@@ -161,7 +178,8 @@ mixin _AppStoreUndo on _AppStoreContext {
     }) {
       // While the mixer is read again, what was shown is what comes back.
       final before = _canUndo(id)
-          ? settingOf(ch, id) ?? (_maps.confirmed[ch]?[id])
+          ? _undoValue((ch: ch, output: '', field: id)) ??
+                (_maps.confirmed[ch]?[id])
           : null;
       if (before == null) continue;
       change.before.putIfAbsent((ch: ch, output: '', field: id), () => before);
@@ -187,6 +205,21 @@ mixin _AppStoreUndo on _AppStoreContext {
       ), () => before);
     }
     if (change.before.isEmpty) return;
+    change.press ??= Zone.current[#undoPress];
+    change
+      ..at = _nowMs()
+      ..values = null;
+    _openChanges[id] = change;
+  }
+
+  /// Called once another icon is saved, before the mixer gets it as well.
+  @override
+  void _noteUndoIcon(int ch, Object before) {
+    final key = (ch: ch, output: '', field: _ownIcon);
+    if (_undoingKey == key) return;
+    final id = '$ch:icon';
+    final change = _openChanges[id] ?? _OpenChange('icon', false);
+    change.before.putIfAbsent(key, () => before);
     change.press ??= Zone.current[#undoPress];
     change
       ..at = _nowMs()
@@ -251,9 +284,24 @@ mixin _AppStoreUndo on _AppStoreContext {
   List<int>? _undoMoves(_UndoKey key) =>
       key.ch == null ? null : _inputScope(key.ch!, key.field)?.members;
 
+  static final _undoMuteGroup = RegExp(r'^mute_group:(\d+)$');
+
+  /// The mute group that [key] is about, or null.
+  static int? _undoGroup(_UndoKey key) {
+    final group = _undoMuteGroup.firstMatch(key.field)?[1];
+    return group == null ? null : int.parse(group);
+  }
+
   Object? _undoValue(_UndoKey key) {
     final ch = key.ch;
-    if (ch != null) return settingOf(ch, key.field);
+    if (ch != null) {
+      if (_undoGroup(key) case final group?) {
+        return engine.muteGroupAssign['$ch:$group'];
+      }
+      if (key.field != _ownIcon) return settingOf(ch, key.field);
+      final target = captureNameTarget(ch);
+      return target == null ? null : iconForChannel(target);
+    }
     final group = _outputIndex(key.output, 'subgroup');
     final bus = _outputIndex(key.output, 'bus');
     final mute = key.field == 'mute';
@@ -372,9 +420,13 @@ mixin _AppStoreUndo on _AppStoreContext {
     final fader = key.field == 'fader';
     if (ch == null) return _undoMasterOpen(key.output, fader: fader);
     final strip = engine.strips.where((s) => s.ch == ch).firstOrNull;
-    return strip != null &&
-        accessTargetAllowed(strip.key) &&
-        _accessParamAllowed(ch, key.field, lasting: true) &&
+    if (strip == null) return false;
+    if (_undoGroup(key) case final group?) {
+      return _groupOpen(strip.key, 'mgroup', group);
+    }
+    final field = key.field == _ownIcon ? 'icon' : key.field;
+    return accessTargetAllowed(strip.key) &&
+        _accessParamAllowed(ch, field, lasting: true) &&
         !(fader && policy?.allowMainFaders == false);
   }
 
@@ -451,7 +503,13 @@ mixin _AppStoreUndo on _AppStoreContext {
         _ => 'send to $mix',
       };
     }
+    if (field.endsWith('_assign') || field.startsWith('mute_group:')) {
+      return _assignmentLabel(field);
+    }
     return switch (field.split('_').first) {
+      'name' => 'name',
+      'color' => 'color',
+      'icon' || 'own' => 'icon',
       'fader' => 'fader',
       'mute' => 'mute',
       'pan' => 'pan',
@@ -544,7 +602,7 @@ mixin _AppStoreUndo on _AppStoreContext {
       final ch = key.ch;
       final error = ch == null
           ? await _takeBackMaster(key, value.before)
-          : (await applySetting(ch, key.field, value.before)).error;
+          : await _putBack(ch, key, value.before, now: now);
       if (run != _undoRun) return null;
       failed ??= error;
     }
@@ -562,6 +620,36 @@ mixin _AppStoreUndo on _AppStoreContext {
     return stayed == step.values.length
         ? 'Not undone: $name was changed since.'
         : 'Undone except $stayed of ${step.values.length}, changed since.';
+  }
+
+  Future<String?> _putBack(
+    int ch,
+    _UndoKey key,
+    Object before, {
+    required Object? now,
+  }) async {
+    final group = _undoGroup(key);
+    if (group == null && key.field != _ownIcon) {
+      return (await applySetting(ch, key.field, before)).error;
+    }
+    final target = captureNameTarget(ch);
+    if (target == null || target.channel != ch) return 'Not possible now';
+    _undoingKey = key;
+    try {
+      if (group != null) {
+        final result = await assignChannel(
+          target,
+          key.field,
+          before as bool,
+          expected: now as bool,
+        );
+        return result.error;
+      }
+      final result = await iconChannel(target, before as ChannelIconSelection);
+      return result.saved ? null : result.message;
+    } finally {
+      _undoingKey = null;
+    }
   }
 
   Future<String?> _takeBackMaster(_UndoKey key, Object value) async {

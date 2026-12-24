@@ -196,7 +196,9 @@ class _MixerRailState extends State<MixerRail> {
               child: CustomButtonKey(
                   key: ValueKey(placed.button.id),
                   controller: controller,
-                  button: placed.button));
+                  button: placed.button,
+                  onHold: () =>
+                      controller.edit.beginAtButton(placed.button.id)));
 
           Widget muteKey(int g) => key(controller.muteGroupLabel(g),
               pick == null
@@ -396,7 +398,7 @@ class _MixerRailState extends State<MixerRail> {
   Future<void> _moreButtons(BuildContext anchor, List<PlacedButton> buttons) =>
       showAnchoredPopover<void>(label: 'More buttons', 
           anchor,
-          (_) => ConstrainedBox(
+          (popup) => ConstrainedBox(
               constraints:
                   const BoxConstraints(maxHeight: AppDesign.touchTarget * 7),
               child: ListView(
@@ -407,7 +409,12 @@ class _MixerRailState extends State<MixerRail> {
                     for (final placed in buttons)
                       if (!isButtonGone(controller, placed.button))
                       CustomButtonKey(
-                          controller: controller, button: placed.button),
+                          controller: controller,
+                          button: placed.button,
+                          onHold: () {
+                            Navigator.pop(popup);
+                            controller.edit.beginAtButton(placed.button.id);
+                          }),
                   ])),
           width: AppDesign.touchTarget * 4);
 
