@@ -131,7 +131,10 @@ class ChannelToolbar extends StatelessWidget {
             child: InkWell(
                 onTap: renameAction,
                 child: SizedBox(
-                    height: AppDesign.touchTarget,
+                    // Two lines of the largest text need all of the bar.
+                    height: embedded
+                        ? AppDesign.readoutHeight
+                        : AppDesign.touchTarget,
                     child: Column(
                         mainAxisAlignment:
                             MainAxisAlignment.center,
@@ -291,7 +294,7 @@ class _FocusedValueState extends State<_FocusedValue> {
   final _inputFocus = FocusNode();
   bool _editing = false;
   Object? _entry;
-  String? _error;
+  bool _refused = false;
   String _shown = '';
 
   bool get _currentEntry =>
@@ -317,7 +320,7 @@ class _FocusedValueState extends State<_FocusedValue> {
   void _refresh() {
     if (_editing && !_currentEntry) {
       _editing = false;
-      _error = null;
+      _refused = false;
       _inputFocus.unfocus();
     }
     setState(() {});
@@ -330,7 +333,7 @@ class _FocusedValueState extends State<_FocusedValue> {
       oldWidget.focus.valueListenable?.removeListener(_refresh);
       widget.focus.valueListenable?.addListener(_refresh);
       _editing = false;
-      _error = null;
+      _refused = false;
       _inputFocus.unfocus();
       _open();
     }
@@ -353,9 +356,15 @@ class _FocusedValueState extends State<_FocusedValue> {
         TextSelection(baseOffset: 0, extentOffset: _controller.text.length);
     setState(() {
       _editing = true;
-      _error = null;
+      _refused = false;
     });
     _inputFocus.requestFocus();
+  }
+
+  /// Told as a notice, as a line under the number has no room in the bar.
+  void _refuse(String reason) {
+    setState(() => _refused = true);
+    showConsoleFeedback(context, reason, problem: true);
   }
 
   void _submit() {
@@ -368,7 +377,7 @@ class _FocusedValueState extends State<_FocusedValue> {
     if (_controller.text == _shown) {
       setState(() {
         _editing = false;
-        _error = null;
+        _refused = false;
       });
       _inputFocus.unfocus();
       return;
@@ -391,7 +400,7 @@ class _FocusedValueState extends State<_FocusedValue> {
     if (focus.resolveChoice case final resolve?) {
       value = value == null ? null : resolve(value);
       if (value == null) {
-        setState(() => _error = focus.choiceError);
+        _refuse(focus.choiceError);
         return;
       }
     }
@@ -401,14 +410,14 @@ class _FocusedValueState extends State<_FocusedValue> {
       String bound(double v) => v != 0 && v.abs() < .1
           ? double.parse(v.toStringAsPrecision(3)).toString()
           : v.toStringAsFixed(1);
-      setState(() => _error = 'Range ${bound(focus.min)}–${bound(focus.max)}');
+      _refuse('Range ${bound(focus.min)}–${bound(focus.max)}');
       return;
     }
     focus.apply(value);
     if (mounted) {
       setState(() {
         _editing = false;
-        _error = null;
+        _refused = false;
       });
     }
     _inputFocus.unfocus();
@@ -435,19 +444,22 @@ class _FocusedValueState extends State<_FocusedValue> {
           > 0 => TextAlign.end,
           _ => TextAlign.center,
         },
-        style: style,
+        style: _refused
+            ? style.copyWith(
+                color: ConsolePalette.of(context).readable(
+                    ConsolePalette.of(context).mute))
+            : style,
         decoration: InputDecoration(
           isDense: true,
           contentPadding:
               const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
           suffixText: focus.label == 'Frequency' ? 'Hz' : null,
-          errorText: _error,
         ),
         onSubmitted: (_) => _submit(),
         onTapOutside: (_) {
           setState(() {
             _editing = false;
-            _error = null;
+            _refused = false;
           });
           _inputFocus.unfocus();
         },
