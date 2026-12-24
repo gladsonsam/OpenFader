@@ -314,14 +314,15 @@ class LinkLostBar extends StatelessWidget {
     this.onSignIn,
   });
 
+  String get text => onSignIn != null
+      ? 'Signed out'
+      : stopped
+      ? 'Mixer disconnected'
+      : 'Reconnecting…';
+
   @override
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
-    final text = onSignIn != null
-        ? 'Signed out'
-        : stopped
-        ? 'Mixer disconnected'
-        : 'Reconnecting…';
     final again = stopped ? onReconnect : null;
     final onPressed = onSignIn ?? onTryAgain ?? again ?? onConnections;
     Widget words(TextAlign align) => Semantics(

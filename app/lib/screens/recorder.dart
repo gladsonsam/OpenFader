@@ -712,10 +712,14 @@ class RecorderPage extends StatefulWidget {
     required this.nativeStore,
     required this.onMixer,
     required this.mixerName,
+    this.mixerTrouble,
   });
   final RecorderPlace place;
   final VoidCallback onMixer;
   final String mixerName;
+
+  /// Why nothing is known of the mixer now, in a few words.
+  final String? mixerTrouble;
   final RecorderStore store;
   final NativeLibraryStore nativeStore;
 
@@ -3371,6 +3375,9 @@ class _RecorderPageState extends State<RecorderPage> {
             : store.takes.isEmpty
             ? 'No takes'
             : 'Choose take';
+        final trouble = roomy && soundcheck && !listening
+            ? widget.mixerTrouble
+            : null;
         final state = !roomy
             ? null
             : listening
@@ -3378,7 +3385,7 @@ class _RecorderPageState extends State<RecorderPage> {
             : recovery
             ? 'Live inputs not back yet'
             : soundcheck
-            ? 'The mixer hears the take'
+            ? trouble ?? 'The mixer hears the take'
             : null;
         final title = RecorderFieldKey(
           label: take == null ? 'Choose take' : 'Choose take, $takeName',
@@ -3391,8 +3398,8 @@ class _RecorderPageState extends State<RecorderPage> {
               Flexible(
                 child: RecorderTitle(
                   title: takeName,
-                  warning: dropouts > 0,
-                  detail: dropouts > 0
+                  warning: dropouts > 0 || trouble != null,
+                  detail: trouble == null && dropouts > 0
                       ? warning
                       : state ??
                             switch ([
@@ -3529,7 +3536,16 @@ class _RecorderPageState extends State<RecorderPage> {
                     Expanded(
                       child: RecorderTitle(
                         title: listening ? 'Listening' : 'Soundcheck',
-                        detail: cramped && !recovery
+                        warning:
+                            soundcheck &&
+                            !listening &&
+                            widget.mixerTrouble != null,
+                        detail:
+                            cramped &&
+                                !recovery &&
+                                (listening ||
+                                    !soundcheck ||
+                                    widget.mixerTrouble == null)
                             ? null
                             : listening
                             ? [
@@ -3539,7 +3555,7 @@ class _RecorderPageState extends State<RecorderPage> {
                             : recovery
                             ? 'Live inputs not back yet'
                             : soundcheck
-                            ? 'The mixer hears the take'
+                            ? widget.mixerTrouble ?? 'The mixer hears the take'
                             : null,
                       ),
                     ),
