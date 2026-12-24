@@ -8,11 +8,14 @@ use std::{
 };
 
 /// Limits for numbers a plugin gives us.
-pub const MAX_PLUGINS: u32 = 1024;
+/// One file can hold hundreds, and two or more classes for each.
+pub const MAX_PLUGINS: u32 = 16_384;
 pub const MAX_PARAMS: u32 = 65_536;
 pub const MAX_PORTS: u32 = 64;
 pub const MAX_PORT_CHANNELS: u32 = 64;
 pub const MAX_STATE: usize = 512 << 20;
+/// Counts the classes read from plugin files.
+pub static FOUND: AtomicU32 = AtomicU32::new(0);
 const MAX_WINDOW: u32 = 16_384;
 /// Values on their way between the main and the audio thread.
 pub const RING: usize = 4096;
@@ -117,6 +120,9 @@ impl Wishes {
         let mut events = Vec::new();
         if self.take(RESTART) {
             events.push(InstanceEvent::Restart);
+        }
+        if self.take(FLUSH) {
+            events.push(InstanceEvent::Flush);
         }
         if self.take(PARAMS_CHANGED) {
             events.push(InstanceEvent::ParamsChanged);

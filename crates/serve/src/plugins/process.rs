@@ -1,18 +1,31 @@
 //! The plugin host processes: one line of JSON for each request, reply and
 //! notice. Nothing in here waits for a plugin.
-use openfader_plugins::protocol::{Notice, Op, Reply, Request};
+use openfader_plugins::{
+    dialog,
+    protocol::{Busy, Notice, Op, Reply, Request},
+};
 use std::{
+    cell::Cell,
     collections::VecDeque,
     io::{self, BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
-    sync::mpsc,
+    sync::{
+        atomic::{AtomicBool, Ordering::Relaxed},
+        mpsc, Arc,
+    },
     time::{Duration, Instant},
 };
 
 const LONGEST_LINE: u64 = 64 << 20;
 /// Without another request a host is asked this often whether it is there.
 const QUIET: Duration = Duration::from_secs(5);
+/// A request may wait this long for a person to answer a plugin's dialog.
+const DIALOG: Duration = Duration::from_secs(600);
+/// Before that a window is not asked for: plugins show pictures while they load.
+const DIALOG_AFTER: Duration = Duration::from_secs(3);
+/// How long the answer holds.
+const LOOK: Duration = Duration::from_secs(1);
 /// Time to end after it was asked to, a bit more than the host allows itself.
 pub const TO_QUIT: Duration = Duration::from_secs(3);
 
@@ -51,7 +64,13 @@ pub struct Host<T> {
     seq: u64,
     waiting: VecDeque<Waiting<T>>,
     /// The last sign of life, or when the oldest request got its turn.
-    since: Instant,
+    since: Cell<Instant>,
+    /// The same without the time that a plugin's dialog was open.
+    turn: Instant,
+    /// The host said that a dialog keeps it waiting.
+    busy: Arc<AtomicBool>,
+    /// Whether it shows a window that waits for a person, and since when we know.
+    dialog: Cell<(Instant, bool)>,
     /// It was asked to end.
     ending: Option<Instant>,
 }
@@ -73,8 +92,9 @@ impl<T> Host<T> {
         );
         let mut child = command.spawn()?;
         let (lines, to_write) = mpsc::channel();
+        let busy = Arc::new(AtomicBool::new(false));
         let threads = match (child.stdin.take(), child.stdout.take()) {
-            (Some(input), Some(output)) => threads(input, to_write, output, tell),
+            (Some(input), Some(output)) => threads(input, to_write, output, busy.clone(), tell),
             _ => Err(io::Error::other("no connection to the plugin host")),
         };
         if let Err(e) = threads {
@@ -86,9 +106,17 @@ impl<T> Host<T> {
             lines: Some(lines),
             seq: 0,
             waiting: VecDeque::new(),
-            since: Instant::now(),
+            since: Cell::new(Instant::now()),
+            turn: Instant::now(),
+            busy,
+            dialog: Cell::new((Instant::now(), false)),
             ending: None,
         })
+    }
+
+    fn next_turn(&mut self) {
+        self.turn = Instant::now();
+        self.since.set(self.turn);
     }
 
     /// Requests are answered in order.
@@ -96,7 +124,7 @@ impl<T> Host<T> {
         self.seq += 1;
         // Loading a large plugin for the first time can take very long.
         let limit = Duration::from_secs(match op {
-            Op::SetChain { .. } => 90,
+            Op::SetChain { ref slots } => 60 + 30 * slots.len().max(1) as u64,
             Op::LoadState { .. } | Op::OpenWindow { .. } => 30,
             Op::SaveState { .. } | Op::Reopen { .. } | Op::SetBypass { .. } => 20,
             _ => 10,
@@ -107,7 +135,7 @@ impl<T> Host<T> {
             op,
         };
         if self.waiting.is_empty() {
-            self.since = Instant::now();
+            self.next_turn();
         }
         self.waiting.push_back(Waiting {
             seq: self.seq,
@@ -123,7 +151,7 @@ impl<T> Host<T> {
 
     /// The request that belongs to a reply. `None` when it is not the next one.
     pub fn answered(&mut self, seq: u64) -> Option<T> {
-        self.since = Instant::now();
+        self.next_turn();
         let next = self.waiting.front()?.seq == seq;
         next.then(|| self.waiting.pop_front())?
             .map(|waiting| waiting.what)
@@ -131,12 +159,12 @@ impl<T> Host<T> {
 
     pub fn heard(&mut self) {
         if self.waiting.is_empty() {
-            self.since = Instant::now();
+            self.next_turn();
         }
     }
 
     pub fn is_quiet(&self) -> bool {
-        self.waiting.is_empty() && self.ending.is_none() && self.since.elapsed() > QUIET
+        self.waiting.is_empty() && self.ending.is_none() && self.since.get().elapsed() > QUIET
     }
 
     /// It has not answered in time, or has not ended in time.
@@ -144,10 +172,35 @@ impl<T> Host<T> {
         match self.ending {
             Some(since) => since.elapsed() > TO_QUIT,
             None => {
-                let first = self.waiting.front();
-                first.is_some_and(|first| self.since.elapsed() > first.limit)
+                let Some(first) = self.waiting.front() else {
+                    return false;
+                };
+                let late = self.since.get().elapsed() > first.limit;
+                let person = self.busy.swap(false, Relaxed) | self.shows_dialog();
+                if person && self.turn.elapsed() < DIALOG {
+                    // The time counts from when the dialog is gone.
+                    self.since.set(Instant::now());
+                    return false;
+                }
+                late
             }
         }
+    }
+
+    /// A request waits for a person, such as at the question for a licence.
+    pub fn shows_dialog(&self) -> bool {
+        if self.waiting.is_empty() || self.turn.elapsed() < DIALOG_AFTER {
+            return false;
+        }
+        let (at, known) = self.dialog.get();
+        // What was seen during an earlier request says nothing.
+        let known = (at > self.turn).then_some(known);
+        if let Some(known) = known.filter(|_| at.elapsed() < LOOK) {
+            return known;
+        }
+        let shown = dialog::shown(self.child.id(), known != Some(true));
+        self.dialog.set((Instant::now(), shown));
+        shown
     }
 
     pub fn is_ending(&self) -> bool {
@@ -196,6 +249,7 @@ fn threads(
     mut input: ChildStdin,
     to_write: mpsc::Receiver<Vec<u8>>,
     output: ChildStdout,
+    busy: Arc<AtomicBool>,
     tell: impl Fn(Said) + Send + 'static,
 ) -> io::Result<()> {
     let thread = |name: &str| std::thread::Builder::new().name(name.into());
@@ -208,7 +262,7 @@ fn threads(
     })?;
     thread("plugin-read").spawn(move || {
         let mut output = BufReader::new(output);
-        while let Some(said) = read(&mut output) {
+        while let Some(said) = read(&mut output, &busy) {
             tell(said);
         }
         tell(Said::Gone);
@@ -216,19 +270,25 @@ fn threads(
     Ok(())
 }
 
-fn read(output: &mut impl BufRead) -> Option<Said> {
-    let mut line = Vec::new();
-    let mut limited = output.take(LONGEST_LINE);
-    limited.read_until(b'\n', &mut line).ok()?;
-    if line.last() != Some(&b'\n') {
-        return None;
-    }
-    // Only notices have an event.
-    match serde_json::from_slice::<Notice>(&line) {
-        Ok(notice) => Some(Said::Notice(notice)),
-        Err(_) => {
-            let reply = serde_json::from_slice(&line).ok()?;
-            Some(Said::Reply(Box::new(reply)))
+fn read(output: &mut impl BufRead, busy: &AtomicBool) -> Option<Said> {
+    loop {
+        let mut line = Vec::new();
+        let mut limited = output.by_ref().take(LONGEST_LINE);
+        limited.read_until(b'\n', &mut line).ok()?;
+        if line.last() != Some(&b'\n') {
+            return None;
         }
+        if let Ok(said) = serde_json::from_slice::<Busy>(&line) {
+            busy.store(said.busy, Relaxed);
+            continue;
+        }
+        // Only notices have an event.
+        return match serde_json::from_slice::<Notice>(&line) {
+            Ok(notice) => Some(Said::Notice(notice)),
+            Err(_) => {
+                let reply = serde_json::from_slice(&line).ok()?;
+                Some(Said::Reply(Box::new(reply)))
+            }
+        };
     }
 }

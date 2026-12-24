@@ -5,6 +5,7 @@
 //! A plugin that crashes or hangs therefore takes down one chain only.
 #![cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 
+pub mod dialog;
 pub mod fallback;
 pub mod link;
 pub mod model;

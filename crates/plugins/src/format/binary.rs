@@ -4,6 +4,8 @@ use std::{
     cell::RefCell,
     collections::HashMap,
     ffi::{c_void, CStr},
+    fs::File,
+    io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     rc::{Rc, Weak},
 };
@@ -14,7 +16,11 @@ pub struct Binary(platform::Library);
 impl Binary {
     /// Runs the library's own start code.
     pub fn open(file: &Path) -> Result<Self> {
-        platform::Library::open(file).map(Self)
+        match platform::Library::open(file) {
+            Ok(library) => Ok(Self(library)),
+            Err(_) if is_32_bit(file) => Err(OLD.into()),
+            Err(error) => Err(error),
+        }
     }
 
     pub fn function(&self, name: &CStr) -> Option<*mut c_void> {
@@ -31,12 +37,41 @@ impl Binary {
     }
 }
 
+pub const OLD: &str = "This plugin is 32-bit. OpenFader needs the 64-bit version.";
+
+/// Whether this is a library for 32 bit programs on Windows or Linux.
+fn is_32_bit(file: &Path) -> bool {
+    let read = || -> std::io::Result<bool> {
+        let mut file = File::open(file)?;
+        let mut head = [0; 64];
+        file.read_exact(&mut head)?;
+        if head.starts_with(b"\x7fELF") {
+            return Ok(head[4] == 1);
+        }
+        if !head.starts_with(b"MZ") {
+            return Ok(false);
+        }
+        let at = u32::from_le_bytes([head[60], head[61], head[62], head[63]]);
+        file.seek(SeekFrom::Start(at.into()))?;
+        let mut kind = [0; 6];
+        file.read_exact(&mut kind)?;
+        // The processor: x86 or 32 bit ARM.
+        Ok(kind == *b"PE\0\0\x4c\x01" || kind == *b"PE\0\0\xc4\x01")
+    };
+    read().unwrap_or(false)
+}
+
 fn refused(error: impl Into<Box<dyn std::error::Error>>) -> String {
     let error = error.into();
     // The reason, such as a missing library, is in the error behind the error.
     let detail = error
         .source()
         .map_or_else(|| error.to_string(), |s| s.to_string());
+    // Windows says no more than "%1 is not a valid Win32 application" about a
+    // file for another processor.
+    if cfg!(windows) && detail.ends_with("(os error 193)") {
+        return "This plugin is not made for this kind of computer.".into();
+    }
     let detail: String = detail.chars().take(300).collect();
     format!("This plugin file could not be loaded: {detail}")
 }

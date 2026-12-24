@@ -123,6 +123,7 @@ impl Module for ClapModule {
         let count = unsafe { count(factory) }.min(MAX_PLUGINS);
         (0..count)
             .filter_map(|index| {
+                FOUND.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 // SAFETY: `index` is below the count; the descriptor may be null.
                 let d = unsafe { get(factory, index).as_ref() }?;
                 // SAFETY: descriptor texts are null or end with a zero.
@@ -356,6 +357,10 @@ unsafe extern "C" fn host_callback(host: *const clap_host) {
 
 unsafe extern "C" fn params_rescan(host: *const clap_host, flags: clap_param_rescan_flags) {
     let mut wishes = PARAMS_CHANGED;
+    if flags & CLAP_PARAM_RESCAN_VALUES != 0 {
+        // Another preset, for example. The plugin need not say more.
+        wishes |= DIRTY;
+    }
     if flags & CLAP_PARAM_RESCAN_ALL != 0 {
         // Ranges may have changed; the processor gets new ones when it starts again.
         wishes |= RESTART;
@@ -1161,6 +1166,8 @@ impl Instance for ClapInstance {
         if !unsafe { load(self.plugin, &stream) } {
             return Err(BAD_STATE.into());
         }
+        // These are the saved settings, not new ones.
+        self.host.shared.wishes.take(DIRTY);
         Ok(())
     }
 
@@ -1224,6 +1231,15 @@ impl Instance for ClapInstance {
         if host.wishes.take(WINDOW_GONE) {
             self.close_gui();
         }
+    }
+
+    fn has_timers(&self) -> bool {
+        let shared = &self.host.shared;
+        #[cfg(unix)]
+        if !lock(&shared.fds).is_empty() {
+            return true;
+        }
+        !lock(&shared.timers).1.is_empty()
     }
 
     fn events(&mut self) -> Vec<InstanceEvent> {
@@ -1307,6 +1323,15 @@ impl Instance for ClapInstance {
             }
         }
         self.gui_size(&gui).unwrap_or((w, h))
+    }
+
+    fn rescale_window(&mut self, scale: f64) {
+        let set_scale = self.ext.gui.and_then(|gui| gui.set_scale);
+        if let (Some(set_scale), true, false) = (set_scale, self.window, cfg!(target_os = "macos"))
+        {
+            // SAFETY: main thread, the window exists. Plugins may ignore it.
+            unsafe { set_scale(self.plugin, scale) };
+        }
     }
 
     fn detach_window(&mut self) {

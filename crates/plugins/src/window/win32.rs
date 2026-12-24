@@ -1,5 +1,5 @@
 use super::{Result, Size, NO_WINDOW};
-use crate::wake::wide;
+use crate::{dialog::CLASS, wake::wide};
 use std::{
     cell::Cell,
     ptr::{null, null_mut},
@@ -17,13 +17,12 @@ use windows_sys::Win32::{
             LoadCursorW, RegisterClassExW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
             ShowWindow, CW_USEDEFAULT, GWLP_USERDATA, GWL_STYLE, GW_CHILD, HWND_NOTOPMOST,
             HWND_TOPMOST, IDC_ARROW, SIZE_MINIMIZED, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
-            SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_RESTORE, WM_CLOSE, WM_SETFOCUS, WM_SIZE,
-            WNDCLASSEXW, WS_CLIPCHILDREN, WS_MAXIMIZEBOX, WS_OVERLAPPEDWINDOW, WS_THICKFRAME,
+            SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_RESTORE, WM_CLOSE, WM_DPICHANGED,
+            WM_SETFOCUS, WM_SIZE, WNDCLASSEXW, WS_CLIPCHILDREN, WS_MAXIMIZEBOX,
+            WS_OVERLAPPEDWINDOW, WS_THICKFRAME,
         },
     },
 };
-
-const CLASS: &str = "OpenFaderPlugin";
 
 /// Written by the window procedure.
 struct Seen {
@@ -57,6 +56,16 @@ unsafe extern "system" fn procedure(
                 WM_SIZE if wparam != SIZE_MINIMIZED as usize => {
                     let side = |bits: isize| (bits as u32 & 0xffff).max(1);
                     seen.size.set((side(lparam), side(lparam >> 16)));
+                }
+                // On a screen with another scale; the system proposes a place.
+                WM_DPICHANGED => {
+                    if let Some(place) = (lparam as *const RECT).as_ref() {
+                        let (width, height) = (place.right - place.left, place.bottom - place.top);
+                        let how = SWP_NOZORDER | SWP_NOACTIVATE;
+                        let (x, y) = (place.left, place.top);
+                        SetWindowPos(handle, null_mut(), x, y, width, height, how);
+                    }
+                    return 0;
                 }
                 WM_SETFOCUS => {
                     let view = GetWindow(handle, GW_CHILD);

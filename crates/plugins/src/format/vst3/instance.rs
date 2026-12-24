@@ -14,7 +14,10 @@ use std::{
     ptr::null_mut,
     rc::Rc,
     sync::{
-        atomic::{AtomicU32, Ordering::Relaxed},
+        atomic::{
+            AtomicU32, AtomicU64,
+            Ordering::{Relaxed, Release},
+        },
         Arc, Mutex, PoisonError,
     },
 };
@@ -36,6 +39,8 @@ struct View {
 struct Active {
     line: Arc<Line>,
     to_audio: rtrb::Producer<(u32, f64)>,
+    /// Values put into `to_audio` so far.
+    sent: u64,
     from_audio: rtrb::Consumer<(u32, f64)>,
 }
 
@@ -269,6 +274,7 @@ impl Vst3Instance {
                 if active.to_audio.push((id, value)).is_err() {
                     break;
                 }
+                active.sent += 1;
                 self.pending.pop_first();
             }
             while let Ok((id, value)) = active.from_audio.pop() {
@@ -454,11 +460,14 @@ impl Vst3Instance {
         let line = Arc::new(Line {
             lease: Lease::taken(),
             lost: AtomicU32::new(0),
+            taken: AtomicU64::new(0),
+            outdated: AtomicU64::new(0),
             left: Mutex::new(None),
         });
         self.active = Some(Active {
             line: line.clone(),
             to_audio,
+            sent: 0,
             from_audio,
         });
         self.exchange();
@@ -488,7 +497,7 @@ impl Vst3Instance {
             .unwrap_or_else(PoisonError::into_inner)
             .take();
         if let Some(mut left) = left {
-            while let Ok((id, value)) = left.pop() {
+            while let Some((id, value)) = active.line.next(&mut left) {
                 self.pending.entry(id).or_insert(value);
             }
         }
@@ -705,6 +714,9 @@ impl Instance for Vst3Instance {
         // Older values must not come after the new state.
         self.exchange();
         self.pending.clear();
+        if let Some(active) = &self.active {
+            active.line.outdated.store(active.sent, Release);
+        }
         let stream = Stream::new(component.to_vec());
         // SAFETY: main thread, initialized; the stream is counted.
         let result = unsafe { self.parts.component.setState(pointer(&stream)) };
@@ -722,6 +734,8 @@ impl Instance for Vst3Instance {
             // is about the window, so a refusal is not a failure.
             unsafe { own.setState(pointer(&stream)) };
         }
+        // These are the saved settings, not new ones.
+        self.notes.wishes.take(DIRTY);
         Ok(())
     }
 
@@ -733,6 +747,11 @@ impl Instance for Vst3Instance {
             view.frame.idle();
         }
         self.exchange();
+    }
+
+    fn has_timers(&self) -> bool {
+        // An open window counts by itself.
+        self.parts.file.host.has_timers() || self.parts.host.has_timers()
     }
 
     fn events(&mut self) -> Vec<InstanceEvent> {
@@ -816,6 +835,15 @@ impl Instance for Vst3Instance {
             }
         }
         now.unwrap_or((width, height))
+    }
+
+    fn rescale_window(&mut self, scale: f64) {
+        let view = self.parts.view.as_ref();
+        let support = view.and_then(|v| v.view.cast::<IPlugViewContentScaleSupport>());
+        if let (Some(support), false) = (support, cfg!(target_os = "macos")) {
+            // SAFETY: main thread, attached. The plugin asks for its new size.
+            unsafe { support.setContentScaleFactor(scale as f32) };
+        }
     }
 
     fn detach_window(&mut self) {

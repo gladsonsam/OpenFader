@@ -45,6 +45,8 @@ pub enum InstanceEvent {
         value: f64,
     },
     ParamsChanged,
+    /// An active plugin has values to hand over and needs a block for it.
+    Flush,
     /// The state changed in a way no parameter shows.
     Dirty,
     /// The plugin asks for this content size in pixels.
@@ -79,6 +81,10 @@ pub trait Instance {
     fn load_state(&mut self, state: &[u8]) -> Result<()>;
     /// Run timers and callbacks the plugin asked for. Called about every 10 ms.
     fn idle(&mut self);
+    /// The plugin has timers or files that only [`Instance::idle`] looks after.
+    fn has_timers(&self) -> bool {
+        false
+    }
     /// Events since the last call.
     fn events(&mut self) -> Vec<InstanceEvent>;
     fn has_window(&self) -> bool {
@@ -93,6 +99,8 @@ pub trait Instance {
     fn resize_window(&mut self, width: u32, height: u32) -> (u32, u32) {
         (width, height)
     }
+    /// The window is on a screen with another scale now.
+    fn rescale_window(&mut self, _scale: f64) {}
     fn detach_window(&mut self) {}
 }
 
@@ -118,6 +126,12 @@ pub fn load(format: Format, path: &Path) -> Result<Box<dyn Module>> {
         Format::Clap => clap::load(path),
         Format::Vst3 => vst3::load(path),
     }
+}
+
+/// Classes read from plugin files by this process, to see that a large file
+/// goes on.
+pub fn found_so_far() -> u32 {
+    support::FOUND.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 pub use crate::model::format_of;

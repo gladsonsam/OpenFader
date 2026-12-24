@@ -6,6 +6,9 @@ use std::time::Duration;
 /// an event loop of its own: a menu is open, or the user drags a window.
 #[cfg(any(windows, target_os = "macos"))]
 const INNER: Duration = Duration::from_millis(20);
+/// The same while no window of ours is open. Plugins show dialogs then too.
+#[cfg(any(windows, target_os = "macos"))]
+const INNER_CALM: Duration = Duration::from_millis(250);
 
 /// Work for that time, and when our own loop was last seen.
 #[cfg(any(windows, target_os = "macos"))]
@@ -117,8 +120,9 @@ mod system {
 
     pub struct EventLoop {
         poked: Arc<Handle>,
-        /// Runs while windows are open.
         timer: usize,
+        /// Whether the timer runs at the pace for open windows.
+        windows: bool,
     }
 
     unsafe extern "system" fn tick(_: HWND, _: u32, _: usize, _: u32) {
@@ -140,7 +144,12 @@ mod system {
             };
             let poked = Arc::new(Handle::new(event)?);
             let poker = Poker(poked.clone());
-            Ok((Self { poked, timer: 0 }, poker))
+            let events = Self {
+                poked,
+                timer: 0,
+                windows: false,
+            };
+            Ok((events, poker))
         }
 
         /// `work` runs on this thread now and then while another event loop
@@ -149,20 +158,20 @@ mod system {
             inner::set(work);
         }
 
-        /// Only windows can bring up another event loop.
+        /// Our own windows need more attention than a plugin's dialog.
         pub fn set_windows(&mut self, open: bool) {
-            if open == (self.timer != 0) {
+            if self.timer != 0 && open == self.windows {
                 return;
             }
+            self.windows = open;
+            let period = if open { INNER } else { INNER_CALM };
             // SAFETY: a timer of this thread without a window.
             unsafe {
-                if open {
-                    let period = INNER.as_millis() as u32;
-                    self.timer = SetTimer(std::ptr::null_mut(), 0, period, Some(tick));
-                } else {
+                if self.timer != 0 {
                     KillTimer(std::ptr::null_mut(), self.timer);
-                    self.timer = 0;
                 }
+                let period = period.as_millis() as u32;
+                self.timer = SetTimer(std::ptr::null_mut(), 0, period, Some(tick));
             }
         }
 
@@ -222,8 +231,9 @@ mod system {
 
     pub struct EventLoop {
         application: Id,
-        /// Runs while windows are open.
         timer: Option<CFRunLoopTimerRef>,
+        /// Whether the timer runs at the pace for open windows.
+        windows: bool,
     }
 
     extern "C" fn tick(_: CFRunLoopTimerRef, _: *mut c_void) {
@@ -245,8 +255,12 @@ mod system {
                 send!(application, c"finishLaunching", () -> ());
                 application
             };
-            let timer = None;
-            Ok((Self { application, timer }, Poker))
+            let events = Self {
+                application,
+                timer: None,
+                windows: false,
+            };
+            Ok((events, Poker))
         }
 
         /// `work` runs on this thread now and then while another event loop
@@ -255,43 +269,34 @@ mod system {
             inner::set(work);
         }
 
-        /// Only windows can bring up another event loop.
+        /// Our own windows need more attention than a plugin's dialog.
         pub fn set_windows(&mut self, open: bool) {
+            if self.timer.is_some() && open == self.windows {
+                return;
+            }
+            self.windows = open;
+            let period = if open { INNER } else { INNER_CALM }.as_secs_f64();
             // SAFETY: main thread; the run loop keeps the timer until it is
             // made invalid, which happens once.
             unsafe {
-                match self.timer {
-                    None if open => {
-                        let period = INNER.as_secs_f64();
-                        let first = CFAbsoluteTimeGetCurrent() + period;
-                        let timer = CFRunLoopTimerCreate(
-                            std::ptr::null(),
-                            first,
-                            period,
-                            0,
-                            0,
-                            tick,
-                            null_mut(),
-                        );
-                        if !timer.is_null() {
-                            CFRunLoopAddTimer(CFRunLoopGetMain(), timer, kCFRunLoopCommonModes);
-                            self.timer = Some(timer);
-                        }
-                    }
-                    Some(timer) if !open => {
-                        CFRunLoopTimerInvalidate(timer);
-                        CFRelease(timer as *const c_void);
-                        self.timer = None;
-                    }
-                    _ => {}
+                if let Some(timer) = self.timer.take() {
+                    CFRunLoopTimerInvalidate(timer);
+                    CFRelease(timer as *const c_void);
+                }
+                let first = CFAbsoluteTimeGetCurrent() + period;
+                let timer =
+                    CFRunLoopTimerCreate(std::ptr::null(), first, period, 0, 0, tick, null_mut());
+                if !timer.is_null() {
+                    CFRunLoopAddTimer(CFRunLoopGetMain(), timer, kCFRunLoopCommonModes);
+                    self.timer = Some(timer);
                 }
             }
         }
 
-        /// Handle events for `limit`, 10 ms at most.
+        /// Handle events for `limit`, 30 ms at most: requests wait until then.
         pub fn wait(&mut self, limit: Duration) {
             inner::seen();
-            let limit = limit.min(Duration::from_millis(10));
+            let limit = limit.min(Duration::from_millis(30));
             // SAFETY: main thread, matching signatures.
             with_pool(|| unsafe {
                 let until = CFAbsoluteTimeGetCurrent() + limit.as_secs_f64();

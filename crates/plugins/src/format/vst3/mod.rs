@@ -174,6 +174,10 @@ fn library_in(path: &Path) -> Result<PathBuf> {
             return Ok(file);
         }
     }
+    let old = ["x86-win", "i386-linux", "i686-linux"];
+    if old.iter().any(|f| path.join("Contents").join(f).is_dir()) {
+        return Err(super::binary::OLD.into());
+    }
     Err("This plugin is not made for this kind of computer.".into())
 }
 
@@ -190,6 +194,7 @@ const AUDIO_CLASS: &str = "Audio Module Class";
 
 impl File {
     fn class(&self, index: i32) -> Option<ClassInfo> {
+        FOUND.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         // SAFETY for the three calls: `index` is below the count; the structs
         // hold numbers and characters only, so zero is a valid value.
         if let Some(factory) = self.factory.cast::<IPluginFactory3>() {

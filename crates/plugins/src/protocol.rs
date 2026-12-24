@@ -133,6 +133,12 @@ pub enum Event {
     },
 }
 
+/// Every second while a dialog or menu of a plugin keeps a request waiting.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Busy {
+    pub busy: bool,
+}
+
 /// Answer of `openfader-plugin-host --scan <file>`: one line on stdout.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ScanReply {

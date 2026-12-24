@@ -992,6 +992,12 @@ impl Chain {
         self.slots.iter().any(|slot| slot.window.is_some())
     }
 
+    /// Something wants to be looked after often.
+    pub fn is_lively(&self) -> bool {
+        let timers = |slot: &Slot| slot.instance.as_ref().is_some_and(|i| i.has_timers());
+        !self.settled() || self.has_open_window() || self.slots.iter().any(timers)
+    }
+
     /// Let the windows follow the user. None is closed while `inner`: another
     /// event loop may still be busy with it.
     pub fn follow_windows(&mut self, inner: bool) {
@@ -1261,6 +1267,7 @@ impl Chain {
     /// Run the plugins' own timers and everything that waits. Called about
     /// every 10 ms. Returns what the user should hear about.
     pub fn pump(&mut self) -> Vec<Event> {
+        let mut flush = false;
         for index in 0..self.slots.len() {
             let slot = &mut self.slots[index];
             let Some(instance) = &mut slot.instance else {
@@ -1289,6 +1296,7 @@ impl Chain {
                         self.events.push(Event::ParamsChanged { slot: name() });
                     }
                     InstanceEvent::Dirty => slot.dirty = true,
+                    InstanceEvent::Flush => flush |= slot.active,
                     InstanceEvent::WindowSize { width, height } => {
                         if let Some(window) = &mut slot.window {
                             window.plugin_resized((width, height));
@@ -1313,6 +1321,11 @@ impl Chain {
         self.receive_all();
         self.send();
         self.send_params();
+        // While no audio flows, plugins get an empty block with the answer.
+        // The number is an old one, which nobody waits for.
+        if flush && self.commands.slots() > RESERVED {
+            self.push(Command::Sync(self.sync));
+        }
         std::mem::take(&mut self.events)
     }
 

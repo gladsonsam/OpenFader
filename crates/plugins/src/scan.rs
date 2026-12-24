@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, Metadata},
-    io::Read,
+    io::{BufRead, BufReader, Read},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::mpsc,
@@ -22,7 +22,13 @@ const VERSION: u32 = 1;
 /// all others: a large plugin's first load after a start of the computer can
 /// take that much.
 const LIMIT: Duration = Duration::from_secs(10);
-const SECOND_LIMIT: Duration = Duration::from_secs(30);
+const SECOND_LIMIT: Duration = Duration::from_secs(60);
+/// The same when the user asked to try the failed files again.
+const PATIENT_LIMIT: Duration = Duration::from_secs(180);
+/// A file that goes on finding plugins gets this much in all.
+const PROGRESS_LIMIT: Duration = Duration::from_secs(900);
+/// Time for a person to answer a dialog of the plugin, such as a licence.
+const DIALOG_LIMIT: Duration = Duration::from_secs(300);
 const DEEPEST: usize = 8;
 const LONGEST_REPLY: u64 = 32 << 20;
 
@@ -50,6 +56,9 @@ pub struct ScanEntry {
 pub struct ScanCache {
     pub version: u32,
     pub files: BTreeMap<String, ScanEntry>,
+    /// Slow files get more time in the next scan.
+    #[serde(skip)]
+    patient: bool,
 }
 
 impl Default for ScanCache {
@@ -57,6 +66,7 @@ impl Default for ScanCache {
         Self {
             version: VERSION,
             files: BTreeMap::new(),
+            patient: false,
         }
     }
 }
@@ -73,6 +83,7 @@ impl ScanCache {
     pub fn without_failures(mut self) -> Self {
         let loaded = |entry: &ScanEntry| matches!(entry.outcome, Outcome::Loaded { .. });
         self.files.retain(|_, entry| loaded(entry));
+        self.patient = true;
         self
     }
 }
@@ -236,13 +247,18 @@ pub fn scan_all(
         };
         cache.files.insert(name.clone(), entry);
     }
+    let second = if known.patient {
+        PATIENT_LIMIT
+    } else {
+        SECOND_LIMIT
+    };
     for (file, name) in slow {
         progress(Progress {
             done: total,
             total,
             file,
         });
-        let Some(outcome) = scan_apart(host_program, file, SECOND_LIMIT, &cancelled) else {
+        let Some(outcome) = scan_apart(host_program, file, second, &cancelled) else {
             break;
         };
         if let Some(entry) = cache.files.get_mut(name) {
@@ -294,20 +310,44 @@ fn scan_apart(
     let (sender, replies) = mpsc::channel();
     let output = child.stdout.take();
     std::thread::spawn(move || {
-        let mut reply = Vec::new();
-        if let Some(output) = output {
-            let _ = output.take(LONGEST_REPLY).read_to_end(&mut reply);
+        let mut output = output.map(|output| BufReader::new(output.take(LONGEST_REPLY)));
+        loop {
+            let mut reply = Vec::new();
+            // Not up to the end: a program the plugin started may keep the
+            // pipe open.
+            if let Some(output) = &mut output {
+                let _ = output.read_until(b'\n', &mut reply);
+            }
+            // An empty line says that it goes on.
+            let more = reply == b"\n";
+            if sender.send(reply).is_err() || !more {
+                return;
+            }
         }
-        let _ = sender.send(reply);
     });
-    let deadline = Instant::now() + limit;
-    // The reply is complete when the pipe closes, which a crash does as well.
+    let start = Instant::now();
+    let mut deadline = start + limit;
+    let mut dialog = false;
+    // A crash closes the pipe, which ends the reply as well.
     let reply = loop {
         match replies.recv_timeout(Duration::from_millis(50)) {
+            Ok(reply) if reply == b"\n" => {
+                if start.elapsed() < PROGRESS_LIMIT {
+                    deadline = Instant::now() + limit;
+                }
+            }
             Ok(reply) => break reply,
             Err(_) if cancelled() => {
                 kill(&mut child);
                 return None;
+            }
+            Err(_)
+                if Instant::now() > deadline
+                    && start.elapsed() < DIALOG_LIMIT
+                    && crate::dialog::shown(child.id(), !dialog) =>
+            {
+                dialog = true;
+                deadline = Instant::now() + limit;
             }
             Err(_) if Instant::now() > deadline => {
                 kill(&mut child);
@@ -346,10 +386,25 @@ pub fn run(file: &Path) -> ! {
     use std::io::Write;
     host::crash_silently();
     // In case nobody is left to end us.
-    host::end_after(SECOND_LIMIT + LIMIT, 1);
-    let Ok((_, mut out)) = host::take_stdio() else {
+    host::end_after(PROGRESS_LIMIT + PATIENT_LIMIT + LIMIT, 1);
+    let Ok((_, out)) = host::take_stdio() else {
         host::end(1)
     };
+    let out = std::sync::Arc::new(std::sync::Mutex::new(out));
+    let alive = out.clone();
+    std::thread::spawn(move || {
+        let mut last = 0;
+        loop {
+            std::thread::sleep(Duration::from_secs(1));
+            let now = format::found_so_far();
+            if now != last {
+                last = now;
+                if let Ok(mut out) = alive.lock() {
+                    let _ = out.write_all(b"\n");
+                }
+            }
+        }
+    });
     let events = crate::host_loop::EventLoop::new();
     let loaded = match format_of(file) {
         Some(format) => format::load(format, file),
@@ -367,6 +422,8 @@ pub fn run(file: &Path) -> ! {
     };
     let mut line = serde_json::to_vec(&reply).unwrap_or_default();
     line.push(b'\n');
+    // Kept until the end: nothing may follow this line.
+    let mut out = out.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let sent = out.write_all(&line);
     drop(events);
     host::end(if sent.is_ok() { 0 } else { 1 })
