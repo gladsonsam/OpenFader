@@ -209,7 +209,7 @@ impl Client<'_> {
                 "Input changed"
             );
             self.policy
-                .allow_direct_edit(strip, || e.driver_topology(&self.request.driver))?;
+                .allow_main_mix(strip, || e.driver_topology(&self.request.driver))?;
             scope.locks.check(e, self.writer, strip, key)?;
         }
         Ok(())
@@ -225,7 +225,7 @@ impl Client<'_> {
                 let strip = StripId(u16::try_from(index)?);
                 if self
                     .policy
-                    .allow_direct_edit(strip, || topology.clone())
+                    .allow_main_mix(strip, || topology.clone())
                     .is_ok()
                     && e.lock_holder(strip.0)
                         .is_none_or(|holder| holder == self.writer)
@@ -381,10 +381,14 @@ impl Client<'_> {
             );
         }
         for (member, &strip) in group.members.iter().zip(&scope.strips) {
-            // Mute restoration can expose this level. Do not exceed the
+            // A restore can expose or write this level. Do not exceed the
             // operator's cap in either direction.
-            self.policy.allow_unmute_at(strip, member.fader.value)?;
-            group.can_mute &= self.policy.allow_mute(strip).is_ok();
+            if self.policy.allow_mute(strip).is_ok() {
+                self.policy.allow_unmute_at(strip, member.fader.value)?;
+            } else {
+                self.policy.allow_fader(strip, member.fader.value)?;
+                group.can_mute = false;
+            }
         }
         group.can_mute &= group.members.iter().any(|m| !m.muted);
         group.moves.retain(|m| {

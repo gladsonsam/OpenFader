@@ -55,7 +55,7 @@ In **Add device**, tap **Joined devices**.
 Each device shows what it can do, and whether it is connected or when it was last here.
 
 - Tap a device to change what it can do. **Channels** and **Sends** choose what a musician can use.
-- **Move main-mix faders**, under **Main mix**, lets a musician move the chosen channels in the main mix too, up to -10 dB.
+- **Move main-mix faders**, under **Main mix**, lets a musician move the chosen channels in the main mix too, up to -10 dB. This also covers page buttons that set levels, and groups. With a mix of their own, a musician cannot mute channels or change their settings.
 - Tap the bin next to it to remove it. It disconnects right away and loses its access. To come back, it joins with a new code, or connects again and waits until you give it access.
 
 A device that has joined before gets the same rights when it comes back, also after the computer has restarted. It does not need another code.

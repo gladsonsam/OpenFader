@@ -139,7 +139,7 @@ mixin _AppStoreLocalGroups
           destination != owner.mix.source ||
           limit is! int ||
           limit < 2 ||
-          !accessTargetAllowed(destination)) {
+          !_mixTargetAllowed(destination)) {
         return null;
       }
       final pairs = MonitorGroup.readPairs(result), token = result['token'];
@@ -198,27 +198,35 @@ mixin _AppStoreLocalGroups
   bool localGroupsCurrent(LocalGroupMenu menu) =>
       identical(menu, _localMenu) &&
       menu.owner == _localOwner &&
-      accessTargetAllowed(menu.destination);
+      _mixTargetAllowed(menu.destination);
 
   bool _eligibleLocal(Strip strip, String? partner) {
-    bool available(LayerField field) =>
-        // A group can still be muted without the right to move its faders.
+    // Linked groups require actual hardware coupling for both fields.
+    // A software pair or a shared send is insufficient.
+    bool coupled(LayerField field) =>
+        partner == null || _inputScope(strip.ch, field.name)?.native == true;
+    bool available(LayerField field, {bool readOnly = false}) =>
         _layerInputAvailable(
           strip,
           field,
           partner,
           partner != null,
-          field == LayerField.fader,
-        ) &&
-        // Linked groups require actual hardware coupling for both fields.
-        // A software pair or a shared send is insufficient.
-        (partner == null || _inputScope(strip.ch, field.name)?.native == true);
+          readOnly,
+        );
 
+    final policy = engine.clientPolicy;
+    // A group can be muted without the right to move its faders, and moved
+    // without the right to mute.
+    final open = policy?.allowsChannels != false
+        ? available(LayerField.mute) &&
+              available(LayerField.fader, readOnly: true)
+        : available(LayerField.fader) && engine.valueKnown(strip.ch, 'mute');
     if (!isMixerStripVisible(strip) ||
-        !available(LayerField.mute) ||
-        !available(LayerField.fader) ||
+        !open ||
+        !coupled(LayerField.mute) ||
+        !coupled(LayerField.fader) ||
         _presetEditingBlocked(strip.ch, 'link') ||
-        engine.clientPolicy?.allowsUnmuteAt(strip.fader) == false) {
+        policy?.allowsUnmuteAt(strip.fader) == false) {
       return false;
     }
     if (partner != null) return true;

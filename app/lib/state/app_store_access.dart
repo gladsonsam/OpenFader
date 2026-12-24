@@ -6,6 +6,7 @@ abstract interface class _AppStoreAccessContract implements AccessLimitsStore {
   bool accessFamilyAllowed(AccessFamily family);
   bool accessTargetAllowed(String target);
   bool _mixViewAllowed(String id);
+  bool _mixTargetAllowed(String target);
   bool? reviewedInputAllowed(Map? route);
   (String, String?)? _sendDestination(int slot);
   bool _accessParamAllowed(int ch, String field,
@@ -236,6 +237,12 @@ mixin _AppStoreAccess on _AppStoreContext {
               (policy.allowMainFaders || _accessParamAllowed(s.ch, 'mute')),
         );
   }
+
+  /// Whether channels can be changed in the mix [target]. Main is open for
+  /// them where only its master is locked.
+  @override
+  bool _mixTargetAllowed(String target) =>
+      target == 'main' ? _mixViewAllowed(target) : accessTargetAllowed(target);
 
   @override
   bool? reviewedInputAllowed(Map? route) {

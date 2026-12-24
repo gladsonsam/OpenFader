@@ -151,19 +151,24 @@ LayerTarget? readLayerStep(Object? raw) {
 
 class LayerActionMenu {
   final Set<String> strips;
+
+  /// Those of [strips] that can be muted.
+  final Set<String> mutes;
   final Map<String, List<LayerValue>> levels;
   final int maxSteps;
   final String? unavailable;
-  const LayerActionMenu(this.strips, this.levels, this.maxSteps) : unavailable = null;
+  const LayerActionMenu(this.strips, this.mutes, this.levels, this.maxSteps) : unavailable = null;
   const LayerActionMenu.disabled([this.unavailable = 'Actions unavailable.'])
     : strips = const {},
+      mutes = const {},
       levels = const {},
       maxSteps = 0;
 
   List<LayerTarget> choices(String strip) => [
     if (strips.contains(strip)) ...[
-      for (final muted in const [true, false])
-        (strip: strip, field: LayerField.mute, target: LayerField.mute.parse(muted)!),
+      if (mutes.contains(strip))
+        for (final muted in const [true, false])
+          (strip: strip, field: LayerField.mute, target: LayerField.mute.parse(muted)!),
       for (final level in levels[strip] ?? const <LayerValue>[])
         (strip: strip, field: LayerField.fader, target: level),
     ],

@@ -201,17 +201,14 @@ mixin _AppStoreLayerActions on _AppStoreContext, _AppStoreMixCopy, _AppStoreStri
       return const LayerActionMenu.disabled();
     }
     final eligible = keys.cast<String>().toSet().intersection(allowed);
-    final strips = {
+    final mutes = {
       for (final strip in engine.strips)
         if (eligible.contains(strip.key) && _layerInputAvailable(strip)) strip.key,
     };
-    if (strips.isEmpty || limit == 0) {
-      return const LayerActionMenu.disabled('No eligible strips.');
-    }
     final levels = <String, List<LayerValue>>{};
     for (final strip in engine.strips) {
       final key = strip.key;
-      if (!strips.contains(key) ||
+      if (!eligible.contains(key) ||
           !presets.containsKey(key) ||
           !_layerInputAvailable(strip, LayerField.fader)) {
         continue;
@@ -235,8 +232,17 @@ mixin _AppStoreLayerActions on _AppStoreContext, _AppStoreMixCopy, _AppStoreStri
       }
       levels[key] = List.unmodifiable(choices);
     }
+    // In the order of the mixer.
+    final strips = {
+      for (final strip in engine.strips)
+        if (mutes.contains(strip.key) || levels.containsKey(strip.key)) strip.key,
+    };
+    if (strips.isEmpty || limit == 0) {
+      return const LayerActionMenu.disabled('No eligible strips.');
+    }
     return LayerActionMenu(
       Set.unmodifiable(strips),
+      Set.unmodifiable(mutes),
       Map.unmodifiable(levels),
       math.min(limit, strips.length),
     );

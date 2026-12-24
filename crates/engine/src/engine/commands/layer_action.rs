@@ -60,7 +60,10 @@ impl Action {
         match &self.desired {
             Setting::Mute(_) => policy.allow_mute(strip),
             Setting::Fader(level) => policy.allow_fader(strip, level.value),
-            Setting::Pan(_) => policy.allow_strip(strip),
+            Setting::Pan(_) => {
+                policy.allow_strip(strip)?;
+                policy.allow_channel()
+            }
         }
     }
 }
@@ -177,7 +180,7 @@ impl Review {
 }
 
 impl Engine {
-    /// Only the requested writer's directly editable input strips. Being
+    /// Only the input strips whose mute or fader the writer may change. Being
     /// allowed to edit one channel never grants its stereo partner.
     fn layer_inputs(
         &self,
@@ -207,8 +210,7 @@ impl Engine {
             for index in family.first..family.first + family.count {
                 let strip = StripId(u16::try_from(index)?);
                 if (scene || provider.layer_action_target(strip))
-                    && policy.allow_direct_edit(strip, || topology.clone()).is_ok()
-                    && policy.allow_mute(strip).is_ok()
+                    && policy.allow_main_mix(strip, || topology.clone()).is_ok()
                     && self
                         .lock_holder(strip.0)
                         .is_none_or(|holder| holder == writer)
