@@ -3,6 +3,7 @@ use std::{
     ffi::OsStr,
     io::{self, Read, Write},
     process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Stdio},
+    sync::{Arc, Mutex, PoisonError, Weak},
     thread,
     time::{Duration, Instant},
 };
@@ -43,11 +44,35 @@ impl std::error::Error for SupervisorError {
     }
 }
 
+/// Sends lines to a child from any thread, between those of its owner. Does not
+/// keep the child or its stdin open.
+#[derive(Clone)]
+pub struct ChildLine(Weak<Mutex<ChildStdin>>);
+
+impl ChildLine {
+    pub fn is_open(&self) -> bool {
+        self.0.strong_count() > 0
+    }
+
+    pub fn send(&self, value: &serde_json::Value) -> io::Result<()> {
+        let stdin = self.0.upgrade().ok_or(io::ErrorKind::BrokenPipe)?;
+        send_line(&stdin, value)
+    }
+}
+
+fn send_line(stdin: &Mutex<ChildStdin>, value: &serde_json::Value) -> io::Result<()> {
+    let mut line = serde_json::to_vec(value)?;
+    line.push(b'\n');
+    let mut stdin = stdin.lock().unwrap_or_else(PoisonError::into_inner);
+    stdin.write_all(&line)?;
+    stdin.flush()
+}
+
 /// Owns a child and reaps it on drop. Stderr is discarded to avoid pipe deadlocks.
 pub struct ProcessSupervisor {
     child: Child,
     /// Closed to ask the child to end by itself.
-    stdin: Option<ChildStdin>,
+    stdin: Option<Arc<Mutex<ChildStdin>>>,
     stdout: ChildStdout,
     pending: Vec<u8>,
 }
@@ -81,7 +106,7 @@ impl ProcessSupervisor {
         }
         Ok(Self {
             child,
-            stdin: Some(stdin),
+            stdin: Some(Arc::new(Mutex::new(stdin))),
             stdout,
             pending: Vec::new(),
         })
@@ -91,14 +116,16 @@ impl ProcessSupervisor {
     pub fn send(&mut self, value: &serde_json::Value) -> io::Result<()> {
         let stdin = self
             .stdin
-            .as_mut()
+            .as_ref()
             .ok_or_else(|| io::Error::from(io::ErrorKind::BrokenPipe))?;
-        // In one piece: the child never reads half a command for long.
-        let mut line = serde_json::to_vec(value)?;
-        line.push(b'\n');
-        stdin.write_all(&line)?;
-        stdin.flush()
+        send_line(stdin, value)
     }
+
+    /// For lines that cannot wait for the owner.
+    pub fn line(&self) -> ChildLine {
+        ChildLine(self.stdin.as_ref().map(Arc::downgrade).unwrap_or_default())
+    }
+
     /// Close the input of the child and give it until the deadline to finish
     /// what it does. Then it is killed. What it still says is thrown away.
     pub fn finish(&mut self, deadline: Instant) -> io::Result<ExitStatus> {

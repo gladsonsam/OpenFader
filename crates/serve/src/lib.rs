@@ -30,6 +30,7 @@ mod disk_look;
 pub mod engine_adapter;
 mod monitor_interrupt;
 pub mod playback_client;
+mod plugins;
 mod recorder;
 pub mod recording_annotations;
 mod session_shutdown;
@@ -955,10 +956,14 @@ async fn recorder_request(
     if part && request["op"] != "state" {
         return part_reply();
     }
-    // Whoever sees the recorder may see the markers of its takes.
-    let looks = request["command"]["action"] == "list_markers";
+    // Whoever sees the recorder may see the markers of its takes, and may make
+    // the live inserts silent.
+    let free = matches!(
+        request["command"]["action"].as_str(),
+        Some("list_markers" | "inserts_off")
+    );
     // A scan opens the audio interfaces of the computer.
-    let acts = matches!(request["op"].as_str(), Some("command" | "refresh_devices")) && !looks;
+    let acts = matches!(request["op"].as_str(), Some("command" | "refresh_devices")) && !free;
     let automatic_permit = if app.remote_audience && acts {
         let Some(permit) =
             remote_token(&app, &headers).and_then(|value| app.remote.access.recorder_permit(value))
@@ -970,7 +975,11 @@ async fn recorder_request(
                 ),
             );
         };
-        (request["command"]["action"] == "enter_soundcheck").then_some(permit)
+        match request["command"]["action"].as_str() {
+            Some("enter_soundcheck") => Some(permit),
+            Some("arm_insert") => Some(permit.with_microphone(&app.remote)),
+            _ => None,
+        }
     } else {
         None
     };
@@ -997,7 +1006,10 @@ async fn recorder_request(
     }
     if app.remote_audience
         && request["op"] == "command"
-        && request["command"]["action"] == "start_recording"
+        && matches!(
+            request["command"]["action"].as_str(),
+            Some("start_recording" | "arm_insert")
+        )
         && !app
             .remote
             .microphone_authorized
@@ -1035,12 +1047,63 @@ async fn recorder_request(
             request["command"]["action"].as_str(),
             Some("start_recording" | "stop" | "stop_recording")
         );
+    let command = &request["command"];
+    let take = command["args"]["take_id"].as_str().map(str::to_owned);
+    let plugins = app.plugins.as_ref().zip(take);
+    let plugins = plugins.filter(|_| request["op"] == "command");
+    let action = command["action"].as_str().unwrap_or_default().to_owned();
+    // Only the native format has more than the sound.
+    let transfer = command["args"]["transfer_name"].as_str();
+    let transfer = transfer.filter(|_| command["args"]["format"] == "native");
+    let transfer = transfer.map(str::to_owned);
+    if let (Some((plugins, take)), Some("enter_soundcheck" | "enter_manual_soundcheck")) =
+        (&plugins, command["action"].as_str())
+    {
+        if let Some(recorder) = &app.recorder {
+            plugins.prepare_take(recorder, take).await;
+        }
+    }
+    let arms = request["op"] == "command" && command["action"] == "arm_insert";
+    let live = app.plugins.clone().zip(app.recorder.clone());
+    let live = live.filter(|_| arms);
+    let mut request = request;
+    if arms {
+        // From before the plugins are loaded, which takes a while.
+        request["inserts_off_count"] = serde_json::json!(capture_client::inserts_off_count());
+    }
+    if let Some((plugins, recorder)) = &live {
+        plugins.prepare_live(recorder).await;
+    }
     let mut value = app
         .recorder
         .as_ref()
         .unwrap()
         .request_with_permit(request, automatic_permit)
         .await;
+    if let Some((plugins, recorder)) = live.filter(|_| value["ok"] == true) {
+        // The block size is known when the outputs run.
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            plugins.prepare_live(&recorder).await;
+        });
+    }
+    if value["ok"] == true {
+        if let Some((plugins, take)) = plugins {
+            let failed = match (transfer.as_deref(), &*action) {
+                (_, "delete_take") => {
+                    plugins.forget_take(&take).await;
+                    None
+                }
+                (Some(name), "export_take") => plugins.export_take(&take, name).await,
+                (Some(name), "import_take") => plugins.import_take(&take, name).await,
+                _ => None,
+            };
+            if let Some(error) = failed {
+                value["ok"] = serde_json::json!(false);
+                value["error"] = serde_json::json!(error);
+            }
+        }
+    }
     if let Some(service) = &markers {
         if is_state && value.is_object() {
             value["markers"] = service.markers();
@@ -1120,6 +1183,8 @@ async fn desktop_shutdown(
             Json(serde_json::json!({"ok":false,"error":"recorder unavailable"})),
         );
     };
+    // Before anything that takes time or can refuse to end.
+    capture_client::inserts_off_now();
     if let Some(automation) = &app.automation {
         if let Some(service) = automation.annotation_service() {
             service.finish().await;
@@ -1127,6 +1192,9 @@ async fn desktop_shutdown(
     }
     let result = recorder.request(serde_json::json!({"op":"shutdown"})).await;
     if result["ok"] == true {
+        if let Some(plugins) = &app.plugins {
+            plugins.shut_down().await;
+        }
         app.shutdown.notify_one();
         (StatusCode::OK, Json(result))
     } else {
@@ -1293,7 +1361,13 @@ async fn recorder_takes(
     AxumState(app): AxumState<AppState>,
     headers: axum::http::HeaderMap,
 ) -> impl IntoResponse {
-    recorder_request(app, headers, serde_json::json!({"op":"takes"})).await
+    let plugins = app.plugins.clone();
+    let (status, Json(mut value)) =
+        recorder_request(app, headers, serde_json::json!({"op":"takes"})).await;
+    if let Some(plugins) = plugins {
+        plugins.mark_takes(&mut value).await;
+    }
+    (status, Json(value))
 }
 async fn recorder_command(
     AxumState(app): AxumState<AppState>,
@@ -1406,6 +1480,7 @@ struct AppState {
     engine: Arc<openfader_engine::Engine>,
     static_dir: Option<Arc<PathBuf>>,
     recorder: Option<recorder::Recorder>,
+    plugins: Option<plugins::Plugins>,
     automation: Option<automation::Automation>,
     recorder_token: Option<Arc<String>>,
     desktop_instance: Option<Arc<String>>,
@@ -1843,6 +1918,11 @@ fn client_routes() -> Router<AppState> {
             axum::routing::post(recorder_command)
                 .layer(axum::extract::DefaultBodyLimit::max(256 * 1024)),
         )
+        .route("/api/recorder/v1/plugins", get(plugins::state))
+        .route(
+            "/api/recorder/v1/plugins/command",
+            axum::routing::post(plugins::command),
+        )
 }
 fn remote_router(app: AppState) -> Router {
     Router::new()
@@ -2041,6 +2121,10 @@ pub async fn run_with_full(
     } else {
         None
     };
+    let plugins = recorder
+        .as_ref()
+        .and_then(|_| recorder::data_dir())
+        .map(plugins::Plugins::start);
     let desktop_instance = std::env::var("OPENFADER_DESKTOP_INSTANCE")
         .ok()
         .map(Arc::new);
@@ -2135,6 +2219,7 @@ pub async fn run_with_full(
         static_dir,
         sim_only: opts.sim_only,
         recorder,
+        plugins: plugins.clone(),
         automation,
         recorder_token,
         desktop_instance,
@@ -2211,6 +2296,9 @@ pub async fn run_with_full(
     remote.access.close();
     stop_listener(remote.web_listener.lock().await.take()).await;
     stop_listener(remote.listener.lock().await.take()).await;
+    if let Some(plugins) = plugins {
+        plugins.shut_down().await;
+    }
     result?;
     Ok(())
 }
@@ -2519,6 +2607,7 @@ mod remote_router_tests {
             static_dir: None,
             sim_only: true,
             recorder: None,
+            plugins: None,
             automation: None,
             recorder_token: Some(Arc::new(MASTER.into())),
             desktop_instance: None,
@@ -2600,6 +2689,7 @@ mod remote_router_tests {
         let app = AppState {
             sim_only: true,
             recorder: Some(recorder::Recorder::start(root.clone(), engine.clone())),
+            plugins: None,
             automation: None,
             engine,
             static_dir: None,

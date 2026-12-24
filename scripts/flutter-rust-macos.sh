@@ -21,8 +21,8 @@ for arch in $ARCHS; do
   esac
   env SDKROOT="$mac_sdk" MACOSX_DEPLOYMENT_TARGET=11.0 cargo build --locked \
     --manifest-path "$repo_root/Cargo.toml" -p openfader-flutter-bridge \
-    -p openfader-audio -p openfader-serve -p openfader-cli --lib \
-    --bin openfader-capture-helper --bin openfader-serve --bin openfader-cli \
+    -p openfader-audio -p openfader-plugins -p openfader-serve -p openfader-cli --lib \
+    --bin openfader-capture-helper --bin openfader-plugin-host --bin openfader-serve --bin openfader-cli \
     --target "$target" --profile "$cargo_profile"
   libraries+=("$CARGO_TARGET_DIR/$target/$profile/libopenfader_flutter_bridge.dylib")
   targets+=("$target")
@@ -35,7 +35,7 @@ xcrun install_name_tool -id '@rpath/libopenfader_flutter_bridge.dylib' "$library
 /usr/bin/codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" "$library"
 
 mkdir -p "$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/MacOS"
-for executable in openfader-capture-helper openfader-serve openfader-cli; do
+for executable in openfader-capture-helper openfader-plugin-host openfader-serve openfader-cli; do
   binaries=()
   for target in "${targets[@]}"; do
     binaries+=("$CARGO_TARGET_DIR/$target/$profile/$executable")
@@ -43,7 +43,10 @@ for executable in openfader-capture-helper openfader-serve openfader-cli; do
   helper="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/MacOS/$executable"
   xcrun lipo -create "${binaries[@]}" -output "$helper"
   if [ "$CODE_SIGNING_ALLOWED" = YES ]; then
-    /usr/bin/codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" --options runtime --entitlements "$PROJECT_DIR/Runner/Host.entitlements" "$helper"
+    entitlements=Host
+    # Plugins are signed by their makers, so this program alone may load them.
+    if [ "$executable" = openfader-plugin-host ]; then entitlements=PluginHost; fi
+    /usr/bin/codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" --options runtime --entitlements "$PROJECT_DIR/Runner/$entitlements.entitlements" "$helper"
   fi
 done
 

@@ -43,11 +43,13 @@ class ConsoleBusyBar extends StatelessWidget {
 /// message that is too long for it.
 class ConsoleStatusLine extends StatelessWidget {
   final String? message;
+  final ConsoleTextRole role;
   final ConsoleTextTone tone;
   final EdgeInsets padding;
   const ConsoleStatusLine(
     this.message, {
     super.key,
+    this.role = ConsoleTextRole.controlLabel,
     this.tone = ConsoleTextTone.warning,
     this.padding = EdgeInsets.zero,
   });
@@ -67,7 +69,7 @@ class ConsoleStatusLine extends StatelessWidget {
     return Padding(
       padding: padding,
       child: SizedBox(
-        height: heightOf(context),
+        height: heightOf(context, role),
         child: AnimatedSwitcher(
           duration: MediaQuery.disableAnimationsOf(context)
               ? Duration.zero
@@ -83,7 +85,7 @@ class ConsoleStatusLine extends StatelessWidget {
                   builder: (context, box) {
                     final style = consoleTextStyle(
                       context,
-                      ConsoleTextRole.controlLabel,
+                      role,
                       tone: tone,
                     ).copyWith(height: _lineHeight);
                     final painter = TextPainter(

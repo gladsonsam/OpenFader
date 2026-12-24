@@ -1,0 +1,42 @@
+[package]
+name = "openfader-plugins"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["host"]
+# Loading plugins. Without it the crate is only the audio link and the types.
+host = ["dep:clap-sys", "dep:vst3", "dep:libloading", "dep:core-foundation-sys", "dep:x11-dl"]
+
+[[bin]]
+name = "openfader-plugin-host"
+path = "src/bin/openfader-plugin-host.rs"
+required-features = ["host"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))'.dependencies]
+clap-sys = { version = "=0.6.0", optional = true }
+vst3 = { version = "=0.3.0", optional = true }
+rtrb = "=0.4.1"
+
+[target.'cfg(any(target_os = "windows", target_os = "linux"))'.dependencies]
+libloading = { version = "0.9", optional = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation-sys = { version = "0.8.7", optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+x11-dl = { version = "2.21", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_Debug", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+
+[lints]
+workspace = true

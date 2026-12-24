@@ -577,6 +577,7 @@ mod tests {
         (
             AppState {
                 automation: None,
+                plugins: None,
                 engine: openfader_engine::Engine::new(Default::default()),
                 static_dir: None,
                 sim_only: true,

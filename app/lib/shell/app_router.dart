@@ -13,6 +13,7 @@ import '../core/client_policy.dart';
 import '../core/held_pointers.dart';
 import '../core/in_sight.dart';
 import '../core/screen_awake.dart';
+import '../core/plugin_access.dart';
 import '../core/wifi_net.dart';
 import '../core/join_link.dart';
 import '../boot/browser_place.dart';
@@ -89,6 +90,8 @@ import '../screens/routing.dart';
 import '../screens/recorder.dart';
 import 'recorder_buttons.dart';
 import 'recorder_store.dart';
+import 'plugin_access.dart';
+import 'remote_insert_stop.dart';
 import '../screens/scenes.dart';
 import '../core/prepared_transfer.dart';
 import '../widgets/prepared_show.dart';
@@ -111,6 +114,7 @@ import 'fx_store.dart';
 import 'join_host_store.dart';
 import 'debug_store.dart';
 import 'console_controls_store.dart';
+import 'stop_over_dialogs.dart';
 import 'undo_keys.dart';
 
 /// Takes the place of a last view without a movement.
@@ -279,6 +283,17 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _recorder,
     () => widget.api is HostTransport && !_recorderClosed,
   );
+  late final _plugins = startPlugins(_host, _recorder);
+  late final RemoteInsertStop? _remoteStop = switch (_host) {
+    final host? when _plugins == null => RemoteInsertStop(host, _recorder),
+    _ => null,
+  };
+  InsertStop? get _insertStop => _plugins ?? _remoteStop;
+  HostTransport? get _host =>
+      widget.api is HostTransport ? widget.api as HostTransport : null;
+
+  /// The recorder track of the open channel, where it can have plugins.
+  final _pluginTrack = ValueNotifier<int?>(null);
   ShellJoinHostStore? _joinHost;
 
   /// The windows that show one page each, next to this one.
@@ -595,6 +610,19 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             transport == 'playing' ||
             transport == 'paused';
         final soundcheck = state['input_mode'] == 'soundcheck';
+        final inserts = state['inserts'];
+        if (inserts is Map &&
+            (inserts['running'] == true || inserts['pending'] == true)) {
+          if (!mounted) return false;
+          final sure = await showConsoleConfirmation(
+            context,
+            title: 'Turn off live inserts?',
+            message: 'They go silent when OpenFader quits.',
+            confirmLabel: 'Quit',
+            danger: true,
+          );
+          if (!sure || !mounted) return false;
+        }
         final devices = await _recorder.devicesHere();
         final lose = switch (devices) {
           0 => '',
@@ -1813,6 +1841,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   Future<void> _tick() async {
     if (_desktopQuitting) return;
     try {
+      // First: a mixer in trouble must not hide the key that stops the inserts.
+      _plugins?.tick();
+      _remoteStop?.tick();
+      if (_host != null) {
+        _recorder.tick(workspaceOpen: !_showStart && _tab == AppTab.recorder);
+      }
       _restWhenAway();
       ScreenAwake.instance.use(
         this,
@@ -1855,7 +1889,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       );
       _lookForHost();
       if (widget.api is HostTransport) {
-        _recorder.tick(workspaceOpen: !_showStart && _tab == AppTab.recorder);
+        if (_tab == AppTab.channel) _followPluginTrack();
       }
       _joinHost?.tick();
       _tellWaiting();
@@ -1871,6 +1905,16 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   void _addressTyped(String place) {
     if (mounted && !_showStart && !_choosingRole) _openTyped(place);
+  }
+
+  void _followPluginTrack() {
+    final store = widget.store;
+    final strip = store.engine.strips
+        .where((strip) => strip.key == store.stripKey)
+        .firstOrNull;
+    _pluginTrack.value = strip == null
+        ? null
+        : _plugins?.trackOf(_recorder.state, _recorder.takes, strip.ch);
   }
 
   @override
@@ -1918,6 +1962,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _debug.dispose();
     _consoleControls.dispose();
     _recorderButtons.dispose();
+    _plugins?.dispose();
+    _remoteStop?.dispose();
+    _pluginTrack.dispose();
     _recorder.dispose();
     openedJoinLink.removeListener(_takeJoinLink);
     _joinHost?.dispose();
@@ -2880,8 +2927,72 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     onPopInvokedWithResult: (didPop, _) {
       if (!didPop) _systemBack();
     },
-    child: _screen(context),
+    child: _withStopBar(_screen(context)),
   );
+
+  /// The toolbar has the key to stop live inserts. Where it is not on screen
+  /// a bar takes its place.
+  Widget _withStopBar(Widget screen) {
+    final stop = _insertStop;
+    if (stop == null) return screen;
+    final recorderHasKey = RecorderPage.hasStopKey(context);
+    return StopOverDialogs(
+      live: stop.live,
+      stopKey: stop.stopKey,
+      child: ListenableBuilder(
+        // Every change of the personal mix comes with one of the connection or a
+        // rebuild of the shell.
+        listenable: Listenable.merge([stop.live, _mixer, _conn]),
+        child: Expanded(child: screen),
+        builder: (context, screen) => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (stop.live.value &&
+                !_toolbarHasStop(context) &&
+                !(recorderHasKey && _recorderOpen))
+              Material(
+                key: const ValueKey('stop live inserts'),
+                color: ConsolePalette.of(context).background,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppDesign.spaceMd,
+                    AppDesign.spaceSm,
+                    AppDesign.spaceMd,
+                    0,
+                  ),
+                  child: stop.stopBar(),
+                ),
+              )
+            else
+              const SizedBox.shrink(key: ValueKey('stop live inserts')),
+            screen!,
+          ],
+        ),
+      ),
+    );
+  }
+
+  bool get _recorderOpen =>
+      _tab == AppTab.recorder &&
+      !_showStart &&
+      !_personalMix.active &&
+      !_choosingRole;
+
+  /// A narrow toolbar would have no readout left beside the key.
+  bool _toolbarHasStop(BuildContext context) =>
+      _toolbarOpen &&
+      (_sideToolbar ||
+          MediaQuery.sizeOf(context).width >= AppDesign.phoneBreakpoint);
+
+  bool get _toolbarOpen =>
+      !_showStart &&
+      !_personalMix.active &&
+      !_choosingRole &&
+      _tab != AppTab.recorder &&
+      // Other keys take the place of the toolbar then, on every page.
+      !_mixer.edit.active &&
+      !_mixer.choice.active &&
+      (_tab != AppTab.mixer || _lastView == null || !_needsMixer(_tab));
 
   Widget _screen(BuildContext context) {
     final store = widget.store;
@@ -3488,6 +3599,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       _fxReadout,
       _channelFocus,
       _recorder,
+      _insertStop?.live,
     ]),
     builder: (context, _) {
       final compact =
@@ -3563,6 +3675,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             if (_monitor.offered) OscillatorStopKey(_monitor, margin: margin),
           ],
         ),
+        alert: _toolbarHasStop(context) && _insertStop?.live.value == true
+            ? _insertStop?.stopKey()
+            : null,
         compact: compact,
         actions: _barActions(context),
         onHome: () =>
@@ -3940,6 +4055,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         place: _recorderPlace,
         store: _recorder,
         nativeStore: _scenes,
+        plugins: _plugins,
+        insertStop: _insertStop,
         onMixer: () => _go(AppTab.mixer),
         mixerName: _mixer.noMixer ? '' : _mixer.connectionDisplayName,
         mixerTrouble: _linkTrouble,
@@ -3967,19 +4084,30 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                 controlFocus: _channelFocus,
                 store: store,
               )
-            : _withShared(ChannelPage(
-                key: ValueKey((
-                  store.bank,
-                  store.engine.driver,
-                  store.connectionEpoch,
-                )),
-                stripKey: store.stripKey,
-                store: store,
-                mixerControls: _processingMixerControls(),
-                rail: !_sideToolbar,
-                controlFocus: _channelFocus,
-                onChannelStep: _mixer.moveProcessingSelection,
-                strips: () => _mixer.namedStrips,
+            : _withShared(ValueListenableBuilder(
+                valueListenable: _pluginTrack,
+                builder: (context, track, _) => ChannelPage(
+                  key: ValueKey((
+                    store.bank,
+                    store.engine.driver,
+                    store.connectionEpoch,
+                  )),
+                  stripKey: store.stripKey,
+                  store: store,
+                  mixerControls: _processingMixerControls(),
+                  rail: !_sideToolbar,
+                  controlFocus: _channelFocus,
+                  onChannelStep: _mixer.moveProcessingSelection,
+                  strips: () => _mixer.namedStrips,
+                  onPlugins: track == null
+                      ? null
+                      : () => _plugins?.openTrack(
+                          context,
+                          _recorder.state,
+                          _recorder.takes,
+                          track,
+                        ),
+                ),
               )),
       AppTab.scenes => U4ScenesPage(
         store: _scenes,

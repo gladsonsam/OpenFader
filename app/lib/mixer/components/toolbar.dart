@@ -33,6 +33,9 @@ class MixerToolbar extends StatelessWidget {
   /// Keys that are there while something runs or waits. They stand beside the
   /// readout and never over it.
   final Widget? signs;
+
+  /// A key of its own while something has to be in reach.
+  final Widget? alert;
   final bool compact;
 
   /// Stacked for the sidebar in place of a bar over the strips.
@@ -54,6 +57,7 @@ class MixerToolbar extends StatelessWidget {
     this.homeLabel = 'Mixer',
     this.readoutContent,
     this.signs,
+    this.alert,
     required this.compact,
   });
 
@@ -78,12 +82,14 @@ class MixerToolbar extends StatelessWidget {
 
   List<BarItem> _items(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
-    return BarItem.fit(
-      actions.shown(
-        controller.surface.bar(rail: BarMetrics.hasSidebar(size)),
-      ),
-      BarMetrics.room(size, below: below),
+    final shown = actions.shown(
+      controller.surface.bar(rail: BarMetrics.hasSidebar(size)),
     );
+    final items = BarItem.fit(shown, BarMetrics.room(size, below: below));
+    if (!side || alert == null || items.length < 2) return items;
+    // In the sidebar the alert takes the place of the last row, so that
+    // nothing under it moves.
+    return BarItem.fit(shown, (items.length - 2).clamp(1, items.length));
   }
 
   /// While a channel is soloed there is always a key to clear it.
@@ -156,6 +162,7 @@ class MixerToolbar extends StatelessWidget {
       mark: status == null && controller.prepared
           ? const PreparedShowMark(wide: true)
           : null,
+      alert: alert,
       page: page == null ? null : still(page),
       // Without a page to choose it is two keys high. The signs take the lower
       // one, or stand beside a name over a value, which needs both.
@@ -540,6 +547,7 @@ class MixerToolbar extends StatelessWidget {
       signs: signs,
       actions: [
         // First, so that the others stay where they are.
+        ?alert,
         if (_soloShows(context)) _key(BarItem.solo),
         for (final item in _items(context)) _key(item),
       ],
@@ -596,6 +604,9 @@ class MixerSideFrame extends StatelessWidget {
   /// As in [MixerBarFrame], in a row of its own.
   final Widget? mark;
 
+  /// As in [MixerToolbar], in a row of its own.
+  final Widget? alert;
+
   /// Over the readout, where there is a choice of pages.
   final Widget? page;
   final Widget readout;
@@ -606,6 +617,7 @@ class MixerSideFrame extends StatelessWidget {
     this.homeIcon,
     required this.keys,
     this.mark,
+    this.alert,
     this.page,
     required this.readout,
   });
@@ -629,6 +641,7 @@ class MixerSideFrame extends StatelessWidget {
               keys.length > 1 ? keys.last : const _NoKey(),
             ],
           ),
+        ?alert,
         ?mark,
         // Notices lie here, so that every key stays free.
         ConsoleNoticeSlot(

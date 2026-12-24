@@ -611,6 +611,15 @@ fn recorder_command(id: &str, request: &Value) -> anyhow::Result<Value> {
     let args = &request["args"];
     let action = text(args, "action")?;
     anyhow::ensure!(action.len() <= 128, "Recorder action is too long");
+    // A person has to say yes to these. Turning off is always possible.
+    anyhow::ensure!(
+        action != "arm_insert",
+        "Live inserts can only be turned on in the app."
+    );
+    anyhow::ensure!(
+        action != "set_insert_level",
+        "The level of a live insert can only be changed in the app."
+    );
     anyhow::ensure!(
         args.get("args").is_none_or(Value::is_object),
         "Recorder args must be an object"

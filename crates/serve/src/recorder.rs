@@ -267,9 +267,22 @@ impl Recorder {
         permit: Option<RecorderPermit>,
     ) -> oneshot::Receiver<Value> {
         let (tx, rx) = oneshot::channel();
+        let value = ahead_of_the_queue(value);
         let _ = self.tx.send((value, tx, permit));
         rx
     }
+}
+/// The worker may be busy for seconds. Turning live inserts off does not wait
+/// for it, and a request to turn one on is void when that came after it.
+fn ahead_of_the_queue(mut request: Value) -> Value {
+    match request["command"]["action"].as_str() {
+        Some("inserts_off") => crate::capture_client::inserts_off_now(),
+        Some("arm_insert") if request["inserts_off_count"].is_null() => {
+            request["inserts_off_count"] = json!(crate::capture_client::inserts_off_count());
+        }
+        _ => {}
+    }
+    request
 }
 // A playback handoff owns only a confirmed monitor-only capture helper.
 // Keep the handle on any uncertain result; playback must not compete for ASIO.
@@ -599,6 +612,90 @@ fn write_monitor_preference(
         }),
         "Cannot save monitor configuration",
     )
+}
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+fn inserts_of(reply: &Value) -> Option<Value> {
+    reply
+        .get("inserts")
+        .filter(|value| value.is_object())
+        .cloned()
+}
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+fn inserts_run(inserts: &Option<Value>) -> bool {
+    inserts.as_ref().is_some_and(|i| i["running"] == true)
+}
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+fn monitor_runs(monitor: &Option<Value>) -> bool {
+    monitor.as_ref().is_some_and(|m| m["active"] == true)
+}
+/// Ends a take that failed. The live inserts are on the same stream and go on
+/// where [keep] is set. Otherwise the helper ends too.
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+async fn end_failed_take(
+    c: crate::capture_client::CaptureClient,
+    keep: bool,
+) -> (
+    Option<crate::capture_client::CaptureClient>,
+    Result<Value, String>,
+) {
+    if keep {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        match c.stop_recording(deadline).await {
+            Ok(ended) if ended["status"]["transport"] == "stopped" => {
+                return (Some(c), Ok(ended));
+            }
+            _ => {}
+        }
+    }
+    let ended = c.stop(Instant::now() + SAVE_TIMEOUT).await;
+    (None, ended)
+}
+/// Why this input cannot go to this output, as far as that is known without
+/// asking the helper. It has the last word.
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+fn clash(
+    device: &Option<openfader_audio::DeviceInfo>,
+    inserts: &Option<Value>,
+    input: Option<u64>,
+    output: &Value,
+) -> Option<&'static str> {
+    let (device, input, output) = (device.as_ref()?, input?, output.as_u64()?);
+    if input >= u64::from(device.input_channels) {
+        return Some("This interface does not have this input.");
+    }
+    if output >= u64::from(device.output_channels) {
+        return Some("This interface does not have this output.");
+    }
+    let returns = inserts.as_ref()?["returns"].as_array()?;
+    let mut on = returns.iter().filter(|r| r["armed"] == true);
+    on.find_map(|r| {
+        if r["input"] == input {
+            Some("This input is already on. Turn it off first.")
+        } else if r["output"] == output {
+            Some("Another input already uses this output.")
+        } else {
+            None
+        }
+    })
+}
+/// Keep what a reply about live inserts says, and return its error.
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+fn note_inserts(
+    reply: &Value,
+    inserts: &mut Option<Value>,
+    capture: &mut Option<Value>,
+    monitor: &mut Option<Value>,
+) -> Result<(), String> {
+    *inserts = inserts_of(reply);
+    *capture = reply.get("status").cloned();
+    *monitor = reply
+        .get("monitor")
+        .cloned()
+        .filter(|value| !value.is_null());
+    match reply["error"].as_str() {
+        Some(error) => Err(error.to_owned()),
+        None => Ok(()),
+    }
 }
 #[cfg(windows)]
 fn list_monitor_outputs(
@@ -1072,8 +1169,93 @@ async fn worker_with_config(
             }
         };
     }
-    // A helper that neither records nor monitors only keeps the interface
-    // busy, and with it everything that needs a stopped recorder.
+    // Live inserts: the helper with this generation was opened or taken over
+    // for them. What is on is only known by the helper and never saved.
+    let mut insert_client: Option<u64> = None;
+    let mut insert_status: Option<Value> = None;
+    let mut insert_error: Option<String> = None;
+    // The helper with this generation did not answer whether it records now.
+    let mut take_unsure: Option<u64> = None;
+    macro_rules! recording {
+        () => {
+            capture_status
+                .as_ref()
+                .is_some_and(|status| status["transport"] == "recording")
+                || take_unsure
+                    .is_some_and(|unsure| client.as_ref().is_some_and(|c| c.generation() == unsure))
+        };
+    }
+    // Nobody knows what the helper does, so all are off and every client sees
+    // why. A recording must not end because of that: its helper stays.
+    macro_rules! inserts_unanswered {
+        () => {
+            crate::capture_client::inserts_off_now();
+            insert_status = None;
+            insert_error = Some(crate::capture_client::NO_ANSWER.to_owned());
+            if !recording!() {
+                // Dropping it ends the process.
+                client = None;
+                capture_status = None;
+                monitor_status = None;
+                control_error = None;
+            }
+        };
+    }
+    // One that is still opening is cancelled, and its request is void.
+    macro_rules! void_arm {
+        () => {
+            if let Some((id, cmd, replies, task)) =
+                monitor_pending.take_if(|p| p.1["action"] == "arm_insert")
+            {
+                task.abort();
+                let error = crate::capture_client::TURNED_OFF;
+                let response = json!({"ok":false,"request_id":id,"error":error});
+                requests.insert(id, (cmd, response.clone(), None));
+                for reply in replies {
+                    let _ = reply.send(response.clone());
+                }
+            }
+        };
+    }
+    // Forget a helper that is gone, and release one without a use.
+    macro_rules! settle_inserts {
+        () => {
+            if insert_client.is_some() && insert_client != client.as_ref().map(|c| c.generation()) {
+                insert_client = None;
+                if inserts_run(&insert_status) {
+                    insert_status = None;
+                    insert_error =
+                        Some("The audio input was closed, so all live inserts are off.".to_owned());
+                }
+            } else if insert_client.is_some()
+                && !inserts_run(&insert_status)
+                && !monitor_runs(&monitor_status)
+                && !recording!()
+                && capture_status
+                    .as_ref()
+                    .is_some_and(|status| status["transport"] == "stopped")
+            {
+                insert_client = None;
+                monitor_status = None;
+                generation = generation.wrapping_add(1);
+                if let Some(c) = client.take() {
+                    match c.stop(Instant::now() + Duration::from_secs(2)).await {
+                        Ok(stopped) => {
+                            capture_error = capture_stop_error(&stopped);
+                            capture_status = Some(stopped["status"].clone());
+                        }
+                        Err(e) => {
+                            capture_status = None;
+                            capture_error = Some(e);
+                        }
+                    }
+                }
+            }
+        };
+    }
+    // A helper that neither records nor monitors nor runs live inserts only
+    // keeps the interface busy, and with it everything that needs a stopped
+    // recorder.
     macro_rules! close_idle {
         () => {
             if client.is_some()
@@ -1084,6 +1266,8 @@ async fn worker_with_config(
                 && monitor_status
                     .as_ref()
                     .is_none_or(|status| status["active"] != true)
+                && !inserts_run(&insert_status)
+                && !recording!()
             {
                 generation = generation.wrapping_add(1);
                 monitor_status = None;
@@ -1134,6 +1318,44 @@ async fn worker_with_config(
     let mut quarantine_handle: Option<soundcheck_backend::CancellationHandle> = None;
     let mut backend_deadline: Option<tokio::time::Instant> = None;
     let mut backend_overdue = false;
+    // Why no live insert can be turned on now.
+    macro_rules! insert_refusal {
+        () => {
+            if !helper.as_ref().is_some_and(|path| path.is_file()) {
+                Some("Recording helper missing. Check the desktop installation.")
+            } else if quarantined
+                || backend_task.is_some()
+                || root.join("routing-journal.json").exists()
+                || root.join("manual-routing-pending").exists()
+                || cached_backend.as_ref().is_some_and(|(state, _)| {
+                    state.input_mode != "live" || state.transport != "stopped"
+                })
+            {
+                Some("Stop playback and return to the live inputs first.")
+            } else if selected.is_none() {
+                Some("Select an audio interface first.")
+            } else if selected.as_ref().is_some_and(|d| d.output_channels == 0) {
+                Some("This audio interface has no outputs.")
+            } else if pending.is_some() {
+                Some("The recording is starting. Try again in a moment.")
+            } else if monitor_pending
+                .as_ref()
+                .is_some_and(|p| p.1["action"] == "arm_insert")
+            {
+                Some("Another live insert is starting. Try again in a moment.")
+            } else if monitor_pending.is_some() || monitor_runs(&monitor_status) {
+                Some("Stop input monitoring before you turn on live inserts.")
+            } else if insert_client.is_none()
+                && capture_status
+                    .as_ref()
+                    .is_some_and(|status| status["transport"] == "recording")
+            {
+                Some("Opening the outputs could interrupt the recording. Turn on a live insert before you record, or stop the recording first.")
+            } else {
+                None
+            }
+        };
+    }
     let mut rx_open = true;
     let mut guard_poll = tokio::time::interval(Duration::from_millis(80));
     guard_poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -1203,7 +1425,7 @@ async fn worker_with_config(
         // polling. A running helper is polled independently of the UI.
         // The same finds the end of a recording that nobody watches.
         let monitor_health = (client.is_some()
-            && (monitor_pref.is_some() || recording)
+            && (monitor_pref.is_some() || insert_client.is_some() || recording)
             && !shutting_down)
             .then_some(monitor_health_at);
         let playback_guard = backend.as_ref().and_then(|b| b.active_playback_guard());
@@ -1434,7 +1656,30 @@ async fn worker_with_config(
             },
             completion = async { (&mut monitor_pending.as_mut().unwrap().3).await }, if monitor_pending.is_some() => {
                 let (id, cmd, replies, _) = monitor_pending.take().unwrap();
+                let arms = cmd["action"] == "arm_insert";
                 let response = match completion {
+                    Ok(Ok((c, payload))) if arms => {
+                        insert_client = Some(c.generation());
+                        client = Some(c);
+                        let result = note_inserts(
+                            &payload,
+                            &mut insert_status,
+                            &mut capture_status,
+                            &mut monitor_status,
+                        );
+                        settle_inserts!();
+                        match result {
+                            Ok(()) => json!({"ok":true,"request_id":id,"error":null}),
+                            Err(error) => json!({"ok":false,"request_id":id,"error":error}),
+                        }
+                    }
+                    other if arms => {
+                        let error = match other { Ok(Err(e)) => e, Err(e) => e.to_string(), _ => unreachable!() };
+                        if crate::capture_client::ended_all(&error) {
+                            insert_error = Some(error.clone());
+                        }
+                        json!({"ok":false,"request_id":id,"error":error})
+                    }
                     Ok(Ok((c, payload))) => {
                         monitor_status = payload.get("monitor").cloned().filter(|value| !value.is_null());
                         let error = payload["error"].as_str().map(str::to_owned);
@@ -1557,9 +1802,7 @@ async fn worker_with_config(
                     && capture_status
                         .as_ref()
                         .is_some_and(|status| status["transport"] == "stopped")
-                    && monitor_status
-                        .as_ref()
-                        .is_some_and(|status| status["active"] == true)))
+                    && (monitor_runs(&monitor_status) || inserts_run(&insert_status))))
             && cached_backend
                 .as_ref()
                 .is_none_or(|(state, _)| state.input_mode == "live")
@@ -1657,6 +1900,10 @@ async fn worker_with_config(
                 }
                 Ok(s) => match request["op"].as_str().unwrap_or("") {
                     "shutdown" => {
+                        void_arm!();
+                        if insert_client.is_some() {
+                            crate::capture_client::inserts_off_now();
+                        }
                         let answer = if backend_task.is_some()
                             || pending.is_some()
                             || monitor_pending.is_some()
@@ -1714,11 +1961,15 @@ async fn worker_with_config(
                         answer
                     }
                     "monitor_status" => {
-                        if let Some(c) = &client {
+                        let checked = if let Some(c) = &client {
                             match c.status_soft(Instant::now() + Duration::from_secs(2)).await {
                                 Ok(v) => {
+                                    if insert_client == Some(c.generation()) {
+                                        insert_status = inserts_of(&v);
+                                    }
                                     let mut status = v["status"].clone();
                                     control_error = None;
+                                    take_unsure = None;
                                     if let Some(object) = status.as_object_mut() {
                                         object.remove("monitor");
                                     }
@@ -1727,10 +1978,10 @@ async fn worker_with_config(
                                     {
                                         // Same finalization as the UI state path.
                                         if let Some(c) = client.take() {
-                                            match c
-                                                .stop(Instant::now() + SAVE_TIMEOUT)
-                                                .await
-                                            {
+                                            let keep = inserts_run(&insert_status);
+                                            let (kept, ended) = end_failed_take(c, keep).await;
+                                            client = kept;
+                                            match ended {
                                                 Ok(stopped) => {
                                                     capture_error = capture_stop_error(&stopped)
                                                         .or_else(|| {
@@ -1769,13 +2020,20 @@ async fn worker_with_config(
                                         // Keep the session and last confirmed state;
                                         // a later correlated status drains the late reply.
                                         control_error = Some(e.clone());
+                                        if insert_client == Some(c.generation())
+                                            && inserts_run(&insert_status)
+                                        {
+                                            inserts_unanswered!();
+                                        }
                                         json!({"ok":false,"error":e})
                                     }
                                 }
                             }
                         } else {
                             json!({"ok":true})
-                        }
+                        };
+                        settle_inserts!();
+                        checked
                     }
                     "state" => {
                         if let Some(b) = backend.as_mut() {
@@ -1787,10 +2045,14 @@ async fn worker_with_config(
                         if let Some(c) = &client {
                             match c.status().await {
                                 Ok(v) => {
+                                    if insert_client == Some(c.generation()) {
+                                        insert_status = inserts_of(&v);
+                                    }
                                     let mut status = v["status"].clone();
                                     monitor_status =
                                         v.get("monitor").cloned().filter(|value| !value.is_null());
                                     control_error = None;
+                                    take_unsure = None;
                                     if let Some(object) = status.as_object_mut() {
                                         object.remove("monitor");
                                     }
@@ -1799,10 +2061,10 @@ async fn worker_with_config(
                                     {
                                         // Failed capture must release its stream before recovery.
                                         if let Some(c) = client.take() {
-                                            match c
-                                                .stop(Instant::now() + SAVE_TIMEOUT)
-                                                .await
-                                            {
+                                            let keep = inserts_run(&insert_status);
+                                            let (kept, ended) = end_failed_take(c, keep).await;
+                                            client = kept;
+                                            match ended {
                                                 Ok(stopped) => {
                                                     capture_error = capture_stop_error(&stopped)
                                                         .or_else(|| {
@@ -1837,10 +2099,16 @@ async fn worker_with_config(
                                         // Recoverable IPC timeout: keep the session
                                         // and last confirmed state for the retry path.
                                         control_error = Some(e);
+                                        if insert_client == Some(c.generation())
+                                            && inserts_run(&insert_status)
+                                        {
+                                            inserts_unanswered!();
+                                        }
                                     }
                                 }
                             }
                         }
+                        settle_inserts!();
                         #[cfg(windows)]
                         if monitor_scan.is_none()
                             && !monitor_scan_started
@@ -1892,7 +2160,7 @@ async fn worker_with_config(
                             let names = mapping_descriptor
                                 .map(|descriptor| descriptor.channel_names.clone())
                                 .unwrap_or_default();
-                            let names = if client.is_some() {
+                            let names = if client.is_some() && insert_client.is_none() {
                                 active_capture_names.clone()
                             } else if !capture_channel_names.is_empty() || names.is_empty() {
                                 capture_channel_names.clone()
@@ -1903,6 +2171,13 @@ async fn worker_with_config(
                                 "capture_sources".into(),
                                 json!(mapping_descriptor
                                     .map(|descriptor| &descriptor.capture_sources)
+                                    .cloned()
+                                    .unwrap_or_default()),
+                            );
+                            o.insert(
+                                "capture_strip_ids".into(),
+                                json!(mapping_descriptor
+                                    .map(|descriptor| &descriptor.capture_strip_ids)
                                     .cloned()
                                     .unwrap_or_default()),
                             );
@@ -2077,7 +2352,30 @@ async fn worker_with_config(
                                 serde_json::to_value(&monitor_outputs).unwrap_or(json!([])),
                             );
                             o.insert("monitor_outputs_error".into(), json!(monitor_outputs_error));
-                            o.insert("monitor_pending".into(), json!(monitor_pending.is_some()));
+                            let arming = monitor_pending
+                                .as_ref()
+                                .is_some_and(|p| p.1["action"] == "arm_insert");
+                            o.insert(
+                                "monitor_pending".into(),
+                                json!(monitor_pending.is_some() && !arming),
+                            );
+                            let mut inserts = insert_status
+                                .clone()
+                                .unwrap_or_else(|| json!(openfader_audio::InsertStatus::default()));
+                            let refusal = insert_refusal!();
+                            // The helper says with this why all of them ended.
+                            let ended = inserts["reason"].take();
+                            inserts["error"] = match &insert_error {
+                                Some(error) => json!(error),
+                                None => ended,
+                            };
+                            inserts["available"] = json!(refusal.is_none());
+                            inserts["reason"] = json!(refusal);
+                            // Every client keeps the way to turn them off while
+                            // the helper has not said whether one is on.
+                            let unknown = insert_client.is_some() && insert_status.is_none();
+                            inserts["pending"] = json!(arming || unknown);
+                            o.insert("inserts".into(), inserts);
                             o.insert("monitor_config_error".into(), json!(monitor_config_error));
                             o.insert("disk_free_bytes".into(), json!(disk_free_bytes));
                             o.insert("take_storage_id".into(), json!(measured_take));
@@ -2128,7 +2426,11 @@ async fn worker_with_config(
                             close_meter!();
                             close_idle!();
                         }
-                        if let Some(rx) = &scan {
+                        // One that is opening keeps the interface it was asked for.
+                        let opening = monitor_pending
+                            .as_ref()
+                            .is_some_and(|p| p.1["action"] == "arm_insert");
+                        if let Some(rx) = scan.as_ref().filter(|_| !opening) {
                             match rx.try_recv() {
                                 Ok(Ok(found)) => {
                                     devices = found;
@@ -2210,6 +2512,7 @@ async fn worker_with_config(
                             }
                         }
                         let transport_active = pending.is_some()
+                            || opening
                             || client.is_some()
                             || backend_task.is_some()
                             || cached_backend
@@ -2232,9 +2535,17 @@ async fn worker_with_config(
                                 soundcheck_reason = backend.unavailable_reason();
                             }
                         }
-                        if transport_active && request["op"] == "refresh_devices" {
-                            scan_error = Some("Stop capture or playback and return to live before refreshing audio interfaces".into());
-                        }
+                        // Only the answer to this request says it. The list and
+                        // what the last search found stay as they are.
+                        let refusal = if !transport_active || request["op"] != "refresh_devices" {
+                            None
+                        } else if opening {
+                            Some("A live insert is starting. Try again in a moment.")
+                        } else if inserts_run(&insert_status) && !recording!() {
+                            Some("Turn off the live inserts first.")
+                        } else {
+                            Some("Stop capture or playback and return to live before refreshing audio interfaces")
+                        };
                         if scan.is_none()
                             && !transport_active
                             && (!scan_started || request["op"] == "refresh_devices")
@@ -2266,7 +2577,8 @@ async fn worker_with_config(
                             scan = Some(rx);
                             scan_error = None;
                         }
-                        json!({"devices":devices, "scan_pending":scan.is_some(), "scan_error":scan_error})
+                        let error = refusal.or(scan_error.as_deref());
+                        json!({"devices":devices, "scan_pending":scan.is_some(), "scan_error":error})
                     }
                     "takes" if disk_silent => json!({"error":disk_look::SILENT}),
                     "takes" => {
@@ -2280,6 +2592,12 @@ async fn worker_with_config(
                     }
                     "command" => {
                         let cmd = &request["command"];
+                        // That of an insert is looked at when it is turned on.
+                        let (arm_permit, permit) = if cmd["action"] == "arm_insert" {
+                            (permit, None)
+                        } else {
+                            (None, permit)
+                        };
                         let id = cmd["request_id"].as_str().unwrap_or("");
                         if id.is_empty() || id.len() > 128 {
                             json!({"ok":false,"request_id":cmd["request_id"],"error":"request_id must be a nonempty string of at most 128 bytes"})
@@ -2359,6 +2677,58 @@ async fn worker_with_config(
                                 let _ = reply.send(response);
                                 continue;
                             }
+                            if action == "inserts_off" {
+                                // Already done when this was asked for; this
+                                // makes sure and releases what is not used.
+                                void_arm!();
+                                insert_error = None;
+                                let mut error = None;
+                                if let Some(c) = client
+                                    .as_ref()
+                                    .filter(|c| insert_client == Some(c.generation()))
+                                {
+                                    let off = json!({"op":"inserts_off"});
+                                    let reply = c
+                                        .inserts(off, Instant::now() + Duration::from_secs(2))
+                                        .await;
+                                    let sure = match &reply {
+                                        Ok(reply) => {
+                                            let noted = note_inserts(
+                                                reply,
+                                                &mut insert_status,
+                                                &mut capture_status,
+                                                &mut monitor_status,
+                                            );
+                                            noted.is_ok() && reply["inserts"]["running"] == false
+                                        }
+                                        Err(_) => false,
+                                    };
+                                    if !sure {
+                                        let said = insert_status.take().filter(|_| reply.is_ok());
+                                        inserts_unanswered!();
+                                        if client.is_none() {
+                                            // They are off, as the user wanted.
+                                            insert_error = None;
+                                        } else {
+                                            let text = "The audio helper did not confirm that the live inserts are off. A recording is running, so it was not ended.";
+                                            if inserts_run(&said) {
+                                                insert_error = Some(text.to_owned());
+                                            }
+                                            insert_status = said;
+                                            error = Some(text);
+                                        }
+                                    }
+                                }
+                                if error.is_none() {
+                                    insert_status = None;
+                                }
+                                settle_inserts!();
+                                // Not kept: doing it again does no harm.
+                                let response =
+                                    json!({"ok":error.is_none(),"request_id":id,"error":error});
+                                let _ = reply.send(response);
+                                continue;
+                            }
                             if backend_task.is_some() {
                                 if action == "stop" {
                                     if let Some(handle) = &backend_cancel {
@@ -2411,6 +2781,206 @@ async fn worker_with_config(
                                         .is_some_and(|h| h.output_terminated())))
                             {
                                 let response = json!({"ok":false,"request_id":id,"error":"routing recovery required; wait for backend and confirmed output termination, then rebind recovery and return live"});
+                                requests.insert(
+                                    id.to_owned(),
+                                    (cmd.clone(), response.clone(), permit.clone()),
+                                );
+                                let _ = reply.send(response);
+                                continue;
+                            }
+                            if matches!(action, "arm_insert" | "disarm_insert" | "set_insert_level")
+                            {
+                                let (input, level) =
+                                    (args["input"].as_u64(), args["level_db"].as_f64());
+                                let deadline = Instant::now() + Duration::from_secs(10);
+                                let outcome: Result<(), String> = if action == "arm_insert" {
+                                    let asked = request["inserts_off_count"]
+                                        .as_u64()
+                                        .unwrap_or_else(crate::capture_client::inserts_off_count);
+                                    let refusal = if args["confirmed"] != true {
+                                        Some("Confirm the routing before you turn this on.")
+                                    } else if input.is_none() || args["output"].as_u64().is_none() {
+                                        Some("Choose an input and an output.")
+                                    } else if !level.is_some_and(|db| (-60.0..=0.0).contains(&db)) {
+                                        Some("The level must be between -60 and 0 dB.")
+                                    } else {
+                                        insert_refusal!().or_else(|| {
+                                            clash(&selected, &insert_status, input, &args["output"])
+                                        })
+                                    };
+                                    let insert = json!({
+                                        "input": input,
+                                        "output": args["output"],
+                                        "level_db": level,
+                                        "confirmed": args["confirmed"],
+                                    });
+                                    if refusal.is_none() {
+                                        insert_error = None;
+                                        // The input of the level meters is taken over.
+                                        if let Some(task) = meter_pending.take() {
+                                            task.abort();
+                                        }
+                                        if std::mem::take(&mut meter_only) {
+                                            meter_until = None;
+                                        }
+                                    }
+                                    if let Some(refusal) = refusal {
+                                        Err(refusal.into())
+                                    } else if let Some(c) = &client {
+                                        insert_client = Some(c.generation());
+                                        let permit = arm_permit.as_ref();
+                                        match c.arm_insert(&insert, asked, permit, deadline).await {
+                                            Ok(reply) => note_inserts(
+                                                &reply,
+                                                &mut insert_status,
+                                                &mut capture_status,
+                                                &mut monitor_status,
+                                            ),
+                                            Err(error) => {
+                                                if error == crate::capture_client::NO_ANSWER {
+                                                    inserts_unanswered!();
+                                                } else if crate::capture_client::ended_all(&error) {
+                                                    insert_error = Some(error.clone());
+                                                }
+                                                Err(error)
+                                            }
+                                        }
+                                    } else if let (Some(path), Some(device)) =
+                                        (helper.clone(), selected.clone())
+                                    {
+                                        generation = generation.wrapping_add(1);
+                                        let prep = crate::capture_client::CaptureClient::prepare(
+                                            path,
+                                            device,
+                                            root.clone(),
+                                            generation,
+                                            Instant::now() + Duration::from_secs(30),
+                                        );
+                                        let task = tokio::spawn(async move {
+                                            let c = prep.ready().await.map_err(|e| {
+                                                format!("The audio input could not be opened: {e}")
+                                            })?;
+                                            let deadline = Instant::now() + Duration::from_secs(10);
+                                            let reply = c
+                                                .arm_insert(
+                                                    &insert,
+                                                    asked,
+                                                    arm_permit.as_ref(),
+                                                    deadline,
+                                                )
+                                                .await?;
+                                            Ok((c, reply))
+                                        });
+                                        monitor_pending =
+                                            Some((id.to_owned(), cmd.clone(), vec![reply], task));
+                                        continue;
+                                    } else {
+                                        Err("Select an audio interface first.".into())
+                                    }
+                                } else if let Some(input) = input {
+                                    let own = client
+                                        .as_ref()
+                                        .filter(|c| insert_client == Some(c.generation()));
+                                    let command = if action == "disarm_insert" {
+                                        json!({"op":action, "input":input})
+                                    } else {
+                                        json!({"op":action, "input":input, "level_db":level})
+                                    };
+                                    match own {
+                                        Some(_)
+                                            if action == "set_insert_level" && level.is_none() =>
+                                        {
+                                            Err("The level must be between -60 and 0 dB.".into())
+                                        }
+                                        Some(c) => match c.inserts(command, deadline).await {
+                                            Ok(reply) => note_inserts(
+                                                &reply,
+                                                &mut insert_status,
+                                                &mut capture_status,
+                                                &mut monitor_status,
+                                            ),
+                                            Err(_) => {
+                                                inserts_unanswered!();
+                                                Err(crate::capture_client::NO_ANSWER.into())
+                                            }
+                                        },
+                                        None if action == "disarm_insert" => {
+                                            // Only the note why it ended is left.
+                                            if let Some(returns) = insert_status
+                                                .as_mut()
+                                                .and_then(|status| status["returns"].as_array_mut())
+                                            {
+                                                returns.retain(|r| r["input"] != input);
+                                            }
+                                            Ok(())
+                                        }
+                                        None => Err("This input is not on.".into()),
+                                    }
+                                } else {
+                                    Err("Choose an input.".into())
+                                };
+                                settle_inserts!();
+                                let response = match outcome {
+                                    Ok(()) => json!({"ok":true,"request_id":id,"error":null}),
+                                    Err(e) => json!({"ok":false,"request_id":id,"error":e}),
+                                };
+                                // A level comes many times and may be set again.
+                                if action != "set_insert_level" {
+                                    requests.insert(
+                                        id.to_owned(),
+                                        (cmd.clone(), response.clone(), permit.clone()),
+                                    );
+                                }
+                                let _ = reply.send(response);
+                                continue;
+                            }
+                            // Nothing else gets the interface while they are on.
+                            let excluded = matches!(
+                                action,
+                                "start_monitor"
+                                    | "enter_soundcheck"
+                                    | "enter_manual_soundcheck"
+                                    | "play"
+                                    | "select_device"
+                                    | "probe_output"
+                            );
+                            let needs_stop = matches!(
+                                action,
+                                "delete_take"
+                                    | "set_take_gain"
+                                    | "recover_take"
+                                    | "import_take"
+                                    | "export_take"
+                            );
+                            let excluded = excluded || needs_stop && !recording!();
+                            if excluded && insert_client.is_some() {
+                                // They may have ended since the last look.
+                                if let Some(c) = &client {
+                                    let deadline = Instant::now() + Duration::from_secs(2);
+                                    if let Ok(reply) = c.status_soft(deadline).await {
+                                        let _ = note_inserts(
+                                            &reply,
+                                            &mut insert_status,
+                                            &mut capture_status,
+                                            &mut monitor_status,
+                                        );
+                                    }
+                                }
+                                settle_inserts!();
+                            }
+                            let refusal = if monitor_pending
+                                .as_ref()
+                                .is_some_and(|p| p.1["action"] == "arm_insert")
+                                && (excluded || action == "start_recording")
+                            {
+                                Some("A live insert is starting. Try again in a moment.")
+                            } else if excluded && inserts_run(&insert_status) {
+                                Some("Turn off the live inserts first.")
+                            } else {
+                                None
+                            };
+                            if let Some(error) = refusal {
+                                let response = json!({"ok":false,"request_id":id,"error":error});
                                 requests.insert(
                                     id.to_owned(),
                                     (cmd.clone(), response.clone(), permit.clone()),
@@ -2768,8 +3338,8 @@ async fn worker_with_config(
                                     }
                                     "stop_monitor" => {
                                         resume_monitor = None;
-                                        if let Some((id, cmd, replies, task)) =
-                                            monitor_pending.take()
+                                        if let Some((id, cmd, replies, task)) = monitor_pending
+                                            .take_if(|p| p.1["action"] != "arm_insert")
                                         {
                                             task.abort();
                                             let response = json!({"ok":false,"request_id":id,"error":"monitor start cancelled"});
@@ -2792,11 +3362,7 @@ async fn worker_with_config(
                                                         value["error"].as_str().map(str::to_owned);
                                                 }
                                             }
-                                            let recording = capture_status
-                                                .as_ref()
-                                                .and_then(|status| status["transport"].as_str())
-                                                == Some("recording");
-                                            if !recording {
+                                            if !recording!() && !inserts_run(&insert_status) {
                                                 generation = generation.wrapping_add(1);
                                                 let c = client.take().unwrap();
                                                 match c
@@ -3400,6 +3966,10 @@ async fn worker_with_config(
                                                 .await
                                             {
                                                 Err(error) => {
+                                                    // It may start it all the same, later.
+                                                    if crate::capture_client::transport_recoverable(&error) {
+                                                        take_unsure = Some(gen);
+                                                    }
                                                     capture_error = Some(error.clone());
                                                     Err(error)
                                                 }
@@ -3493,7 +4063,13 @@ async fn worker_with_config(
                                     }
                                     if let Some((id, cmd, replies, task)) = monitor_pending.take() {
                                         task.abort();
-                                        let response = json!({"ok":false,"request_id":id,"error":"monitor start cancelled"});
+                                        let error = if cmd["action"] == "arm_insert" {
+                                            "The live insert was cancelled."
+                                        } else {
+                                            "monitor start cancelled"
+                                        };
+                                        let response =
+                                            json!({"ok":false,"request_id":id,"error":error});
                                         requests.insert(id, (cmd, response.clone(), None));
                                         for reply in replies {
                                             let _ = reply.send(response.clone());
@@ -3554,6 +4130,10 @@ async fn worker_with_config(
                                                     Err(error)
                                                 }
                                             }
+                                        } else if inserts_run(&insert_status) {
+                                            // The take has ended by itself. This
+                                            // must not take the inserts with it.
+                                            Ok(())
                                         } else {
                                             // Legacy stop stays terminal for a session
                                             // that is not recording.

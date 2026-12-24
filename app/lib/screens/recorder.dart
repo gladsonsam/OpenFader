@@ -20,6 +20,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../core/native_library.dart';
 import '../core/native_library_policy.dart';
 import '../core/native_library_store.dart';
+import '../core/plugin_access.dart';
+import '../core/plugin_rack.dart';
 import '../core/remote_access.dart';
 
 import '../ui/console.dart';
@@ -912,8 +914,22 @@ class RecorderPage extends StatefulWidget {
     required this.onMixer,
     required this.mixerName,
     this.mixerTrouble,
+    this.plugins,
+    this.insertStop,
   });
   final RecorderPlace place;
+  /// Whether the way to stop live inserts has a place beside the other keys.
+  /// Large text needs that place for the other keys.
+  static bool hasStopKey(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    return !AppDesign.landscapePhone(size) &&
+        size.width >=
+            MediaQuery.textScalerOf(context).scale(AppDesign.phoneBreakpoint);
+  }
+
+  /// Null where this device has no plugin screens.
+  final PluginAccess? plugins;
+  final InsertStop? insertStop;
   final VoidCallback onMixer;
   final String mixerName;
 
@@ -984,6 +1000,9 @@ class _RecorderPageState extends State<RecorderPage> {
   /// Record and Playback share the arrangement with their own transport controls.
   bool get _playbackView => widget.place.playback;
   set _playbackView(bool on) => widget.place.playback = on;
+
+  /// Shows the plugins of the take, or of the inputs, in place of the tracks.
+  bool _pluginsView = false;
 
   Map<String, dynamic> _snapshotLinks = {};
   late final Future<bool> _linksLoaded, _namesLoaded;
@@ -1479,6 +1498,10 @@ class _RecorderPageState extends State<RecorderPage> {
         part = _ExportPart.whole;
       }
     }
+    // The host says it of a take whose sound alone is not all.
+    final more =
+        !importing &&
+        store.takes.any((t) => t['id'] == takeId && t['more'] == true);
     final format = await showConsoleSelection<String>(
       context,
       title: importing ? 'Import take' : 'Export take',
@@ -1504,6 +1527,7 @@ class _RecorderPageState extends State<RecorderPage> {
               ),
               ConsoleSelectionOption(
                 label: 'OpenFader take folder',
+                detail: 'Exported with “To another computer”.',
                 value: 'native',
               ),
               ConsoleSelectionOption(
@@ -1528,6 +1552,12 @@ class _RecorderPageState extends State<RecorderPage> {
                 value: 'mix',
                 enabled: unheard == null || heard.isNotEmpty,
               ),
+              if (more)
+                const ConsoleSelectionOption(
+                  label: 'To another computer',
+                  detail: 'Keeps plugins, marks and gain, for OpenFader.',
+                  value: 'native',
+                ),
             ],
     );
     if (!mounted || format == null) return;
@@ -1645,7 +1675,8 @@ class _RecorderPageState extends State<RecorderPage> {
           if (format == 'mix' && unheard != null) 'tracks': heard,
         },
       );
-      if (problem != null) {
+      // A take can come in without its plugins. The error says so.
+      if (problem != null && !(importing && _takeAvailable(id))) {
         failed = true;
         // Once the recorder is heard again and copies nothing, it is done with
         // this file. What it was made from stays. A copy of another take, which
@@ -2862,6 +2893,9 @@ class _RecorderPageState extends State<RecorderPage> {
     required VoidCallback? onDevice,
     required VoidCallback? onMonitor,
     required VoidCallback? onMarker,
+
+    /// Null where there are none.
+    required VoidCallback? onPlugins,
   }) async {
     final s0 = store.state;
     final caps = s0['capabilities'] is Map
@@ -2972,6 +3006,14 @@ class _RecorderPageState extends State<RecorderPage> {
                   'Web access',
                   icon: Icons.phonelink_outlined,
                 ),
+              if (onPlugins != null)
+                _menuItem(
+                  'plugins',
+                  _pluginsView ? 'Show tracks' : 'Plugins',
+                  icon: _pluginsView
+                      ? Icons.view_stream_outlined
+                      : Icons.extension_outlined,
+                ),
               if (onDevice != null)
                 _menuItem(
                   'device',
@@ -3037,6 +3079,8 @@ class _RecorderPageState extends State<RecorderPage> {
         );
       case 'soundcheck':
         onSoundcheck?.call();
+      case 'plugins':
+        onPlugins?.call();
       case 'device':
         onDevice?.call();
       case 'monitor':
@@ -3081,7 +3125,11 @@ class _RecorderPageState extends State<RecorderPage> {
   }
 
   Widget _workspace(BuildContext context) => ListenableBuilder(
-    listenable: store,
+    listenable: Listenable.merge([
+      store,
+      widget.plugins,
+      widget.insertStop?.live,
+    ]),
     builder: (context, _) {
       final p = ConsolePalette.of(context);
       final s = store.state;
@@ -3319,6 +3367,13 @@ class _RecorderPageState extends State<RecorderPage> {
         ),
       );
       final offersSoundcheck = soundcheck || _playbackOffered;
+      // Inputs while recording is set up, a saved take in playback.
+      final hasPlugins =
+          widget.plugins?.available == true &&
+          store.connected &&
+          s['available'] == true &&
+          !recovery &&
+          (playbackView ? (take?['complete'] == true) : channels > 0);
       final modes = !playbackView && !_playbackOffered
           ? null
           : RecorderModes(
@@ -3382,6 +3437,9 @@ class _RecorderPageState extends State<RecorderPage> {
         onDevice: roomy ? openDevice : null,
         onMonitor: roomy && monitorState != null ? openMonitor : null,
         onMarker: barMarker ? null : addMarker,
+        onPlugins: hasPlugins
+            ? () => setState(() => _pluginsView = !_pluginsView)
+            : null,
       );
       final more = Builder(
         builder: (anchor) => ConsoleIconButton(
@@ -3398,6 +3456,9 @@ class _RecorderPageState extends State<RecorderPage> {
       // recording to playback.
       Widget desk(Widget title, Widget clock, Widget transport) {
         final keys = [
+          if (widget.insertStop?.live.value == true &&
+              RecorderPage.hasStopKey(context))
+            widget.insertStop!.stopKey(),
           if (barSoundcheck) soundcheckKey,
           if (store.hasMarkers && barMarker)
             SizedBox(
@@ -3791,18 +3852,38 @@ class _RecorderPageState extends State<RecorderPage> {
           if (!roomy) interface,
         ],
       );
-      final body = Padding(
-        padding: const EdgeInsets.all(AppDesign.spaceMd),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: AppDesign.spaceMd,
-          children: [
-            Expanded(child: tracks),
-            // In the bar and in More. Only what sounds now keeps its row.
-            if (!roomy || !low && monitorState?.active == true) rows,
-          ],
-        ),
-      );
+      final body = hasPlugins && _pluginsView
+          ? widget.plugins!.view(
+              PluginTarget(
+                scope: playbackView
+                    ? PluginScope.recording(take!['id'] as String)
+                    : const PluginScope.inputs(),
+                title: playbackView ? _takeName(take!) : 'Inputs',
+                channels: playbackView ? recorderChannelCount(take) : channels,
+                names: playbackView ? recorderChannelNames(take!) : names,
+                others: [
+                  if (playbackView) (const PluginScope.inputs(), 'Inputs'),
+                  for (final other in completed)
+                    if (!playbackView || other['id'] != previewId)
+                      (
+                        PluginScope.recording(other['id'] as String),
+                        _takeName(other),
+                      ),
+                ],
+              ),
+            )
+          : Padding(
+            padding: const EdgeInsets.all(AppDesign.spaceMd),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: AppDesign.spaceMd,
+              children: [
+                Expanded(child: tracks),
+                // In the bar and in More. Only what sounds now keeps its row.
+                if (!roomy || !low && monitorState?.active == true) rows,
+              ],
+            ),
+          );
 
       // Only the recorder computer can recover a take, and only once.
       final canRecover =

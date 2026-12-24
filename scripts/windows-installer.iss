@@ -82,7 +82,8 @@ begin
   Result := FileIsAvailable(ExpandConstant('{app}\openfader.exe')) and
      FileIsAvailable(ExpandConstant('{app}\openfader-serve.exe')) and
      FileIsAvailable(ExpandConstant('{app}\openfader-cli.exe')) and
-     FileIsAvailable(ExpandConstant('{app}\openfader-capture-helper.exe'));
+     FileIsAvailable(ExpandConstant('{app}\openfader-capture-helper.exe')) and
+     FileIsAvailable(ExpandConstant('{app}\openfader-plugin-host.exe'));
 end;
 
 function InitializeUninstall: Boolean;

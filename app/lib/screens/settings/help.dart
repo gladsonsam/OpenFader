@@ -2,6 +2,13 @@ part of '../settings.dart';
 
 const _repo = 'https://github.com/gladsonsam/OpenFader';
 
+/// Only computers can run plugins.
+bool get _hasPlugins =>
+    !kIsWeb &&
+    (defaultTargetPlatform == TargetPlatform.linux ||
+        defaultTargetPlatform == TargetPlatform.macOS ||
+        defaultTargetPlatform == TargetPlatform.windows);
+
 Future<void> _openSite(String url) async {
   final uri = Uri.parse(url);
   if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
@@ -64,14 +71,15 @@ class _HelpDetail extends StatelessWidget {
               'Licences & credits',
               onTap: (_) => showConsoleDialog<void>(
                 context,
-                builder: (context) => const ConsoleToolPanel(
+                builder: (context) => ConsoleToolPanel(
                   title: 'Licences & credits',
                   children: [
                     Flexible(
                       child: SingleChildScrollView(
                         child: ConsoleText(
                           'OpenFader is free and open source. The project repository contains the current licence and contributor information.\n\n'
-                          'Interface typeface: Barlow. Toolbar symbols and the OpenFader logo are vector artwork.',
+                          'Interface typeface: Barlow. Toolbar symbols and the OpenFader logo are vector artwork.'
+                          '${_hasPlugins ? '\n\nVST is a registered trademark of Steinberg Media Technologies GmbH.' : ''}',
                         ),
                       ),
                     ),

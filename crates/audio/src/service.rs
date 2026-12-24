@@ -5,7 +5,9 @@ mod mixdown;
 use mixdown::{Mixdown, Mixed};
 
 use crate::{
+    live_insert::{InsertRequest, InsertSetup, InsertStatus, InsertSwitch, LiveInserts},
     monitor::{MonitorConfig, MonitorRuntime, MonitorStatus},
+    plugin_playback::PluginPlayback,
     read_manifest, recover, ChannelLayout, DeviceInfo, TakeManifest, TakeWriter, MAX_CHANNELS,
 };
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -141,6 +143,8 @@ fn capture_segment_frames(rate: u32, layout: ChannelLayout) -> u64 {
 
 #[path = "capture_session.rs"]
 mod capture_session;
+#[doc(hidden)]
+pub use capture_session::BareCapture;
 use capture_session::{
     box_tap, monitor_status, CaptureCallback, CaptureSession, InputPeaks, RecorderSignal,
     StreamSignal,
@@ -473,11 +477,11 @@ struct Playback {
     commands: mpsc::Sender<PlaybackCommand>,
 }
 type PlaybackFrame = Option<(u64, [f32; MAX_CHANNELS])>;
-type PlaybackPacket = (u64, PlaybackFrame);
-struct PlaybackCommand {
-    epoch: u64,
-    at: u64,
-    looping: Option<(u64, u64)>,
+pub(crate) type PlaybackPacket = (u64, PlaybackFrame);
+pub(crate) struct PlaybackCommand {
+    pub(crate) epoch: u64,
+    pub(crate) at: u64,
+    pub(crate) looping: Option<(u64, u64)>,
 }
 
 struct PlaybackOutput {
@@ -501,6 +505,30 @@ struct PlaybackOutput {
     /// Follows `audible` over a few milliseconds, so that nothing clicks.
     levels: [f32; MAX_CHANNELS],
     underrun: bool,
+}
+/// Fills an output stream.
+trait OutputSource: Send + 'static {
+    fn fill<T: cpal::SizedSample + cpal::FromSample<f32>>(&mut self, output: &mut [T]);
+    /// Counts what the driver reports as lost.
+    fn dropouts(&self) -> Arc<AtomicU64> {
+        Arc::default()
+    }
+}
+impl OutputSource for (PlaybackOutput, Option<Mixdown>) {
+    fn fill<T: cpal::SizedSample + cpal::FromSample<f32>>(&mut self, output: &mut [T]) {
+        match &mut self.1 {
+            Some(mix) => self.0.render_mix(mix, output),
+            None => self.0.render(output),
+        }
+    }
+    fn dropouts(&self) -> Arc<AtomicU64> {
+        self.0.xruns.clone()
+    }
+}
+impl OutputSource for crate::live_insert::Engine {
+    fn fill<T: cpal::SizedSample + cpal::FromSample<f32>>(&mut self, output: &mut [T]) {
+        self.render(output);
+    }
 }
 impl PlaybackOutput {
     fn is_audible(tracks: u64, track: usize) -> bool {
@@ -715,7 +743,23 @@ fn playback_worker(
     playback_worker_inner(producer, dir, manifest, (at, looping), done, ready, None)
 }
 
-fn playback_worker_inner(
+/// Fade the end of a region before wrapping, and the end of the take before
+/// EOF. This avoids discontinuous sample jumps without changing the musical
+/// loop length or dropping source frames.
+pub(crate) fn edge_gain(at: u64, looping: Option<(u64, u64)>, frames: u64) -> f32 {
+    let end = looping.map_or(frames, |(_, end)| end);
+    let fade_frames = looping.map_or(256, |(start, end)| 256.min((end - start) / 2));
+    if fade_frames == 0 {
+        return 1.0;
+    }
+    let outgoing = ((end.saturating_sub(at + 1)) as f32 / fade_frames as f32).min(1.0);
+    let incoming = looping.map_or(1.0, |(start, _)| {
+        (at.saturating_sub(start) as f32 / fade_frames as f32).min(1.0)
+    });
+    outgoing.min(incoming)
+}
+
+pub(crate) fn playback_worker_inner(
     mut producer: rtrb::Producer<PlaybackPacket>,
     dir: PathBuf,
     manifest: TakeManifest,
@@ -725,6 +769,8 @@ fn playback_worker_inner(
     control: Option<(mpsc::Receiver<PlaybackCommand>, Arc<AtomicU64>)>,
 ) -> io::Result<()> {
     let audio_gain = crate::take_gain::linear(&manifest)? as f32;
+    let capacity = producer.buffer().capacity();
+    let mut plugins = PluginPlayback::new(&dir, &manifest, audio_gain, capacity);
     let (mut at, mut looping) = initial;
     let mut buffered = 0usize;
     let mut epoch = 0;
@@ -739,6 +785,7 @@ fn playback_worker_inner(
                     looping = command.looping;
                     buffered = 0;
                     eof = false;
+                    plugins.look();
                 }
             }
             if eof {
@@ -764,7 +811,20 @@ fn playback_worker_inner(
                 thread::sleep(Duration::from_millis(2));
                 continue;
             }
+            if plugins.active() {
+                let (frames, next) = plugins.step(&mut producer, epoch, at, looping, buffered)?;
+                buffered += frames;
+                at = next;
+                if buffered >= plugins.enough() {
+                    ready.store(true, Ordering::Release);
+                    if let Some((_, ready_epoch)) = &control {
+                        ready_epoch.store(epoch, Ordering::Release);
+                    }
+                }
+                continue;
+            }
             if producer.is_full() {
+                plugins.look();
                 thread::sleep(Duration::from_millis(2));
                 continue;
             }
@@ -793,20 +853,7 @@ fn playback_worker_inner(
                 let value = crate::pcm24_sample(b);
                 *sample = (value as f32 / 8_388_608.0 * audio_gain).clamp(-1.0, 1.0);
             }
-            // Fade the end of a region before wrapping, and the end of the
-            // take before EOF. This avoids discontinuous sample jumps without
-            // changing the musical loop length or dropping source frames.
-            let end = looping.map_or(manifest.frames, |(_, end)| end);
-            let fade_frames = looping.map_or(256, |(start, end)| 256.min((end - start) / 2));
-            let gain = if fade_frames == 0 {
-                1.0
-            } else {
-                let outgoing = ((end.saturating_sub(at + 1)) as f32 / fade_frames as f32).min(1.0);
-                let incoming = looping.map_or(1.0, |(start, _)| {
-                    (at.saturating_sub(start) as f32 / fade_frames as f32).min(1.0)
-                });
-                outgoing.min(incoming)
-            };
+            let gain = edge_gain(at, looping, manifest.frames);
             for sample in &mut samples[..manifest.channels as usize] {
                 *sample *= gain;
             }
@@ -829,6 +876,12 @@ fn playback_worker_inner(
     result
 }
 
+/// The output of live inserts. The stream goes first when this is dropped.
+struct Inserts {
+    _stream: cpal::Stream,
+    live: LiveInserts,
+}
+
 pub struct RecorderService {
     /// Holds the lock of the playback.
     root: PathBuf,
@@ -841,6 +894,10 @@ pub struct RecorderService {
     /// Single live input stream, kept alive while recording or monitoring.
     session: Option<CaptureSession>,
     monitor: Option<MonitorRuntime>,
+    inserts: Option<Inserts>,
+    /// How the last ones ended.
+    ended_inserts: InsertStatus,
+    insert_switch: InsertSwitch,
     last_error: Option<String>,
     last_frames: u64,
     last_xruns: u64,
@@ -875,6 +932,9 @@ impl RecorderService {
             prepared: None,
             session: None,
             monitor: None,
+            inserts: None,
+            ended_inserts: InsertStatus::default(),
+            insert_switch: InsertSwitch::default(),
             last_error: None,
             last_frames: 0,
             last_xruns: 0,
@@ -965,6 +1025,7 @@ impl RecorderService {
             || self.prepared.is_some()
             || self.session.is_some()
             || self.monitor.is_some()
+            || self.inserts.is_some()
             || self.playback.is_some()
         {
             return Err(error("stop transport before selecting a device"));
@@ -1120,6 +1181,7 @@ impl RecorderService {
 
     /// Drop the input stream and its monitor output.
     fn close_session(&mut self) {
+        self.close_inserts();
         self.monitor = None;
         if let Some(session) = self.session.take() {
             // Mark teardown before dropping so the error callback cannot
@@ -1152,6 +1214,11 @@ impl RecorderService {
         self.reopen_failed_session(
             "capture input failed; recover the take before starting monitoring",
         )?;
+        if self.inserts.as_ref().is_some_and(|i| i.live.armed()) {
+            return Err(error(
+                "Turn off the live inserts before you start monitoring.",
+            ));
+        }
         if let Some(runtime) = &self.monitor {
             // In-place gain/mute/routing changes must not reset the output or
             // hide an error from an active take.
@@ -1213,6 +1280,161 @@ impl RecorderService {
             .as_mut()
             .ok_or_else(|| error("capture session unavailable"))?
             .play()
+    }
+
+    /// The switch that turns all live inserts off at once, from any thread.
+    pub fn set_insert_switch(&mut self, switch: InsertSwitch) {
+        self.all_inserts_off();
+        self.insert_switch = switch;
+    }
+
+    pub fn insert_status(&self) -> InsertStatus {
+        match &self.inserts {
+            Some(inserts) => inserts.live.status(),
+            None => self.ended_inserts.clone(),
+        }
+    }
+
+    /// Send one input through its plugins to one output of the same device.
+    /// `stamp` is the count of the switch when the user asked for it.
+    pub fn arm_insert(&mut self, request: &InsertRequest, stamp: u32) -> io::Result<()> {
+        if self.playback.is_some() {
+            return Err(error("Stop playback before you turn on live inserts."));
+        }
+        if self.monitor.is_some() {
+            return Err(error(
+                "Stop input monitoring before you turn on live inserts.",
+            ));
+        }
+        let info = self.selected_info()?;
+        let (inputs, outputs) = (info.input_channels, info.output_channels);
+        request.check(usize::from(inputs), usize::from(outputs))?;
+        self.reopen_failed_session("The audio input failed. Stop the recording first.")?;
+        let failed = self.inserts.as_ref().is_some_and(|i| i.live.failed());
+        if self.capture.is_some() && (failed || self.inserts.is_none()) {
+            // Opening an output restarts the input on some drivers.
+            return Err(error(
+                "Opening the outputs could interrupt the recording. Turn on a live insert before you record, or stop the recording first.",
+            ));
+        }
+        if failed {
+            self.close_inserts();
+            // The input may have gone with the output.
+            self.reopen_failed_session("The audio input failed.")?;
+        }
+        if self.inserts.is_none() {
+            self.open_inserts(outputs)?;
+        }
+        let armed = match &self.inserts {
+            Some(inserts) => inserts.live.arm(request, stamp),
+            None => Err(error("The outputs are not open.")),
+        };
+        self.settle_inserts();
+        armed
+    }
+
+    fn open_inserts(&mut self, outputs: u16) -> io::Result<()> {
+        if self.session.is_none() {
+            self.open_session_with(|_| {})?;
+        }
+        let selected = self.selected_info()?.id.clone();
+        let list = self.root.join("plugins/links.json");
+        let switch = self.insert_switch.clone();
+        let session = self
+            .session
+            .as_mut()
+            .ok_or_else(|| error("The audio input is not open."))?;
+        // It has to run to take the tap.
+        session.play()?;
+        let output_failed = Arc::new(AtomicBool::new(false));
+        let rate = session.rate;
+        let (live, engine, tap) = LiveInserts::open(InsertSetup {
+            list,
+            inputs: session.channels,
+            outputs: usize::from(outputs),
+            rate,
+            together: cfg!(windows),
+            switch,
+            input_failed: session.signal.failed.clone(),
+            output_failed: output_failed.clone(),
+        })?;
+        let stream = Self::build_output_stream(&selected, rate, outputs, engine, output_failed)
+            .map_err(|e| {
+                let text = e.to_string();
+                if text.contains("sample rate") {
+                    return error(
+                        "The outputs of this interface run at another sample rate than its inputs.",
+                    );
+                }
+                error(format!(
+                    "The outputs of this interface could not be opened: {text}"
+                ))
+            })?;
+        stream.play().map_err(error)?;
+        // First, so that it is cleaned up when the input does not answer.
+        self.inserts = Some(Inserts {
+            _stream: stream,
+            live,
+        });
+        if let Err(e) = session.attach_insert(tap) {
+            self.close_inserts();
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    pub fn disarm_insert(&mut self, input: usize) -> io::Result<()> {
+        let result = match &self.inserts {
+            Some(inserts) => inserts.live.disarm(input),
+            None => {
+                self.ended_inserts.returns.retain(|r| r.input != input);
+                Ok(())
+            }
+        };
+        self.settle_inserts();
+        result
+    }
+
+    pub fn set_insert_level(&mut self, input: usize, db: f64) -> io::Result<()> {
+        match &self.inserts {
+            Some(inserts) => inserts.live.set_level(input, db),
+            None => Err(error("This input is not on.")),
+        }
+    }
+
+    /// The same as the switch, and closes the outputs if that is possible now.
+    pub fn all_inserts_off(&mut self) {
+        self.insert_switch.off();
+        self.ended_inserts = InsertStatus::default();
+        self.settle_inserts();
+    }
+
+    /// Outputs without a use are closed, but never under a running recording:
+    /// they stay open and silent until it has ended.
+    fn settle_inserts(&mut self) {
+        let idle = self.inserts.as_ref().is_some_and(|i| !i.live.armed());
+        if idle && self.capture.is_none() {
+            self.close_inserts();
+        }
+    }
+
+    /// Nothing is turned on again after this.
+    fn close_inserts(&mut self) {
+        let Some(inserts) = self.inserts.take() else {
+            return;
+        };
+        inserts.live.hush();
+        self.ended_inserts = InsertStatus {
+            running: false,
+            ..inserts.live.status()
+        };
+        drop(inserts);
+        if let Some(session) = &mut self.session {
+            if !session.signal.failed.load(Ordering::Acquire) {
+                // Without the output the tap only runs into a full ring.
+                let _ = session.detach_insert();
+            }
+        }
     }
 
     /// Stop monitoring only. Recording and the shared input stream continue.
@@ -1398,6 +1620,7 @@ impl RecorderService {
             signal: signal.clone(),
             recorder: None,
             monitor: None,
+            insert: None,
             pending_retired: None,
         };
         let err_closing = signal.closing.clone();
@@ -1770,6 +1993,7 @@ impl RecorderService {
         };
         self.last_frames = c.frames.load(Ordering::Relaxed);
         self.last_xruns = dropouts(&c.xruns, &c.stream_xruns);
+        self.settle_inserts();
         if let Err(e) = result {
             // The disk can turn out to be full or gone at the very end.
             match c.reason.load(Ordering::Acquire) {
@@ -1971,11 +2195,11 @@ impl RecorderService {
         }
         Ok(())
     }
-    fn build_playback_stream(
+    fn build_output_stream(
         device_id: &str,
         sample_rate: u32,
-        mut output: PlaybackOutput,
-        mut mix: Option<Mixdown>,
+        channels: u16,
+        mut output: impl OutputSource,
         done: Arc<AtomicBool>,
     ) -> io::Result<cpal::Stream> {
         let device = Self::host()?
@@ -1983,8 +2207,7 @@ impl RecorderService {
             .map_err(error)?
             .find(|d| d.id().is_ok_and(|i| i.to_string() == device_id))
             .ok_or_else(|| error("selected device disconnected"))?;
-        let channels = output.mask.len() as u16;
-        let dropouts = output.xruns.clone();
+        let dropouts = output.dropouts();
         ChannelLayout::new(channels)?;
         #[cfg(target_os = "macos")]
         let config = {
@@ -2033,10 +2256,7 @@ impl RecorderService {
                 device
                     .build_output_stream(
                         config,
-                        move |data: &mut [$sample], _| match &mut mix {
-                            Some(mix) => output.render_mix(mix, data),
-                            None => output.render(data),
-                        },
+                        move |data: &mut [$sample], _| output.fill(data),
                         move |e| {
                             if e.kind() == cpal::ErrorKind::Xrun {
                                 dropouts.fetch_add(1, Ordering::Relaxed);
@@ -2086,7 +2306,9 @@ impl RecorderService {
             levels: [0.0; MAX_CHANNELS],
             underrun: false,
         };
-        let stream = Self::build_playback_stream(device_id, sample_rate, output, None, done)?;
+        let channels = info.output_channels;
+        let output = (output, None);
+        let stream = Self::build_output_stream(device_id, sample_rate, channels, output, done)?;
         built();
         drop(stream);
         Ok(())
@@ -2102,6 +2324,9 @@ impl RecorderService {
         }
         if self.capture.is_some() || self.prepared.is_some() {
             return Err(error("transport active"));
+        }
+        if self.inserts.as_ref().is_some_and(|i| i.live.armed()) {
+            return Err(error("Turn off the live inserts before playback."));
         }
         if self.session.is_some() || self.monitor.is_some() {
             return Err(error("stop capture and monitoring before playback"));
@@ -2187,7 +2412,9 @@ impl RecorderService {
             levels: [0.0; MAX_CHANNELS],
             underrun: false,
         };
-        let stream = Self::build_playback_stream(selected, rate, output, mix, done.clone())?;
+        let output = (output, mix);
+        let stream =
+            Self::build_output_stream(selected, rate, outputs as u16, output, done.clone())?;
         let worker_done = done.clone();
         let ready = Arc::new(AtomicBool::new(false));
         let worker_ready = ready.clone();
@@ -2267,6 +2494,7 @@ impl RecorderService {
     /// Close every transport: finish the take, stop the monitor, stop playback
     /// and drop the shared input stream.
     pub fn stop(&mut self) -> io::Result<()> {
+        self.insert_switch.off();
         let record_result = self.stop_recording();
         let monitor_result = self.stop_monitor();
         let playback_result = self.stop_playback();

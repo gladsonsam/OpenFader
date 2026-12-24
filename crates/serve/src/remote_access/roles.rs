@@ -143,9 +143,10 @@ impl RemoteAccess {
             .clients
             .values()
             .find(|client| client.has_token(token) && client.grant.is_full())?;
-        Some(RecorderPermit(std::sync::Arc::downgrade(
-            &client.recorder_grant,
-        )))
+        Some(RecorderPermit {
+            grant: std::sync::Arc::downgrade(&client.recorder_grant),
+            host: None,
+        })
     }
 
     /// Whether the host chose which channels this client is shown. Recordings

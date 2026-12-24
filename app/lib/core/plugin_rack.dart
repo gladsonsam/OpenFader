@@ -1,0 +1,376 @@
+import 'package:flutter/foundation.dart';
+
+import 'recorder_error.dart';
+
+/// The plugins on the channels of one recording, or of the inputs, as the
+/// audio host tells them. Every field is checked when it is read.
+
+String _text(Object? value) => value is String ? value.trim() : '';
+
+String? _message(Object? value) {
+  final text = _text(value);
+  return text.isEmpty ? null : text;
+}
+
+String? _trouble(Object? value) {
+  final text = _text(value);
+  return text.isEmpty ? null : pluginError(text);
+}
+
+int _count(Object? value) =>
+    value is num && value.isFinite && value > 0 ? value.toInt() : 0;
+
+double _amount(Object? value) =>
+    value is num && value.isFinite && value > 0 ? value.toDouble() : 0;
+
+double _share(Object? value) => _amount(value).clamp(0.0, 1.0);
+
+/// The entries of [value] that [read] understands.
+List<T> readAll<T extends Object>(Object? value, T? Function(Map) read) => [
+  if (value is List)
+    for (final entry in value)
+      if (entry is Map) ?read(entry),
+];
+
+/// What the plugins are loaded for: a recording, or the live inputs.
+@immutable
+class PluginScope {
+  /// The recording. Null for the inputs.
+  final String? take;
+  const PluginScope.inputs() : take = null;
+  const PluginScope.recording(String this.take);
+
+  static PluginScope? read(Object? value) {
+    if (value == 'live') return const PluginScope.inputs();
+    final take = value is Map ? value['take'] : null;
+    return take is String && take.isNotEmpty
+        ? PluginScope.recording(take)
+        : null;
+  }
+
+  Object get json => take == null ? 'live' : {'take': take};
+
+  @override
+  bool operator ==(Object other) => other is PluginScope && other.take == take;
+  @override
+  int get hashCode => take.hashCode;
+}
+
+@immutable
+class PluginRef {
+  final String format, id, name, vendor;
+  const PluginRef({
+    required this.format,
+    required this.id,
+    required this.name,
+    this.vendor = '',
+  });
+
+  static PluginRef? read(Object? value) {
+    if (value is! Map) return null;
+    final id = _text(value['id']), format = _text(value['format']);
+    if (id.isEmpty || format.isEmpty) return null;
+    final name = _text(value['name']);
+    return PluginRef(
+      format: format,
+      id: id,
+      name: name.isEmpty ? 'Plugin without a name' : name,
+      vendor: _text(value['vendor']),
+    );
+  }
+
+  String get formatLabel => format.toUpperCase();
+
+  /// Who made it, and its format.
+  String get detail => [if (vendor.isNotEmpty) vendor, formatLabel].join(', ');
+}
+
+/// One plugin in a chain.
+@immutable
+class PluginSlot {
+  final String id;
+  final PluginRef plugin;
+  final bool bypassed, missing, loaded, hasWindow, windowOpen;
+
+  /// Whether to keep a place for the key of its window. Known only once it is
+  /// loaded.
+  bool get mayHaveWindow => hasWindow || !loaded && !missing;
+  final String? error;
+
+  /// In samples.
+  final int delay;
+
+  /// Grows with every change that did not come from this app.
+  final int edited;
+  const PluginSlot({
+    required this.id,
+    required this.plugin,
+    required this.bypassed,
+    required this.missing,
+    required this.loaded,
+    required this.hasWindow,
+    required this.windowOpen,
+    required this.error,
+    required this.delay,
+    required this.edited,
+  });
+
+  static PluginSlot? read(Map value) {
+    final id = _text(value['slot']);
+    final plugin = PluginRef.read(value['plugin']);
+    if (id.isEmpty || plugin == null) return null;
+    return PluginSlot(
+      id: id,
+      plugin: plugin,
+      bypassed: value['bypass'] == true,
+      missing: value['missing'] == true,
+      loaded: value['loaded'] == true,
+      hasWindow: value['has_window'] == true,
+      windowOpen: value['window_open'] == true,
+      error: _trouble(value['error']),
+      delay: _count(value['latency']),
+      edited: _count(value['edited']),
+    );
+  }
+}
+
+enum PluginChainState { starting, ready, replaced, off, unknown }
+
+/// The plugins of one channel, or of a pair.
+@immutable
+class PluginChain {
+  final String id;
+
+  /// Counted from 0.
+  final List<int> channels;
+  final bool on;
+  final PluginChainState state;
+  final String? error;
+  final int delay;
+  final double delayMs, load;
+  final List<PluginSlot> slots;
+  const PluginChain({
+    required this.id,
+    required this.channels,
+    required this.on,
+    required this.state,
+    required this.error,
+    required this.delay,
+    required this.delayMs,
+    required this.load,
+    required this.slots,
+  });
+
+  static PluginChain? read(Map value) {
+    final id = _text(value['id']);
+    final channels = [
+      if (value['channels'] case final List list)
+        for (final channel in list)
+          if (channel is int && channel >= 0) channel,
+    ];
+    if (id.isEmpty || channels.isEmpty) return null;
+    return PluginChain(
+      id: id,
+      channels: channels,
+      on: value['on'] == true,
+      state:
+          PluginChainState.values.asNameMap()[value['state']] ??
+          PluginChainState.unknown,
+      error: _trouble(value['error']),
+      delay: _count(value['latency']),
+      delayMs: _amount(value['latency_ms']),
+      load: _amount(value['load']),
+      slots: readAll(value['slots'], PluginSlot.read),
+    );
+  }
+
+  bool get paired => channels.length > 1;
+
+  /// The delay of one of its plugins in milliseconds.
+  double delayOf(PluginSlot slot) =>
+      delay == 0 ? 0 : delayMs * slot.delay / delay;
+}
+
+@immutable
+class PluginScanFailure {
+  final String name, path, reason;
+  const PluginScanFailure(this.name, this.path, this.reason);
+
+  static PluginScanFailure? read(Map value) {
+    final path = _text(value['path']), name = _text(value['name']);
+    if (path.isEmpty && name.isEmpty) return null;
+    final reason = _text(value['reason']);
+    return PluginScanFailure(
+      name.isEmpty ? path : name,
+      path,
+      reason.isEmpty ? 'Could not be loaded' : reason,
+    );
+  }
+}
+
+@immutable
+class PluginScan {
+  final bool running;
+  final int done, total, found;
+  final List<PluginScanFailure> failed;
+  const PluginScan({
+    this.running = false,
+    this.done = 0,
+    this.total = 0,
+    this.found = 0,
+    this.failed = const [],
+  });
+
+  factory PluginScan.read(Object? value) => value is! Map
+      ? const PluginScan()
+      : PluginScan(
+          running: value['running'] == true,
+          done: _count(value['done']),
+          total: _count(value['total']),
+          found: _count(value['found']),
+          failed: readAll(value['failed'], PluginScanFailure.read),
+        );
+}
+
+@immutable
+class PluginRack {
+  final bool available;
+  final int revision;
+
+  /// Null when the host names something this app does not know.
+  final PluginScope? scope;
+  final PluginScan scan;
+  final List<PluginChain> chains;
+  final double delayMs, load;
+
+  /// Something is wrong with the saved plugins.
+  final String? problem;
+
+  /// What the next step back or forward is.
+  final String? undo, redo;
+  const PluginRack({
+    this.available = false,
+    this.revision = 0,
+    this.scope,
+    this.scan = const PluginScan(),
+    this.chains = const [],
+    this.delayMs = 0,
+    this.load = 0,
+    this.problem,
+    this.undo,
+    this.redo,
+  });
+
+  static PluginRack? read(Object? value) {
+    if (value is! Map || value['available'] is! bool) return null;
+    final total = value['total'] is Map ? value['total'] as Map : const {};
+    return PluginRack(
+      available: value['available'] == true,
+      revision: _count(value['revision']),
+      scope: PluginScope.read(value['scope']),
+      scan: PluginScan.read(value['scan']),
+      chains: readAll(value['chains'], PluginChain.read),
+      delayMs: _amount(total['latency_ms']),
+      load: _amount(total['load']),
+      problem: _trouble(value['problem']),
+      undo: _message(value['undo']),
+      redo: _message(value['redo']),
+    );
+  }
+
+  PluginChain? chainOn(int channel) =>
+      chains.where((chain) => chain.channels.contains(channel)).firstOrNull;
+
+  PluginSlot? slot(String id) => chains
+      .expand((chain) => chain.slots)
+      .where((slot) => slot.id == id)
+      .firstOrNull;
+}
+
+enum PluginPresetKind { plugin, chain }
+
+@immutable
+class PluginPreset {
+  final String id, name;
+  final PluginPresetKind kind;
+
+  /// The names of the plugins in it.
+  final List<String> plugins;
+  const PluginPreset(this.id, this.name, this.kind, this.plugins);
+
+  static PluginPreset? read(Map value) {
+    final id = _text(value['id']);
+    final kind = PluginPresetKind.values.asNameMap()[value['kind']];
+    if (id.isEmpty || kind == null) return null;
+    final name = _text(value['name']);
+    return PluginPreset(
+      id,
+      name.isEmpty ? 'Preset without a name' : name,
+      kind,
+      [
+        if (value['plugins'] case final List names)
+          for (final name in names)
+            if (name is String && name.trim().isNotEmpty) name.trim(),
+      ],
+    );
+  }
+}
+
+/// One parameter. Its value and text change in place while it is moved.
+class PluginParam {
+  final int id;
+  final String name, group;
+  final double initial;
+
+  /// Steps between 0 and 1. 0 is continuous, 1 is a switch.
+  final int steps;
+  final bool readOnly;
+  final ValueNotifier<double> value;
+
+  /// The value as the plugin writes it.
+  final ValueNotifier<String> text;
+  PluginParam({
+    required this.id,
+    required this.name,
+    required this.group,
+    required this.initial,
+    required this.steps,
+    required this.readOnly,
+    required double value,
+    required String text,
+  }) : value = ValueNotifier(value),
+       text = ValueNotifier(text);
+
+  static PluginParam? read(Map value) {
+    final id = value['id'];
+    // Newer hosts may name the ones that a plugin keeps to itself.
+    if (id is! int || id < 0 || value['hidden'] == true) return null;
+    final name = _text(value['name']);
+    return PluginParam(
+      id: id,
+      name: name.isEmpty ? 'Parameter $id' : name,
+      group: _text(value['group']),
+      initial: _share(value['default']),
+      steps: _count(value['steps']),
+      readOnly: value['read_only'] == true,
+      value: _share(value['value']),
+      text: _text(value['text']),
+    );
+  }
+
+  bool get isSwitch => steps == 1;
+
+  /// The nearest value it can have.
+  double snap(double value) {
+    final share = value.isFinite ? value.clamp(0.0, 1.0) : initial;
+    return steps == 0 ? share : (share * steps).round() / steps;
+  }
+
+  bool sameControl(PluginParam other) =>
+      other.id == id &&
+      other.name == name &&
+      other.group == group &&
+      other.initial == initial &&
+      other.steps == steps &&
+      other.readOnly == readOnly;
+}

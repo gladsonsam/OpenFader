@@ -141,6 +141,7 @@ endif()
 install(PROGRAMS "${OPENFADER_CARGO_TARGET}/${OPENFADER_RUST_PROFILE}/openfader-serve"
   "${OPENFADER_CARGO_TARGET}/${OPENFADER_RUST_PROFILE}/openfader-cli"
   "${OPENFADER_CARGO_TARGET}/${OPENFADER_RUST_PROFILE}/openfader-capture-helper"
+  "${OPENFADER_CARGO_TARGET}/${OPENFADER_RUST_PROFILE}/openfader-plugin-host"
   DESTINATION "${CMAKE_INSTALL_PREFIX}" COMPONENT Runtime)
 
 # Prepared before the desktop build by scripts/ci-build-app.py.
