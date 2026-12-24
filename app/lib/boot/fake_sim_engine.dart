@@ -510,6 +510,17 @@ class FakeSimEngine implements EngineApi {
           'message': 'Not available without a mixer.',
         }));
         return;
+      case 'level_fade':
+        _mailbox.add(jsonEncode({
+          'type': 'level_fade_result',
+          'request_id': c['request_id'],
+          'driver': c['driver'],
+          'epoch': c['epoch'],
+          'key': c['key'],
+          'status': 'refused',
+          'message': 'Not available without a mixer.',
+        }));
+        return;
       case 'route_step':
         _mailbox.add(jsonEncode({
           'type': 'route_step_result',

@@ -52,6 +52,7 @@ mixin _AppStoreSession on _AppStoreContext {
     _soloWanted.clear();
     _interruptScopedSends();
     _interruptRouteStep();
+    _interruptLevelFades('The connection changed. Check the level');
     _interruptInputLink();
     _interruptMixDraft();
     _interruptMixCopy();
@@ -116,6 +117,7 @@ mixin _AppStoreSession on _AppStoreContext {
     _interruptGain();
     _interruptScopedSends('Send unconfirmed. Check the connection.');
     _interruptRouteStep();
+    _interruptLevelFades('The connection changed. Check the level');
     _interruptInputLink();
     _interruptMixDraft();
     _interruptMixCopy();
@@ -190,6 +192,7 @@ mixin _AppStoreSession on _AppStoreContext {
     _soloWanted.clear();
     _interruptScopedSends();
     _interruptRouteStep();
+    _interruptLevelFades('The connection changed. Check the level');
     _interruptInputLink();
     _interruptMixDraft();
     _interruptMixCopy();

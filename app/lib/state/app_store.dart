@@ -82,6 +82,7 @@ part 'app_store_mix_copy.dart';
 part 'app_store_gain_fader.dart';
 part 'app_store_monitor_presets.dart';
 part 'app_store_route_step.dart';
+part 'app_store_level_fade.dart';
 part 'app_store_input_link.dart';
 part 'app_store_layer_actions.dart';
 part 'app_store_let_go.dart';
@@ -163,6 +164,7 @@ abstract class _AppStoreContext extends ChangeNotifier
         _AppStoreMixCopyContract,
         _AppStoreGainFadersContract,
         _AppStoreRouteStepContract,
+        _AppStoreLevelFadesContract,
         _AppStoreInputLinkContract,
         _AppStoreLayerActionsContract,
         _AppStoreLetGoContract,
@@ -236,6 +238,7 @@ class AppStore extends _AppStoreContext
         _AppStoreAccess,
         _AppStoreMixCopy,
         _AppStoreRouteStep,
+        _AppStoreLevelFades,
         _AppStoreInputLink,
         _AppStoreLibrary,
         _AppStoreMonitorPresets,
@@ -399,6 +402,7 @@ class AppStore extends _AppStoreContext
     _interruptAllLibrary('The connection was closed.');
     _stopNativeLibrary();
     _interruptRouteStep();
+    _interruptLevelFades('The connection was closed.');
     _interruptInputLink();
     _interruptMixDraft(dispose: true);
     _interruptMixCopy();
