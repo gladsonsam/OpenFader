@@ -11,6 +11,7 @@ import '../core/plain_error.dart';
 import '../widgets/inline_feedback.dart';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -46,6 +47,7 @@ part 'settings/files.dart';
 part 'settings/appearance.dart';
 part 'settings/colors.dart';
 part 'settings/help.dart';
+part 'settings/licences.dart';
 
 /// The pages. One with a [parent] opens from a key of that page.
 enum SettingsSection {
