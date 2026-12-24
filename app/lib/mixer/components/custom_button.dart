@@ -394,19 +394,35 @@ class _HeldLevel implements _Holding {
   ) {
     if (!_ButtonNow.of(controller, action).holds) return null;
     final level = controller.buttonLevel(action).$1;
-    if (level == null || level.isAt(action.level!)) return null;
+    if (level == null) return null;
     final held = _HeldLevel._(button, controller, action, level);
-    controller.store.asOneChange(button, () => level.setDb(action.level!));
-    final shown = level.now;
-    if (shown.isFinite) held._shown = shown;
+    if (level.isAt(action.level!)) {
+      // Another button can hold it there. It stays until both are let go.
+      final first = _all.where(held._holdsWith).firstOrNull;
+      if (first == null) return null;
+      held._before = first._before;
+    } else {
+      controller.store.asOneChange(button, () => level.setDb(action.level!));
+      final shown = level.now;
+      if (shown.isFinite) held._shown = shown;
+    }
     _all.add(held);
     if (held._ofMix) controller.store.beforeMixChange.add(held._leaveMix);
     return held;
   }
 
+  /// Whether [other] is still held and keeps the fader at the same level.
+  bool _holdsWith(_HeldLevel other) =>
+      !identical(other, this) &&
+      other._patience == null &&
+      other._session == _session &&
+      other.action.sameControl(action) &&
+      ButtonLevel.same(other._sent, _sent);
+
   @override
   void release() {
     if (_done || _patience != null) return;
+    if (_all.any(_holdsWith)) return _finish();
     _patience = Timer(const Duration(seconds: 3), _giveUp);
     _changes.addListener(_back);
     _back();
@@ -725,6 +741,10 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
       return error;
     }
     if (to == null) return null;
+    if (step.kind == ButtonKind.level &&
+        controller.buttonLevel(step).$1?.mayReach(step.level!) == false) {
+      return 'Limited on this device';
+    }
     // The next step can depend on this one.
     var asked = false;
     for (var waited = 0; waited < 30; waited++) {

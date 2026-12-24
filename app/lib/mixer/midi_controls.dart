@@ -179,6 +179,9 @@ class MidiControls extends ChangeNotifier {
 
   /// Runs a button, and tells whether it is on. The screens know how.
   void Function(ButtonAction action)? onAction;
+
+  /// Whether this device is in a mix of its own, where there are only levels.
+  bool Function()? onlyLevels;
   bool? Function(ButtonAction action)? actionState;
 
   /// The strips in view, in the order they are on the screen.
@@ -720,6 +723,7 @@ class MidiControls extends ChangeNotifier {
   }
 
   void _press(MidiTarget target) {
+    if (onlyLevels?.call() == true) return;
     if (target.action case final action?) return onAction?.call(action);
     if (_groupOf(target) case final group?) {
       if (target.part == MidiPart.mute) group.toggleMute();

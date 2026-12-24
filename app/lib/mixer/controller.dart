@@ -502,6 +502,8 @@ class MixerController extends ChangeNotifier {
   void endSpill() {
     if (_spill == null) return;
     _restoreSpill();
+    // Another mix can have been opened meanwhile.
+    _followMix();
     notifyListeners();
   }
 

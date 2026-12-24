@@ -417,6 +417,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       if (mounted && _tab != AppTab.mixer) _go(AppTab.mixer);
     };
     _mixer.midi
+      ..onlyLevels = (() => _personalMix.active)
       ..actionState = ((action) => buttonActionOn(_mixer, action))
       ..onAction = (action) {
         if (mounted && ModalRoute.of(context)?.isCurrent != false) {
@@ -522,10 +523,14 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   Future<bool> _prepareDesktopQuit() async {
+    const copying =
+        'An import or export is running. Wait for it, or cancel it, then quit.';
     _mixer.midi.end();
     try {
       final api = widget.api;
       if (api is HostTransport && api.supportsAdministration) {
+        // The part that this app copies itself is not known to the host.
+        if (_recorder.copy.running) throw StateError(copying);
         if (_recorder.pending) {
           throw StateError(
             'The recorder is busy. Quit again in a moment.',
@@ -536,9 +541,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         var state = await api.recorderRequest('state');
         if (state['error'] != null) throw StateError('${state['error']}');
         if (state['transfer'] != null) {
-          throw StateError(
-            'An import or export is running. Wait for it, or cancel it, then quit.',
-          );
+          throw StateError(copying);
         }
         if (state['soundcheck_pending'] == true ||
             (state['input_mode'] == 'recovery_required' &&

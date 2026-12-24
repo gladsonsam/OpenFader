@@ -50,6 +50,69 @@ class RecorderMarker {
   final int frame;
 }
 
+/// The parts of an import or export that this app copies itself. They go on
+/// when the page is left.
+class RecorderCopy extends ChangeNotifier {
+  bool _running = false, _stopped = false, _closed = false;
+  String? _label;
+  (String, bool)? _result;
+
+  bool get running => _running;
+
+  /// Whether the user cancelled it.
+  bool get stopped => _stopped;
+
+  /// Whether the app no longer follows the recorder.
+  bool get closed => _closed;
+  String? get label => _label;
+
+  void begin(String label) {
+    _running = true;
+    _stopped = false;
+    _result = null;
+    show(label);
+  }
+
+  void show(String label) {
+    _label = label;
+    _changed();
+  }
+
+  void stop() {
+    _stopped = true;
+    _changed();
+  }
+
+  void end() {
+    _running = _stopped = false;
+    _label = null;
+    _changed();
+  }
+
+  /// Keeps how it ended for the next page that is opened.
+  void tell(String text, {required bool problem}) {
+    _result = (text, problem);
+    _changed();
+  }
+
+  /// How a copy ended after its page was left, once.
+  (String, bool)? takeResult() {
+    final result = _result;
+    _result = null;
+    return result;
+  }
+
+  void _changed() {
+    if (!_closed) notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _closed = true;
+    super.dispose();
+  }
+}
+
 /// Recorder data and commands are supplied by the shell's host adapter.
 abstract class RecorderStore extends ChangeNotifier {
   bool get canAdminRemote;
@@ -119,6 +182,9 @@ abstract class RecorderStore extends ChangeNotifier {
   Map<int, String> get channelNames;
   Future<void> command(String action, [Map<String, dynamic> args = const {}]);
 
+  /// The import or export that this app is busy with.
+  final copy = RecorderCopy();
+
   /// Copies a take into or out of the recordings, which can take minutes. The
   /// recorder goes on meanwhile and tells how far it is in `state['transfer']`.
   /// Null when it is done, and why not otherwise.
@@ -127,6 +193,25 @@ abstract class RecorderStore extends ChangeNotifier {
   /// Ends the running transfer, which then says [transferCancelled]. False when
   /// the recorder could not be told.
   Future<bool> cancelTransfer();
+
+  /// Waits for what was asked for just before, such as another position. False
+  /// when that takes too long. A [command] sent before is not carried out.
+  Future<bool> whenFree() async {
+    final waited = Stopwatch()..start();
+    const limit = Duration(seconds: 2);
+    // Each answer can be followed by the next thing that was asked for.
+    while (pending && waited.elapsed < limit) {
+      final free = Completer<void>();
+      void look() {
+        if (!pending && !free.isCompleted) free.complete();
+      }
+
+      addListener(look);
+      await free.future.timeout(limit - waited.elapsed, onTimeout: () {});
+      removeListener(look);
+    }
+    return !pending;
+  }
 
   /// Asks the host for live input levels in `state['live_peaks']` while a
   /// setup view shows them. Best effort: never sets [error] or [pending].
@@ -165,6 +250,7 @@ String dropoutsHelp(RecorderStore store) => store.recorderComputer == null
 const recorderViewOnly = 'View only. Access is given on the recorder computer.';
 const monitoringStopped = 'Monitoring stopped. Start it again.';
 const recorderWaits = 'Waiting for the recorder…';
+const recorderStillBusy = 'The recorder is busy. Try again.';
 const _transferRuns = 'Wait for the import or export to finish.';
 
 /// Why nothing can be changed in the recorder now, or null.
@@ -883,7 +969,7 @@ class _RecorderPageState extends State<RecorderPage> {
       ],
     );
     if (!mounted || gain == null) return;
-    await store.command('set_take_gain', {
+    await _send('set_take_gain', {
       'take_id': take['id'],
       'gain_db': gain,
     });
@@ -905,8 +991,35 @@ class _RecorderPageState extends State<RecorderPage> {
   void initState() {
     super.initState();
     store.addListener(_observeCapture);
+    store.copy.addListener(_copyMoved);
     _linksLoaded = _loadSnapshotLinks();
     _namesLoaded = _loadImportNames();
+    _showCopyResult();
+  }
+
+  void _copyMoved() {
+    if (!mounted) return;
+    setState(() {});
+    if (_showCopyResult()) unawaited(_loadImportNames());
+  }
+
+  /// A copy that ended while no page was open, or the one before this.
+  bool _showCopyResult() {
+    final result = store.copy.takeResult();
+    if (result == null) return false;
+    final (text, problem) = result;
+    problem ? _fail(text) : _snapshotMessage(text);
+    return true;
+  }
+
+  /// Tells how an import or export ended, on the next page if this one was
+  /// left.
+  void _tellCopy(String text, {bool problem = false}) {
+    if (!mounted) {
+      store.copy.tell(text, problem: problem);
+    } else {
+      problem ? _fail(text) : _snapshotMessage(text);
+    }
   }
 
   void _observeCapture() {
@@ -923,6 +1036,7 @@ class _RecorderPageState extends State<RecorderPage> {
   @override
   void dispose() {
     store.removeListener(_observeCapture);
+    store.copy.removeListener(_copyMoved);
     _feedback.dispose();
     _problem.dispose();
     super.dispose();
@@ -953,26 +1067,39 @@ class _RecorderPageState extends State<RecorderPage> {
     String source,
     String format,
   ) async {
-    if (!mounted) return;
     final name = format == 'wav'
         ? path.basenameWithoutExtension(source)
         : path.basename(path.normalize(source));
-    setState(() {
-      // A recording or playback that began meanwhile stays in view.
-      if (_canPrepare) {
-        _previewTakeId = id;
-        _draftId = _draftName = _draftDeviceId = null;
-      }
-      _importNames = {..._importNames, id: name};
-    });
+    if (mounted) {
+      setState(() {
+        // A recording or playback that began meanwhile stays in view.
+        if (_canPrepare) {
+          _previewTakeId = id;
+          _draftId = _draftName = _draftDeviceId = null;
+        }
+        _importNames = {..._importNames, id: name};
+      });
+    }
     try {
-      final prefs = await SharedPreferences.getInstance();
-      if (!await prefs.setString(_importNamesKey, jsonEncode(_importNames))) {
-        throw StateError('Preferences write failed');
+      var names = _importNames;
+      if (!mounted) {
+        // A page opened after this one can have changed them.
+        final saved = await _readJsonPref(_importNamesKey);
+        names = {
+          if (saved is Map)
+            for (final entry in saved.entries)
+              if (entry.key is String && entry.value is String)
+                entry.key as String: entry.value as String,
+          id: name,
+        };
       }
-      _snapshotMessage('Imported "$name". Ready to play.');
+      await _writeJsonPref(_importNamesKey, names);
+      _tellCopy('Imported "$name". Ready to play.');
     } catch (_) {
-      _fail('Take imported. Its name could not be saved on this device.');
+      _tellCopy(
+        'Take imported. Its name could not be saved on this device.',
+        problem: true,
+      );
     }
   }
 
@@ -1049,19 +1176,16 @@ class _RecorderPageState extends State<RecorderPage> {
     }
   }
 
-  bool _transferring = false;
-  bool _transferStopped = false;
   bool _openingExport = false;
-  String? _transferLabel;
 
   /// The copy may have been started before this page was opened.
   bool get _transferBusy =>
-      _transferring ||
+      store.copy.running ||
       _localTransferAvailable && store.state['transfer'] is Map;
 
   Future<void> _cancelTransfer() async {
     // The parts that this app copies itself look at this.
-    if (_transferring) setState(() => _transferStopped = true);
+    if (store.copy.running) store.copy.stop();
     if (await store.cancelTransfer()) return;
     if (mounted && store.state['transfer'] is Map) {
       _fail('The recorder did not answer. Tap Cancel again.');
@@ -1069,10 +1193,10 @@ class _RecorderPageState extends State<RecorderPage> {
   }
 
   String _transferText() {
-    if (_transferStopped) return 'Cancelling…';
+    if (store.copy.stopped) return 'Cancelling…';
     final transfer = store.state['transfer'];
     if (transfer is! Map) {
-      final label = _transferLabel ?? 'Copying take…';
+      final label = store.copy.label ?? 'Copying take…';
       // [_copyTransfer] waits for this.
       return store.state['transport'] == 'stopped'
           ? label
@@ -1111,45 +1235,39 @@ class _RecorderPageState extends State<RecorderPage> {
     await _copyTransfer(source, destination, (bytes) {
       done += bytes;
       final share = total == 0 ? 0 : (done * 100 / total).floor().clamp(0, 100);
-      if (share == shown || !mounted) return;
+      if (share == shown) return;
       shown = share;
-      setState(() => _transferLabel = '$label $share%');
+      store.copy.show('$label $share%');
     });
   }
 
   /// Puts a finished export where it belongs. On the same disk that is a new
-  /// name for it. Anywhere else it is copied.
-  Future<void> _placeExport(String staged, String destination) async {
-    if (await FileSystemEntity.type(destination, followLinks: false) !=
-        FileSystemEntityType.notFound) {
-      throw StateError('$destination already exists. Choose another folder.');
-    }
+  /// name for it. Anywhere else it is copied. Returns the place, which gets a
+  /// number if something took the name of [wanted] during the export.
+  Future<String> _placeExport(String staged, String wanted) async {
+    final folder = path.dirname(wanted), name = path.basename(wanted);
+    var destination = await _freeName(folder, name);
     try {
       switch (await FileSystemEntity.type(staged, followLinks: false)) {
         case FileSystemEntityType.file:
           await File(staged).rename(destination);
-          return;
+          return destination;
         case FileSystemEntityType.directory:
           await Directory(staged).rename(destination);
-          return;
+          return destination;
         default:
       }
     } on FileSystemException {
       // Another disk.
     }
     // It gets its name when it is whole: a stick can be pulled out before.
-    final part = await _freeName(
-      path.dirname(destination),
-      '${path.basename(destination)}.part',
-    );
+    final part = await _freeName(folder, '$name.part');
     await _copyCounted(staged, part, 'Saving export to destination…');
-    if (await FileSystemEntity.type(destination, followLinks: false) !=
-        FileSystemEntityType.notFound) {
-      throw StateError('$destination already exists. The export is in $part.');
-    }
+    destination = await _freeName(folder, name);
     await (await FileSystemEntity.isDirectory(part)
         ? Directory(part).rename(destination)
         : File(part).rename(destination));
+    return destination;
   }
 
   bool get _localTransferAvailable =>
@@ -1212,12 +1330,12 @@ class _RecorderPageState extends State<RecorderPage> {
         try {
           await for (final part in File(source).openRead()) {
             // A recording and playback have the disk to themselves.
-            while (mounted &&
-                !_transferStopped &&
+            while (!store.copy.closed &&
+                !store.copy.stopped &&
                 store.state['transport'] != 'stopped') {
               await Future<void>.delayed(const Duration(milliseconds: 200));
             }
-            if (_transferStopped) throw const _TransferStopped();
+            if (store.copy.stopped) throw const _TransferStopped();
             await output.writeFrom(part);
             copied(part.length);
           }
@@ -1434,11 +1552,7 @@ class _RecorderPageState extends State<RecorderPage> {
       return;
     }
     if (!mounted || selected == null) return;
-    setState(() {
-      _transferring = true;
-      _transferStopped = false;
-      _transferLabel = importing ? 'Importing take…' : 'Exporting take…';
-    });
+    store.copy.begin(importing ? 'Importing take…' : 'Exporting take…');
     String? staged;
     String? exportDestination;
     RandomAccessFile? inUse;
@@ -1505,7 +1619,7 @@ class _RecorderPageState extends State<RecorderPage> {
               : recorderGone(store),
         );
       }
-      if (_transferStopped) throw const _TransferStopped();
+      if (store.copy.stopped) throw const _TransferStopped();
       safeToClean = false;
       final problem = await store.transferTake(
         importing ? 'import_take' : 'export_take',
@@ -1530,27 +1644,24 @@ class _RecorderPageState extends State<RecorderPage> {
         safeToClean =
             store.connected && (running is! Map || running['take_id'] != id);
         problem == transferCancelled
-            ? _snapshotMessage(cancelled)
-            : _fail(problem);
+            ? _tellCopy(cancelled)
+            : _tellCopy(problem, problem: true);
         return;
       }
       // The host acknowledged the transfer. A failed destination copy can
       // discard staging; the source take and import source remain intact.
       safeToClean = true;
       if (!importing) {
-        if (_transferStopped) throw const _TransferStopped();
-        final destination = exportDestination!;
-        if (mounted) {
-          setState(() => _transferLabel = 'Saving export to destination…');
-        }
-        await _placeExport(staged, destination);
+        if (store.copy.stopped) throw const _TransferStopped();
+        store.copy.show('Saving export to destination…');
+        final destination = await _placeExport(staged, exportDestination!);
         // The name first: a narrow notice cuts off the end.
         final name = path.basename(destination);
         final size = mounted ? MediaQuery.sizeOf(context) : Size.zero;
         final roomy =
             size.width >= AppDesign.phoneBreakpoint &&
             !AppDesign.landscapePhone(size);
-        _snapshotMessage(
+        _tellCopy(
           roomy
               ? 'Exported $name to ${path.dirname(destination)}'
               : 'Exported $name',
@@ -1560,7 +1671,7 @@ class _RecorderPageState extends State<RecorderPage> {
       }
     } on _TransferStopped {
       failed = true;
-      _snapshotMessage(cancelled);
+      _tellCopy(cancelled);
     } catch (e) {
       failed = true;
       debugPrint('Take transfer failed: $e; staging: $staged');
@@ -1576,7 +1687,10 @@ class _RecorderPageState extends State<RecorderPage> {
         FileSystemException(:final message) => message,
         _ => plainError(e),
       };
-      _fail('${importing ? 'Import' : 'Export'} failed. $reason');
+      _tellCopy(
+        '${importing ? 'Import' : 'Export'} failed. $reason',
+        problem: true,
+      );
     } finally {
       if (safeToClean && staged != null) {
         try {
@@ -1592,18 +1706,16 @@ class _RecorderPageState extends State<RecorderPage> {
           debugPrint('Transfer files remain at $staged: $e');
           // A transfer that failed has said why.
           if (!failed) {
-            _fail('Transfer finished, but temporary files remain at $staged.');
+            _tellCopy(
+              'Transfer finished, but temporary files remain at $staged.',
+              problem: true,
+            );
           }
         }
       }
       // Closing it lets go of it.
       await inUse?.close();
-      if (mounted) {
-        setState(() {
-          _transferring = _transferStopped = false;
-          _transferLabel = null;
-        });
-      }
+      store.copy.end();
     }
   }
 
@@ -1831,24 +1943,22 @@ class _RecorderPageState extends State<RecorderPage> {
         : recorderOutdated;
   }
 
-  /// Waits for what was asked for just before, such as another position. False
-  /// when that takes too long.
+  /// Whether this page is still open and the recorder can be asked again.
   Future<bool> _whenFree() async {
     final asked = store;
-    final waited = Stopwatch()..start();
-    const limit = Duration(seconds: 2);
-    // Each answer can be followed by the next thing that was asked for.
-    while (asked.pending && waited.elapsed < limit) {
-      final free = Completer<void>();
-      void look() {
-        if (!asked.pending && !free.isCompleted) free.complete();
-      }
+    final free = await asked.whenFree();
+    return free && mounted && identical(asked, store);
+  }
 
-      asked.addListener(look);
-      await free.future.timeout(limit - waited.elapsed, onTimeout: () {});
-      asked.removeListener(look);
+  /// Sends what was confirmed in a dialog. The recorder can have begun
+  /// something else while that was open. False when it was not sent.
+  Future<bool> _send(String action, Map<String, dynamic> args) async {
+    if (!await _whenFree()) {
+      _fail(recorderStillBusy);
+      return false;
     }
-    return mounted && identical(asked, store) && !asked.pending;
+    await store.command(action, args);
+    return true;
   }
 
   /// The space bar was pressed and waits. Once more takes it back.
@@ -2177,7 +2287,7 @@ class _RecorderPageState extends State<RecorderPage> {
       ),
     );
     if (restored == true && mounted) {
-      await store.command('return_manual_live', {'routing_restored': true});
+      await _send('return_manual_live', {'routing_restored': true});
     }
   }
 
@@ -3903,9 +4013,9 @@ class _RecorderPageState extends State<RecorderPage> {
       confirmLabel: 'Same mixer, return to live',
     );
     if (!confirmed || !mounted) return;
-    await store.command('rebind_recovery');
+    final sent = await _send('rebind_recovery', const {});
     // It has compared the inputs and changed nothing so far.
-    if (mounted && store.error == null) await _returnLive();
+    if (sent && mounted && store.error == null) await _returnLive();
   }
 
   Future<void> _keepRouting() async {
@@ -3917,9 +4027,12 @@ class _RecorderPageState extends State<RecorderPage> {
           'compares them with those before playback and changes nothing.',
       confirmLabel: 'Live inputs restored',
     );
-    if (!confirmed) return;
-    await store.command('accept_current_routing', {'accept_current': true});
-    if (!mounted ||
+    if (!confirmed || !mounted) return;
+    final sent = await _send('accept_current_routing', {
+      'accept_current': true,
+    });
+    if (!sent ||
+        !mounted ||
         store.error == null ||
         !store.connected ||
         store.state['input_mode'] != 'recovery_required' ||
@@ -3937,7 +4050,7 @@ class _RecorderPageState extends State<RecorderPage> {
       danger: true,
     );
     if (!unchecked || !mounted) return;
-    await store.command('accept_current_routing', {
+    await _send('accept_current_routing', {
       'accept_current': true,
       'unchecked': true,
     });
@@ -3985,8 +4098,8 @@ class _RecorderPageState extends State<RecorderPage> {
       message: 'Keeps the recording up to where it was last saved.',
       confirmLabel: 'Recover take',
     );
-    if (confirmed) {
-      await store.command('recover_take', {'take_id': id, 'confirm': true});
+    if (confirmed && mounted) {
+      await _send('recover_take', {'take_id': id, 'confirm': true});
     }
   }
 
@@ -4004,7 +4117,7 @@ class _RecorderPageState extends State<RecorderPage> {
     );
     final name = entered?.trim() ?? '';
     if (name.isEmpty || name == old || !mounted) return;
-    await store.command('rename_take', {'take_id': id, 'name': name});
+    await _send('rename_take', {'take_id': id, 'name': name});
   }
 
   Future<void> _deleteTake(RecorderStore store, String id, String name) async {
@@ -4018,7 +4131,7 @@ class _RecorderPageState extends State<RecorderPage> {
       danger: true,
     );
     if (!confirmed || !mounted) return;
-    await store.command('delete_take', {'take_id': id, 'confirm': true});
+    if (!await _send('delete_take', {'take_id': id, 'confirm': true})) return;
     if (!mounted || store.takes.any((take) => take['id'] == id)) return;
     setState(() {
       if (_previewTakeId == id) _previewTakeId = null;

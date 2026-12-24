@@ -318,6 +318,7 @@ class _SurfacePictureState extends State<_SurfacePicture> {
     return LayoutDrag(
       move: (now) {
         last = now;
+        if (!mounted) return;
         setState(
           () => _held = (part: part, dx: now.dx - at.dx, left: now.dx < middle),
         );

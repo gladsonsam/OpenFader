@@ -131,6 +131,7 @@ class LayoutEdit {
   /// Without a tab a narrow window starts with only the strips.
   void begin([EditTab? open]) {
     if (_active || _mixer._disposed) return;
+    _spot = null;
     _atPiece = null;
     _mixer.endSpill();
     _mixer.endGain();
@@ -237,6 +238,8 @@ class LayoutEdit {
   bool arriveAtStrip(String key) => isAtStrip(key) && arrive(_spot!);
 
   void open(EditTab? next) {
+    // A drag in the panel needs what it began on.
+    if (holding) return;
     _pointing = null;
     _spot = null;
     _atPiece = null;
@@ -253,17 +256,23 @@ class LayoutEdit {
     _mixer._editChanged();
   }
 
+  bool _saving = false;
+
   Future<void> done() async {
     release();
-    if (!_active) return;
+    if (!_active || _saving) return;
     _pointing = null;
-    final start = _start!;
-    if (!identical(_setup, start.states[start.at].setup)) {
+    if (changed) {
       final scope = _mixer.mixerScope;
-      await PrefsService.instance.keepPreviousLayout(scope);
-      // Another mixer answered meanwhile, and the edit is gone.
-      if (!_active || _scope != scope) return;
-      await PrefsService.instance.saveLayout(_setup, scope);
+      _saving = true;
+      try {
+        await PrefsService.instance.keepPreviousLayout(scope);
+        // Another mixer answered meanwhile, and the edit is gone.
+        if (!_active || _scope != scope) return;
+        await PrefsService.instance.saveLayout(_setup, scope);
+      } finally {
+        _saving = false;
+      }
     }
     _active = false;
     _start = null;
@@ -273,10 +282,14 @@ class LayoutEdit {
   /// Whether cancelling would lose something.
   bool get changed {
     final start = _start;
-    return start != null && !identical(_setup, start.states[start.at].setup);
+    if (start == null) return false;
+    final before = start.states[start.at].setup;
+    return !identical(_setup, before) && _setup.encode() != before.encode();
   }
 
   void cancel() {
+    // It is being saved already.
+    if (_saving) return;
     revert();
     final start = _start;
     if (!_active || start == null) return;
@@ -451,9 +464,11 @@ class LayoutEdit {
 
   List<SavedStrips> get savedStrips => _setup.looksFor(_mixer.mixerScope);
 
-  /// Saves the rows of the chosen types, over [replaced] if there is one.
+  /// Saves the rows of the chosen types, over those in [replaced] if there is
+  /// one. Its other types stay.
   void saveStrips(String name, {SavedStrips? replaced}) {
     final next = SavedStrips(name, {
+      ...?replaced?.strips,
       for (final kind in _kinds) kind: _mixer.stripLayout(kind),
     });
     _apply(
@@ -752,7 +767,12 @@ class LayoutEdit {
                 height: height,
               ),
             );
-      if (piece == null) return;
+      if (piece == null) {
+        if (!isSpace(key)) {
+          _mixer.store.showControlNotice('No room on ${at.name}.');
+        }
+        return;
+      }
       final next = layout.changedOn(
         layout.madeOn,
         layout,

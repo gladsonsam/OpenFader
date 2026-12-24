@@ -2192,12 +2192,19 @@ mixin _AppStoreStrips on _AppStoreContext {
     if (!v.isFinite || guard?.call() == false || !masterControlKnown('fader')) {
       return;
     }
-    final nv = v.clamp(0.0, 1.0);
+    var nv = v.clamp(0.0, 1.0);
     // Check the provider's normalized wire position before optimistic edits.
-    final protocolValue = _uiFaderToProtocol(nv);
-    if (engine.clientPolicy?.allowsFader(protocolValue) == false &&
+    var protocolValue = _uiFaderToProtocol(nv);
+    final policy = engine.clientPolicy;
+    if (policy != null &&
+        !policy.allowsFader(protocolValue) &&
         !_ownMix(masterProcessingTarget)) {
-      return;
+      // Stop at the limit. A level already above it must not drop to it.
+      if (!policy.allowsFader(_uiFaderToProtocol(_masterFaderNote.value))) {
+        return;
+      }
+      protocolValue = policy.maxFader;
+      nv = _protocolFaderToUi(protocolValue);
     }
     if (_stripMix) {
       setFader(_mixMaster!.ch, nv, guard: guard);

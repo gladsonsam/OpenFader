@@ -1166,6 +1166,7 @@ class ShellRecorderStore extends RecorderStore {
   @override
   void dispose() {
     _disposed = true;
+    copy.dispose();
     _live.dispose();
     super.dispose();
   }
