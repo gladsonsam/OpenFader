@@ -76,6 +76,8 @@ The number of bands comes from your mixer. Most input channels have four.
 - **Recall** loads a preset. It does not change whether the processor is on or off.
 - **Copy processor** and **Paste processor** copy settings from one channel to another.
 
+On an X32 or M32, a preset or a paste on a linked pair sets both channels. The review names them.
+
 On a WING, this works while the standard EQ, gate or compressor is loaded. Copying a whole channel leaves out a processor with another model and says so.
 
 ## Name, color and icon

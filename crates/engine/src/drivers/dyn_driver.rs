@@ -704,6 +704,7 @@ pub trait DynDriver: Send + Sync {
     fn input_processor_guard(&self) -> bool;
     /// A paired preset must explicitly support the complete block and
     /// return independently timestamped measurements for both participants.
+    /// Without a `linked_control` for the field the recall sets both sides.
     fn paired_preset_field(&self, _field: &str) -> bool {
         false
     }
