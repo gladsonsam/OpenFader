@@ -452,6 +452,7 @@ fn wing_caps_name_matrix_and_main_send_destinations_and_scope_their_controls() {
 async fn wing_scoped_scene_recall_writes_only_the_selected_send_family() {
     // Exercise the real recall path and WING driver over UDP. Encode the
     // few fixture replies directly; no hardware or native meter service.
+    use openfader_transport::read_only::OscType;
     fn osc_string(out: &mut Vec<u8>, value: &str) {
         out.extend_from_slice(value.as_bytes());
         out.push(0);
@@ -477,6 +478,14 @@ async fn wing_scoped_scene_recall_writes_only_the_selected_send_family() {
                     osc_string(&mut reply, ",s");
                     osc_string(&mut reply, "grp=LCL,in=3,altgrp=LCL,altin=3,");
                     socket.send_to(&reply, peer).await.unwrap();
+                    continue;
+                }
+                // A question for a whole strip. An empty answer makes the
+                // recall read its settings one by one.
+                if msg.args == [OscType::String("*".into())] {
+                    let nothing = vec![OscType::String(String::new())];
+                    let reply = openfader_transport::osc::encode_message(&msg.addr, nothing);
+                    socket.send_to(&reply.unwrap(), peer).await.unwrap();
                     continue;
                 }
                 if !msg.args.is_empty() {

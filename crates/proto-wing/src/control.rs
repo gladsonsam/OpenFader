@@ -288,6 +288,8 @@ impl WingDriver {
                 groups::equivalent(&tags, &actual),
                 "WING: group tag readback did not match the requested edit"
             );
+            self.scene_writes
+                .param(&session, (strip, param), &m, &ParamValue::Text(tags), None);
             return Ok(());
         }
         let captured_preamp_source = expected.contains_key("source")
@@ -364,7 +366,11 @@ impl WingDriver {
         let done = if rounds == 1 || matches!(param, "fader" | "mute") {
             session.send(&m.path, vec![arg]).await
         } else {
-            self.write_confirmed(&session, &m, &value, rounds).await
+            let written = self.write_confirmed(&session, &m, &value, rounds).await;
+            written.map(|taken| {
+                self.scene_writes
+                    .param(&session, (strip, param), &m, &value, taken);
+            })
         };
         if m.path.ends_with("/mdl") {
             self.shared_reads.forget_recent();
@@ -381,25 +387,27 @@ impl WingDriver {
         }
         Ok(())
     }
-    /// Send a value until a read shows that it arrived.
+    /// Send a value until a read shows that it arrived. Returns the value that
+    /// the mixer has instead, if it is another one.
     async fn write_confirmed(
         &self,
         session: &openfader_transport::OscSession,
         m: &Mapping,
         value: &ParamValue,
         rounds: usize,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<Option<ParamValue>> {
         let arg = m.encode(value.clone())?;
         let before = self.read(m).await?;
         if same_step(&before, value) {
-            return Ok(());
+            return Ok(None);
         }
         for _ in 0..rounds {
             session.send(&m.path, vec![arg.clone()]).await?;
             // The mixer rounds to its own steps, so any other value than the
             // one before the write shows that it arrived.
-            if self.read(m).await? != before {
-                return Ok(());
+            let now = self.read(m).await?;
+            if now != before {
+                return Ok((!same_step(&now, value)).then_some(now));
             }
         }
         anyhow::bail!("the mixer did not take this setting")
@@ -440,6 +448,7 @@ impl WingDriver {
         let link = mapping(strip, source::LINK)?;
         self.write_confirmed(session, &link, &ParamValue::Bool(false), ROUNDS)
             .await
+            .map(drop)
     }
     /// How often a write may go out. Only a recall confirms and repeats them:
     /// a hand on a control sends the next value anyway.
@@ -462,6 +471,7 @@ impl WingDriver {
         }
     }
     pub fn log_scene_writes(&self, on: bool) -> anyhow::Result<()> {
+        self.scene_writes.clear();
         self.session()?.log_writes(on);
         Ok(())
     }
