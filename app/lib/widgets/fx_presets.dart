@@ -103,7 +103,8 @@ Future<void> _openPresets(
       if (name == null) return;
       error = await store.saveFxPreset(captured, name);
     case 'library':
-      await showAnchoredPopover<void>(label: 'Effect presets', 
+      await showAnchoredPopover<void>(
+        label: 'Effect presets',
         anchor,
         (_) => _FxPresetLibrary(store: store, target: captured),
         width: AppDesign.dialogMaxWidth,
