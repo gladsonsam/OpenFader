@@ -128,10 +128,48 @@ struct State {
     paired: u64,
     clients: HashMap<String, Client>,
     password: Option<Password>,
-    /// Until when an address has to wait before it can sign in again.
-    waits: HashMap<Option<IpAddr>, Instant>,
+    /// The addresses that gave a wrong password lately.
+    waits: HashMap<Option<IpAddr>, Wait>,
     read_only_default: bool,
     access_revision: u64,
+}
+
+impl State {
+    /// Without a password anyone on the network can sign in again and again.
+    /// The one that has been away for longest goes, not a device that is kept.
+    fn make_room(&mut self) {
+        const MOST: usize = 256;
+        let sign_ins = self.clients.values().filter(|c| c.device.is_none()).count();
+        if sign_ins < MOST {
+            return;
+        }
+        let away = self
+            .clients
+            .iter()
+            .filter(|(_, client)| client.device.is_none() && client.actors.is_empty())
+            .min_by_key(|(_, client)| client.seen)
+            .map(|(id, _)| id.clone());
+        if let Some(client) = away.and_then(|id| self.clients.remove(&id)) {
+            client.active.send_replace(false);
+        }
+    }
+}
+
+/// How long an address has to wait before it can sign in again.
+struct Wait {
+    until: Instant,
+    /// How often in a row its password was wrong.
+    wrong: u32,
+}
+impl Wait {
+    /// After this time without another try it begins anew.
+    const FORGET: Duration = Duration::from_secs(600);
+
+    /// A person may mistype a few times. A program that tries one password
+    /// after the other soon waits for half a minute each time.
+    fn pause(wrong: u32) -> Duration {
+        Duration::from_secs(1 << wrong.saturating_sub(5).min(5)).min(Duration::from_secs(30))
+    }
 }
 
 #[derive(Clone)]
@@ -422,17 +460,23 @@ impl RemoteAccess {
         name: Option<&str>,
         kept: Option<(Keeper, &str)>,
     ) -> anyhow::Result<ClientCredential> {
-        const PAUSE: Duration = Duration::from_secs(1);
         anyhow::ensure!(password.len() <= 1024, "invalid password");
         let asked = {
             let mut state = self.state.lock().unwrap();
             anyhow::ensure!(state.enabled, "remote access disabled");
             let now = Instant::now();
-            state.waits.retain(|_, until| now < *until);
-            anyhow::ensure!(!state.waits.contains_key(&address), "retry later");
+            state.waits.retain(|_, wait| now < wait.until + Wait::FORGET);
+            let wrong = match state.waits.get(&address) {
+                Some(wait) if now < wait.until => anyhow::bail!("retry later"),
+                Some(wait) => wait.wrong,
+                None => 0,
+            };
             let asked = state.password.clone();
             if asked.is_some() {
-                state.waits.insert(address, now + PAUSE);
+                // Counts as wrong until it proves right.
+                let wrong = wrong.saturating_add(1);
+                let until = now + Wait::pause(wrong);
+                state.waits.insert(address, Wait { until, wrong });
             }
             asked
         };
@@ -442,7 +486,9 @@ impl RemoteAccess {
         });
         let mut state = self.state.lock().unwrap();
         if !right {
-            state.waits.insert(address, Instant::now() + PAUSE);
+            if let Some(wait) = state.waits.get_mut(&address) {
+                wait.until = Instant::now() + Wait::pause(wait.wrong);
+            }
             anyhow::bail!("invalid password");
         }
         state.waits.remove(&address);
@@ -473,6 +519,7 @@ impl RemoteAccess {
         client.keeper = kept.map(|(keeper, _)| keeper);
         client.seen = devices::now();
         state.clients.retain(|_, client| !client.has_ended());
+        state.make_room();
         state.clients.insert(client_id.clone(), client);
         if let Err(error) = self.save_devices(&state) {
             eprintln!("openfader-serve: a restart will end this sign-in: {error}");
