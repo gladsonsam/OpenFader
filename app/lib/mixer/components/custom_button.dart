@@ -768,8 +768,13 @@ class _CustomButtonKeyState extends State<CustomButtonKey>
   );
 
   /// Its place stays, so nothing around it moves.
-  Widget get _emptyPlace =>
-      SizedBox(height: math.max(AppDesign.touchTarget, widget.height));
+  Widget get _emptyPlace {
+    // The finger cannot be seen to leave a button that is gone.
+    if (_held.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _release());
+    }
+    return SizedBox(height: math.max(AppDesign.touchTarget, widget.height));
+  }
 
   bool get _hides => widget.onEdit == null && !widget.controller.edit.active;
 
