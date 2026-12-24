@@ -3247,10 +3247,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   /// All that is not for every show, for the list and the search of Settings.
   List<SettingsLink> _settingsLinks() {
-    void to(AppTab page) {
-      _go(page);
-    }
-
     final absent = _absentKeys();
     final open = widget.store.engine.strips.isNotEmpty;
     return [
@@ -3260,7 +3256,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           Icons.account_tree_outlined,
           words: 'mixer all parameters',
           row: SettingsLinkPlace.mixer,
-          onOpen: () => to(AppTab.consoleControls),
+          onOpen: () => _go(AppTab.consoleControls),
         ),
       if (_mixer.midi.supported)
         SettingsLink(
@@ -3277,7 +3273,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         Icons.monitor_heart_outlined,
         words: 'log network messages support',
         row: SettingsLinkPlace.help,
-        onOpen: () => to(AppTab.debug),
+        onOpen: () => _go(AppTab.debug),
       ),
       if (widget.api is RemoteHost) ...[
         if (kIsWeb && widget.store.transportError.isNotEmpty)
@@ -3317,7 +3313,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             Icons.label_outline,
             words: 'rename label color icon',
             place: BarItem.layout.label,
-            onOpen: () => to(AppTab.names),
+            onOpen: () => _go(AppTab.names),
           ),
         if (!absent.contains(BarItem.channels))
           SettingsLink(
@@ -3353,7 +3349,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             Icons.record_voice_over_outlined,
             words: 'talk microphone',
             place: BarItem.monitor.label,
-            onOpen: () => to(AppTab.monitor),
+            onOpen: () => _go(AppTab.monitor),
           ),
       ],
       if (snapshotStepShortcut(context, _scenes, _mixer.midi.release)

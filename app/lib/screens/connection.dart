@@ -386,7 +386,7 @@ class _MixerLine extends StatelessWidget {
                 if (detail.isNotEmpty)
                   ConsoleText(
                     detail,
-                    role: ConsoleTextRole.caption,
+                    role: ConsoleTextRole.smallLabel,
                     tone: ConsoleTextTone.muted,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
