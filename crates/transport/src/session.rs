@@ -421,6 +421,8 @@ impl QueryLocks {
 enum Asks {
     /// It may change something, or the mixer may not know it.
     Once,
+    /// The mixer may not know the address. No answer is no silence.
+    Unsure,
     Again,
     /// Whether the mixer still answers. It stands in no queue, and every wait
     /// counts towards its timeout.
@@ -1003,7 +1005,7 @@ impl OscSession {
         let any = ReplyPredicate::Shape(|_| true);
         let known = self.retry.answered.lock().unwrap().contains(addr);
         let (_, message) = self
-            .query_received(addr, vec![], timeout, any, if known { Asks::Again } else { Asks::Once })
+            .query_received(addr, vec![], timeout, any, if known { Asks::Again } else { Asks::Unsure })
             .await?;
         if !known {
             self.retry.answered.lock().unwrap().insert(addr.to_string());
@@ -1142,6 +1144,7 @@ impl OscSession {
     ) -> anyhow::Result<OscMessage> {
         let accepts = ReplyPredicate::Shape(accepts);
         crate::edit::read(
+            addr,
             &self.silence,
             self.query_received(addr, args, timeout, accepts, Asks::Again),
         )
@@ -1158,6 +1161,7 @@ impl OscSession {
     ) -> anyhow::Result<(std::time::Instant, OscMessage)> {
         let asks = if args.is_empty() { Asks::Again } else { Asks::Once };
         crate::edit::read(
+            addr,
             &self.silence,
             self.query_received(addr, args, timeout, accepts, asks),
         )
@@ -1173,7 +1177,7 @@ impl OscSession {
         asks: Asks,
     ) -> anyhow::Result<(std::time::Instant, OscMessage)> {
         let repeats = self.retry.enabled.load(Ordering::Relaxed);
-        let read = repeats && asks != Asks::Once;
+        let read = repeats && matches!(asks, Asks::Again | Asks::Health);
         let begun = std::time::Instant::now();
         let bytes = osc::encode_message(addr, args)?;
         // The few reads of an edit do not queue behind a load or a poll.
@@ -1206,7 +1210,9 @@ impl OscSession {
             .lock()
             .await
             .insert(addr.to_string(), PendingQuery { tx, accepts });
-        self.silence.asked();
+        if asks != Asks::Unsure {
+            self.silence.asked();
+        }
         if let Err(error) = self.socket.send(&bytes).await {
             self.pending.lock().await.remove(addr);
             return Err(error.into());
