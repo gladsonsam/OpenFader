@@ -584,8 +584,16 @@ fn track_sources(
 /// The file of one exported track: its number, so that equal names stay apart
 /// and in order, and its name as far as every system can have it in a file.
 fn track_file(number: u16, name: Option<&str>) -> String {
+    let safe = safe_name(name.unwrap_or_default());
+    if safe.is_empty() {
+        format!("track-{number:02}.wav")
+    } else {
+        format!("{number:02} {safe}.wav")
+    }
+}
+/// A name as far as every system can have it in a file. May be empty.
+fn safe_name(name: &str) -> String {
     let safe: String = name
-        .unwrap_or_default()
         .trim()
         .chars()
         .map(|c| match c {
@@ -595,12 +603,7 @@ fn track_file(number: u16, name: Option<&str>) -> String {
         })
         .take(50)
         .collect();
-    let safe = safe.trim_end_matches(['.', ' ']);
-    if safe.is_empty() {
-        format!("track-{number:02}.wav")
-    } else {
-        format!("{number:02} {safe}.wav")
-    }
+    safe.trim_end_matches(['.', ' ']).to_owned()
 }
 /// Whether a listing may name this file: one in the folder itself.
 fn listed_track_file(file: &str) -> bool {
@@ -727,22 +730,34 @@ pub fn export_tracks_between(
 ) -> io::Result<TakeManifest> {
     no_target(destination)?;
     let m = validate_take(source)?;
-    let (start, end) = part(&m, range)?;
-    let length = end - start;
-    let audio_gain = crate::take_gain::linear(&m)?;
-    let capture_sources = crate::take_capture_sources(&m)?;
-    let playback_sources = if m.metadata.contains_key("playback_sources") {
-        Some(crate::take_playback_sources(&m)?)
-    } else {
-        None
-    };
-    let mono = ChannelLayout::new(1)?;
-    let bytes = length * u64::from(m.channels) * 3;
+    let range = part(&m, range)?;
+    let bytes = (range.1 - range.0) * u64::from(m.channels) * 3;
     room(destination, bytes)?;
     begin(bytes);
     let tmp = stage(destination)?;
     let staged = tmp.0.join("content");
-    fs::create_dir(&staged)?;
+    write_tracks(source, &m, range, &staged)?;
+    commit_dir(&staged, destination)?;
+    Ok(m)
+}
+
+/// Writes the frames of a range as one mono file per track into a new folder.
+fn write_tracks(
+    source: &Path,
+    m: &TakeManifest,
+    (start, end): (u64, u64),
+    staged: &Path,
+) -> io::Result<()> {
+    let length = end - start;
+    let audio_gain = crate::take_gain::linear(m)?;
+    let capture_sources = crate::take_capture_sources(m)?;
+    let playback_sources = if m.metadata.contains_key("playback_sources") {
+        Some(crate::take_playback_sources(m)?)
+    } else {
+        None
+    };
+    let mono = ChannelLayout::new(1)?;
+    fs::create_dir(staged)?;
     let mut outputs = Vec::new();
     let mut entries = Vec::new();
     for index in 0..m.channels {
@@ -770,7 +785,7 @@ pub fn export_tracks_between(
     }
     let channels = usize::from(m.channels);
     let mut track = vec![0u8; 3 * BLOCK_FRAMES];
-    visit_blocks(source, &m, start, end, |block| {
+    visit_blocks(source, m, start, end, |block| {
         crate::take_gain::block(block, audio_gain);
         let frames = block.len() / (channels * 3);
         for (channel, output) in outputs.iter_mut().enumerate() {
@@ -797,10 +812,9 @@ pub fn export_tracks_between(
     serde_json::to_writer_pretty(&mut file, &manifest).map_err(io::Error::other)?;
     file.write_all(b"\n")?;
     file.sync_all()?;
-    // Windows cannot rename the staging directory while its manifest is open.
-    drop(file);
-    commit_dir(&staged, destination)?;
-    Ok(m)
+    // Windows cannot rename the staging directory while its manifest is open,
+    // so it is closed here.
+    Ok(())
 }
 
 /// Export a complete take as 24-bit interleaved PCM WAV, preserving names in an optional OpenFader chunk.
@@ -951,6 +965,19 @@ pub fn export_mix_of(
     let m = validate_take(source)?;
     let range = part(&m, range)?;
     let length = range.1 - range.0;
+    let heard = heard_tracks(&m, tracks)?;
+    room(destination, length.saturating_mul(6))?;
+    // Once for the peak, once for the mix.
+    begin(length * u64::from(m.channels) * 3 * 2);
+    let divisor = mix_divisor(source, &m, range, &heard)?;
+    let tmp = stage(destination)?;
+    let staged = tmp.0.join("content");
+    write_mix(source, &m, range, &heard, divisor, &staged)?;
+    commit_file(&staged, destination)?;
+    Ok(m)
+}
+
+fn heard_tracks(m: &TakeManifest, tracks: Option<&[usize]>) -> io::Result<Vec<bool>> {
     let mut heard = vec![tracks.is_none(); usize::from(m.channels)];
     for track in tracks.unwrap_or_default() {
         *heard
@@ -960,36 +987,124 @@ pub fn export_mix_of(
     if !heard.contains(&true) {
         return Err(invalid("a mix needs at least one track"));
     }
-    let audio_gain = crate::take_gain::linear(&m)?;
-    room(destination, length.saturating_mul(6))?;
-    // Once for the peak, once for the mix.
-    begin(length * u64::from(m.channels) * 3 * 2);
+    Ok(heard)
+}
+
+/// What the sum is divided by so that its loudest sample fits.
+fn mix_divisor(
+    source: &Path,
+    m: &TakeManifest,
+    range: (u64, u64),
+    heard: &[bool],
+) -> io::Result<i64> {
     let mut peak = 0i64;
-    visit_mix(source, &m, range, &heard, |sum| {
+    visit_mix(source, m, range, heard, |sum| {
         peak = peak.max(sum.abs());
         Ok(())
     })?;
-    let divisor = peak.max(8_388_607);
-    let tmp = stage(destination)?;
-    let staged = tmp.0.join("content");
+    Ok(peak.max(8_388_607))
+}
+
+/// Writes the stereo mix of a range as a new file.
+fn write_mix(
+    source: &Path,
+    m: &TakeManifest,
+    range: (u64, u64),
+    heard: &[bool],
+    divisor: i64,
+    staged: &Path,
+) -> io::Result<()> {
+    let audio_gain = crate::take_gain::linear(m)?;
+    let length = range.1 - range.0;
     let mut out = BufWriter::with_capacity(
         256 * 1024,
         OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(&staged)?,
+            .open(staged)?,
     );
     export_header(&mut out, m.sample_rate, length, ChannelLayout::new(2)?, 0)?;
-    visit_mix(source, &m, range, &heard, |sum| {
+    visit_mix(source, m, range, heard, |sum| {
         let sample =
             crate::take_gain::pcm24((sum * 8_388_607 / divisor) as i32, audio_gain).to_le_bytes();
         out.write_all(&sample[..3])?;
         out.write_all(&sample[..3])
     })?;
     out.flush()?;
-    out.get_ref().sync_all()?;
-    drop(out);
-    commit_file(&staged, destination)?;
+    out.get_ref().sync_all()
+}
+
+/// The parts of a take between its markers, each with the name for its file.
+/// The number is the one that the marker has in the take. What was recorded
+/// before the first marker is part 0, so nothing is left out.
+fn marked_parts(source: &Path, m: &TakeManifest) -> io::Result<Vec<(String, (u64, u64))>> {
+    let mut markers = crate::annotations::read_annotations(source)?;
+    markers.retain(|marker| marker.frame < m.frames);
+    markers.sort_by_key(|marker| marker.frame);
+    let Some(first) = markers.first() else {
+        return Err(invalid("the take has no markers"));
+    };
+    let mut parts = Vec::new();
+    if first.frame > 0 {
+        parts.push(("00 Start".to_owned(), (0, first.frame)));
+    }
+    let mut at_same_place = None;
+    for (index, marker) in markers.iter().enumerate() {
+        let end = markers.get(index + 1).map_or(m.frames, |next| next.frame);
+        let name = Some(safe_name(&marker.label)).filter(|name| !name.is_empty());
+        if marker.frame == end {
+            // Nothing lies between this one and the next, which gets its name
+            // if it has none.
+            at_same_place = name.or(at_same_place);
+            continue;
+        }
+        let number = index + 1;
+        let name = match name.or(at_same_place.take()) {
+            Some(name) => format!("{number:02} {name}"),
+            None => format!("{number:02}"),
+        };
+        parts.push((name, (marker.frame, end)));
+    }
+    Ok(parts)
+}
+
+/// Exports each part between the markers as a stereo mix, or as a folder of
+/// tracks that can be imported by itself. All mixes have the same level.
+pub fn export_marked(
+    source: &Path,
+    destination: &Path,
+    mix: bool,
+    tracks: Option<&[usize]>,
+) -> io::Result<TakeManifest> {
+    no_target(destination)?;
+    let m = validate_take(source)?;
+    let parts = marked_parts(source, &m)?;
+    let heard = heard_tracks(&m, tracks)?;
+    let bytes = m.frames * u64::from(m.channels) * 3;
+    if mix {
+        room(destination, m.frames.saturating_mul(6))?;
+        begin(bytes * 2);
+    } else {
+        room(destination, bytes)?;
+        begin(bytes);
+    }
+    let divisor = if mix {
+        mix_divisor(source, &m, (0, m.frames), &heard)?
+    } else {
+        1
+    };
+    let tmp = stage(destination)?;
+    let staged = tmp.0.join("content");
+    fs::create_dir(&staged)?;
+    for (name, range) in parts {
+        if mix {
+            let file = staged.join(format!("{name}.wav"));
+            write_mix(source, &m, range, &heard, divisor, &file)?;
+        } else {
+            write_tracks(source, &m, range, &staged.join(name))?;
+        }
+    }
+    commit_dir(&staged, destination)?;
     Ok(m)
 }
 

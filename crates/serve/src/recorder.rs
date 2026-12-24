@@ -48,28 +48,45 @@ fn keep_ended_take(
         }
         return;
     }
-    let Some(take) = recording_take.take() else {
+    let Some(take) = recording_take.clone() else {
         return;
     };
     let Some(error) = capture_error.as_mut() else {
+        *recording_take = None;
         return;
     };
-    let closed = crate::capture_client::transport_closed(error);
-    if !closed && !error.contains("recover take") {
+    let lost = crate::capture_client::transport_closed(error)
+        || crate::capture_client::transport_recoverable(error);
+    if !lost && !error.contains("recover take") {
+        *recording_take = None;
         return;
     }
-    let holds_audio = service.takes().is_ok_and(|takes| {
-        takes
-            .iter()
-            .any(|(id, manifest)| *id == take && !manifest.complete && manifest.frames > 0)
-    });
-    if !holds_audio {
-        return;
-    }
-    match service.recover_take(&take) {
-        Ok(_) if closed => *error = "recording ended: recorder failed; take saved".into(),
-        Ok(_) => *error = error.replace("recover take", "take saved"),
-        Err(e) => eprintln!("take {take} was not saved by itself: {e}"),
+    let saved = match service.take(&take) {
+        // The recorder finished it, only its answer came late or never.
+        Ok(manifest) if manifest.complete => {
+            if lost && status.is_some() {
+                *capture_error = None;
+                *recording_take = None;
+                return;
+            }
+            true
+        }
+        Ok(_) => match service.recover_take(&take) {
+            Ok(_) => true,
+            // It is still being written. The next look finds it.
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return,
+            Err(e) => {
+                eprintln!("take {take} was not saved by itself: {e}");
+                false
+            }
+        },
+        Err(_) => false,
+    };
+    *recording_take = None;
+    if saved && lost {
+        *error = "recording ended: recorder failed; take saved".into();
+    } else if saved {
+        *error = error.replace("recover take", "take saved");
     }
 }
 
@@ -562,6 +579,8 @@ fn write_preference(
 // Monitor preferences are one versioned document beside the capture-device
 // preference. No channel layout or endpoint is inferred when restoring.
 const MONITOR_CONFIG_SCHEMA: u32 = 1;
+/// How long a recording that failed may take to write what it still holds.
+const SAVE_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long one `input_meter` request keeps setup metering running.
 const METER_LEASE: Duration = Duration::from_secs(10);
 struct SavedMonitor {
@@ -828,6 +847,14 @@ fn take_transfer(
                 .ok_or("tracks must be a list of numbers")?,
         ),
     };
+    let split = match &args["split"] {
+        Value::Null => false,
+        value => value.as_bool().ok_or("split must be true or false")?,
+    };
+    if split && (range.is_some() || !matches!((action, format), ("export_take", "tracks" | "mix")))
+    {
+        return Err("only a whole take can be split at its markers".into());
+    }
     // Nobody shall take a whole copy for the part that was asked for.
     if range.is_some() && !matches!((action, format), ("export_take", "tracks" | "mix"))
         || tracks.is_some() && (action, format) != ("export_take", "mix")
@@ -843,6 +870,16 @@ fn take_transfer(
         ("import_take", "tracks") => (Box::new(transfer::import_tracks), file, take),
         ("export_take", "wav") => (Box::new(transfer::export_wav), take, file),
         ("export_take", "native") => (Box::new(transfer::copy_take), take, file),
+        ("export_take", "tracks" | "mix") if split => {
+            let mix = format == "mix";
+            (
+                Box::new(move |from: &Path, to: &Path| {
+                    transfer::export_marked(from, to, mix, tracks.as_deref())
+                }),
+                take,
+                file,
+            )
+        }
         ("export_take", "tracks") => (
             Box::new(move |from: &Path, to: &Path| {
                 transfer::export_tracks_between(from, to, range)
@@ -882,6 +919,34 @@ async fn worker(
             }
         }
     });
+    let recordings = root.clone();
+    let done = tx.clone();
+    std::thread::spawn(move || {
+        let mut total = 0;
+        // The recorder of a host that ended may still be writing.
+        for _ in 0..15 {
+            let left = match openfader_audio::save_interrupted(&recordings) {
+                Ok((saved, left)) => {
+                    total += saved;
+                    left
+                }
+                Err(e) => {
+                    eprintln!("interrupted takes were not looked for: {e}");
+                    false
+                }
+            };
+            if !left {
+                break;
+            }
+            std::thread::sleep(Duration::from_secs(4));
+        }
+        if total > 0 {
+            if let Some(tx) = done.upgrade() {
+                let (reply, _) = oneshot::channel();
+                let _ = tx.send((json!({"op":"interrupted_saved"}), reply, None));
+            }
+        }
+    });
     worker_with_config(root, rx, None, Some(engine), backend, Some(tx)).await;
 }
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
@@ -905,6 +970,8 @@ async fn worker_with_config(
     let mut track_mix = std::collections::BTreeMap::<String, TrackMix>::new();
     let mut track_mix_before: Option<(String, Option<TrackMix>)> = None;
     let mut playing_take: Option<String> = None;
+    // The part that repeats, so that every device can show it.
+    let mut playing_loop = Value::Null;
     let mut shutting_down = false;
     // CoreAudio device drivers can block indefinitely while enumerating. Keep
     // that call off the serialized transport worker and never spawn a second
@@ -1149,7 +1216,10 @@ async fn worker_with_config(
                 .then_some(monitor_retry_at);
         // Cable or driver loss while monitoring must surface without app
         // polling. A running helper is polled independently of the UI.
-        let monitor_health = (client.is_some() && monitor_pref.is_some() && !shutting_down)
+        // The same finds the end of a recording that nobody watches.
+        let monitor_health = (client.is_some()
+            && (monitor_pref.is_some() || recording)
+            && !shutting_down)
             .then_some(monitor_health_at);
         let playback_guard = backend.as_ref().and_then(|b| b.active_playback_guard());
         let (request, reply, permit) = tokio::select! {
@@ -1300,19 +1370,28 @@ async fn worker_with_config(
                             quarantine_handle = None;
                         }
                         let state = returned.state();
-                        if quarantined && !cancelled && result.is_ok()
-                            && matches!(cmd["action"].as_str(), Some("return_live" | "accept_current_routing" | "return_manual_live")) && state.input_mode == "live"
+                        // The inputs are live and nothing plays, however long it
+                        // took and whoever cancelled it: a start that was undone,
+                        // or a return that was done.
+                        let settled = (cancelled || result.is_ok()
+                            && matches!(cmd["action"].as_str(), Some("return_live" | "accept_current_routing" | "return_manual_live")))
+                            && state.input_mode == "live"
                             && !root.join("routing-journal.json").exists()
-                            && quarantine_handle.as_ref().is_some_and(|h| h.output_terminated())
-                        {
+                            && !root.join("manual-routing-pending").exists()
+                            && (!cancelled || handle.as_ref().is_none_or(|h| h.output_terminated()))
+                            && quarantine_handle.as_ref().is_none_or(|h| h.output_terminated());
+                        let returned_live = settled && result.is_ok()
+                            && cmd["action"].as_str().is_some_and(|action| !enters_playback(action));
+                        if quarantined && settled {
                             quarantined = false;
                             quarantine_handle = None;
                         }
-                        if !stale { soundcheck_reason = returned.unavailable_reason(); cached_backend = Some((state, returned.available())); }
+                        if !stale || settled { soundcheck_reason = returned.unavailable_reason(); cached_backend = Some((state, returned.available())); }
                         // The actor serializes backend ownership; retain the completed owner for recovery.
                         if backend.is_none() { backend = Some(returned); }
                         match result {
-                            _ if cancelled && (read_only || !started) => json!({"ok":false,"request_id":id,"error":"playback preparation cancelled"}),
+                            Ok(()) if returned_live => json!({"ok":true,"request_id":id,"error":null}),
+                            _ if cancelled && (read_only || !started || settled) => json!({"ok":false,"request_id":id,"error":"playback preparation cancelled"}),
                             _ if cancelled => json!({"ok":false,"request_id":id,"error":"operation cancelled; routing recovery required"}),
                             Ok(()) => json!({"ok":true,"request_id":id,"error":null}),
                             Err(e) => json!({"ok":false,"request_id":id,"error":e}),
@@ -1324,6 +1403,15 @@ async fn worker_with_config(
                     && cmd["action"].as_str().is_some_and(enters_playback)
                 {
                     playing_take = cmd["args"]["take_id"].as_str().map(str::to_owned);
+                    playing_loop = Value::Null;
+                }
+                if response["ok"] == true && cmd["action"] == "set_loop" {
+                    let args = &cmd["args"];
+                    playing_loop = json!({
+                        "start_frame": args["start_frame"],
+                        "end_frame": args["end_frame"],
+                        "enabled": args["enabled"],
+                    });
                 }
                 if let Some((take, before)) = track_mix_before.take() {
                     if response["ok"] != true {
@@ -1644,7 +1732,7 @@ async fn worker_with_config(
                                         // Same finalization as the UI state path.
                                         if let Some(c) = client.take() {
                                             match c
-                                                .stop(Instant::now() + Duration::from_secs(2))
+                                                .stop(Instant::now() + SAVE_TIMEOUT)
                                                 .await
                                             {
                                                 Ok(stopped) => {
@@ -1716,7 +1804,7 @@ async fn worker_with_config(
                                         // Failed capture must release its stream before recovery.
                                         if let Some(c) = client.take() {
                                             match c
-                                                .stop(Instant::now() + Duration::from_secs(2))
+                                                .stop(Instant::now() + SAVE_TIMEOUT)
                                                 .await
                                             {
                                                 Ok(stopped) => {
@@ -1891,6 +1979,7 @@ async fn worker_with_config(
                                 if client.is_none() && pending.is_none() {
                                     o.insert("transport".into(), json!(state.transport));
                                     if state.input_mode == "soundcheck" {
+                                        o.insert("loop_range".into(), playing_loop.clone());
                                         if let Some(telemetry) =
                                             playback_telemetry.as_ref().and_then(Value::as_object)
                                         {
@@ -2022,10 +2111,16 @@ async fn worker_with_config(
                             o.insert("recording_reason".into(), json!(recording_reason));
                             o.insert(
                                 "capabilities".into(),
-                                json!({"recording":recording_reason.is_none(),"soundcheck":cached_backend.as_ref().is_some_and(|(_, available)| *available), "prepare_playback":backend.is_some() || backend_task.is_some(), "listen":backend.is_some() || backend_task.is_some(), "play": backend.is_some(), "pause": backend.is_some(), "seek": backend.is_some() || backend_task.is_some(), "loop": backend.is_some() || backend_task.is_some(), "start_at": backend.is_some() || backend_task.is_some(), "track_mix": backend.is_some() || backend_task.is_some(), "export_part": true, "monitor": cfg!(windows)}),
+                                json!({"recording":recording_reason.is_none(),"soundcheck":cached_backend.as_ref().is_some_and(|(_, available)| *available), "prepare_playback":backend.is_some() || backend_task.is_some(), "listen":backend.is_some() || backend_task.is_some(), "play": backend.is_some(), "pause": backend.is_some(), "seek": backend.is_some() || backend_task.is_some(), "loop": backend.is_some() || backend_task.is_some(), "start_at": backend.is_some() || backend_task.is_some(), "track_mix": backend.is_some() || backend_task.is_some(), "export_part": true, "export_split": true, "monitor": cfg!(windows)}),
                             );
                         }
                         v
+                    }
+                    "interrupted_saved" => {
+                        if client.is_none() && pending.is_none() && capture_error.is_none() {
+                            capture_error = Some("recording ended: program ended; take saved".into());
+                        }
+                        json!({"ok":true})
                     }
                     "devices" | "refresh_devices" => {
                         if request["op"] == "refresh_devices" {

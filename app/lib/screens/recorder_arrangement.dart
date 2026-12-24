@@ -1352,13 +1352,19 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     if (id == null || takeFrames <= 0 || viewport <= 0) return;
     final offset = _horizontal.hasClients ? _horizontal.offset : 0.0;
     final visibleStart = (offset / width * frames).floor().clamp(0, takeFrames);
-    final start = live
-        ? visibleStart ~/ refreshFrames * refreshFrames
-        : visibleStart;
+    final visibleEnd = ((offset + viewport) / width * frames).ceil();
+    // Half a view in one piece, so that scrolling asks for few new ones and
+    // finds the others again.
+    final piece = (viewport / 2 / width * frames).ceil().clamp(
+      1,
+      _longest(frames / width, rate),
+    );
+    final grid = live ? refreshFrames : piece;
+    final start = visibleStart ~/ grid * grid;
     final published = live
         ? takeFrames ~/ refreshFrames * refreshFrames
         : takeFrames;
-    final end = ((offset + viewport) / width * frames).ceil().clamp(
+    final end = (live ? visibleEnd : (visibleEnd / piece).ceil() * piece).clamp(
       0,
       published,
     );
@@ -1375,9 +1381,25 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     _requestKey = key;
     _loadingPeaks = true;
     WidgetsBinding.instance.addPostFrameCallback(
-      (_) => _loadPeaks(key, id, start, end, frames / width, rate, live: live),
+      (_) => _loadPeaks(
+        key,
+        id,
+        start,
+        end,
+        frames / width,
+        rate,
+        live: live,
+        piece: live ? null : piece,
+      ),
     );
   }
+
+  /// The most frames to ask for at once. The host reads a narrow range from the
+  /// audio itself, and gives at most 2048 steps.
+  static int _longest(double framesPerStep, double rate) =>
+      framesPerStep < rate / 40
+      ? 1000000
+      : math.max(1000000, (2048 * framesPerStep).floor());
 
   /// The peaks between two frames. The host reads a narrow range from the
   /// audio itself, so that one is asked for in parts.
@@ -1386,11 +1408,10 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     int start,
     int end,
     double framesPerBucket,
-    double rate,
-  ) async {
-    final most = framesPerBucket < rate / 40
-        ? 1000000
-        : math.max(1000000, (2048 * framesPerBucket).floor());
+    double rate, {
+    int? piece,
+  }) async {
+    final most = piece ?? _longest(framesPerBucket, rate);
     final chunks = <Map<String, dynamic>>[];
     for (var from = start; from < end; from += most) {
       final to = math.min(end, from + most);
@@ -1411,6 +1432,9 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
   /// Until more of the peaks of an older take may be ready.
   static const _peaksPause = Duration(milliseconds: 700);
 
+  /// How often a waveform is asked for that does not come.
+  static const _peaksTries = 4;
+
   Future<void> _loadPeaks(
     String key,
     String id,
@@ -1419,11 +1443,21 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     double framesPerPixel,
     double rate, {
     required bool live,
+    int? piece,
+    int failures = 0,
   }) async {
     _loadingPeaks = true;
     var again = false;
     try {
-      final chunks = await _fetch(id, start, end, framesPerPixel, rate);
+      final chunks = await _fetch(
+        id,
+        start,
+        end,
+        framesPerPixel,
+        rate,
+        piece: piece,
+      );
+      failures = 0;
       if (mounted &&
           (_desiredKey == key || live && widget.previewTakeId == id)) {
         again = !live && _unfinished(chunks);
@@ -1433,7 +1467,9 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
         });
       }
     } catch (_) {
-      if (mounted && _desiredKey == key) {
+      // Another device may keep the disk of the recorder busy.
+      again = !live && ++failures < _peaksTries;
+      if (!again && mounted && _desiredKey == key) {
         setState(() {
           _peaks = [];
           _peakError = live
@@ -1448,7 +1484,17 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     if (!again) return;
     await Future<void>.delayed(_peaksPause);
     if (mounted && _requestKey == key && _desiredKey == key && !_loadingPeaks) {
-      await _loadPeaks(key, id, start, end, framesPerPixel, rate, live: live);
+      await _loadPeaks(
+        key,
+        id,
+        start,
+        end,
+        framesPerPixel,
+        rate,
+        live: live,
+        piece: piece,
+        failures: failures,
+      );
     }
   }
 
@@ -1458,17 +1504,20 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     _overviewKey = key;
     _overviewPeaks = [];
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      try {
-        while (mounted && _overviewKey == key) {
+      var failures = 0;
+      while (mounted && _overviewKey == key) {
+        try {
           final chunks = await _fetch(id, 0, frames, frames / 512, rate);
           if (!mounted || _overviewKey != key) return;
           setState(() => _overviewPeaks = chunks);
           if (!_unfinished(chunks)) return;
-          await Future<void>.delayed(_peaksPause);
+          failures = 0;
+        } catch (_) {
+          // An unavailable overview stays empty; the main waveform has its own
+          // retry action and never substitutes synthetic samples.
+          if (++failures >= _peaksTries) return;
         }
-      } catch (_) {
-        // An unavailable overview stays empty; the main waveform has its own
-        // retry action and never substitutes synthetic samples.
+        await Future<void>.delayed(_peaksPause);
       }
     });
   }
@@ -1486,6 +1535,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
   void _retryWaveform() => setState(() {
     _requestKey = null;
     _peakError = null;
+    if (_overviewPeaks.isEmpty) _overviewKey = null;
   });
 
   Widget? _headers;

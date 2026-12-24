@@ -136,9 +136,23 @@ fn capture_segment_frames(rate: u32, layout: ChannelLayout) -> u64 {
 #[path = "capture_session.rs"]
 mod capture_session;
 use capture_session::{
-    box_tap, monitor_status, CaptureCallback, CaptureSession, Frame, InputPeaks, RecorderSignal,
+    box_tap, monitor_status, CaptureCallback, CaptureSession, InputPeaks, RecorderSignal,
     StreamSignal,
 };
+
+/// Whether a stream is over after an error. A dropout is a short gap: ending a
+/// recording or a soundcheck because of one would lose far more.
+pub(crate) fn ends_stream(error: &cpal::Error) -> bool {
+    !matches!(
+        error.kind(),
+        cpal::ErrorKind::Xrun
+            | cpal::ErrorKind::RealtimeDenied
+            | cpal::ErrorKind::DeviceChanged
+    )
+}
+
+/// How long the disk may keep the recorder waiting before audio is lost.
+const QUEUE_SECS: usize = 10;
 
 const DISK_FULL: &str = "capture failed: disk full; recover take";
 /// Seconds of audio between two checkpoints.
@@ -198,8 +212,8 @@ pub struct RecorderStatus {
 }
 /// A recorder queue prepared against the live session but not yet committed.
 struct PreparedRecorder {
-    producer: rtrb::Producer<Frame>,
-    consumer: rtrb::Consumer<Frame>,
+    producer: rtrb::Producer<i32>,
+    consumer: rtrb::Consumer<i32>,
     channels: usize,
     rate: u32,
     sample_format: String,
@@ -211,6 +225,8 @@ struct Recording {
     failed: Arc<AtomicBool>,
     reason: Arc<AtomicU32>,
     xruns: Arc<AtomicU64>,
+    /// Dropouts of the stream, and how many came before this take.
+    stream_xruns: (Arc<AtomicU64>, u64),
     frames: Arc<AtomicU64>,
     durable_frames: Arc<AtomicU64>,
     peaks: Arc<[AtomicU32; MAX_CHANNELS]>,
@@ -219,9 +235,22 @@ struct Recording {
     sample_format: String,
     worker: JoinHandle<io::Result<TakeManifest>>,
 }
+impl Recording {
+    fn dropouts(&self) -> u64 {
+        dropouts(&self.xruns, &self.stream_xruns)
+    }
+}
+/// The dropouts of one recording: its own, and those of the stream since it
+/// began.
+fn dropouts(own: &AtomicU64, (stream, before): &(Arc<AtomicU64>, u64)) -> u64 {
+    own.load(Ordering::Relaxed) + stream.load(Ordering::Relaxed).saturating_sub(*before)
+}
 struct CaptureWriter {
+    /// Held until the last file is closed.
+    lock: Option<crate::RecordingLock>,
     writer: TakeWriter,
-    consumer: rtrb::Consumer<Frame>,
+    /// Whole frames, channel after channel.
+    consumer: rtrb::Consumer<i32>,
     worker_done: Arc<AtomicBool>,
     worker_failed: Arc<AtomicBool>,
     worker_reason: Arc<AtomicU32>,
@@ -238,6 +267,7 @@ struct CaptureWriter {
 impl CaptureWriter {
     fn run(self) -> io::Result<TakeManifest> {
         let Self {
+            lock: _lock,
             mut writer,
             clock,
             mut consumer,
@@ -268,7 +298,7 @@ impl CaptureWriter {
                 durable_frames.load(Ordering::Acquire),
             )
         };
-        let mut batch = Vec::with_capacity(channels * 1024);
+        let mut batch: Vec<i32> = Vec::with_capacity(channels * 1024);
         let mut since_checkpoint = 0u64;
         let mut clock_saved = false;
         let mut full = false;
@@ -283,11 +313,12 @@ impl CaptureWriter {
             // leaving those frames out of the take.
             let stopping =
                 worker_done.load(Ordering::Acquire) || worker_failed.load(Ordering::Acquire);
-            while batch.len() < channels * 1024 {
-                match consumer.pop() {
-                    Ok(frame) => batch.extend_from_slice(&frame[..channels]),
-                    Err(_) => break,
-                }
+            let waiting = (consumer.slots() / channels * channels).min(channels * 1024);
+            if let Ok(chunk) = consumer.read_chunk(waiting) {
+                let (first, second) = chunk.as_slices();
+                batch.extend_from_slice(first);
+                batch.extend_from_slice(second);
+                chunk.commit_all();
             }
             if !batch.is_empty() {
                 let n = (batch.len() / channels) as u64;
@@ -979,7 +1010,7 @@ impl RecorderService {
                 .playback
                 .as_ref()
                 .map_or(self.position, |p| p.position.load(Ordering::Relaxed)),
-            xruns: c.map_or(self.last_xruns, |c| c.xruns.load(Ordering::Relaxed))
+            xruns: c.map_or(self.last_xruns, Recording::dropouts)
                 + self
                     .playback
                     .as_ref()
@@ -1147,6 +1178,10 @@ impl RecorderService {
         }
         Ok(())
     }
+    pub fn take(&self, id: &str) -> io::Result<TakeManifest> {
+        valid_id(id)?;
+        read_manifest(self.root.join(id))
+    }
     pub fn takes(&self) -> io::Result<Vec<(String, TakeManifest)>> {
         let mut out = Vec::new();
         for e in fs::read_dir(&self.root)? {
@@ -1200,7 +1235,9 @@ impl RecorderService {
         crate::transfer::reject_link(&dir)?;
         crate::transfer::reject_link(&dir.join("manifest.json"))?;
         // Only remove a recognized take, never an arbitrary recorder directory.
-        read_manifest(&dir)?;
+        if !read_manifest(&dir)?.complete {
+            drop(crate::lock_recording(&dir)?);
+        }
         crate::live_waveform::cancel(&dir);
         fs::remove_dir_all(dir)?;
         if self.take.as_deref() == Some(id) {
@@ -1230,6 +1267,8 @@ impl RecorderService {
         let dir = self.root.join(id);
         crate::transfer::reject_link(&dir)?;
         crate::transfer::reject_link(&dir.join("manifest.json"))?;
+        // A recorder that lost its host still finishes its take by itself.
+        let _recording = crate::lock_recording(&dir)?;
         let checkpoint = read_manifest(&dir)?;
         if checkpoint.complete {
             return Err(error("take is already complete"));
@@ -1252,6 +1291,9 @@ impl RecorderService {
             }
         }
         let mut manifest = recover(&dir)?;
+        if let Err(e) = crate::annotations::recover_tails(&dir) {
+            eprintln!("the markers of a recovered take are not complete: {e}");
+        }
         // Nothing says how much of these reached the disk. The audio does.
         crate::live_waveform::discard(&dir);
         manifest.complete = true;
@@ -1304,6 +1346,7 @@ impl RecorderService {
             failed: Arc::new(AtomicBool::new(false)),
             reason: Arc::new(AtomicU32::new(0)),
             native_error: Arc::new(std::sync::Mutex::new(None)),
+            xruns: Arc::new(AtomicU64::new(0)),
         });
         let input_peaks = InputPeaks::new();
         let mut callback = CaptureCallback {
@@ -1321,6 +1364,7 @@ impl RecorderService {
         let err_reason = signal.reason.clone();
         let err_failed = signal.failed.clone();
         let err_detail = signal.native_error.clone();
+        let err_xruns = signal.xruns.clone();
         macro_rules! build_input {
             ($sample:ty) => {
                 device
@@ -1329,6 +1373,12 @@ impl RecorderService {
                         move |data: &[$sample], _| callback.process(data),
                         move |e| {
                             if err_closing.load(Ordering::Acquire) {
+                                return;
+                            }
+                            if e.kind() == cpal::ErrorKind::Xrun {
+                                err_xruns.fetch_add(1, Ordering::Relaxed);
+                            }
+                            if !ends_stream(&e) {
                                 return;
                             }
                             *err_detail.lock().unwrap() = Some(e.to_string());
@@ -1370,7 +1420,9 @@ impl RecorderService {
             .session
             .as_ref()
             .ok_or_else(|| error("capture session unavailable"))?;
-        let (producer, consumer) = rtrb::RingBuffer::<Frame>::new(session.rate as usize * 4);
+        let (producer, consumer) = rtrb::RingBuffer::<i32>::new(
+            session.rate as usize * session.channels * QUEUE_SECS,
+        );
         self.prepared = Some(PreparedRecorder {
             producer,
             consumer,
@@ -1436,6 +1488,15 @@ impl RecorderService {
             let _ = crate::discard_unstarted(&waveform_dir);
             return Err(e);
         }
+        // Some disks know no locks. That is no reason not to record.
+        let lock = crate::lock_recording(&waveform_dir)
+            .map_err(|e| eprintln!("the take is recorded without a lock: {e}"))
+            .ok();
+        let stream_xruns = {
+            let dropouts = input_signal.xruns.clone();
+            let before = dropouts.load(Ordering::Relaxed);
+            (dropouts, before)
+        };
         let signal = Arc::new(InputSignal::new());
         let done = Arc::new(AtomicBool::new(false));
         let failed = Arc::new(AtomicBool::new(false));
@@ -1455,6 +1516,7 @@ impl RecorderService {
         let worker_clock = clock.clone();
         let worker = thread::spawn(move || {
             CaptureWriter {
+                lock,
                 clock: worker_clock,
                 durable_frames: worker_durable_frames,
                 writer,
@@ -1519,6 +1581,7 @@ impl RecorderService {
             failed,
             reason,
             xruns,
+            stream_xruns,
             frames,
             durable_frames,
             peaks,
@@ -1607,10 +1670,17 @@ impl RecorderService {
     pub fn stop_recording(&mut self) -> io::Result<()> {
         // A prepared-but-uncommitted queue was never attached to the callback.
         self.prepared = None;
+        let stream_failed = self
+            .session
+            .as_ref()
+            .is_some_and(|s| s.signal.failed.load(Ordering::Acquire));
         let failure = self
             .capture
             .as_ref()
-            .filter(|c| c.failed.load(Ordering::Acquire) && c.reason.load(Ordering::Acquire) != 0)
+            .filter(|c| {
+                stream_failed
+                    || c.failed.load(Ordering::Acquire) && c.reason.load(Ordering::Acquire) != 0
+            })
             .and_then(|_| self.status().error);
         let Some(c) = self.capture.take() else {
             return Ok(());
@@ -1618,7 +1688,12 @@ impl RecorderService {
         if let Some(message) = failure {
             self.last_error = Some(message);
         }
-        if let Some(session) = &mut self.session {
+        if stream_failed {
+            // A lost interface calls back no more, so it cannot hand the queue
+            // over. Closing the stream takes it away as well.
+            c.failed.store(true, Ordering::Release);
+            self.close_session();
+        } else if let Some(session) = &mut self.session {
             if let Err(e) = session.detach_recorder() {
                 // Never publish a complete take if the callback still owns a
                 // producer that could write after the worker has finished.
@@ -1646,7 +1721,7 @@ impl RecorderService {
             }
         };
         self.last_frames = c.frames.load(Ordering::Relaxed);
-        self.last_xruns = c.xruns.load(Ordering::Relaxed);
+        self.last_xruns = dropouts(&c.xruns, &c.stream_xruns);
         if let Err(e) = result {
             // The disk can turn out to be full at the very end.
             if c.reason.load(Ordering::Acquire) == 7 {
@@ -1859,6 +1934,7 @@ impl RecorderService {
             .find(|d| d.id().is_ok_and(|i| i.to_string() == device_id))
             .ok_or_else(|| error("selected device disconnected"))?;
         let channels = output.mask.len() as u16;
+        let dropouts = output.xruns.clone();
         ChannelLayout::new(channels)?;
         #[cfg(target_os = "macos")]
         let config = {
@@ -1911,8 +1987,13 @@ impl RecorderService {
                             Some(mix) => output.render_mix(mix, data),
                             None => output.render(data),
                         },
-                        move |_| {
-                            done.store(true, Ordering::Release);
+                        move |e| {
+                            if e.kind() == cpal::ErrorKind::Xrun {
+                                dropouts.fetch_add(1, Ordering::Relaxed);
+                            }
+                            if ends_stream(&e) {
+                                done.store(true, Ordering::Release);
+                            }
                         },
                         None,
                     )
@@ -2202,21 +2283,24 @@ mod tests {
             let writer =
                 TakeWriter::create(&dir, 48000, 1024, ChannelLayout::new(channels).unwrap())
                     .unwrap();
-            let (mut producer, consumer) = rtrb::RingBuffer::new(8);
+            let (mut producer, consumer) = rtrb::RingBuffer::new(8 * MAX_CHANNELS);
             let mut frame = [0; MAX_CHANNELS];
             for (i, value) in frame[..channels as usize].iter_mut().enumerate() {
                 *value = (i as i32 + 1) * 123;
             }
-            producer.push(frame).unwrap();
-            producer.push(frame).unwrap();
+            let used = &frame[..channels as usize];
+            producer.push_entire_slice(used).unwrap();
+            producer.push_entire_slice(used).unwrap();
             let failed = Arc::new(AtomicBool::new(false));
             let input = Arc::new(StreamSignal {
                 closing: Arc::new(AtomicBool::new(false)),
                 failed: Arc::new(AtomicBool::new(true)),
                 reason: Arc::new(AtomicU32::new(3)),
                 native_error: Arc::new(std::sync::Mutex::new(Some("device unplugged".into()))),
+                xruns: Arc::new(AtomicU64::new(0)),
             });
             let result = CaptureWriter {
+                lock: None,
                 clock: Arc::new(crate::annotations::SampleClock::default()),
                 durable_frames: Arc::new(AtomicU64::new(0)),
                 writer,
@@ -2513,6 +2597,7 @@ mod tests {
             failed: Arc::new(std::sync::atomic::AtomicBool::new(true)),
             reason: Arc::new(std::sync::atomic::AtomicU32::new(3)),
             native_error: Arc::new(std::sync::Mutex::new(Some("ASIO device gone".into()))),
+            xruns: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         };
         let status = super::MonitorStatus {
             active: true,

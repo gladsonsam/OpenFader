@@ -35,6 +35,10 @@ export 'recorder_undo.dart';
 
 part 'recorder_snapshot.dart';
 
+/// What of a take is exported: the marked part, all of it, or all of it with a
+/// new file at each marker.
+enum _ExportPart { marked, whole, split }
+
 /// A place in a take, such as the start of a song. The [label] can be empty.
 class RecorderMarker {
   const RecorderMarker({
@@ -95,11 +99,12 @@ abstract class RecorderStore extends ChangeNotifier {
 
   /// Adds, renames, moves or deletes one, beside whatever else the recorder
   /// does. Null when it is done, and why not otherwise. It is kept in [undo]
-  /// unless it [undoes] something itself.
+  /// unless it [undoes] something itself, which it only does while the marker is
+  /// as that change left it.
   Future<String?> changeMarkers(
     String action,
     Map<String, dynamic> args, {
-    bool undoes = false,
+    RecorderMarkerUndo? undoes,
   });
 
   /// The changes of markers and loops here that can be taken back.
@@ -425,20 +430,30 @@ class _TrackMappingDialogState extends State<_TrackMappingDialog> {
   }
 }
 
-/// Parses seconds or m:ss(.fff); null when the text is not a time.
+/// Parses seconds, m:ss(.fff) or h:mm:ss(.fff); null when the text is not a time.
 double? _parseTime(String value) {
   final parts = value.trim().split(':');
   if (parts.length == 1) {
     final seconds = double.tryParse(parts[0]);
     return seconds != null && seconds.isFinite ? seconds : null;
   }
-  if (parts.length != 2 || !RegExp(r'^\d+$').hasMatch(parts[0])) return null;
-  final minutes = int.tryParse(parts[0]);
-  final seconds = double.tryParse(parts[1]);
-  if (minutes == null || seconds == null || seconds < 0 || seconds >= 60) {
+  final whole = parts.sublist(0, parts.length - 1);
+  if (whole.length > 2 ||
+      whole.any((part) => !RegExp(r'^\d+$').hasMatch(part))) {
     return null;
   }
-  return minutes * 60 + seconds;
+  final minutes = int.tryParse(whole.last);
+  final hours = whole.length == 2 ? int.tryParse(whole.first) : 0;
+  final seconds = double.tryParse(parts.last);
+  if (minutes == null ||
+      hours == null ||
+      whole.length == 2 && minutes >= 60 ||
+      seconds == null ||
+      seconds < 0 ||
+      seconds >= 60) {
+    return null;
+  }
+  return (hours * 60 + minutes) * 60 + seconds;
 }
 
 /// Formats seconds as m:ss with up to [decimals] fractional digits.
@@ -923,6 +938,7 @@ class _RecorderPageState extends State<RecorderPage> {
 
   bool _transferring = false;
   bool _transferStopped = false;
+  bool _openingExport = false;
   String? _transferLabel;
 
   /// The copy may have been started before this page was opened.
@@ -1173,7 +1189,20 @@ class _RecorderPageState extends State<RecorderPage> {
         ? _heardTracks(takeId!)
         : (const <int>[], null);
     final marked = exportsPart ? store.ranges[takeId] : null;
-    var range = marked;
+    // The recorder reads them itself. This only tells whether there are any.
+    final canSplit = exportsPart && caps['export_split'] == true;
+    if (canSplit) {
+      if (_openingExport) return;
+      _openingExport = true;
+      try {
+        await store.readMarkers(takeId!);
+      } finally {
+        _openingExport = false;
+      }
+      if (!mounted) return;
+    }
+    final splits = canSplit && store.markersOf(takeId).isNotEmpty;
+    var part = marked == null ? _ExportPart.whole : _ExportPart.marked;
     String? times;
     if (marked != null) {
       final take = store.takes.where((t) => t['id'] == takeId).firstOrNull;
@@ -1183,21 +1212,24 @@ class _RecorderPageState extends State<RecorderPage> {
             '${_formatTime(marked.$1 / rate, decimals: 0)} to '
             '${_formatTime(marked.$2 / rate, decimals: 0)}';
       } else {
-        range = null;
+        part = _ExportPart.whole;
       }
     }
     final format = await showConsoleSelection<String>(
       context,
       title: importing ? 'Import take' : 'Export take',
-      header: times == null
+      header: times == null && !splits
           ? null
           : StatefulBuilder(
-              builder: (context, setPart) => ConsoleChoicesRow<bool>(
+              builder: (context, setPart) => ConsoleChoicesRow<_ExportPart>(
                 label: 'Part',
-                options: [(true, times!), (false, 'Whole take')],
-                selected: range != null,
-                onSelected: (part) =>
-                    setPart(() => range = part ? marked : null),
+                options: [
+                  if (times != null) (_ExportPart.marked, times),
+                  (_ExportPart.whole, 'Whole take'),
+                  if (splits) (_ExportPart.split, 'By marker'),
+                ],
+                selected: part,
+                onSelected: (chosen) => setPart(() => part = chosen),
               ),
             ),
       options: importing
@@ -1235,6 +1267,8 @@ class _RecorderPageState extends State<RecorderPage> {
             ],
     );
     if (!mounted || format == null) return;
+    final range = part == _ExportPart.marked ? marked : null;
+    final split = part == _ExportPart.split;
     String? selected;
     try {
       if (importing && format == 'wav') {
@@ -1288,7 +1322,7 @@ class _RecorderPageState extends State<RecorderPage> {
         ].join(' ');
         final filename = switch (format) {
           'wav' => '$stem.wav',
-          'mix' => '$stem mix.wav',
+          'mix' => split ? '$stem mix' : '$stem mix.wav',
           'tracks' => '$stem tracks',
           _ => '$stem take',
         };
@@ -1347,6 +1381,7 @@ class _RecorderPageState extends State<RecorderPage> {
             'start_frame': start,
             'end_frame': end,
           },
+          if (split) 'split': true,
           if (format == 'mix' && unheard != null) 'tracks': heard,
         },
       );
@@ -2269,12 +2304,16 @@ class _RecorderPageState extends State<RecorderPage> {
           final problem = await store.changeMarkers(
             step.action,
             step.args,
-            undoes: true,
+            undoes: step,
           );
           if (problem != null) {
             _fail(problem);
-            // Without a connection it can still be done later.
-            if (!store.connected) return;
+            // It can still be done later.
+            if (!store.connected ||
+                problem == recorderSlow ||
+                problem == recorderLost) {
+              return;
+            }
           }
       }
       store.undo.remove(step);
@@ -2295,7 +2334,13 @@ class _RecorderPageState extends State<RecorderPage> {
     }
     final position =
         at ?? (_loaded(takeId) ? s['position_frames'] as num? : null) ?? 0;
-    final frame = position.round();
+    // The place after the last sound belongs to the take, but holds nothing.
+    final frames = store.takes
+        .where((take) => take['id'] == takeId)
+        .firstOrNull?['duration_frames'];
+    final frame = frames is num && frames > 0
+        ? position.round().clamp(0, frames.toInt() - 1)
+        : position.round();
     // A second tap adds nothing in the same place.
     if (_addingMarker ||
         store.markersOf(takeId).any((marker) => marker.frame == frame)) {
@@ -3569,7 +3614,7 @@ class _RecorderPageState extends State<RecorderPage> {
                       : s['capture_error'] != null
                       ? recordingProblem('${s['capture_error']}')
                       : s['playback_error'] != null
-                      ? plainError(
+                      ? recorderReason(
                           s['playback_error'],
                           fallback: 'Playback stopped. Check the interface.',
                         )
@@ -3710,6 +3755,28 @@ class _RecorderPageState extends State<RecorderPage> {
     );
     if (!confirmed) return;
     await store.command('accept_current_routing', {'accept_current': true});
+    if (!mounted ||
+        store.error == null ||
+        !store.connected ||
+        store.state['input_mode'] != 'recovery_required' ||
+        store.state['transport'] != 'stopped') {
+      return;
+    }
+    // The mixer may be gone for good, or its inputs were meant to change.
+    final unchecked = await showConsoleConfirmation(
+      context,
+      title: 'Continue without the check?',
+      message:
+          '${store.error} OpenFader then forgets how the inputs were before '
+          'playback. Check on the mixer that every channel has its live input.',
+      confirmLabel: 'Inputs checked, continue',
+      danger: true,
+    );
+    if (!unchecked || !mounted) return;
+    await store.command('accept_current_routing', {
+      'accept_current': true,
+      'unchecked': true,
+    });
   }
 
   /// The name above opens the takes, and importing one is there too.
@@ -4233,6 +4300,22 @@ class _WebHostingSettingsState extends State<_WebHostingSettings> {
       ],
     );
   }
+}
+
+/// What is wrong with a running recording, short enough for the toolbar of the
+/// other pages. Quiet inputs are no news there.
+String? recorderTrouble(RecorderStore store) {
+  final state = store.state;
+  if (state['transport'] != 'recording') return null;
+  if (!store.connected || state['control_error'] != null) {
+    return 'Recorder does not answer';
+  }
+  final warning = state['capture_warning'];
+  return switch (warning is Map ? warning['kind'] : null) {
+    'no_frames' => 'Recording gets no sound',
+    'digital_zero' => 'Recording is silent',
+    _ => null,
+  };
 }
 
 /// Remaining capture time on [freeBytes] of disk for 24-bit WAV segments of

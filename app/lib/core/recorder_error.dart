@@ -3,6 +3,11 @@ import 'plain_error.dart';
 /// What a transfer that was cancelled answers.
 const transferCancelled = 'Cancelled.';
 
+/// Nothing is known of what became of the command, so it can be tried again.
+const recorderSlow = 'The recorder took too long. Try again.';
+const recorderLost =
+    'The connection to the recorder computer was lost. Try again.';
+
 /// Why something in the recorder failed, as one short sentence. [action] is
 /// the command that failed; it says what happened when the reason is unknown.
 String recorderError(Object? error, String action) {
@@ -142,6 +147,18 @@ const _setup = [
     ['before accepting routing recovery'],
     'Stop recording and monitoring first.',
   ),
+  (
+    ['another mixer model'],
+    'This is another mixer. Connect the one that played the take.',
+  ),
+  (
+    ['requires explicit rebind', 'stale selector session'],
+    'The connection to the mixer changed. Return to live.',
+  ),
+  (
+    ['playback helper terminated', 'playback cancelled or terminated'],
+    'Playback ended by itself.',
+  ),
   (['select an audio interface'], 'Choose an audio interface first.'),
   (['insufficient playback outputs'], 'The interface has too few outputs.'),
 ];
@@ -177,10 +194,16 @@ String recordingProblem(String error) {
       ? ended('computer too slow')
       : low.contains('channel layout')
       ? ended('audio inputs changed')
+      : low.contains('sample rate changed')
+      ? ended('sample rate of the interface changed')
+      : low.contains('requested by the asio driver')
+      ? ended('settings of the interface changed')
       : low.contains('device failed')
       ? ended('audio interface lost')
       : low.contains('recorder failed')
       ? ended('recorder failed')
+      : low.contains('program ended')
+      ? ended('OpenFader or the computer was shut down')
       : saved
       ? 'The recording was cut short. The take is saved.'
       : low.contains('interrupted')

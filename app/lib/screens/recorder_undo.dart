@@ -13,11 +13,18 @@ class RecorderMarkerUndo extends RecorderUndo {
     super.label, {
     required this.action,
     required this.args,
+    this.name,
+    this.frame,
   });
 
   /// What the recorder is asked for then.
   final String action;
   final Map<String, dynamic> args;
+
+  /// The marker as this change left it, where that is known. When it is not
+  /// so any more, someone else changed it since and keeps that.
+  final String? name;
+  final int? frame;
 }
 
 class RecorderLoopUndo extends RecorderUndo {

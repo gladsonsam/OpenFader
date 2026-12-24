@@ -313,6 +313,15 @@ pub fn recover_annotation_tail(dir: &Path) -> io::Result<Option<PathBuf>> {
     let (_, tail, len) = load(dir)?;
     recover_tail_locked(dir, JOURNAL, &tail, len)
 }
+/// Set aside what a crash left half written, of the markers and their changes.
+pub(crate) fn recover_tails(dir: &Path) -> io::Result<()> {
+    let _guard = journal_lock(dir, true)?;
+    let (_, tail, len) = load(dir)?;
+    recover_tail_locked(dir, JOURNAL, &tail, len)?;
+    let (_, tail, len) = load_edits(dir)?;
+    recover_tail_locked(dir, EDITS, &tail, len)?;
+    Ok(())
+}
 fn sync_dir(dir: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {

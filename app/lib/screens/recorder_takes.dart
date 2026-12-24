@@ -207,6 +207,11 @@ class _RecorderTakesState extends State<_RecorderTakes> {
                       final id = take['id'] as String;
                       final complete = take['complete'] == true;
                       final current = id == _selected;
+                      final state = widget.store.state;
+                      final recording =
+                          !complete &&
+                          state['transport'] == 'recording' &&
+                          state['selected_take_id'] == id;
                       final date = widget.dateOf(take);
                       final tracks = recorderChannelCount(take);
                       final name = widget.nameOf(take);
@@ -215,7 +220,9 @@ class _RecorderTakesState extends State<_RecorderTakes> {
                         current: current,
                         name: name,
                         detail: [
-                          if (!complete)
+                          if (recording)
+                            'Recording'
+                          else if (!complete)
                             widget.recovers
                                 ? 'Cut short'
                                 : 'Cut short, recover it on the computer',
@@ -241,7 +248,7 @@ class _RecorderTakesState extends State<_RecorderTakes> {
                                     : null,
                                 unavailableReason: reasons.open,
                               )
-                            : !widget.recovers
+                            : recording || !widget.recovers
                             ? null
                             : ConsoleKey(
                                 label: 'Recover',

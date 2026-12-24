@@ -616,8 +616,10 @@ mod windows_output {
                                 frame[1] = sample[1].to_sample::<$sample>();
                             }
                         },
-                        move |_| {
-                            failed.failed.store(true, Ordering::Release);
+                        move |e| {
+                            if crate::service::ends_stream(&e) {
+                                failed.failed.store(true, Ordering::Release);
+                            }
                         },
                         Some(std::time::Duration::from_secs(2)),
                     )

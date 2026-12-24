@@ -215,12 +215,49 @@ impl CoordinatorBackend {
         }
         Ok(())
     }
+    /// A soundcheck is bound to one connection. After another one its mixer can
+    /// not be written to, and it would keep everyone else from the routing. The
+    /// journal says what is left to do.
+    async fn leave_lost_session(&mut self) {
+        let current = self.engine.connection_generation();
+        let Some(coordinator) = self.coordinator.as_mut() else {
+            return;
+        };
+        if coordinator.routing_mut().generation() != current
+            && coordinator
+                .close_helper(Instant::now() + Duration::from_secs(2))
+                .await
+                .is_ok()
+        {
+            self.coordinator = None;
+            self.telemetry = None;
+        }
+    }
     async fn run(&mut self, action: &str, args: &Value) -> anyhow::Result<()> {
         if !matches!(
             action,
             "enter_soundcheck" | "enter_manual_soundcheck" | "listen_take" | "prepare_soundcheck"
         ) {
-            return self.run_inner(action, args, None).await;
+            let listening = self.listening;
+            let result = self.run_inner(action, args, None).await;
+            if matches!(
+                action,
+                "return_live" | "rebind_recovery" | "accept_current_routing"
+            ) && !listening
+                && self.manual.is_none()
+                && self.coordinator.as_ref().is_none_or(|c| !c.has_playback())
+            {
+                // No helper is left that this handle could stand for.
+                let mut slot = self
+                    .cancellation
+                    .lock()
+                    .expect("soundcheck cancellation lock poisoned");
+                slot.reserved = false;
+                if let Some(handle) = &slot.handle {
+                    handle.terminated.store(true, Ordering::Release);
+                }
+            }
+            return result;
         }
         let cancellation = {
             let mut slot = self
@@ -642,16 +679,20 @@ impl CoordinatorBackend {
             // the previous provider's expected route values.
             if let Some(coordinator) = &mut self.coordinator {
                 coordinator
-                    .stop(Instant::now() + Duration::from_secs(2))
+                    .close_helper(Instant::now() + Duration::from_secs(2))
                     .await?;
-                anyhow::ensure!(
-                    !coordinator.output_may_be_active(),
-                    "output termination is unconfirmed"
-                );
             }
             self.coordinator = None;
+            let transaction = RoutingTransaction::new(&self.config.journal);
+            if !transaction.pending() {
+                return Ok(());
+            }
+            if args["unchecked"] == true {
+                transaction.archive()?;
+                return Ok(());
+            }
             let mut provider = self.journal_adapter().await?;
-            RoutingTransaction::new(&self.config.journal)
+            transaction
                 .archive_current_if_restored(&mut provider, true, true)
                 .await?;
             return Ok(());
@@ -833,6 +874,22 @@ impl CoordinatorBackend {
             return result;
         }
         if matches!(action, "return_live" | "rebind_recovery") {
+            // Recovery starts from the journal and the present connection. What
+            // was held for the soundcheck may be cancelled or of a lost one.
+            let current = self.engine.connection_generation();
+            if let Some(coordinator) = self.coordinator.as_mut() {
+                if action == "rebind_recovery"
+                    || coordinator.routing_mut().generation() != current
+                {
+                    coordinator
+                        .close_helper(Instant::now() + Duration::from_secs(2))
+                        .await?;
+                    self.coordinator = None;
+                }
+            }
+            if self.coordinator.is_none() && !self.config.journal.exists() {
+                return Ok(());
+            }
             self.acquire().await?;
         }
         let c = self
@@ -927,6 +984,7 @@ impl SoundcheckBackend for CoordinatorBackend {
                     .await
                     .map_err(|error| error.to_string())?;
             }
+            self.leave_lost_session().await;
             Ok(())
         })
     }
@@ -1084,6 +1142,7 @@ impl SoundcheckBackend for CoordinatorBackend {
                 }
                 return self.telemetry.clone();
             }
+            self.leave_lost_session().await;
             if self.coordinator.is_none() {
                 let key = self.config.device.as_ref().map(|d| {
                     (

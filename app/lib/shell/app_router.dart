@@ -2938,6 +2938,14 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         onOpen: open,
       );
     }
+    if (recorderTrouble(_recorder) case final trouble?) {
+      return (
+        label: trouble,
+        icon: Icons.warning_amber_outlined,
+        color: palette.amber,
+        onOpen: open,
+      );
+    }
     if (state['transport'] == 'recording') {
       return (
         label: 'Recording',
@@ -2957,13 +2965,23 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     }
     if (mode.contains('recovery')) {
       return (
-        label: 'Routing recovery',
+        label: 'Bring back live inputs',
         icon: Icons.warning_amber_outlined,
         color: palette.amber,
         onOpen: open,
       );
     }
     if (mode != 'soundcheck') return null;
+    if (state['playback_error'] != null) {
+      return (
+        label: state['listening'] == true
+            ? 'Playback stopped'
+            : 'Playback stopped, inputs not live',
+        icon: Icons.warning_amber_outlined,
+        color: palette.amber,
+        onOpen: open,
+      );
+    }
     return (
       label: 'Playback',
       icon: Icons.play_arrow,

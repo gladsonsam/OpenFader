@@ -46,7 +46,8 @@ impl std::error::Error for SupervisorError {
 /// Owns a child and reaps it on drop. Stderr is discarded to avoid pipe deadlocks.
 pub struct ProcessSupervisor {
     child: Child,
-    stdin: ChildStdin,
+    /// Closed to ask the child to end by itself.
+    stdin: Option<ChildStdin>,
     stdout: ChildStdout,
     pending: Vec<u8>,
 }
@@ -80,7 +81,7 @@ impl ProcessSupervisor {
         }
         Ok(Self {
             child,
-            stdin,
+            stdin: Some(stdin),
             stdout,
             pending: Vec::new(),
         })
@@ -88,9 +89,32 @@ impl ProcessSupervisor {
 
     /// Send a small protocol command to the child.
     pub fn send(&mut self, value: &serde_json::Value) -> io::Result<()> {
-        serde_json::to_writer(&mut self.stdin, value)?;
-        self.stdin.write_all(b"\n")?;
-        self.stdin.flush()
+        let stdin = self
+            .stdin
+            .as_mut()
+            .ok_or_else(|| io::Error::from(io::ErrorKind::BrokenPipe))?;
+        // In one piece: the child never reads half a command for long.
+        let mut line = serde_json::to_vec(value)?;
+        line.push(b'\n');
+        stdin.write_all(&line)?;
+        stdin.flush()
+    }
+    /// Close the input of the child and give it until the deadline to finish
+    /// what it does. Then it is killed. What it still says is thrown away.
+    pub fn finish(&mut self, deadline: Instant) -> io::Result<ExitStatus> {
+        drop(self.stdin.take());
+        let mut rest = [0; 4096];
+        loop {
+            // A full pipe would keep it from ending.
+            while matches!(read_available(&mut self.stdout, &mut rest), Ok(n) if n > 0) {}
+            if let Some(status) = self.child.try_wait()? {
+                return Ok(status);
+            }
+            if Instant::now() >= deadline {
+                return self.kill_and_reap();
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
     }
 
     pub fn id(&self) -> u32 {

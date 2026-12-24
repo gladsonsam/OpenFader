@@ -18,6 +18,8 @@ pub trait RoutingProvider: Send {
     fn check_cancelled(&self) -> anyhow::Result<()> {
         Ok(())
     }
+    /// Forget a cancellation, so that what was changed can be put back.
+    fn clear_cancellation(&mut self) {}
     /// Require a fresh selector sweep on engagement. Ordinary telemetry
     /// checks use observations already received by the provider.
     async fn check_playback(&mut self, _fresh: bool) -> anyhow::Result<()> {
@@ -94,6 +96,23 @@ async fn ensure_recoverable(
                 || (change.attempted && !change.skipped && current == change.after),
             "routing conflict: {}",
             change.key
+        );
+    }
+    Ok(())
+}
+
+/// The routing of one model says nothing about another. An identity that names
+/// no model is not compared.
+fn ensure_same_model(known: &str, connected: &str) -> anyhow::Result<()> {
+    let model = |identity: &str| {
+        serde_json::from_str::<Value>(identity)
+            .ok()
+            .and_then(|identity| identity["model"].as_str().map(str::to_owned))
+    };
+    if let (Some(known), Some(connected)) = (model(known), model(connected)) {
+        anyhow::ensure!(
+            known == connected,
+            "the journal is of another mixer model: {known}"
         );
     }
     Ok(())
@@ -255,7 +274,7 @@ impl RoutingTransaction {
         &self,
         provider: &mut impl RoutingProvider,
     ) -> anyhow::Result<()> {
-        let (_, changes) = self.load()?;
+        let (known, changes) = self.load()?;
         let keys = provider.snapshot_keys();
         anyhow::ensure!(
             !keys.is_empty() && keys.iter().all(|k| changes.iter().any(|c| &c.key == k)),
@@ -263,6 +282,7 @@ impl RoutingTransaction {
         );
         provider.check_cancelled()?;
         let identity = provider.identity().await?;
+        ensure_same_model(&known, &identity)?;
         ensure_recoverable(provider, &changes).await?;
         provider.check_cancelled()?;
         anyhow::ensure!(provider.identity().await? == identity, "session changed");
@@ -282,11 +302,12 @@ impl RoutingTransaction {
         if !output_stopped {
             return Err(ArchivePrecondition::OutputMustBeStopped.into());
         }
-        let (_, changes) = self.load()?;
+        let (known, changes) = self.load()?;
         anyhow::ensure!(!changes.is_empty(), "empty routing journal");
         provider.check_cancelled()?;
         let identity = provider.identity().await?;
         anyhow::ensure!(!identity.is_empty(), "mixer identity unavailable");
+        ensure_same_model(&known, &identity)?;
         for change in &changes {
             provider.check_cancelled()?;
             anyhow::ensure!(
@@ -298,6 +319,12 @@ impl RoutingTransaction {
         provider.check_cancelled()?;
         anyhow::ensure!(provider.identity().await? == identity, "session changed");
         provider.check_cancelled()?;
+        self.archive()
+    }
+    /// Put the journal away without a look at the mixer, for a person who has
+    /// set the inputs back and says so. It may be of a mixer that is gone, and
+    /// it may be unreadable.
+    pub fn archive(&self) -> anyhow::Result<PathBuf> {
         let parent = self
             .path
             .parent()
@@ -342,17 +369,11 @@ impl RoutingTransaction {
             .parent()
             .ok_or_else(|| anyhow::anyhow!("journal has no parent"))?;
         fs::create_dir_all(parent)?;
-        // create_new prevents replacing an unresolved recovery journal.
-        let mut f = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&self.path)?;
-        let value = json!({"version": 3, "identity": identity, "changes": changes.iter().map(|c| json!({"key": c.key, "before": c.before, "after": c.after, "attempted": c.attempted, "skipped": c.skipped})).collect::<Vec<_>>()});
-        serde_json::to_writer(&mut f, &value)?;
-        f.write_all(b"\n")?;
-        f.sync_all()?;
-        sync_parent(&self.path)?;
-        Ok(())
+        // Never replace an unresolved recovery journal.
+        anyhow::ensure!(!self.pending(), "routing recovery is required");
+        // Whole or not at all: a half journal, for example on a full disk,
+        // could never be restored and would block the recorder for good.
+        self.replace(identity, changes)
     }
     fn replace(&self, identity: &str, changes: &[Change]) -> anyhow::Result<()> {
         let temp = self.path.with_extension("routing-tmp");

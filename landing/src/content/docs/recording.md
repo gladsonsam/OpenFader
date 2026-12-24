@@ -37,6 +37,8 @@ The recorder shows how much recording time is left on the disk. It stops by itse
 
 If the interface is unplugged, the recording ends and the take is saved up to that moment. Plug it in again and tap **Record** for a new take.
 
+A short dropout does not end the recording. **Dropouts** counts them. If OpenFader or the computer is shut down while it records, the next start saves the take up to the last saved point and says so.
+
 To choose a name before you record, choose **New take** in the menu with the three dots. To change it later, tap **Playback**, then the name of the take. In **Takes**, tap the take and tap **Rename**.
 
 ### Track names
@@ -65,7 +67,7 @@ While a take is open:
 - Pinch to zoom, or hold Ctrl (Cmd on a Mac) and turn the mouse wheel. On a touch screen, double-tap to show the whole take.
 - The view follows the position. Scroll sideways to look at another part. It follows again when you jump to a point or start playback.
 
-To repeat one part, hold and drag across the waveform, or enter the times in **Loop range** in the menu. With a mouse, just drag. You can do this before you tap **Play**. OpenFader keeps the range of each take until it quits. **Clear loop** in the menu removes it.
+To repeat one part, hold and drag across the waveform, or enter the times in **Loop range** in the menu. With a mouse, just drag. You can do this before you tap **Play**. OpenFader keeps the range of each take until it quits. **Clear loop** in the menu removes it. While a take plays, every connected device shows the same loop.
 
 To hear only some tracks, use **M** (mute) and **S** (solo) beside the names. On a small screen, tap the name of the track. **All on** brings them all back. This changes only what is played, not the take, and it is forgotten when OpenFader quits.
 
@@ -122,11 +124,13 @@ After you go to a control with Tab, Space and the arrows work on that control un
 
 1. If a soundcheck is running, tap **Return to live**. If you are listening to a take, tap **Close**.
 2. Tap the name of the take to open **Takes**, tap the take and tap **Export**.
-3. If you marked a **Loop range** in this take, choose whether to export that part or the **Whole take**. This is how to get one song out of a long take.
+3. If you marked a **Loop range** in this take, choose whether to export that part or the **Whole take**. This is how to get one song out of a long take. If the take has markers, **By marker** exports every part between two markers at once.
 4. Choose **Separate tracks** for one WAV file per channel, or **Stereo mix** for one stereo WAV file.
 5. Pick a folder and wait for the message that the take is exported. Long takes can take several minutes. **Cancel** beside the progress ends the export and removes what was written.
 
 The file or folder is named after the day, the time and the take, for example **2026-12-20 10-02 Take 1 mix.wav**. Separate tracks carry the number and name of the channel, for example **01 Kick.wav**. Keep these names if you want to import the folder again. Older versions of OpenFader cannot import it.
+
+**By marker** makes one folder. Each part in it has the number and name of the marker it starts at, for example **03 Second song.wav**, and what comes before the first marker is **00 Start**. With **Separate tracks** each part is a folder of its own that can be imported. All parts of a stereo mix keep the same level against each other.
 
 Stereo mix combines the tracks at equal level, centered. Tracks you muted are left out. If you soloed tracks, only those are in it. Separate tracks always include all of them. If the combined signal would clip, OpenFader reduces the level of the entire mix to prevent clipping. It does not include the mixer's live fader settings, EQ, dynamics or effects. It does not assume any recorded channel is a master output.
 
@@ -158,7 +162,7 @@ To let someone join by scanning a code, see [Joining with a code](/docs/joining)
 
 ## Limits
 
-- A take marked **Recovery needed** was interrupted, for example because the computer lost power. **Recover** in **Takes** keeps the audio up to the last saved point.
+- A take marked **Recovery needed** was interrupted and could not be saved by itself. **Recover** in **Takes** keeps the audio up to the last saved point.
 - Recording and playback have not been tested with every interface and mixer.
 
 ## Messages you might see

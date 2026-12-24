@@ -36,6 +36,10 @@ impl EngineAdapter {
             cancellation: None,
         }
     }
+    /// The connection that this adapter is bound to.
+    pub fn generation(&self) -> u64 {
+        self.session.identity().generation
+    }
     pub fn set_cancellation(
         &mut self,
         handle: Option<crate::recorder::soundcheck_backend::CancellationHandle>,
@@ -54,6 +58,9 @@ impl RoutingProvider for EngineAdapter {
             "routing cancelled"
         );
         Ok(())
+    }
+    fn clear_cancellation(&mut self) {
+        self.cancellation = None;
     }
     fn snapshot_keys(&self) -> Vec<String> {
         self.keys.clone()
