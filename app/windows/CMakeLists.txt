@@ -131,6 +131,10 @@ install(PROGRAMS "${CMAKE_CURRENT_SOURCE_DIR}/../../target/$<IF:$<CONFIG:Debug>,
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../../target/$<IF:$<CONFIG:Debug>,debug,release>/openfader_flutter_bridge.dll"
   DESTINATION "${INSTALL_BUNDLE_LIB_DIR}" COMPONENT Runtime)
 
+# Written by scripts/licences.py.
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../assets/licences/licences.txt"
+  DESTINATION "${CMAKE_INSTALL_PREFIX}" COMPONENT Runtime)
+
 # Prepared before the desktop build by scripts/ci-build-app.py.
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../build/web/flutter_bootstrap.js")
   install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../build/web/"

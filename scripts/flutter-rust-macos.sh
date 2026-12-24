@@ -50,6 +50,11 @@ for executable in openfader-capture-helper openfader-plugin-host openfader-serve
   fi
 done
 
+# Written by scripts/licences.py.
+resources="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"
+mkdir -p "$resources"
+cp "$repo_root/app/assets/licences/licences.txt" "$resources/licences.txt"
+
 # Build web before invoking the native Flutter build: nesting Flutter here
 # would deadlock on its startup lock. CI prepares this bundle automatically.
 web_source="$repo_root/app/build/web"

@@ -118,6 +118,8 @@ def main():
     flutter = shutil.which('flutter') or os.environ.get('FLUTTER_BIN')
     if not flutter:
         parser.error('flutter not on PATH (set FLUTTER_BIN or add flutter to PATH)')
+    # Stops on a licence that does not fit and on a list that is out of date.
+    run(sys.executable, ROOT / 'scripts/licences.py', '--check', cwd=ROOT)
     # Windows .bat launchers need cmd.exe; subprocess handles them on Windows.
     run(flutter, 'pub', 'get', '--enforce-lockfile')
     flags = [f'--build-name={version}', f'--build-number={number}', '--no-pub']
@@ -152,6 +154,8 @@ def main():
         app = APP / 'build/macos/Build/Products/Release/OpenFader.app'
         if not (app / 'Contents/Resources/web/flutter_bootstrap.js').is_file():
             raise RuntimeError('Mac bundle is missing the browser app.')
+        if not (app / 'Contents/Resources/licences.txt').is_file():
+            raise RuntimeError('Mac bundle is missing the licences.')
         for name in ('openfader-serve', 'openfader-cli', 'openfader-capture-helper', 'openfader-plugin-host'):
             if not (app / 'Contents/MacOS' / name).is_file():
                 raise RuntimeError(f'Missing Mac bundle component: {name}')
@@ -174,7 +178,7 @@ def main():
             if not (bundle / 'web/flutter_bootstrap.js').is_file():
                 raise RuntimeError('Linux bundle is missing the browser app.')
             shutil.copy2(ROOT / 'target/release/libopenfader_flutter_bridge.so', bundle / 'lib')
-            for name in ('openfader-serve', 'openfader-cli', 'openfader-capture-helper', 'openfader-plugin-host'):
+            for name in ('openfader-serve', 'openfader-cli', 'openfader-capture-helper', 'openfader-plugin-host', 'licences.txt'):
                 if not (bundle / name).is_file():
                     raise RuntimeError(f'Missing Linux bundle component: {name}')
             if args.release_only:
@@ -200,7 +204,7 @@ def main():
             for library in redist[-1].glob('*.dll'):
                 shutil.copy2(library, bundle)
             for name in ('openfader.exe', 'openfader-serve.exe', 'openfader-cli.exe', 'openfader-capture-helper.exe', 'openfader-plugin-host.exe',
-                         'openfader_flutter_bridge.dll', 'flutter_windows.dll', 'msvcp140.dll', 'vcruntime140.dll'):
+                         'openfader_flutter_bridge.dll', 'flutter_windows.dll', 'msvcp140.dll', 'vcruntime140.dll', 'licences.txt'):
                 if not (bundle / name).is_file():
                     raise RuntimeError(f'Missing Windows bundle component: {name}')
             if not args.portable_only:
