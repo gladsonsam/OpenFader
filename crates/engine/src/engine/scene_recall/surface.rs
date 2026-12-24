@@ -238,16 +238,7 @@ impl ScopedSceneFade<'_> {
             );
         }
         if self.glide && want_fader {
-            let lowered: Vec<_> = strips
-                .iter()
-                .copied()
-                .filter(|(_, index)| {
-                    let row = self.positions.get(index);
-                    row.is_some_and(|row| row.start > row.level)
-                })
-                .collect();
-            let louder = self.louder_inputs(&lowered, scope).await?;
-            self.glide_positions(&louder)?;
+            self.glide_positions()?;
         }
         for (&index, row) in &self.positions {
             for control in [Control::Fader, Control::Mute] {
@@ -281,7 +272,7 @@ impl ScopedSceneFade<'_> {
     }
 
     /// Leave the levels that move later where they are now.
-    fn glide_positions(&mut self, louder: &BTreeSet<u16>) -> Result<()> {
+    fn glide_positions(&mut self) -> Result<()> {
         let chosen = {
             let rows: BTreeMap<u16, glide::Candidate<'_>> = self
                 .positions
@@ -292,7 +283,7 @@ impl ScopedSceneFade<'_> {
                         target: row.level,
                         muted: row.muted,
                         target_mute: row.target_mute,
-                        louder: louder.contains(&index),
+                        louder: self.louder.contains(&index),
                         members: &row.faders,
                     };
                     (index, row)

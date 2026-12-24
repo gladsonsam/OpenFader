@@ -52,7 +52,7 @@ Open **Local snapshots** in the menu. Tap **Save snapshot** to save the mix in t
 
 ## Fade
 
-**Fade**, in the menu of the page, sets how long the faders take to reach their new places when you recall a whole scene or snapshot, from **At once** to **10 s**. It applies to shows and local snapshots recalled from this device, and is shown only where the mixer supports it. Mutes, sends and everything else change at once. So does a fader that goes down on a channel whose gain goes up or whose input changes. A fader that somebody moves meanwhile, in OpenFader or on the mixer, leaves the fade and stays where it was put. **Stop recall** ends it where it is.
+**Fade**, in the menu of the page, sets how long the faders take to reach their new places when you recall a whole scene or snapshot, from **At once** to **10 s**. It applies to shows and local snapshots recalled from this device, and is shown only where the mixer supports it. Mutes, sends and everything else change at once. So does a fader that goes down on a channel whose gain or one of whose sends goes up, or whose input changes. A fader that somebody moves meanwhile, in OpenFader or on the mixer, leaves the fade and stays where it was put. **Stop recall** ends it where it is.
 
 ## Mixer snapshots
 
@@ -102,6 +102,7 @@ What gets louder is sent last. Faders and mutes work meanwhile and stay as you s
 - A recall changes live levels and routing, also on locked strips. If another device has locked a mix, an effect or a channel with an insert, the recall can stop before it changes anything and say so. Protected channels stay as they are.
 - A recall goes on when you switch to another window, or when a device that uses the mixer of another computer loses its connection. **Stop recall** ends it where it is.
 - After a recall, OpenFader reads the levels and mutes back and names the strips that are not where the scene has them. It does not check every other value. If it says **Partial recall · Check levels and routing.**, check the mixer.
+- A recall sets the gains, faders and sends that go down first, and the gains and sends that go up last. If it stops half way, a channel is too quiet rather than too loud.
 - Channels that a scene opens stay muted until the rest of it is set. If a recall stops before that, they are still muted. A channel that somebody mutes during a recall stays muted, and the others open. If the mixer does not confirm that a channel opened, OpenFader leaves it muted and names it.
 - **X Air, XR, X32 and M32:** a fader that somebody moves during a recall stays where they put it. On an X Air or XR, a muted channel whose fader still moves at the end stays muted, and OpenFader names it.
 - A send level or gain that somebody moves in OpenFader during a recall stays where they put it.

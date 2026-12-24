@@ -347,6 +347,11 @@ pub(super) fn is_core_id(id: &str, first: bool) -> bool {
     }
 }
 
+/// Whether more of this number makes a channel or a send louder.
+pub(super) fn is_level(param: &str) -> bool {
+    param == "fader" || param == "gain" || param.ends_with("trim") || param.ends_with("_level")
+}
+
 /// Safe recall order for full-plane scene params: input stage first
 /// (gain → HPF), then gate → comp → EQ → sends, then placement/look.
 /// Faders/mutes/names ride outside this order (fade block + name block).

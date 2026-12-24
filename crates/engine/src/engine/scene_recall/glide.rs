@@ -249,8 +249,8 @@ impl Glide {
 
 /// Which levels can go their way after the rest of the recall: those of strips
 /// that are open in the end. A muted one that would open louder than it was
-/// saved goes to its level first, and so does one that goes down while its input
-/// gets louder. Linked strips move together or not at all.
+/// saved goes to its level first, and so does one that goes down while its gain
+/// or a send gets louder. Linked strips move together or not at all.
 pub(super) fn choose(rows: &BTreeMap<u16, Candidate<'_>>) -> BTreeSet<u16> {
     let mut chosen: BTreeSet<u16> = rows
         .iter()
@@ -290,81 +290,21 @@ pub(super) struct Candidate<'a> {
     pub(super) target: f32,
     pub(super) muted: bool,
     pub(super) target_mute: bool,
-    /// The recall raises the gain of its input, or changes the input.
+    /// The recall raises its gain or a send, or changes its input.
     pub(super) louder: bool,
     pub(super) members: &'a [StripId],
 }
 
 impl ScopedSceneFade<'_> {
-    /// Which of these strips get a higher gain, or another input. Both are set
-    /// before the levels that take their time.
-    pub(super) async fn louder_inputs(
-        &self,
-        strips: &[(&StoredStrip, u16)],
-        scope: Option<&RecallScope>,
-    ) -> anyhow::Result<BTreeSet<u16>> {
-        /// Smaller steps are only a matter of rounding.
-        const DB: f32 = 0.1;
-        (self.check)()?;
-        let driver = self.driver.as_ref();
-        let sets = |saved: &StoredStrip, id: &str| {
-            !driver.param_read_only(id)
-                && !driver.scene_param_inert(&saved.params, id)
-                && scope.is_none_or(|scope| scope.allows_param_for(driver, id))
-        };
-        let mut looks = Vec::new();
-        for &(saved, index) in strips {
-            for (id, value) in &saved.params {
-                if !(id == "gain" || id.ends_with("trim")) || !sets(saved, id) {
-                    continue;
-                }
-                let inputs: Vec<(&str, &Value)> = driver
-                    .param_write_context(id)
-                    .iter()
-                    .filter(|field| sets(saved, field))
-                    .filter_map(|field| Some((*field, saved.params.get(*field)?)))
-                    .collect();
-                looks.push(async move {
-                    let strip = StripId(index);
-                    for (field, wanted) in inputs {
-                        let now = driver.get_param(strip, field).await.ok();
-                        if now.is_none() || now != json_to_param_value(wanted).ok() {
-                            return Some(index);
-                        }
-                    }
-                    let now = driver.get_param(strip, id).await;
-                    match (now, json_to_param_value(value)) {
-                        (Ok(ParamValue::Float(now)), Ok(ParamValue::Float(wanted)))
-                            if wanted <= now + DB =>
-                        {
-                            None
-                        }
-                        _ => Some(index),
-                    }
-                });
-            }
-        }
-        let louder = futures::future::join_all(looks).await;
-        (self.check)()?;
-        Ok(louder.into_iter().flatten().collect())
-    }
-
     /// Choose the levels that move later, on a mixer whose strips are not
     /// checked one by one before the recall.
     pub(super) async fn choose_glides(
         &mut self,
         strips: &[(&StoredStrip, u16)],
         want_mute: bool,
-        scope: Option<&RecallScope>,
     ) -> anyhow::Result<()> {
         (self.check)()?;
         let now = self.read_before(strips).await?;
-        let lowered: Vec<_> = strips
-            .iter()
-            .copied()
-            .filter(|(saved, strip)| now[strip].0 > saved.fader)
-            .collect();
-        let louder = self.louder_inputs(&lowered, scope).await?;
         let groups = strips
             .iter()
             .map(|(_, strip)| self.driver.control_members(StripId(*strip), "fader"));
@@ -386,7 +326,7 @@ impl ScopedSceneFade<'_> {
                     target: if group.is_some() { saved.fader } else { start },
                     muted,
                     target_mute: if want_mute { saved.mute } else { muted },
-                    louder: louder.contains(strip),
+                    louder: self.louder.contains(strip),
                     members: group.unwrap_or_default(),
                 };
                 (*strip, row)

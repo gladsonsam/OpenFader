@@ -185,10 +185,6 @@ pub(super) fn why(error: &anyhow::Error) -> String {
     }
 }
 
-fn is_level(param: &str) -> bool {
-    param == "fader" || param == "gain" || param.ends_with("trim") || param.ends_with("_level")
-}
-
 /// Whether this row lets something through that was closed.
 fn opens(drv: &dyn DynDriver, row: &Row) -> bool {
     let sends = recall_group(drv, row.param).starts_with("sends_");

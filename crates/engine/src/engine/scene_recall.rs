@@ -2,6 +2,7 @@
 
 use super::*;
 mod capture;
+mod direction;
 mod glide;
 mod hands;
 mod inserts;
@@ -14,6 +15,7 @@ mod retry;
 mod settings;
 mod surface;
 use capture::{ask, moved, not_saved, unread};
+use direction::Part;
 pub(super) use glide::Glide;
 use hands::Levels;
 use mute_groups::{selected_mute_members, validate_mute_group_snapshot};
@@ -1102,6 +1104,325 @@ impl Engine {
         // opening a source until all other settings have succeeded.
         let want_fader = scope.is_none_or(|sc| sc.allows_param("fader"));
         let want_mute = scope.is_none_or(|sc| sc.allows_param("mute"));
+        // A later setting can expose a strip whose earlier restore failed.
+        // Keep the already accepted echoes, but never advance past a refusal.
+        let setting_error = |index: u16, field: &str, error: anyhow::Error| {
+            if proven {
+                return error;
+            }
+            let key = openfader_core::strip_key_for_index(&topo, usize::from(index))
+                .unwrap_or_else(|| index.to_string());
+            anyhow::anyhow!(
+                "Snapshot recall incomplete: 1 setting(s) failed: {key} {field}: {error}; mixer may be partly changed"
+            )
+        };
+        let covered = |strip: u16, id: &str| {
+            native_processors.as_ref().is_some_and(|snapshot| {
+                openfader_core::strip_key_for_index(&topo, usize::from(strip))
+                    .is_some_and(|key| providers::native_processors::covers(snapshot, &key, id))
+            })
+        };
+        let compared = (driver.as_str(), scope, attempt.repeatable);
+        let mut directions = self
+            .scene_directions(drv.as_ref(), &strips, compared, &covered, &check)
+            .await?;
+        let louder_strips = std::mem::take(&mut directions.louder_strips);
+        // The processors as the mixer has them after the recall set them.
+        let live_processors =
+            std::sync::OnceLock::<Option<openfader_core::native_processor::NativeProcessorSnapshot>>::new();
+        // Strips that play the same preamp share its gain. The last one sets
+        // it, whatever the order in which the strips finish.
+        let mut preamp_owners = BTreeMap::<(i64, &str), u16>::new();
+        for (s, r) in &strips {
+            let Some(preamp) = drv.scene_shared_preamp(&s.params) else { continue };
+            for id in ["gain", "phantom"] {
+                if s.params.contains_key(id)
+                    && scope.is_none_or(|sc| sc.allows_param_for(drv.as_ref(), id))
+                {
+                    preamp_owners.insert((preamp, id), *r);
+                }
+            }
+        }
+        // The inputs are routed now, so what plays the same one is known.
+        let saved_sources: Vec<_> = scene
+            .strips
+            .iter()
+            .map(|s| (resolve(s), s.params.contains_key("source")))
+            .collect();
+        let protected_sources = self
+            .protected_sources(protected, &saved_sources, drv.as_ref())
+            .await?;
+        // After a failure the writes under way still get their confirmation,
+        // and no new one starts.
+        let failure = std::sync::Mutex::new(None);
+        let sharers = std::sync::Mutex::new(std::collections::BTreeSet::new());
+        let late_affected_bus = std::sync::Mutex::new(Vec::new());
+        let echoes: Vec<_> = strips.iter().map(|_| std::sync::Mutex::new(Vec::new())).collect();
+        // The two of a stereo pair stay in order. Other strips do not depend on
+        // each other.
+        let mut pairs = Vec::<(u16, Vec<_>)>::new();
+        for ((s, r), echoes) in strips.iter().zip(&echoes) {
+            let contexts = route_contexts.remove(r).unwrap_or_default();
+            let row = (s, *r, contexts, echoes);
+            match pairs.iter_mut().find(|(pair, _)| *pair == r / 2) {
+                Some((_, rows)) => rows.push(row),
+                None => pairs.push((r / 2, vec![row])),
+            }
+        }
+        let hands = self.recall_presses();
+        use futures::stream::StreamExt;
+        // The params in safe order, and among them what gets louder last. Names
+        // ride along unless the scope excludes them.
+        let set_params = |part: Part| async {
+            let part = part;
+            let mut work = Vec::<futures::future::BoxFuture<'_, ()>>::new();
+            for (_, pair) in &pairs {
+                let pair: Vec<_> = pair.iter().collect();
+                work.push(Box::pin(async {
+                    let restore = async {
+                        for (s, r, contexts, echoes) in pair {
+                            let r = *r;
+                            let preamp = drv.scene_shared_preamp(&s.params);
+                            let mut ids: Vec<&String> = s.params.keys().collect();
+                            ids.sort_by_key(|id| safe_order_key(id));
+                            let mut ids: Vec<_> = ids.into_iter().enumerate().collect();
+                            ids.sort_by_key(|(_, id)| directions.louder(r, id));
+                            for (place, id) in ids {
+                                if directions.part(r, id) != part {
+                                    continue;
+                                }
+                                let key = openfader_core::strip_key_for_index(&topo, r as usize);
+                                let block_in = |snapshot: &Option<openfader_core::native_processor::NativeProcessorSnapshot>| {
+                                    providers::native_processors::block_of(snapshot.as_ref()?, key.as_deref()?, id)
+                                        .cloned()
+                                };
+                                let block = block_in(&native_processors);
+                                let covered = block.is_some();
+                                if covered && !drv.reports_changes() {
+                                    // The processor was set as a whole. Show its
+                                    // settings, or read what someone changed since.
+                                    if live_processors.get().is_some_and(|live| block == block_in(live)) {
+                                        echoes.lock().unwrap().push((place, Event::Param {
+                                            ch: r,
+                                            field: id.clone(),
+                                            value: s.params[id].clone(),
+                                            by: Some(writer.to_string()),
+                                            key: key.clone(),
+                                            authority: authority(),
+                                        }));
+                                    } else {
+                                        self.settle_read(r, id);
+                                    }
+                                }
+                                if covered || insert_fields.contains(&id.as_str())
+                                    || membership_fields.is_some_and(|ids| ids.contains(&id.as_str()))
+                                {
+                                    continue;
+                                }
+                                if drv.guarded_link_writes()
+                                    && id == "link"
+                                    && drv.stereo_pairs().iter().any(|pair| pair.contains(&r))
+                                {
+                                    continue;
+                                }
+                                // A scene captured on another provider (or before a field
+                                // became derived/read-only) may still carry this identifier.
+                                if drv.param_read_only(id) || drv.scene_param_inert(&s.params, id) {
+                                    continue;
+                                }
+                                if scope.is_some_and(|sc| !sc.allows_param_for(self.drv(&driver).as_ref(), id)) {
+                                    continue;
+                                }
+                                if failure.lock().unwrap().is_some() {
+                                    return Ok(());
+                                }
+                                if preamp
+                                    .and_then(|preamp| preamp_owners.get(&(preamp, id.as_str())))
+                                    .is_some_and(|owner| *owner != r)
+                                {
+                                    sharers.lock().unwrap().insert(r);
+                                    continue;
+                                }
+                                let value = s.params.get(id).expect("key just listed");
+                                let send_witness = send_witnesses.get(id).cloned().flatten();
+                                same_output(&send_witness)?;
+                                if let Some((target, Some(relationship), family)) = &send_witness {
+                                    // A dormant peer record is not an alternate value for the
+                                    // active canonical send. Recall only the authoritative record.
+                                    if relationship.canonical_target(target, family) != Some(target.as_str()) {
+                                        continue;
+                                    }
+                                    // Nor does a setting that the mix takes from the main mix now.
+                                    if relationship.unavailable_sends.contains_key(&*drv.canonical_send_field(id)) {
+                                        continue;
+                                    }
+                                }
+                                let id = drv.canonical_send_field(id).into_owned();
+                                let pv = json_to_param_value(value)?;
+                                check()?;
+                                let route_context = contexts.get(id.as_str()).cloned();
+                                let routed = route_context.is_some();
+                                let expected: BTreeMap<_, _> = route_context.unwrap_or_else(|| drv
+                                    .param_write_context(&id)
+                                    .iter()
+                                    .filter_map(|field| {
+                                        s.params
+                                            .get(*field)
+                                            .and_then(|v| json_to_param_value(v).ok())
+                                            .map(|v| ((*field).to_string(), v))
+                                    })
+                                    .collect());
+                                // A setting that is already right needs no review.
+                                let settled = directions.settled.contains(&(r, id.clone()));
+                                let send_members = if settled {
+                                    Vec::new()
+                                } else {
+                                    self.send_master_members(&driver, &id).await?
+                                };
+                                // The level into a protected mix belongs to that mix.
+                                let into_protected = send_members.iter().any(|member| {
+                                    protected.has(member.0)
+                                        && !strip_is_kind(&topo, StripKind::Main, usize::from(member.0))
+                                });
+                                if into_protected
+                                    || (!settled
+                                        && self
+                                            .reaches_protected(protected, &protected_sources, s, r, &id, drv.as_ref())
+                                            .await
+                                            .map_err(|error| setting_error(r, &id, error))?)
+                                {
+                                    continue;
+                                }
+                                check()?;
+                                same_output(&send_witness)?;
+                                let stable_send = send_witness.as_ref().is_some_and(|(_, r, _)| r.is_some());
+                                anyhow::ensure!(
+                                    !stable_send || drv.guarded_send_writes(),
+                                    "Guarded scene send dispatch unavailable"
+                                );
+                                // A destination can have neither a strip nor a link.
+                                let has_send_master = !send_members.is_empty()
+                                    || send_witness
+                                        .as_ref()
+                                        .is_some_and(|(_, r, family)| r.is_some() || family != "assignment");
+                                let bus_param = strip_is_kind(&topo, StripKind::Bus, usize::from(r));
+                                late_affected_bus.lock().unwrap().extend(send_members.into_iter().map(|m| m.0));
+                                let number = match pv {
+                                    ParamValue::Float(value) => Some(value),
+                                    _ => None,
+                                };
+                                let write = async {
+                                    if routed || (drv.guarded_preamp_writes()
+                                        && matches!(id.as_str(), "gain" | "phantom")
+                                        && !expected.is_empty())
+                                        || (drv.guarded_send_writes() && has_send_master)
+                                        || (drv.guarded_bus_writes() && bus_param)
+                                    {
+                                        drv.recall_param_guarded_checked(StripId(r), &id, pv, &expected, &|members| {
+                                            check()?;
+                                            same_output(&send_witness)?;
+                                            for member in members.iter().chain(std::iter::once(&StripId(r))) {
+                                                if send_witness
+                                                    .as_ref()
+                                                    .is_some_and(|(_, _, family)| family == "assignment")
+                                                {
+                                                    self.policy_of(writer).allow_assign(*member)?;
+                                                } else {
+                                                    self.policy_of(writer).allow_strip(*member)?;
+                                                }
+                                            }
+                                            late_affected_preamp
+                                                .lock()
+                                                .unwrap()
+                                                .extend(members.iter().map(|m| m.0));
+                                            Ok(())
+                                        })
+                                        .await
+                                    } else if expected.is_empty() {
+                                        drv.set_param(StripId(r), &id, pv).await
+                                    } else {
+                                        drv.set_param_guarded(StripId(r), &id, pv, &expected).await
+                                    }
+                                };
+                                // A number that somebody moves with this app stays.
+                                let set = match number {
+                                    Some(_) if settled => Ok(!hands.moved(&id, &[r])),
+                                    Some(value) => {
+                                        hands.set_unless_moved(&id, StripId(r), &[r], value, write).await
+                                    }
+                                    None if settled => Ok(true),
+                                    None => write.await.map(|()| true),
+                                };
+                                if !set.map_err(|error| setting_error(r, &id, error))? {
+                                    continue;
+                                }
+                                check()?;
+                                self.reconcile_scene_write(StripId(r), &id, value).await;
+                                // Somebody may move it again before the recall ends.
+                                if !settled && !drv.reports_changes() {
+                                    self.settle_read(r, &id);
+                                }
+                                // Recall-path echo: provenance per the `proven` flag above
+                                // (no readback on this path).
+                                echoes.lock().unwrap().push((place, Event::Param {
+                                    ch: r,
+                                    field: id.clone(),
+                                    value: value.clone(),
+                                    by: Some(writer.to_string()),
+                                    key: openfader_core::strip_key_for_index(&topo, r as usize),
+                                    authority: authority(),
+                                }));
+                            }
+                            if failure.lock().unwrap().is_some() {
+                                return Ok(());
+                            }
+                            if part == Part::Quieter
+                                || s.params.contains_key("name")
+                                || s.name.is_empty()
+                                || scope.is_some_and(|sc| !sc.allows_param("name"))
+                            {
+                                continue;
+                            }
+                            check()?;
+                            drv.set_param(StripId(r), "name", ParamValue::Text(s.name.clone()))
+                                .await
+                                .map_err(|error| setting_error(r, "name", error))?;
+                            check()?;
+                            self.reconcile_scene_write(StripId(r), "name", &json!(s.name))
+                                .await;
+                            // The mixer may show another name than the stored one.
+                            if !drv.reports_changes() {
+                                self.settle_read(r, "name");
+                            }
+                            echoes.lock().unwrap().push((usize::MAX, Event::Param {
+                                ch: r,
+                                field: "name".to_string(),
+                                value: json!(s.name),
+                                by: Some(writer.to_string()),
+                                key: self.active_strip_key(r),
+                                authority: authority(),
+                            }));
+                        }
+                        Ok::<_, anyhow::Error>(())
+                    };
+                    if let Err(error) = restore.await {
+                        failure.lock().unwrap().get_or_insert(error);
+                    }
+                }));
+            }
+            futures::stream::iter(work)
+                .buffer_unordered(drv.scene_strips_at_once())
+                .collect::<()>()
+                .await;
+        };
+        // In the order of the params, whatever left first.
+        let collect_echoes = |out: &mut Vec<Event>| {
+            for echoes in &echoes {
+                let mut echoes = std::mem::take(&mut *echoes.lock().unwrap());
+                echoes.sort_by_key(|(place, _)| *place);
+                out.extend(echoes.into_iter().map(|(_, event)| event));
+            }
+        };
         let mut fade = ScopedSceneFade {
             engine: self,
             positions: BTreeMap::new(),
@@ -1121,6 +1442,7 @@ impl Engine {
             affected: &late_affected_preamp,
             released: &attempt.released,
             glide: attempt.glide,
+            louder: louder_strips,
             glides: BTreeMap::new(),
             presses,
         };
@@ -1128,7 +1450,7 @@ impl Engine {
             .await
             .map_err(surface::incomplete)?;
         if attempt.glide && want_fader && fade.positions.is_empty() {
-            fade.choose_glides(&strips, want_mute, scope)
+            fade.choose_glides(&strips, want_mute)
                 .await
                 .map_err(surface::incomplete)?;
         }
@@ -1138,6 +1460,31 @@ impl Engine {
         fade.close().await.map_err(surface::incomplete)?;
         fade.presses.copied();
         let waiting = fade.waiting(&strips).await.map_err(surface::incomplete)?;
+        Box::pin(set_params(Part::Quieter)).await;
+        let refused = failure.lock().unwrap().take();
+        if let Some(error) = refused {
+            collect_echoes(out);
+            return Err(error);
+        }
+        // A main level that does not fade with the strips is set at the end.
+        // One that goes down does so now.
+        let lowered = scene.main_fader.filter(|_| {
+            let fades = |family: &openfader_core::StripFamily| {
+                family.kind == StripKind::Main
+                    && strips.iter().any(|(_, index)| usize::from(*index) == family.first)
+            };
+            drv.reports_changes()
+                && scope.is_none_or(|sc| sc.allows_global("main"))
+                && !(want_fader && topo.iter().any(fades))
+        });
+        if let Some(level) = lowered {
+            if drv.get_main_fader().await.is_ok_and(|now| level < now) {
+                check()?;
+                let main = topo.iter().find(|family| family.kind == StripKind::Main);
+                fade.set_main(main.map(|family| family.first as u16), level)
+                    .await?;
+            }
+        }
         if want_fader && !strips.is_empty() {
             let targets: Vec<_> = strips
                 .iter()
@@ -1242,315 +1589,13 @@ impl Engine {
                 }
             }
         }
-        // A later setting can expose a strip whose earlier restore failed.
-        // Keep the already accepted echoes, but never advance past a refusal.
-        let setting_error = |index: u16, field: &str, error: anyhow::Error| {
-            if proven {
-                return error;
-            }
-            let key = openfader_core::strip_key_for_index(&topo, usize::from(index))
-                .unwrap_or_else(|| index.to_string());
-            anyhow::anyhow!(
-                "Snapshot recall incomplete: 1 setting(s) failed: {key} {field}: {error}; mixer may be partly changed"
-            )
-        };
-        let settled = async {
-            if !attempt.repeatable {
-                return Ok(Default::default());
-            }
-            let covered = |strip: u16, id: &str| {
-                native_processors.as_ref().is_some_and(|snapshot| {
-                    openfader_core::strip_key_for_index(&topo, usize::from(strip))
-                        .is_some_and(|key| providers::native_processors::covers(snapshot, &key, id))
-                })
-            };
-            self.scene_params_in_place(drv.as_ref(), &strips, scope, &covered, &check)
-                .await
-        };
         // Somebody may have changed a processor since the recall set it.
-        let live_processors = async {
-            match native_processors.is_some() && !drv.reports_changes() {
-                true => drv.capture_native_processors(&|| check().is_ok()).await,
-                false => Ok(None),
-            }
-        };
-        let (settled, live_processors) = futures::try_join!(settled, live_processors)?;
-        // Remaining params in safe order (names ride along unless the
-        // scope excludes them). Strips do not depend on each other, but the
-        // two of a stereo pair stay in order.
-        // Strips that play the same preamp share its gain. The last one sets
-        // it, whatever the order in which the strips finish.
-        let mut preamp_owners = BTreeMap::<(i64, &str), u16>::new();
-        for (s, r) in &strips {
-            let Some(preamp) = drv.scene_shared_preamp(&s.params) else { continue };
-            for id in ["gain", "phantom"] {
-                if s.params.contains_key(id)
-                    && scope.is_none_or(|sc| sc.allows_param_for(drv.as_ref(), id))
-                {
-                    preamp_owners.insert((preamp, id), *r);
-                }
-            }
+        if native_processors.is_some() && !drv.reports_changes() {
+            let live = drv.capture_native_processors(&|| check().is_ok()).await?;
+            let _ = live_processors.set(live);
         }
-        // The inputs are routed now, so what plays the same one is known.
-        let saved_sources: Vec<_> = scene
-            .strips
-            .iter()
-            .map(|s| (resolve(s), s.params.contains_key("source")))
-            .collect();
-        let protected_sources = self
-            .protected_sources(protected, &saved_sources, drv.as_ref())
-            .await?;
-        // After a failure the writes under way still get their confirmation,
-        // and no new one starts.
-        let failure = std::sync::Mutex::new(None);
-        let sharers = std::sync::Mutex::new(std::collections::BTreeSet::new());
-        let late_affected_bus = std::sync::Mutex::new(Vec::new());
-        let echoes: Vec<_> = strips.iter().map(|_| std::sync::Mutex::new(Vec::new())).collect();
-        let mut pairs = Vec::<(u16, Vec<_>)>::new();
-        for ((s, r), echoes) in strips.iter().zip(&echoes) {
-            let contexts = route_contexts.remove(r).unwrap_or_default();
-            let row = (s, *r, contexts, echoes);
-            match pairs.iter_mut().find(|(pair, _)| *pair == r / 2) {
-                Some((_, rows)) => rows.push(row),
-                None => pairs.push((r / 2, vec![row])),
-            }
-        }
-        let hands = self.recall_presses();
-        use futures::stream::StreamExt;
-        let mut work = Vec::<futures::future::BoxFuture<'_, ()>>::new();
-        for (_, pair) in pairs {
-            work.push(Box::pin(async {
-                let restore = async {
-                    for (s, r, mut contexts, echoes) in pair {
-                        let preamp = drv.scene_shared_preamp(&s.params);
-                        let mut ids: Vec<&String> = s.params.keys().collect();
-                        ids.sort_by_key(|id| safe_order_key(id));
-                        for id in ids {
-                            let key = openfader_core::strip_key_for_index(&topo, r as usize);
-                            let block_in = |snapshot: &Option<openfader_core::native_processor::NativeProcessorSnapshot>| {
-                                providers::native_processors::block_of(snapshot.as_ref()?, key.as_deref()?, id)
-                                    .cloned()
-                            };
-                            let block = block_in(&native_processors);
-                            let covered = block.is_some();
-                            if covered && !drv.reports_changes() {
-                                // The processor was set as a whole. Show its
-                                // settings, or read what someone changed since.
-                                if block == block_in(&live_processors) {
-                                    echoes.lock().unwrap().push(Event::Param {
-                                        ch: r,
-                                        field: id.clone(),
-                                        value: s.params[id].clone(),
-                                        by: Some(writer.to_string()),
-                                        key: key.clone(),
-                                        authority: authority(),
-                                    });
-                                } else {
-                                    self.settle_read(r, id);
-                                }
-                            }
-                            if covered || insert_fields.contains(&id.as_str())
-                                || membership_fields.is_some_and(|ids| ids.contains(&id.as_str()))
-                            {
-                                continue;
-                            }
-                            if drv.guarded_link_writes()
-                                && id == "link"
-                                && drv.stereo_pairs().iter().any(|pair| pair.contains(&r))
-                            {
-                                continue;
-                            }
-                            // A scene captured on another provider (or before a field
-                            // became derived/read-only) may still carry this identifier.
-                            if drv.param_read_only(id) || drv.scene_param_inert(&s.params, id) {
-                                continue;
-                            }
-                            if scope.is_some_and(|sc| !sc.allows_param_for(self.drv(&driver).as_ref(), id)) {
-                                continue;
-                            }
-                            if failure.lock().unwrap().is_some() {
-                                return Ok(());
-                            }
-                            if preamp
-                                .and_then(|preamp| preamp_owners.get(&(preamp, id.as_str())))
-                                .is_some_and(|owner| *owner != r)
-                            {
-                                sharers.lock().unwrap().insert(r);
-                                continue;
-                            }
-                            let value = s.params.get(id).expect("key just listed");
-                            let send_witness = send_witnesses.get(id).cloned().flatten();
-                            same_output(&send_witness)?;
-                            if let Some((target, Some(relationship), family)) = &send_witness {
-                                // A dormant peer record is not an alternate value for the
-                                // active canonical send. Recall only the authoritative record.
-                                if relationship.canonical_target(target, family) != Some(target.as_str()) {
-                                    continue;
-                                }
-                                // Nor does a setting that the mix takes from the main mix now.
-                                if relationship.unavailable_sends.contains_key(&*drv.canonical_send_field(id)) {
-                                    continue;
-                                }
-                            }
-                            let id = drv.canonical_send_field(id).into_owned();
-                            let pv = json_to_param_value(value)?;
-                            check()?;
-                            let route_context = contexts.remove(id.as_str());
-                            let routed = route_context.is_some();
-                            let expected: BTreeMap<_, _> = route_context.unwrap_or_else(|| drv
-                                .param_write_context(&id)
-                                .iter()
-                                .filter_map(|field| {
-                                    s.params
-                                        .get(*field)
-                                        .and_then(|v| json_to_param_value(v).ok())
-                                        .map(|v| ((*field).to_string(), v))
-                                })
-                                .collect());
-                            // A setting that is already right needs no review.
-                            let settled = settled.contains(&(r, id.clone()));
-                            let send_members = if settled {
-                                Vec::new()
-                            } else {
-                                self.send_master_members(&driver, &id).await?
-                            };
-                            // The level into a protected mix belongs to that mix.
-                            let into_protected = send_members.iter().any(|member| {
-                                protected.has(member.0)
-                                    && !strip_is_kind(&topo, StripKind::Main, usize::from(member.0))
-                            });
-                            if into_protected
-                                || (!settled
-                                    && self
-                                        .reaches_protected(protected, &protected_sources, s, r, &id, drv.as_ref())
-                                        .await
-                                        .map_err(|error| setting_error(r, &id, error))?)
-                            {
-                                continue;
-                            }
-                            check()?;
-                            same_output(&send_witness)?;
-                            let stable_send = send_witness.as_ref().is_some_and(|(_, r, _)| r.is_some());
-                            anyhow::ensure!(
-                                !stable_send || drv.guarded_send_writes(),
-                                "Guarded scene send dispatch unavailable"
-                            );
-                            // A destination can have neither a strip nor a link.
-                            let has_send_master = !send_members.is_empty()
-                                || send_witness
-                                    .as_ref()
-                                    .is_some_and(|(_, r, family)| r.is_some() || family != "assignment");
-                            let bus_param = strip_is_kind(&topo, StripKind::Bus, usize::from(r));
-                            late_affected_bus.lock().unwrap().extend(send_members.into_iter().map(|m| m.0));
-                            let number = match pv {
-                                ParamValue::Float(value) => Some(value),
-                                _ => None,
-                            };
-                            let write = async {
-                                if routed || (drv.guarded_preamp_writes()
-                                    && matches!(id.as_str(), "gain" | "phantom")
-                                    && !expected.is_empty())
-                                    || (drv.guarded_send_writes() && has_send_master)
-                                    || (drv.guarded_bus_writes() && bus_param)
-                                {
-                                    drv.recall_param_guarded_checked(StripId(r), &id, pv, &expected, &|members| {
-                                        check()?;
-                                        same_output(&send_witness)?;
-                                        for member in members.iter().chain(std::iter::once(&StripId(r))) {
-                                            if send_witness
-                                                .as_ref()
-                                                .is_some_and(|(_, _, family)| family == "assignment")
-                                            {
-                                                self.policy_of(writer).allow_assign(*member)?;
-                                            } else {
-                                                self.policy_of(writer).allow_strip(*member)?;
-                                            }
-                                        }
-                                        late_affected_preamp
-                                            .lock()
-                                            .unwrap()
-                                            .extend(members.iter().map(|m| m.0));
-                                        Ok(())
-                                    })
-                                    .await
-                                } else if expected.is_empty() {
-                                    drv.set_param(StripId(r), &id, pv).await
-                                } else {
-                                    drv.set_param_guarded(StripId(r), &id, pv, &expected).await
-                                }
-                            };
-                            // A number that somebody moves with this app stays.
-                            let set = match number {
-                                Some(_) if settled => Ok(!hands.moved(&id, &[r])),
-                                Some(value) => {
-                                    hands.set_unless_moved(&id, StripId(r), &[r], value, write).await
-                                }
-                                None if settled => Ok(true),
-                                None => write.await.map(|()| true),
-                            };
-                            if !set.map_err(|error| setting_error(r, &id, error))? {
-                                continue;
-                            }
-                            check()?;
-                            self.reconcile_scene_write(StripId(r), &id, value).await;
-                            // Somebody may move it again before the recall ends.
-                            if !settled && !drv.reports_changes() {
-                                self.settle_read(r, &id);
-                            }
-                            // Recall-path echo: provenance per the `proven` flag above
-                            // (no readback on this path).
-                            echoes.lock().unwrap().push(Event::Param {
-                                ch: r,
-                                field: id.clone(),
-                                value: value.clone(),
-                                by: Some(writer.to_string()),
-                                key: openfader_core::strip_key_for_index(&topo, r as usize),
-                                authority: authority(),
-                            });
-                        }
-                        if failure.lock().unwrap().is_some() {
-                            return Ok(());
-                        }
-                        if s.params.contains_key("name")
-                            || s.name.is_empty()
-                            || scope.is_some_and(|sc| !sc.allows_param("name"))
-                        {
-                            continue;
-                        }
-                        check()?;
-                        drv.set_param(StripId(r), "name", ParamValue::Text(s.name.clone()))
-                            .await
-                            .map_err(|error| setting_error(r, "name", error))?;
-                        check()?;
-                        self.reconcile_scene_write(StripId(r), "name", &json!(s.name))
-                            .await;
-                        // The mixer may show another name than the stored one.
-                        if !drv.reports_changes() {
-                            self.settle_read(r, "name");
-                        }
-                        echoes.lock().unwrap().push(Event::Param {
-                            ch: r,
-                            field: "name".to_string(),
-                            value: json!(s.name),
-                            by: Some(writer.to_string()),
-                            key: self.active_strip_key(r),
-                            authority: authority(),
-                        });
-                    }
-                    Ok::<_, anyhow::Error>(())
-                };
-                if let Err(error) = restore.await {
-                    failure.lock().unwrap().get_or_insert(error);
-                }
-            }));
-        }
-        futures::stream::iter(work)
-            .buffer_unordered(drv.scene_strips_at_once())
-            .collect::<()>()
-            .await;
-        for echoes in echoes {
-            out.extend(echoes.into_inner().unwrap());
-        }
+        Box::pin(set_params(Part::Rest)).await;
+        collect_echoes(out);
         affected_bus.extend(late_affected_bus.into_inner().unwrap());
         for strip in sharers.into_inner().unwrap() {
             self.apply_inbound(strip, "_preamp_dirty", &ParamValue::Bool(true));
@@ -2056,6 +2101,8 @@ struct ScopedSceneFade<'a> {
     released: &'a AtomicBool,
     /// The levels take longer than the rest of the recall.
     glide: bool,
+    /// Strips that get louder in the rest of the recall.
+    louder: std::collections::BTreeSet<u16>,
     glides: BTreeMap<u16, glide::Row>,
     /// Mutes that somebody pressed since the recall began.
     presses: Arc<Presses>,
