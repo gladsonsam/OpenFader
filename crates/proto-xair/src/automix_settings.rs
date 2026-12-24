@@ -115,7 +115,7 @@ impl Cache {
                 surface: "automix_settings".into(),
                 description: "Changes a shared mixer automix group.".into(),
                 id: (*id).into(),
-                label: ["Enable X", "Enable Y", "Lock X", "Lock Y"][i].into(),
+                label: ["Group X", "Group Y", "Lock X", "Lock Y"][i].into(),
                 tap_tempo: false,
                 switch: None,
                 gesture: None,
