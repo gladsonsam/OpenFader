@@ -1,4 +1,6 @@
 //! Guarded canonical input processor snapshots. OSC observations are not desk CAS.
+mod paired;
+
 use crate::{
     mapping::{mapping, Mapping},
     presentation, X32Driver, QUERY_TIMEOUT,
@@ -130,6 +132,31 @@ fn snapshot_still_observed(snapshot: &Value, generation: u64) -> anyhow::Result<
     Ok(())
 }
 
+/// The value of `id` now. Fails when anything else moved.
+fn only_changed<'a>(before: &Value, after: &'a Value, id: &str) -> anyhow::Result<&'a Value> {
+    ensure!(
+        before["links"] == after["links"] && before["domain"] == after["domain"],
+        "Input link or domain changed; result uncertain"
+    );
+    let before_rows = before["rows"]
+        .as_array()
+        .context("Missing processor rows")?;
+    let after_rows = after["rows"].as_array().context("Missing processor rows")?;
+    ensure!(
+        before_rows.len() == after_rows.len()
+            && before_rows
+                .iter()
+                .filter(|r| r["id"] != id)
+                .all(|r| after_rows.contains(r)),
+        "Input sibling changed; result uncertain"
+    );
+    let actual = after_rows
+        .iter()
+        .find(|r| r["id"] == id)
+        .context("Input readback missing; result uncertain")?;
+    Ok(&actual["value"])
+}
+
 impl X32Driver {
     /// Static processor-plane applicability, independent of live hydration.
     pub fn guarded_processor_applicable(&self, strip: StripId, processor: &str) -> bool {
@@ -142,6 +169,7 @@ impl X32Driver {
         generation: u64,
         strip: StripId,
         processor: &str,
+        linked: bool,
     ) -> anyhow::Result<Value> {
         let ids = fields(strip, processor)?;
         let link = if crate::stereo_link::STEREO_PAIRS
@@ -151,8 +179,8 @@ impl X32Driver {
             let mapping = crate::stereo_link::link_mapping(strip)?;
             let (value, revision) = read(session, generation, &mapping).await?;
             ensure!(
-                value == ParamValue::Bool(false),
-                "Processor requires a verified unlinked stereo pair"
+                value == ParamValue::Bool(linked),
+                "Stereo link changed. Review again."
             );
             Some((mapping, revision))
         } else {
@@ -173,7 +201,7 @@ impl X32Driver {
         if let Some((mapping, revision)) = &link {
             let (after, after_revision) = read(session, generation, mapping).await?;
             ensure!(
-                after == ParamValue::Bool(false) && after_revision == *revision,
+                after == ParamValue::Bool(linked) && after_revision == *revision,
                 "Stereo link changed during processor capture"
             );
         }
@@ -201,11 +229,13 @@ impl X32Driver {
         }
         let links = link
             .map(|(mapping, revision)| {
-                vec![json!({"value":false,"revision":revision,"native":mapping.path})]
+                vec![json!({"value":linked,"revision":revision,"native":mapping.path})]
             })
             .unwrap_or_default();
         let link_mode = if links.is_empty() {
             "non_linkable"
+        } else if linked {
+            "linked"
         } else {
             "unlinked"
         };
@@ -228,7 +258,7 @@ impl X32Driver {
         self.ensure_current(&session)?;
         check()?;
         let before = self
-            .processor_snapshot(&session, generation, strip, processor)
+            .processor_snapshot(&session, generation, strip, processor, false)
             .await?;
         // The first capture of a control is made twice. A later one has to
         // agree with the one that came before.
@@ -239,7 +269,7 @@ impl X32Driver {
             );
         } else {
             ensure!(
-                self.processor_snapshot(&session, generation, strip, processor)
+                self.processor_snapshot(&session, generation, strip, processor, false)
                     .await?
                     == before,
                 "Input processor changed during capture"
@@ -265,7 +295,7 @@ impl X32Driver {
             .await
             .map_err(|e| anyhow::anyhow!("Input write attempted: {e}; result uncertain"))?;
         let capture = || async {
-            self.processor_snapshot(&session, generation, strip, processor)
+            self.processor_snapshot(&session, generation, strip, processor, false)
                 .await
                 .map_err(|e| anyhow::anyhow!("Input write attempted: {e}; result uncertain"))
         };
@@ -284,28 +314,7 @@ impl X32Driver {
             .map_err(|e| anyhow::anyhow!("{e}; result uncertain"))?;
         check().map_err(|e| anyhow::anyhow!("{e}; result uncertain"))?;
         ensure!(
-            before["links"] == after["links"]
-                && before["domain"] == after["domain"],
-            "Input link or domain changed; result uncertain"
-        );
-        let before_rows = before["rows"]
-            .as_array()
-            .context("Missing processor rows")?;
-        let after_rows = after["rows"].as_array().context("Missing processor rows")?;
-        ensure!(
-            before_rows.len() == after_rows.len()
-                && before_rows
-                    .iter()
-                    .filter(|r| r["id"] != id)
-                    .all(|r| after_rows.contains(r)),
-            "Input sibling changed; result uncertain"
-        );
-        let actual = after_rows
-            .iter()
-            .find(|r| r["id"] == id)
-            .context("Input readback missing; result uncertain")?;
-        ensure!(
-            actual["value"] == value(&desired),
+            *only_changed(&before, &after, id)? == value(&desired),
             "Input readback differs; result uncertain"
         );
         snapshot_still_observed(&after, generation)

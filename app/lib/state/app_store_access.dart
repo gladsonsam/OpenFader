@@ -1293,12 +1293,7 @@ mixin _AppStoreAccess on _AppStoreContext {
           return false;
         }
         for (final field in fields) {
-          final rows = engine.parameterMetadata[field]?['presentations'];
-          final control = rows is List
-              ? rows.whereType<Map>().where((r) => r['linked_control'] != null).singleOrNull
-              : null;
-          if (control?['paired_channel'] != true ||
-              control?['paired_preset'] != true ||
+          if (_pairedPresetRow(field)?['paired_channel'] != true ||
               pair == null ||
               pair.any((member) => !_stripParamApplies(member, field))) {
             return false;

@@ -67,6 +67,18 @@ class _PresetPair {
   }
 }
 
+extension _PairedPresetRows on _AppStoreContext {
+  /// What the mixer says about [field] in presets for a linked pair.
+  Map<Object?, Object?>? _pairedPresetRow(String field) {
+    final rows = engine.parameterMetadata[field]?['presentations'];
+    if (rows is! List) return null;
+    return rows
+        .whereType<Map<Object?, Object?>>()
+        .where((r) => r['paired_preset'] == true)
+        .singleOrNull;
+  }
+}
+
 extension _InputPresetPairs on _AppStorePresets {
   _PresetPair? _readPresetPair(int channel, ProcessorPresetKind kind,
       {bool processing = false}) {
@@ -104,20 +116,20 @@ extension _InputPresetPairs on _AppStorePresets {
       if (!included || !_stripParamApplies(channel, field)) {
         continue;
       }
-      final presentations = engine.parameterMetadata[field]?['presentations'];
-      final row = presentations is List
-          ? presentations
-                .whereType<Map>()
-                .where((r) => r['linked_control'] != null)
-                .singleOrNull
-          : null;
-      final descriptor = row?['linked_control'];
-      if (row?['paired_preset'] != true ||
-          (processing && row?['paired_channel'] != true) ||
-          descriptor is! Map ||
+      final row = _pairedPresetRow(field);
+      if (row == null ||
+          (processing && row['paired_channel'] != true) ||
           !_stripParamApplies(peer, field)) {
         return null;
       }
+      final descriptor = row['linked_control'];
+      if (descriptor == null) {
+        // The recall sets both sides of the pair.
+        fields.add(field);
+        shared.add(field);
+        continue;
+      }
+      if (descriptor is! Map) return null;
       final id = (
         descriptor['mode'],
         descriptor['target'],

@@ -163,6 +163,20 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
     fn guarded_processor_targets(&self) -> Option<Vec<openfader_core::input_processors::GuardedProcessorTargets>> {
         Some(guarded_processors(self, |strip, processor| self.guarded_processor_applicable(strip, processor)))
     }
+    fn paired_preset_field(&self, field: &str) -> bool {
+        openfader_proto_x32::X32Driver::paired_preset_field(self, field)
+    }
+    fn paired_channel_guard(&self) -> bool { true }
+    async fn paired_input_processor(
+        &self,
+        members: [StripId; 2],
+        processor: &str,
+        write: Option<(&str, ParamValue)>,
+        expected: Option<&serde_json::Value>,
+        check: openfader_core::input_processors::RecallCheck<'_>,
+    ) -> anyhow::Result<(serde_json::Value, Vec<openfader_core::ParamUpdate>)> {
+        openfader_proto_x32::X32Driver::paired_input_processor(self, members, processor, write, expected, check).await
+    }
 
     // ---- Sends and mixes ----
     fn guarded_send_writes(&self) -> bool { true }
