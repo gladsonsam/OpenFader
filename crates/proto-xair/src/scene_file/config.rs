@@ -18,13 +18,14 @@ fn options(pairs: &[(&str, &str)]) -> Vec<Choice> {
         .collect()
 }
 
-static MODES: LazyLock<Vec<Choice>> = LazyLock::new(|| options(&[("PFL", "PFL"), ("AFL", "AFL")]));
+static MODES: LazyLock<Vec<Choice>> =
+    LazyLock::new(|| options(&[("PFL", "Pre fader"), ("AFL", "Post fader")]));
 static SOURCES: LazyLock<Vec<Choice>> = LazyLock::new(|| {
     options(&[
         ("OFF", "Off"),
         ("LR", "LR"),
-        ("LRPFL", "LR PFL"),
-        ("LRAFL", "LR AFL"),
+        ("LRPFL", "LR pre fader"),
+        ("LRAFL", "LR post fader"),
         ("AUX", "Aux"),
         ("U1718", "USB 17/18"),
         ("Bus1", "Bus 1"),

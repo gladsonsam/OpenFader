@@ -57,8 +57,8 @@ fn names(i: usize) -> &'static [&'static str] {
         1 => &[
             "Off",
             "LR",
-            "LR PFL",
-            "LR AFL",
+            "LR pre fader",
+            "LR post fader",
             "Aux",
             "USB 17/18",
             "Bus 1",
@@ -71,7 +71,7 @@ fn names(i: usize) -> &'static [&'static str] {
             "Bus 3/4",
             "Bus 5/6",
         ],
-        3 | 4 => &["PFL", "AFL"],
+        3 | 4 => &["Pre fader", "Post fader"],
         5..=8 => &["Off", "On"],
         _ => &[],
     }
