@@ -2288,7 +2288,9 @@ class _LaneHeader extends StatelessWidget {
                   ),
                 if (onMute == null && muted) state('M', p.readable(p.mute)),
                 if (onSolo == null && solo) state('S', p.soloMark),
-                const SizedBox(width: AppDesign.spaceXs),
+                SizedBox(
+                  width: onMute == null ? AppDesign.spaceSm : AppDesign.spaceXs,
+                ),
               ],
             ),
           ),
