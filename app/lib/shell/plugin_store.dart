@@ -323,7 +323,7 @@ class ShellPluginStore extends PluginStore {
 
   /// Also those that were opened since the last look.
   Future<void> closeWindows() async {
-    if (!local || !_rack.available) return;
+    if (!_rack.available) return;
     try {
       await _change('close_windows');
     } on PluginFailure {
