@@ -318,6 +318,7 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
     final (file, left) = await _alone(() async {
       final parts = backupParts;
       final (:mixes, :damaged) = await _mixes.backupMixes();
+      final presets = await app.readPresets();
       final file = BackupFile(
         mixes: mixes,
         library: parts.contains(BackupPart.shows)
@@ -329,7 +330,7 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
         layouts: parts.contains(BackupPart.layouts)
             ? layouts.backupSetups
             : const [],
-        presets: await app.readPresets(),
+        presets: presets.presets,
       );
       return (
         file,
@@ -337,6 +338,7 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
           for (final part in BackupPart.values)
             if (!parts.contains(part)) part.label.toLowerCase(),
           for (final name in damaged) 'the damaged $name',
+          ...presets.damaged,
         ],
       );
     });

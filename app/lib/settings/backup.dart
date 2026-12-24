@@ -10,6 +10,7 @@ import '../core/monitor_preset.dart';
 import '../core/prepared_show.dart';
 import '../core/processor_presets.dart';
 import '../mixer/layout_setups.dart';
+import 'beside.dart';
 import 'channel_presets.dart';
 import 'fx_presets.dart';
 import 'mixes.dart';
@@ -45,13 +46,37 @@ class BackupPresets {
   int get count =>
       processor.length + channel.length + effect.length + monitor.length;
 
-  static Future<BackupPresets> read(ProcessorPresetLibrary processor) async =>
-      BackupPresets(
-        processor: await processor.load(),
-        channel: await const ChannelPresetLibrary().load(),
-        effect: await FxPresetLibrary().load(),
-        monitor: await const MonitorPresetLibrary().load(),
-      );
+  /// Everything that can be read, and in words what cannot.
+  static Future<({BackupPresets presets, List<String> damaged})> read(
+    ProcessorPresetLibrary processor,
+  ) async {
+    final damaged = <String>[];
+    var unread = 0;
+    Future<List<T>> all<T>(
+      String name,
+      Future<StoredPresets<T>> Function() load,
+    ) async {
+      try {
+        final stored = await load();
+        unread += stored.unread.length;
+        return stored.items;
+      } on FormatException {
+        damaged.add('the damaged $name presets');
+        return const [];
+      }
+    }
+
+    final presets = BackupPresets(
+      processor: await all('processor', processor.loadStored),
+      channel: await all('channel', const ChannelPresetLibrary().loadStored),
+      effect: await all('effect', FxPresetLibrary().loadStored),
+      monitor: await all('monitor', const MonitorPresetLibrary().loadStored),
+    );
+    if (unread > 0) {
+      damaged.add(unread == 1 ? '1 damaged preset' : '$unread damaged presets');
+    }
+    return (presets: presets, damaged: damaged);
+  }
 
   /// Adds them beside the present ones. With [check] it only finds out
   /// whether there is room for all of them.

@@ -546,8 +546,12 @@ String? validateProcessorPresetName(String name) {
 
 /// Encode presets as the bounded versioned document. Throws [StateError]
 /// on bound violations (too many presets, duplicate ids, oversized doc).
-String encodeProcessorPresets(List<ProcessorPreset> presets) {
-  if (presets.length > kProcessorPresetMaxPresets) {
+/// [unread] are entries that this version could not read, as they were stored.
+String encodeProcessorPresets(
+  List<ProcessorPreset> presets,
+  List<Object?> unread,
+) {
+  if (presets.length + unread.length > kProcessorPresetMaxPresets) {
     throw StateError(
       'Too many processor presets (max $kProcessorPresetMaxPresets).',
     );
@@ -560,7 +564,7 @@ String encodeProcessorPresets(List<ProcessorPreset> presets) {
   }
   final raw = jsonEncode({
     'version': kProcessorPresetDocVersion,
-    'presets': [for (final preset in presets) preset.toJson()],
+    'presets': [for (final preset in presets) preset.toJson(), ...unread],
   });
   if (utf8.encode(raw).length > kProcessorPresetMaxDocBytes) {
     throw StateError('Processor preset library is too large.');
@@ -568,11 +572,12 @@ String encodeProcessorPresets(List<ProcessorPreset> presets) {
   return raw;
 }
 
-/// Strict decode of the versioned document. Returns `[]` only when nothing
-/// was ever stored (`null` or empty). Any corruption throws
-/// [FormatException]; callers must surface it, never silently reset.
-List<ProcessorPreset> decodeProcessorPresets(String? raw) {
-  if (raw == null || raw.isEmpty) return <ProcessorPreset>[];
+/// The entries of the versioned document, not decoded yet. Returns `[]` only
+/// when nothing was ever stored (`null` or empty). A document that cannot be
+/// read throws [FormatException]; callers must surface it, never silently
+/// reset.
+List<Object?> decodeProcessorPresetRows(String? raw) {
+  if (raw == null || raw.isEmpty) return const [];
   if (utf8.encode(raw).length > kProcessorPresetMaxDocBytes) {
     throw const FormatException('Processor preset library is too large.');
   }
@@ -600,19 +605,7 @@ List<ProcessorPreset> decodeProcessorPresets(String? raw) {
   if (list.length > kProcessorPresetMaxPresets) {
     throw const FormatException('Too many processor presets.');
   }
-  final out = <ProcessorPreset>[];
-  final seen = <String>{};
-  for (final entry in list) {
-    if (entry is! Map<String, dynamic>) {
-      throw const FormatException('Processor preset has a bad entry.');
-    }
-    final preset = ProcessorPreset.fromJson(entry);
-    if (!seen.add(preset.id)) {
-      throw const FormatException('Duplicate processor preset id.');
-    }
-    out.add(preset);
-  }
-  return List<ProcessorPreset>.unmodifiable(out);
+  return list;
 }
 
 /// How far a recall came before the mixer showed something else.
