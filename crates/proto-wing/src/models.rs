@@ -4,7 +4,7 @@
 //! A model string says what was connected; it does not prove that a feature was
 //! checked on that hardware.
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub struct ModelFacts {
     pub name: &'static str,
     /// Mic preamps on the console itself. Stagebox preamps are separate.
