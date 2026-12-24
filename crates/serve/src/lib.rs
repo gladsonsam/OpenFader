@@ -667,6 +667,10 @@ async fn handle_socket(
                     if !rx.dispatch().await {
                         break;
                     }
+                    // An older app comes back at once, with the mixer as it is.
+                    if active.is_some() && engine.must_attach_again(&id) {
+                        break;
+                    }
                     let mut outbox = outbox.lock().await;
                     outbox.binary = engine.client_binary_meters(&id);
                     outbox.taps_binary = engine.client_taps(&id);

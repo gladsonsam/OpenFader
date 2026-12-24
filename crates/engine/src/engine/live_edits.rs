@@ -101,6 +101,8 @@ struct Binding {
     // Older clients may control the original attachment. Pure simulation
     // sessions keep compatibility with existing local offline editing.
     legacy: bool,
+    // An edit was refused that only a new attachment allows.
+    outdated: bool,
     stop: Arc<Notify>,
 }
 
@@ -126,6 +128,7 @@ impl LiveEdits {
             id.into(),
             Binding {
                 legacy,
+                outdated: false,
                 stop: Arc::default(),
             },
         );
@@ -164,6 +167,13 @@ impl LiveEdits {
 }
 
 impl Engine {
+    /// Whether this client has to attach again before it can edit. An older
+    /// client cannot say which connection to the mixer its edits are for.
+    pub fn must_attach_again(&self, id: &str) -> bool {
+        let clients = self.live_edits.clients.lock().unwrap();
+        clients.get(id).is_some_and(|client| client.outdated)
+    }
+
     pub(super) async fn dispatch_live_edit(
         &self,
         writer: &str,
@@ -233,6 +243,11 @@ impl Engine {
             (client.legacy, client.stop.clone().notified_owned())
         };
         if !epoch.map_or(legacy, |expected| self.connection_generation() == expected) {
+            if epoch.is_none() {
+                if let Some(client) = self.live_edits.clients.lock().unwrap().get_mut(writer) {
+                    client.outdated = true;
+                }
+            }
             return deny("Mixer connection changed. Reopen the control.");
         }
         if !self.master_edit_ready(&cmd) {
