@@ -9,8 +9,10 @@ export const UpgradeScripts = []
 const pressLimit = 2000
 const text = (id, label, defaultValue = '') => ({ type: 'textinput', id, label, default: defaultValue, useVariables: true })
 const number = (id, label, defaultValue, min = 0, max = 65535) => ({ type: 'number', id, label, default: defaultValue, min, max })
+// A mixer that does not answer, or is read again, is not there yet.
+const mixerState = link => link?.offline ? 'offline' : link?.silent || link?.unread ? 'reconnecting' : link?.state || 'unavailable'
 const muted = { type: 'checkbox', id: 'muted', label: 'Muted', default: true }
-const recorderActions = ['select_device','set_capture_channel_names','configure_monitor','start_monitor','stop_monitor','start_recording','stop_recording','stop','delete_take','set_take_gain','recover_take','import_take','export_take','load_take','pause','seek','set_loop','rebind_recovery','return_live','enter_soundcheck','play','accept_current_routing','prepare_soundcheck','enter_manual_soundcheck','stop_manual_output','return_manual_live','probe_output','annotate','list_annotations','export_sections','analyze_channels']
+const recorderActions = ['select_device','set_capture_channel_names','input_meter','configure_monitor','start_monitor','stop_monitor','start_recording','stop_recording','stop','delete_take','set_take_gain','rename_take','recover_take','import_take','export_take','cancel_transfer','load_take','pause','seek','set_loop','set_track_mix','rebind_recovery','return_live','enter_soundcheck','play','accept_current_routing','prepare_soundcheck','enter_manual_soundcheck','listen_take','stop_manual_output','return_manual_live','probe_output','annotate','list_annotations','list_markers','rename_marker','move_marker','delete_marker','restore_marker','export_sections','analyze_channels']
 
 export default class OpenFader extends InstanceBase {
   async init(config) {
@@ -46,6 +48,7 @@ export default class OpenFader extends InstanceBase {
     child?.stdin.end()
     child?.kill()
     this.state = null
+    this.instance = null
     this.received = 0
     this.heard = undefined
     this.showLevels({})
@@ -115,10 +118,12 @@ export default class OpenFader extends InstanceBase {
   receive(message) {
     if (message.schema !== 'openfader.companion' || message.version !== 1) return
     if (message.type === 'feedback') {
-      if (this.state?.instance_id && message.instance_id !== this.state.instance_id) {
+      // A moment without the host is no other host. Its receipts can still come.
+      if (this.instance && message.instance_id && message.instance_id !== this.instance) {
         for (const [id,item] of this.pending) { clearTimeout(item.timer); item.reject(new Error(`Host changed; outcome uncertain for ${id}. No action was replayed`)) }
         this.pending.clear()
       }
+      this.instance = message.instance_id || this.instance
       this.state = message; this.received = Date.now(); this.heard = performance.now(); this.publish()
       if (isFresh(this.state,this.received)) this.release()
       if (!message.mixer_connected) this.showLevels({})
@@ -243,14 +248,14 @@ export default class OpenFader extends InstanceBase {
   publish() {
     const fresh = isFresh(this.state,this.received)
     const state = fresh ? this.state : null
-    this.updateStatus(this.permissionDenied ? InstanceStatus.InsufficientPermissions : (fresh ? InstanceStatus.Ok : InstanceStatus.ConnectionFailure), this.startError || (this.bridgeLifecycle === 'exited' ? `CLI bridge exited: ${this.bridgeLastExit}` : null) || (fresh ? (state.mixer_connected ? 'Host and mixer connected' : 'Host connected; mixer disconnected') : 'Host feedback stale or disconnected'))
+    this.updateStatus(this.permissionDenied ? InstanceStatus.InsufficientPermissions : (fresh ? InstanceStatus.Ok : InstanceStatus.ConnectionFailure), this.startError || (this.bridgeLifecycle === 'exited' ? `CLI bridge exited: ${this.bridgeLastExit}` : null) || (fresh ? (state.mixer_connected ? 'Host and mixer connected' : 'Host connected; mixer disconnected') : this.state?.error || 'Host feedback stale or disconnected'))
     const slot = state?.snapshots?.current
     const snapshotName = state?.snapshots?.slots?.find(row => row.slot === slot)?.name ?? ''
     const rate = state?.recorder?.sample_rate
     const frames = state?.recorder?.recorded_frames
     const take = state?.recorder?.selected_take_id ?? ''
     const bytes = state?.recorder?.take_storage_id === take ? state?.recorder?.take_storage_bytes : null
-    this.setVariableValues({bridge_pid:this.child?.pid || '',bridge_lifecycle:this.bridgeLifecycle || '',bridge_last_exit:this.bridgeLastExit || '',bridge_stderr_bytes:this.bridgeStderrBytes || 0,bridge_lines:this.bridgeLines || 0,snapshot_name:snapshotName,recording_minutes:Number.isFinite(frames)&&Number.isFinite(rate)&&rate>0?(frames/rate/60).toFixed(2):'',recording_gib:Number.isFinite(bytes)?(bytes/1073741824).toFixed(3):'',host:fresh?'connected':'stale',mixer:state?.link?.state || 'unavailable',snapshot:state?.snapshots?.current ?? '',recording:state?.recorder?.transport || 'unavailable',take:state?.recorder?.selected_take_id || state?.recorder?.take_id || '',frames:state?.recorder?.recorded_frames ?? '',recorder_free_bytes:state?.recorder?.disk_free_bytes ?? '',capacity:JSON.stringify(this.capacity)})
+    this.setVariableValues({bridge_pid:this.child?.pid || '',bridge_lifecycle:this.bridgeLifecycle || '',bridge_last_exit:this.bridgeLastExit || '',bridge_stderr_bytes:this.bridgeStderrBytes || 0,bridge_lines:this.bridgeLines || 0,snapshot_name:snapshotName,recording_minutes:Number.isFinite(frames)&&Number.isFinite(rate)&&rate>0?(frames/rate/60).toFixed(2):'',recording_gib:Number.isFinite(bytes)?(bytes/1073741824).toFixed(3):'',host:fresh?'connected':'stale',mixer:mixerState(state?.link),snapshot:state?.snapshots?.current ?? '',recording:state?.recorder?.transport || 'unavailable',take:state?.recorder?.selected_take_id || state?.recorder?.take_id || '',frames:state?.recorder?.recorded_frames ?? '',recorder_free_bytes:state?.recorder?.disk_free_bytes ?? '',capacity:JSON.stringify(this.capacity)})
     this.checkAllFeedbacks()
   }
   async readCapacity() {

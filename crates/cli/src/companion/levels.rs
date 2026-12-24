@@ -64,7 +64,7 @@ impl Levels {
                 self.strips = None;
                 self.outputs = None;
             }
-            Some("link") => self.connected = frame["state"] == "connected",
+            Some("link") => self.connected = super::answers(frame),
             Some("meters") => {
                 self.strips = Some(Sample {
                     expires: now + STALE_AFTER,

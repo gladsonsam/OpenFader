@@ -244,7 +244,8 @@ pub async fn execute(
                 .as_array()
                 .unwrap()
                 .iter()
-                .filter(|v| v["type"] == "state")
+                // The link says whether the mixer still answers.
+                .filter(|v| matches!(v["type"].as_str(), Some("state" | "link" | "sync_epoch")))
                 .cloned()
                 .collect();
             Ok(json!({"version":1,"status":state["status"],"frames":frames}))

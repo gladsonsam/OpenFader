@@ -22,7 +22,7 @@ export function feedback(state, received, kind, options, now = Date.now()) {
   const fresh = isFresh(state, received, now)
   if (kind === 'unavailable') return !fresh || !state.mixer_connected
   if (kind === 'recording') return fresh && state.recorder?.transport === 'recording'
-  if (kind === 'recorder_error') return fresh && Boolean(state.recorder?.error || state.recorder?.disk_space_error || state.recorder?.stop_error)
+  if (kind === 'recorder_error') return fresh && Boolean(state.recorder?.error || state.recorder?.capture_error || state.recorder?.control_error || state.recorder?.disk_space_error)
   if (!fresh || !state.mixer_connected) return false
   if (kind === 'muted') return state.strips?.[options.target]?.muted === options.muted
   if (kind === 'group') return state.mute_groups?.[options.group]?.muted === options.muted

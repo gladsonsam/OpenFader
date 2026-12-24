@@ -541,6 +541,24 @@ fn not_sent(id: &str, frames: &[Value]) -> Option<Value> {
     };
     Some(receipt(id, status, edit.clone(), Some(error.into())))
 }
+/// The status of an edit whose own answer says that it was not applied, or
+/// that nobody knows.
+fn undone(frame: &Value) -> Option<&'static str> {
+    let applied = match frame["type"].as_str()? {
+        "destination_control_result" => frame["accepted"] == true,
+        "fx_param_result" | "fx_type_result" => !frame["applied"].is_null(),
+        "route_step_result" if frame["status"] == "refused" => return Some("rejected"),
+        "route_step_result" => frame["status"] == "applied",
+        _ => true,
+    };
+    if applied {
+        None
+    } else if frame["stopped"] == true {
+        Some("rejected")
+    } else {
+        Some("uncertain")
+    }
+}
 fn text<'a>(args: &'a Value, key: &str) -> anyhow::Result<&'a str> {
     args[key]
         .as_str()
@@ -784,6 +802,14 @@ async fn execute_inner(
                 ));
             }
         }
+        if let Some((status, frame)) = frames.iter().find_map(|f| Some((undone(f)?, f))) {
+            return Ok(receipt(
+                id,
+                status,
+                frame.clone(),
+                frame["message"].as_str().map(str::to_owned),
+            ));
+        }
         return Ok(receipt(
             id,
             if scene_recall && driver != "sim" {
@@ -834,7 +860,10 @@ async fn execute_inner(
             (status == "uncertain").then(|| "Toggle dispatched once; hardware readback is not independently confirmed. Inspect feedback and do not repeat with a new request ID.".to_owned())));
     }
     if action == "scene_list" {
-        let frames: Vec<_> = initial
+        let mut reader = engine
+            .attach_to_read(Some("Local automation".into()))
+            .await;
+        let frames: Vec<_> = drain(&mut reader)
             .iter()
             .filter(|f| {
                 matches!(
