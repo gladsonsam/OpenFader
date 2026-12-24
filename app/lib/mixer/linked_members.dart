@@ -24,7 +24,7 @@ extension LinkedMembers on MixerController {
       return null;
     }
     final spill = _spill;
-    if (spill != null &&
+    if (spill is MonitorSpill &&
         !listEquals(spill.menu.levelScope(a.key), [a.key, b.key])) {
       return null;
     }
@@ -69,7 +69,7 @@ extension LinkedMembers on MixerController {
   List<Strip> get _effectiveStrips {
     final projected = _projectMembers().toList(growable: false);
     final entry = _spill;
-    if (entry != null &&
+    if (entry is MonitorSpill &&
         projected.length != entry.menu.levelKeys(entry.group.strips).length) {
       return const [];
     }
@@ -95,7 +95,7 @@ extension LinkedMembers on MixerController {
     store.bank,
     store.masterProcessingTarget,
     activeLayer.id,
-    _spill?.group.id,
+    _spill?.id,
   );
 
   List<MixerMember> linkedMembers(MixerChannel channel) {

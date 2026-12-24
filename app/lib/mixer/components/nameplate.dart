@@ -167,6 +167,10 @@ class MixerNameplate extends StatelessWidget {
   /// Which action a gesture starts, and what mute and solo do.
   final NameGestures gestures;
   final VoidCallback? onMute, onSolo, onEditLayout, onChoose;
+
+  /// Shows the channels of a DCA. Holding does it unless the user chose
+  /// something else for that.
+  final VoidCallback? onMembers;
   const MixerNameplate(
       {super.key,
       required this.channel,
@@ -190,7 +194,8 @@ class MixerNameplate extends StatelessWidget {
       this.onMute,
       this.onSolo,
       this.onEditLayout,
-      this.onChoose});
+      this.onChoose,
+      this.onMembers});
   void _tap(BuildContext context) {
     onSelect();
     if (onOpenAt != null) {
@@ -213,6 +218,8 @@ class MixerNameplate extends StatelessWidget {
                   _rename(context),
               const CustomSemanticsAction(label: 'Change icon'): () =>
                   _rename(context, icons: true),
+              if (onMembers case final show?)
+                const CustomSemanticsAction(label: 'Show its channels'): show,
             },
       onTapHint: readOnly ? null : opens,
       label: [
@@ -224,14 +231,14 @@ class MixerNameplate extends StatelessWidget {
           'channel ${members.where((m) => m.active).singleOrNull?.number ?? channel.number}',
       ].join(', '),
       onTap: readOnly ? null : () => _tap(context),
-      onLongPress: _action(context, gestures.hold),
-      child: ConsoleFocus(onTap: readOnly ? null : () => _tap(context), onHold: _action(context, gestures.hold), child: GestureDetector(
+      onLongPress: _hold(context),
+      child: ConsoleFocus(onTap: readOnly ? null : () => _tap(context), onHold: _hold(context), child: GestureDetector(
           excludeFromSemantics: true,
           onTap: readOnly ? null : () => _tap(context),
           // With nothing to wait for, a single tap answers at once.
           onDoubleTap: _action(context, gestures.doubleTap),
-          onLongPress: _action(context, gestures.hold),
-          onSecondaryTap: _action(context, gestures.hold),
+          onLongPress: _hold(context),
+          onSecondaryTap: _hold(context),
           behavior: HitTestBehavior.opaque,
           // All of it is told already, but for the numbers of a pair.
           child: ExcludeSemantics(excluding: members.length <= 1, child: LayoutBuilder(builder: (context, box) {
@@ -370,6 +377,11 @@ class MixerNameplate extends StatelessWidget {
                                     weight: FontWeight.w700))))),
             ]);
           }))),));
+
+  VoidCallback? _hold(BuildContext context) =>
+      !readOnly && gestures.hold == standardNameGestures.hold
+          ? onMembers ?? _action(context, gestures.hold)
+          : _action(context, gestures.hold);
 
   VoidCallback? _action(BuildContext context, NameAction action) =>
       readOnly

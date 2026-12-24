@@ -16,12 +16,12 @@ Future<void> showMonitorGroups(
   if (!store.monitorGroupsCurrent(menu)) return;
   final result = await showConsoleDialog<MonitorGroup>(context,
     barrierDismissible: false,
-    builder: (_) => _Groups(store, menu, controller.spill?.group.id),
+    builder: (_) => _Groups(store, menu, controller.spill?.id),
   );
   store.closeMonitorGroups(menu);
   if (context.mounted &&
       result != null &&
-      !controller.startSpill((menu: menu, group: result))) {
+      !controller.startSpill(MonitorSpill(menu, result))) {
     InlineFeedbackScope.show(context, 'Group changed. Open it again.');
   }
 }

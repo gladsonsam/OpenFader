@@ -9,6 +9,7 @@ import 'package:flutter/widgets.dart' show WidgetsBinding;
 import '../engine.dart';
 import '../core/channel_name.dart';
 import '../core/plain_error.dart';
+import '../core/plain_key.dart';
 import '../core/steps.dart';
 import '../core/mixer_provider_policy.dart';
 import '../core/monitor_group.dart';
@@ -72,7 +73,29 @@ enum MixerReadoutControl { volume, pan, gain }
 typedef FineFaderMove = double? Function(double travel, {bool? nudge});
 
 typedef MixerReadoutFocus = ({String? key, MixerReadoutControl control});
-typedef MonitorSpill = ({MonitorGroupMenu menu, MonitorGroup group});
+
+/// The channels of one group on the faders, in place of the open page.
+sealed class MixerSpill {
+  const MixerSpill();
+  String get id;
+}
+
+/// An own group.
+class MonitorSpill extends MixerSpill {
+  final MonitorGroupMenu menu;
+  final MonitorGroup group;
+  const MonitorSpill(this.menu, this.group);
+  @override
+  String get id => group.id;
+}
+
+/// The channels of a DCA, by the key of its strip.
+class ControlGroupSpill extends MixerSpill {
+  final String key;
+  const ControlGroupSpill(this.key);
+  @override
+  String get id => key;
+}
 
 /// Immutable strip input shared by phone/tablet/desktop. Meter notifications
 /// are independent of control snapshots and go straight to the meter painter.
@@ -307,8 +330,20 @@ class MixerController extends ChangeNotifier {
   final _spillSeconds = <(String, String)>{};
   late (String, int) _memberSession;
 
-  MonitorSpill? _spill;
-  MonitorSpill? get spill => _spill;
+  MixerSpill? _spill;
+  MixerSpill? get spill => _spill;
+
+  /// The name of the group on the faders.
+  String? get spillName => switch (_spill) {
+    MonitorSpill(:final group) => group.name,
+    ControlGroupSpill(:final key) =>
+      store.engine.strips
+          .where((strip) => strip.key == key)
+          .firstOrNull
+          ?.shownName ??
+          plainKey(key),
+    null => null,
+  };
   ({String? key, MixerReadoutFocus focus, String bank, String layer})?
   _beforeSpill;
   void _alignPageSelection() {
@@ -330,7 +365,21 @@ class MixerController extends ChangeNotifier {
     }
   }
 
-  bool _spillAvailable(MonitorSpill entry) {
+  /// Whether the channels of this strip, a DCA, can go on the faders.
+  bool canSpill(MixerChannel ch) =>
+      !ch.master &&
+      !edit.active &&
+      !choice.active &&
+      _spillAvailable(ControlGroupSpill(ch.key));
+
+  bool _spillAvailable(MixerSpill entry) => switch (entry) {
+    MonitorSpill() => _monitorSpillAvailable(entry),
+    ControlGroupSpill(:final key) =>
+      store.accessTargetAllowed(key) &&
+          store.controlGroupMembers(key)?.isNotEmpty == true,
+  };
+
+  bool _monitorSpillAvailable(MonitorSpill entry) {
     if (!store.monitorGroupsCurrent(entry.menu) ||
         !entry.menu.complete(entry.group.strips)) {
       return false;
@@ -347,7 +396,7 @@ class MixerController extends ChangeNotifier {
 
   /// A spill temporarily overrides the layer and bank without writing
   /// either preference. Never drop an unavailable member from the group.
-  bool startSpill(MonitorSpill entry) {
+  bool startSpill(MixerSpill entry) {
     if (!_spillAvailable(entry)) return false;
     _beforeSpill ??= (
       key: _selectedKey,
@@ -357,7 +406,11 @@ class MixerController extends ChangeNotifier {
     );
     _spill = entry;
     _spillSeconds.clear();
-    _selectedKey = entry.menu.levelScope(entry.group.strips.first).first;
+    _selectedKey = switch (entry) {
+      MonitorSpill(:final menu, :final group) =>
+        menu.levelScope(group.strips.first).first,
+      ControlGroupSpill() => _effectiveStrips.first.key,
+    };
     readoutFocus.value = (
       key: _selectedKey,
       control: MixerReadoutControl.volume,
@@ -915,7 +968,15 @@ class MixerController extends ChangeNotifier {
 
   List<Strip> get _viewMembers {
     final entry = _spill;
-    if (entry != null) {
+    if (entry is ControlGroupSpill) {
+      final keys = store.controlGroupMembers(entry.key)?.toSet() ??
+          const <String>{};
+      return [
+        for (final strip in store.engine.strips)
+          if (keys.contains(strip.key)) strip,
+      ];
+    }
+    if (entry is MonitorSpill) {
       final byKey = {for (final strip in store.engine.strips) strip.key: strip};
       final members = entry.menu
           .levelKeys(entry.group.strips)

@@ -314,6 +314,15 @@ class _MixerStripState extends State<MixerStrip> {
       };
       final isMaster = ch.master;
       final chIndex = ch.channel;
+      final members = personal || widget.alone || !controller.canSpill(ch)
+          ? null
+          : () {
+              if (controller.spill?.id == ch.key) {
+                controller.endSpill();
+              } else {
+                controller.startSpill(ControlGroupSpill(ch.key));
+              }
+            };
       // What a strip does not have is not drawn. The row keeps its height, so
       // the faders line up.
       bool has(StripElement row) =>
@@ -738,6 +747,7 @@ class _MixerStripState extends State<MixerStrip> {
               controller.edit.beginAtRow(ch, StripElement.nameplate);
             },
             onChoose: isMaster ? null : () => controller.choice.start(ch.key),
+            onMembers: members,
             onMute: () => toggleStripMute(context, controller, ch, ready),
             onSolo: () => toggleStripSolo(context, controller, ch, ready),
           ),
@@ -826,6 +836,7 @@ class _MixerStripState extends State<MixerStrip> {
             gain: widget.gain,
             // Beside its page the channel is open.
             onOpen: isMaster || widget.alone ? null : onOpen,
+            onMembers: members,
             onMixes: isMaster ? onOpenAt : null,
             onSettings: rename == null
                 ? null

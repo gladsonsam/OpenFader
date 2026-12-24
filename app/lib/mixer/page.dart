@@ -262,7 +262,7 @@ class _MixerPageState extends State<MixerPage> {
     // The first frame is a return to the page left before, not a change of
     // page that should reset its horizontal position.
     _shownPage = widget.controller.selectionKey;
-    _spillId = widget.controller.spill?.group.id;
+    _spillId = widget.controller.spill?.id;
     _followRevision =
         widget.controller.followRevision -
         (widget.controller.revealPending ? 1 : 0);
@@ -1040,7 +1040,7 @@ class _MixerPageState extends State<MixerPage> {
                   widget.personalMixValid?.call() != true) {
                 return const ConsoleStatus(label: 'Mix unavailable');
               }
-              final spillId = controller.spill?.group.id;
+              final spillId = controller.spill?.id;
               final shownPage = controller.selectionKey;
               // A musician has the same channels on every page.
               final layoutChanged =

@@ -245,7 +245,7 @@ class MixerToolbar extends StatelessWidget {
 
   /// The open page or group, where it is not the full list.
   String? get _pageName =>
-      controller.spill?.group.name ??
+      controller.spillName ??
       (controller.onFullPage ? null : controller.activeLayer.name);
 
   /// The value in use under its name, or what is wrong.
@@ -975,10 +975,10 @@ class _ActivityLane extends StatelessWidget {
   );
 }
 
-/// The monitor group on the faders, and the way back to the page.
+/// The group on the faders, and the way back to the page.
 class _SpillButton extends StatelessWidget {
   final MixerController controller;
-  final MonitorSpill spill;
+  final MixerSpill spill;
 
   final _PageKeyStyle style;
   const _SpillButton(
@@ -987,6 +987,15 @@ class _SpillButton extends StatelessWidget {
     this.style = _PageKeyStyle.row,
   });
 
+  String get _name => controller.spillName ?? '';
+
+  /// An own group can be opened from here. A DCA is set on the mixer.
+  VoidCallback? _open(BuildContext context) => switch (spill) {
+    MonitorSpill(:final menu) =>
+      () => showMonitorGroups(context, controller, menu),
+    ControlGroupSpill() => null,
+  };
+
   @override
   Widget build(BuildContext context) => Material(
     color: ConsolePalette.of(context).selected,
@@ -994,14 +1003,13 @@ class _SpillButton extends StatelessWidget {
     child: Semantics(
       button: true,
       excludeSemantics: true,
-      label: 'Exit spill of ${spill.group.name}',
+      label: 'Exit spill of $_name',
       onTap: controller.endSpill,
       child: InkWell(
         borderRadius: AppDesign.actionCorners,
         onTap: controller.endSpill,
-        onLongPress: () => showMonitorGroups(context, controller, spill.menu),
-        onSecondaryTap: () =>
-            showMonitorGroups(context, controller, spill.menu),
+        onLongPress: _open(context),
+        onSecondaryTap: _open(context),
         child: SizedBox(
           height: AppDesign.touchTarget,
           child: switch (style) {
@@ -1011,7 +1019,7 @@ class _SpillButton extends StatelessWidget {
             ),
             _PageKeyStyle.tile => _PageTileFace(
               const Icon(Icons.close, size: AppDesign.removeIconSize),
-              spill.group.name,
+              _name,
             ),
             _PageKeyStyle.row => Padding(
               padding: const EdgeInsets.symmetric(
@@ -1022,7 +1030,7 @@ class _SpillButton extends StatelessWidget {
                 children: [
                   Expanded(
                     child: ConsoleFitText(
-                      [spill.group.name],
+                      [_name],
                       textAlign: TextAlign.start,
                       style: _pageStyle(context),
                     ),
