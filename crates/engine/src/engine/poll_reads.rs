@@ -66,25 +66,35 @@ impl Engine {
         }
     }
 
-    /// Read one catalogue param from the named driver.
+    /// Whether this read failed before and rests now.
+    pub(super) fn read_rests(&self, driver: &str, ch: StripId, param: &str) -> bool {
+        self.read_failures
+            .read()
+            .unwrap()
+            .get(&(driver.to_string(), ch.0, param.to_string()))
+            .is_some_and(|(_, retry)| *retry > Instant::now())
+    }
+
+    /// Read one catalogue param from the named driver, unless the read rests.
     pub(super) async fn read_param(
         &self,
         driver: &str,
         ch: StripId,
         param: &str,
     ) -> anyhow::Result<ParamValue> {
-        // Solo is a poll-set id, not a catalogue param (no `get_param`
-        // arm serves it): drivers with solo state answer the bank read
-        // directly; the rest stay honestly unsupported.
-        if self
-            .read_failures
-            .read()
-            .unwrap()
-            .get(&(driver.to_string(), ch.0, param.to_string()))
-            .is_some_and(|(_, retry)| *retry > Instant::now())
-        {
+        if self.read_rests(driver, ch, param) {
             anyhow::bail!("read in scoped retry cooldown");
         }
+        self.read_param_now(driver, ch, param).await
+    }
+
+    /// The same for a read that somebody waits for.
+    pub(super) async fn read_param_now(
+        &self,
+        driver: &str,
+        ch: StripId,
+        param: &str,
+    ) -> anyhow::Result<ParamValue> {
         let drv = self.drv(driver);
         if group_updates::master_field(param).is_some() {
             let index = u8::try_from(ch.0)?;
@@ -119,6 +129,9 @@ impl Engine {
                 .await
                 .map(ParamValue::Bool);
         }
+        // Solo is a poll-set id, not a catalogue param (no `get_param`
+        // arm serves it): drivers with solo state answer the bank read
+        // directly; the rest stay honestly unsupported.
         if param == "solo" {
             return drv.get_solo_verified(ch).await.map(ParamValue::Bool);
         }

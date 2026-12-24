@@ -353,6 +353,9 @@ class LocalLibraryCompletion {
               LocalLibraryMode.device
           ? 'Change saved on this device.'
           : 'Change accepted in local memory only; it will not survive engine restart.',
+      LocalLibraryResultStatus.rejected
+          when value.error?.startsWith('Could not save') == true =>
+        '${value.error}.',
       LocalLibraryResultStatus.rejected => 'Library change rejected.$detail',
       LocalLibraryResultStatus.uncertain =>
         'Library change uncertain; it may have taken effect.$detail',
