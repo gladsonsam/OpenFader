@@ -142,7 +142,7 @@ final class MonitorPresetLibrary {
   Future<void> _write(SharedPreferencesAsync prefs, String data) async {
     await prefs.setString(kMonitorPresetStorageKey, data);
     if (await prefs.getString(kMonitorPresetStorageKey) != data) {
-      throw StateError('Monitor preset save unconfirmed.');
+      throw StateError('The preset was not saved. Try again.');
     }
   }
 

@@ -475,7 +475,7 @@ mixin ShellNativeLibrary on ShellStoreAdapter {
     _nativeReview = null;
     _nativeNotice = 'Cancelled · refresh';
     _nativeStatus =
-        'Cancelled waiting. The mixer may already have changed. Inspect again.';
+        'Stopped waiting. The mixer may already have changed. Refresh the list.';
     if (!isDisposed) notifyListeners();
   }
 

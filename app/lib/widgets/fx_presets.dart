@@ -129,7 +129,7 @@ Future<void> _openPresets(
           switch (action) {
             'copy' => 'FX copied.',
             'store' => 'FX preset stored.',
-            _ => 'FX settings verified.',
+            _ => 'The mixer confirmed the FX settings.',
           },
     );
   }
@@ -184,7 +184,7 @@ Future<void> _reset(
   if (confirmed != true || !anchor.mounted) return;
   final error = await store.resetFx(captured);
   if (anchor.mounted) {
-    InlineFeedbackScope.show(anchor, error ?? 'FX settings verified.');
+    InlineFeedbackScope.show(anchor, error ?? 'The mixer confirmed the FX settings.');
   }
 }
 

@@ -17,10 +17,10 @@ abstract class NativeLibraryPolicy {
   String get replaceLabel => 'Replace';
   String replaceDescription(bool mixer) => mixer
       ? 'Replace this snapshot with the current mixer settings. What it holds is not checked.'
-      : 'Overwrite this memory-only capture with current simulated fader, mute, pan and name values. No mixer file is made.';
+      : 'Overwrite this with the offline faders, mutes, pans and names. It is lost when the app closes.';
   String deleteDescription(bool mixer) => mixer
       ? 'Delete this snapshot permanently. Refresh the list before the next change.'
-      : 'Delete this memory-only simulated strip capture? It cannot be undone.';
+      : 'This cannot be undone.';
 }
 
 class XairNativeLibraryPolicy extends NativeLibraryPolicy {
@@ -62,7 +62,7 @@ class XairNativeLibraryPolicy extends NativeLibraryPolicy {
   String get replaceLabel => 'Save to slot';
   @override
   String replaceDescription(bool mixer) =>
-      'Save current mixer settings to this slot, replacing its contents. The mixer’s snapshot scope applies.';
+      'Save current mixer settings to this slot, replacing its contents. Later recalls use its recall scope.';
   @override
   String deleteDescription(bool mixer) =>
       'Delete this mixer snapshot. It cannot be undone.';

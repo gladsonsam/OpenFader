@@ -110,7 +110,7 @@ class RemoteClientAccess extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
-    final fresh = view.persistent ? 'New devices' : 'New this session';
+    final fresh = view.persistent ? 'New devices' : 'New until next start';
     final clients = [
       if (view.clients.isEmpty) const ConsolePanelNote('No joined devices'),
       for (final client in view.clients) _row(context, client, p),

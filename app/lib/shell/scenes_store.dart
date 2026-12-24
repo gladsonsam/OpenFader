@@ -484,7 +484,7 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
   String? get fullRecallUnavailable {
     if (!canRecall) return 'Restricted';
     if (engine.localLibrary?.guardedRecall != true) return 'Update computer';
-    if (engine.syncEpoch == null || engine.driver.isEmpty) return 'Waiting for sync';
+    if (engine.syncEpoch == null || engine.driver.isEmpty) return 'The mixer is still being read';
     return null;
   }
 
@@ -553,7 +553,7 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
     if (!_canRun || name.trim().isEmpty) return;
     final slot = _freeSlot();
     if (slot == null) {
-      _tell('OpenFader snapshot library full (001–999). Delete a snapshot '
+      _tell('All 999 snapshots are used. Delete a snapshot '
           'before saving; nothing was overwritten.');
       return;
     }

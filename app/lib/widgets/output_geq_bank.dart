@@ -92,7 +92,7 @@ class _OutputGeqBankState extends State<OutputGeqBank> {
       final value = move.next!;
       move.next = null;
       final error = move.age.elapsedMilliseconds > lateMoveMs
-          ? 'EQ response delayed. Check the level.'
+          ? 'The mixer answered late. Check the level.'
           : await move.send(value);
       if (!identical(_active, move)) return;
       if (error != null) {

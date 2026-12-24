@@ -121,10 +121,10 @@ mixin _SlotActions {
     return showConsoleDialog<String>(context,
         builder: (dialog) => StatefulBuilder(builder: (context, setState) {
           final error = limit != null && utf8.encode(draft).length > limit
-              ? 'Use up to $limit UTF-8 bytes.'
+              ? 'Use a shorter name.'
               : draft != draft.trim() ? 'Remove spaces at the ends.'
               : RegExp(r'[\x00-\x1f\x7f-\x9f]').hasMatch(draft)
-                  ? 'Remove control characters.' : null;
+                  ? 'Remove hidden characters.' : null;
           final valid = error == null &&
               (optional || (draft.isNotEmpty && draft != initial));
           return ConsoleDialog(
@@ -374,16 +374,16 @@ class NativeLibraryPanel extends StatelessWidget with _SlotActions {
                     controller: nameCtl,
                     validator: (text) {
                       final name = text ?? '';
-                      if (name.isEmpty ||
-                          name.trim() != name ||
+                      if (name.trim().isEmpty) return 'Enter a name.';
+                      if (name.trim() != name ||
                           utf8.encode(name).length > 63 ||
                           RegExp(r'[\x00-\x1f\x7f-\x9f]').hasMatch(name)) {
-                        return 'Use 1–63 UTF-8 bytes, without control characters or surrounding spaces.';
+                        return 'Use a shorter name, without spaces at the ends.';
                       }
                       return null;
                     },
                     decoration: const InputDecoration(
-                      labelText: 'Name (1-63 bytes, no surrounding space)',
+                      labelText: 'Name',
                     ),
                   ),
                 ],
@@ -417,7 +417,7 @@ class NativeLibraryPanel extends StatelessWidget with _SlotActions {
         title: 'Rename desk slot',
         confirmLabel: 'Rename',
         initialValue: initial,
-        fieldLabel: 'Name (1-63 bytes, no surrounding space)',
+        fieldLabel: 'Name',
       );
 
   /// Runs work with a mixer file and tells how it ended. Nothing is told when

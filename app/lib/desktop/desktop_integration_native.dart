@@ -50,13 +50,13 @@ class DesktopIntegration {
   Future<void> setCloseToTray(bool enabled) async {
     if (_prefs == null ||
         !await _prefs!.setBool('desktop.closeToTray', enabled)) {
-      throw StateError('Could not save close-to-tray preference');
+      throw StateError('That setting was not saved. Try again.');
     }
   }
 
   Future<void> setStartAtSignIn(bool enabled) async {
     if (!startupSupported) {
-      throw UnsupportedError('Sign-in startup is available on Windows.');
+      throw UnsupportedError('This works only on Windows.');
     }
     final result = await Process.run(
       'powershell.exe',
@@ -73,7 +73,7 @@ class DesktopIntegration {
     );
     if (result.exitCode != 0) {
       throw StateError(
-        'Could not update Windows sign-in startup: ${result.stderr}',
+        'Windows did not take that change. Try again.',
       );
     }
     startAtSignIn = enabled;

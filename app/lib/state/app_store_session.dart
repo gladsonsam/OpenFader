@@ -125,7 +125,7 @@ mixin _AppStoreSession on _AppStoreContext {
     _interruptMonitorGroup();
     _interruptSendTaps();
     _interruptDestinationEdits(
-        'Connection error; the destination setting may have changed.');
+        'The connection failed. Check the mixer.');
     _interruptForgetSavedMixers(
         'The connection failed while clearing addresses. ${plainError(e)}');
     _interruptAllLibrary(
@@ -200,10 +200,10 @@ mixin _AppStoreSession on _AppStoreContext {
     _interruptSendTaps();
     _stopNativeLibrary();
     _interruptDestinationEdits(
-        'Connection changed; the destination setting may have changed.');
+        'The connection changed. Check the mixer.');
     _interruptAllLibrary(
-        'Connection changed while waiting for the library result.');
-    _interruptForgetSavedMixers('Connection changed during address clearing.');
+        'The connection changed before the library answered.');
+    _interruptForgetSavedMixers('The connection changed.');
     _presetVerifiedFields.clear();
     _invalidatePresetOperations('Connection changed or lost. Reopen presets.');
     _interruptAssignmentEdit('Connection changed or lost. Reopen Quick Assign.');

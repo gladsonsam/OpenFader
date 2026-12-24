@@ -318,7 +318,7 @@ mixin _AppStoreLibrary on _AppStoreContext {
         (!reset && status.status != LocalLibraryHealth.ready)) {
       // No dispatch occurred, so this is a definite local refusal.
       return Future.value(const LocalLibraryCompletion.notDispatched(
-          'Library action was not dispatched: refresh the library and review its current state.'));
+          'Nothing was changed. Refresh the list and try again.'));
     }
     final id = 'library-$_libraryClientNonce-${++_libraryId}';
     final request = _LibraryRequest(id, action, expectedRevision, status.mode,
