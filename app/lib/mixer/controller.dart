@@ -1724,9 +1724,11 @@ class MixerController extends ChangeNotifier {
     return 'This connection does not provide processing controls for ${store.masterName}.';
   }
 
-  String? outputSurfaceFor(ChannelTab tab) {
+  /// Of the main output where no other [output] is given.
+  String? outputSurfaceFor(ChannelTab tab, {String? output}) {
+    final target = output ?? store.masterProcessingTarget;
     final surfaces = store.outputProcessingControls
-        .where((c) => c.target == store.masterProcessingTarget)
+        .where((c) => c.target == target)
         .map((c) => c.surface);
     return switch (tab) {
       ChannelTab.eq =>

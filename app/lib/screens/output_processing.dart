@@ -27,12 +27,23 @@ class OutputProcessingPage extends StatefulWidget {
   final ChannelStore? stripStore;
   final ValueNotifier<ChannelFocus?>? controlFocus;
   final String? initialSurface;
+
+  /// The part that is asked for. A change of it, or of [asked], opens
+  /// [initialSurface].
+  final ChannelTab? tab;
+  final int asked;
+
+  /// Tells which part was opened here.
+  final ValueChanged<ChannelTab>? onTab;
   const OutputProcessingPage({
     super.key,
     required this.store,
     this.stripStore,
     this.controlFocus,
     this.initialSurface,
+    this.tab,
+    this.asked = 0,
+    this.onTab,
   });
 
   @override
@@ -47,11 +58,28 @@ class _OutputProcessingPageState extends State<OutputProcessingPage> {
   String? _band;
   OutputEqEdit? _modeEdit;
 
+  static ChannelTab? _tabOf(String? surface) => switch (surface) {
+        'output_peq' || 'output_geq' => ChannelTab.eq,
+        'output_comp' => ChannelTab.comp,
+        'output_controls' => ChannelTab.input,
+        _ => null,
+      };
+
+  @override
+  void didUpdateWidget(OutputProcessingPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if ((widget.tab != oldWidget.tab || widget.asked != oldWidget.asked) &&
+        _tabOf(_surface) != widget.tab) {
+      _surface = widget.initialSurface;
+    }
+  }
+
   void _selectSurface(String value) {
     widget.controlFocus?.value = null;
     setState(() {
       _surface = value;
     });
+    if (_tabOf(value) case final tab?) widget.onTab?.call(tab);
   }
 
   Future<void> _setMode(BuildContext context, DestinationControlVm captured,
