@@ -136,6 +136,12 @@ abstract class SettingsStore extends ChangeNotifier {
   LocalMixStore get mixes;
   bool get mixerConnected;
 
+  /// A real mixer is open, not the one to work offline with.
+  bool get mixerChosen;
+
+  /// What the open mixer is called here, or its model.
+  String get openMixerName;
+
   /// Whether this device may set up the mixer that is open. Null while there
   /// is no mixer, or its host has not said it yet.
   bool? get mixerSetupOpen;
@@ -257,11 +263,17 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
 
   /// The layouts were in the list. They stay while the mixer is away, so that
   /// nothing moves under a finger. So does the setup of the mixer.
-  bool _layoutSeen = false, _setupSeen = false;
+  bool _layoutSeen = false, _setupSeen = false, _mixerSeen = false;
 
   bool get _setupOpen => _setupSeen = widget.store.mixerSetupOpen ?? _setupSeen;
 
   bool _offered(SettingsSection section) => switch (section) {
+    // On the start page nothing is open yet.
+    SettingsSection.mixer || SettingsSection.access =>
+      _mixerSeen =
+          _mixerSeen ||
+          widget.connections != null ||
+          widget.store.mixerChosen,
     SettingsSection.connections => widget.connections != null,
     SettingsSection.layout =>
       _layoutSeen =
@@ -390,7 +402,9 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
     super.initState();
     if (!_offered(_sel)) {
       if (_page == _sel) _place._page = null;
-      _place._section = SettingsSection.mixer;
+      _place._section = SettingsSection.values.firstWhere(
+        (section) => section.parent == null && _offered(section),
+      );
     }
     _query.addListener(() => setState(() {}));
   }
@@ -417,7 +431,7 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
     if (ok == true) {
       try {
         if (widget.store.accessLimits.controlAccessEpoch != accessEpoch) {
-          throw StateError('Access policy changed. Reopen this confirmation.');
+          throw StateError('Your access changed. Open this again.');
         }
         await onConfirm();
         if (mounted) setState(() {});

@@ -627,7 +627,7 @@ class ShellConnectionStore extends ShellStoreAdapter
 
   @override
   String get deskInfo => [
-    engine.model,
+    engine.shownModel,
     engine.firmware.isEmpty ? '' : 'FW ${engine.firmware}',
     engine.sampleRate == 0
         ? ''

@@ -277,7 +277,7 @@ class MixerController extends ChangeNotifier {
   bool get noMixer => store.engine.noMixer;
   bool get connected => store.engine.connected && !store.lastKnown;
   String get connectionDisplayName {
-    final model = store.engine.model.trim();
+    final model = store.engine.shownModel.trim();
     // Use the identity reported by the provider. One protocol can serve
     // consoles from multiple manufacturers; the UI cannot infer a make.
     return model.isEmpty ? 'Mixer' : model;

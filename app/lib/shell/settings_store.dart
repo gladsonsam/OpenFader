@@ -117,6 +117,14 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
   @override
   bool get mixerConnected => engine.connected;
   @override
+  bool get mixerChosen => engine.connected && !engine.noMixer;
+  @override
+  String get openMixerName => engine.driver == 'sim'
+      ? 'Offline'
+      : engine.linkName.isEmpty
+      ? engine.model
+      : engine.linkName;
+  @override
   bool? get mixerSetupOpen =>
       !engine.connected || engine.clientPolicy?.waiting == true
       ? null
@@ -177,8 +185,8 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
         if (row.valueLabel != null) (row.target, row.surface, row.id): row,
     };
     _setup = KeptMixerSetup(
-      name: app.currentMixerName,
-      model: app.currentMixerModel,
+      name: openMixerName,
+      model: engine.shownModel,
       renames: app.mixerNameOffered,
       lan: app.lanOffered,
       controls: List.unmodifiable(

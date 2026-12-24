@@ -129,13 +129,17 @@ class _MixerDetail extends StatelessWidget {
 
   Widget _name(BuildContext context, KeptMixerSetup? kept) {
     final names = store.mixerName;
-    final read = kept?.name ?? names.currentMixerName;
-    final model = kept?.model ?? names.currentMixerModel;
+    final now = store.openMixerName;
+    final read = kept == null
+        ? now
+        : kept.name.isEmpty
+        ? kept.model
+        : kept.name;
     final offered = kept?.renames ?? names.mixerNameOffered;
     return _Line(
       'Name',
       semanticLabel: offered ? 'Rename mixer' : null,
-      value: read.isNotEmpty ? read : model,
+      value: read,
       icon: offered ? Icons.edit_outlined : null,
       unavailableReason: !offered
           ? null
