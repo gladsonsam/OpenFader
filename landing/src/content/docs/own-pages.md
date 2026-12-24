@@ -62,6 +62,10 @@ A button does one thing or several at once, for example mute the whole band.
 
 To change a button, tap it in **Buttons**. **Steps** and **Name** are there for a button with several steps. **Only while held** makes it work while you hold it. **Remove** takes it away.
 
+Tap a fader to add its level as it is now, for example for speech. While the faders show a mix, it is the send to that mix. The button sets that level again, or with **Only while held** goes back to the level before when you let go, unless somebody moved the fader meanwhile.
+
+**Recorder** in the list records, plays and stops, adds a marker and goes to the next or previous one. It asks before it stops a recording. **Play** needs a take that is open in the recorder.
+
 ## Group faders
 
 A group fader moves several channels together and keeps the balance between them. OpenFader does this itself, so it works on every supported mixer and does not use up a DCA.
