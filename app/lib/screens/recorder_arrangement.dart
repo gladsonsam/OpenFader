@@ -421,17 +421,18 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     );
   }
 
-  /// What was dragged over becomes the marked part. Less than a finger is
-  /// wide was no drag.
-  void _markRange(double width, double frames) {
+  /// What was dragged over becomes the marked part. False for less than
+  /// [least] pixels, which was no drag.
+  bool _markRange(double width, double frames, double least) {
     final marked = _marking.value;
     _marking.value = null;
-    if (marked == null) return;
+    if (marked == null) return true;
     final (a, b) = marked;
-    if ((a - b).abs() * width < kTouchSlop) return;
+    if ((a - b).abs() * width < least) return false;
     final start = (math.min(a, b) * frames).round();
     final end = (math.max(a, b) * frames).round();
     if (start < end) widget.onLoopSelection?.call(start, end, frames.round());
+    return true;
   }
 
   void _releaseTouch(int pointer) {
@@ -921,6 +922,15 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     final canSeek = prepared && caps['seek'] == true && !recording;
     void step(double seconds) =>
         _seek((_seekTo ?? current) + seconds * rate, frames);
+    // On the ruler the mouse marks at once, without holding first.
+    double shareAt(double x, double width) =>
+        ((_offset + x) / width).clamp(0.0, 1.0);
+    void dragged(double width) {
+      final from = _marking.value?.$1;
+      final marked = _markRange(width, frames, AppDesign.spaceSm);
+      if (!marked && from != null && canSeek) _seek(from * frames, frames);
+    }
+
     return LayoutBuilder(
       builder: (context, arrangementConstraints) {
         final labelWidth = RecorderArrangement.labelWidth(
@@ -1209,7 +1219,11 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                                                       if (_touchNavigation) {
                                                         return;
                                                       }
-                                                      _markRange(width, frames);
+                                                      _markRange(
+                                                        width,
+                                                        frames,
+                                                        kTouchSlop,
+                                                      );
                                                     }
                                                   : null,
                                               child: _wheelSurface(
@@ -1410,22 +1424,60 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                                 onEnd: !canSeek
                                     ? null
                                     : (last) => _seekEnd(last, frames, rate),
-                                child: IgnorePointer(
-                                  child: ClipRect(
-                                    child: CustomPaint(
-                                      painter: _RulerPainter(
-                                        times: _TimelinePainter(
-                                          palette: p,
-                                          seconds: frames / rate,
-                                          width: width,
-                                          offset: scrollOffset,
-                                          marking: _marking,
-                                          loop: loop,
-                                        ),
-                                        position: _PositionPainter(
-                                          p,
-                                          current / frames * width -
-                                              scrollOffset,
+                                // Clicks and the wheel go on to the tracks
+                                // below.
+                                child: GestureDetector(
+                                  behavior: HitTestBehavior.translucent,
+                                  excludeFromSemantics: true,
+                                  supportedDevices: const {
+                                    PointerDeviceKind.mouse,
+                                  },
+                                  dragStartBehavior: DragStartBehavior.down,
+                                  onHorizontalDragStart: !canLoop
+                                      ? null
+                                      : (d) {
+                                          final at = shareAt(
+                                            d.localPosition.dx,
+                                            width,
+                                          );
+                                          _marking.value = (at, at);
+                                        },
+                                  onHorizontalDragUpdate: !canLoop
+                                      ? null
+                                      : (d) {
+                                          if (_marking.value case (
+                                            final from,
+                                            _,
+                                          )) {
+                                            _marking.value = (
+                                              from,
+                                              shareAt(
+                                                d.localPosition.dx,
+                                                width,
+                                              ),
+                                            );
+                                          }
+                                        },
+                                  onHorizontalDragEnd: !canLoop
+                                      ? null
+                                      : (_) => dragged(width),
+                                  child: IgnorePointer(
+                                    child: ClipRect(
+                                      child: CustomPaint(
+                                        painter: _RulerPainter(
+                                          times: _TimelinePainter(
+                                            palette: p,
+                                            seconds: frames / rate,
+                                            width: width,
+                                            offset: scrollOffset,
+                                            marking: _marking,
+                                            loop: loop,
+                                          ),
+                                          position: _PositionPainter(
+                                            p,
+                                            current / frames * width -
+                                                scrollOffset,
+                                          ),
                                         ),
                                       ),
                                     ),
