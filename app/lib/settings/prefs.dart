@@ -36,6 +36,12 @@ class PrefsService extends ChangeNotifier {
   MixerScopes? _scopes;
   bool get loaded => _prefs != null;
 
+  /// Null where the value of [key] is of another type.
+  T? _read<T>(String key) {
+    final value = _prefs?.get(key);
+    return value is T ? value : null;
+  }
+
   static Future<void> ensureInitialized() => _initializing ??= _initialize();
   static Future<void> _initialize() async {
     // Looked up beside the settings. Whoever needs it reports a failure.
@@ -91,8 +97,8 @@ class PrefsService extends ChangeNotifier {
 
   /// Read a committed snapshot, never SharedPreferences' optimistic cache.
   AccessPolicy get accessPolicy => _accessPolicy ??= AccessPolicy.decode(
-        _prefs?.getString(_accessKey),
-        _prefs?.getString(_accessLimitsKey),
+        _read<String>(_accessKey),
+        _read<String>(_accessLimitsKey),
       );
   Set<String> get blockedAccess => accessPolicy.blocked;
 
@@ -189,7 +195,7 @@ class PrefsService extends ChangeNotifier {
   }
 
   /// The mixer that was here last. Its layout stays while there is none.
-  String? get lastMixerScope => _prefs?.getString(_lastScopeKey);
+  String? get lastMixerScope => _read<String>(_lastScopeKey);
   static const _lastScopeKey = 'openfader.lastMixerScope';
   void keepLastMixerScope(String scope) {
     if (scope != lastMixerScope) {
@@ -220,22 +226,22 @@ class PrefsService extends ChangeNotifier {
   }
 
   // --- connection ----------------------------------------------------------
-  bool get autoFind => _prefs?.getBool('openfader.autoFind') ?? true;
-  bool get reconnectLast => _prefs?.getBool('openfader.reconnectLast') ?? true;
+  bool get autoFind => _read<bool>('openfader.autoFind') ?? true;
+  bool get reconnectLast => _read<bool>('openfader.reconnectLast') ?? true;
 
   /// False after an explicit disconnect until the next successful hardware
   /// connect. Keeps a cold start from re-dialling a desk the user just left.
   bool get reconnectArmed =>
-      _prefs?.getBool('openfader.reconnectArmed') ?? true;
+      _read<bool>('openfader.reconnectArmed') ?? true;
   String get startupDest =>
-      _prefs?.getString('openfader.startupDest') ?? 'connections';
+      _read<String>('openfader.startupDest') ?? 'connections';
   String get lastMixerAddr =>
-      _prefs?.getString('openfader.lastMixerAddr') ?? '';
+      _read<String>('openfader.lastMixerAddr') ?? '';
 
   /// A local gesture preference, never a native mixer mode write.
   TalkbackModePreference get talkbackMode =>
       TalkbackModePreference.values.firstWhere(
-        (mode) => mode.name == _prefs?.getString('openfader.talkbackMode'),
+        (mode) => mode.name == _read<String>('openfader.talkbackMode'),
         orElse: () => TalkbackModePreference.momentary,
       );
   Future<void> setTalkbackMode(TalkbackModePreference mode) =>
@@ -254,7 +260,7 @@ class PrefsService extends ChangeNotifier {
       _accents.contains(value) ||
       ConsolePalette.isAccentCode(value);
   String get accent {
-    final value = _prefs?.getString('openfader.accent');
+    final value = _read<String>('openfader.accent');
     return _isAccent(value) ? _allowedAccent(value!) : 'lime';
   }
 
@@ -265,18 +271,18 @@ class PrefsService extends ChangeNotifier {
       ? value
       : ConsolePalette.allowedAccent(value);
 
-  bool get highContrast => _prefs?.getBool('openfader.highContrast') ?? false;
+  bool get highContrast => _read<bool>('openfader.highContrast') ?? false;
   Future<void> setHighContrast(bool v) => _set('openfader.highContrast', v);
 
   String _choice(String key, List<String> choices, String fallback) {
-    final value = _prefs?.getString(key);
+    final value = _read<String>(key);
     return choices.contains(value) ? value! : fallback;
   }
 
   String get interfaceSize =>
-      _prefs?.getString('openfader.interfaceSize') ?? 'comfortable';
+      _read<String>('openfader.interfaceSize') ?? 'comfortable';
   static const _keepAwakeKey = 'openfader.keepAwake';
-  bool get keepAwake => _prefs?.getBool(_keepAwakeKey) ?? true;
+  bool get keepAwake => _read<bool>(_keepAwakeKey) ?? true;
   double get textScale => switch (interfaceSize) {
         'compact' => 0.9,
         'large' => 1.12,
@@ -290,33 +296,35 @@ class PrefsService extends ChangeNotifier {
       (textScale * device).clamp(.9, 1.6);
 
   // --- meters ----------------------------------------------------------------
-  int get meterRate => _prefs?.getInt('openfader.meterRate') ?? 30;
+  int get meterRate =>
+      _read<int>('openfader.meterRate')?.clamp(10, 60) ?? 30;
+
   /// Seconds an analyzer peak stays, or [AudioSpectrumPeaks.untilReset].
   int get spectrumPeakHold {
-    final stored = _prefs?.getInt('openfader.spectrumPeakHold');
+    final stored = _read<int>('openfader.spectrumPeakHold');
     return AudioSpectrumPeaks.holdSeconds.contains(stored)
         ? stored!
         : AudioSpectrumPeaks.untilReset;
   }
 
-  int get peakHold => _prefs?.getInt('openfader.peakHold') ?? 1;
-  bool get holdClips => _prefs?.getBool('openfader.holdClips') ?? true;
-  bool get largeTargets => _prefs?.getBool('openfader.largeTargets') ?? true;
+  int get peakHold => _read<int>('openfader.peakHold')?.clamp(0, 60) ?? 1;
+  bool get holdClips => _read<bool>('openfader.holdClips') ?? true;
+  bool get largeTargets => _read<bool>('openfader.largeTargets') ?? true;
   bool get selectOnFaderTouch =>
-      _prefs?.getBool('openfader.selectOnFaderTouch') ?? true;
+      _read<bool>('openfader.selectOnFaderTouch') ?? true;
   bool get followLastSolo =>
-      _prefs?.getBool('openfader.followLastSolo') ?? false;
+      _read<bool>('openfader.followLastSolo') ?? false;
   NameGestures get nameGestures => (
     tap: NameAction.read(
-      _prefs?.getString('openfader.nameTap'),
+      _read<String>('openfader.nameTap'),
       standardNameGestures.tap,
     ),
     doubleTap: NameAction.read(
-      _prefs?.getString('openfader.nameDoubleTap'),
+      _read<String>('openfader.nameDoubleTap'),
       standardNameGestures.doubleTap,
     ),
     hold: NameAction.read(
-      _prefs?.getString('openfader.nameHold'),
+      _read<String>('openfader.nameHold'),
       standardNameGestures.hold,
     ),
   );
@@ -357,7 +365,7 @@ class PrefsService extends ChangeNotifier {
   static const _joinNameKey = 'openfader.joinName';
 
   /// The name this device joined with last, or empty.
-  String get joinName => _prefs?.getString(_joinNameKey) ?? '';
+  String get joinName => _read<String>(_joinNameKey) ?? '';
 
   Future<void> setJoinName(String name) async {
     final prefs = await _store();
@@ -371,7 +379,7 @@ class PrefsService extends ChangeNotifier {
   Map<String, Object?> groupFaders(String scope) {
     try {
       final saved = jsonDecode(
-        _prefs?.getString('$_groupFadersKey.$scope') ?? '{}',
+        _read<String>('$_groupFadersKey.$scope') ?? '{}',
       );
       return saved is Map<String, Object?> ? saved : {};
     } catch (_) {
@@ -414,7 +422,7 @@ class PrefsService extends ChangeNotifier {
   OwnLayouts _own(String scope) {
     final raw = _scopes?.read(MixerScopes.ownLayoutKey, scope);
     if (raw is! String) return const OwnLayouts(null, null);
-    final sizes = _prefs?.getString('${MixerSetup.sizesKey}.$scope');
+    final sizes = _read<String>('${MixerSetup.sizesKey}.$scope');
     final cached = _owns[scope];
     if (cached != null && cached.$1 == raw && cached.$2 == sizes) {
       return cached.$3;
@@ -473,7 +481,7 @@ class PrefsService extends ChangeNotifier {
   bool hasPreviousLayout(String scope) {
     final own = _own(scope);
     if (own.before != null) return true;
-    final raw = _prefs?.getString(MixerSetup.previousKey);
+    final raw = _read<String>(MixerSetup.previousKey);
     return own.now == null && raw != null && _changedOn(raw, scope);
   }
 
@@ -540,7 +548,7 @@ class PrefsService extends ChangeNotifier {
   /// Whether nobody edited the layout of this mixer, so choosing what to do
   /// can still choose how it looks.
   bool canStartWith(String scope) {
-    if (_prefs?.getBool(_newKey) != true || _hasSetups(scope)) return false;
+    if (_read<bool>(_newKey) != true || _hasSetups(scope)) return false;
     final present = _content(layoutOf(scope).share(scope));
     return StartLayout.values.any(
       (start) => _content(start.file.setup) == present,
@@ -805,9 +813,7 @@ class PrefsService extends ChangeNotifier {
   }
 
   // --- mixes ------------------------------------------------------------------
-  bool get autoBackup => _prefs?.getBool('openfader.autoBackup') ?? true;
-  String get backupCreatedAt =>
-      _prefs?.getString('openfader.backupCreatedAt') ?? '';
+  bool get autoBackup => _read<bool>('openfader.autoBackup') ?? true;
 
   Future<SharedPreferences> _store() async {
     final p = _prefs ?? await SharedPreferences.getInstance();
@@ -824,30 +830,26 @@ class PrefsService extends ChangeNotifier {
 
   Future<void> _set<T>(String key, T value) async {
     final p = await _store();
-    // Each change builds the whole app again.
     if (p.get(key) == value) return;
-    final bool saved;
+    var saved = false;
     try {
-      if (value is bool) {
-        saved = await p.setBool(key, value);
-      } else if (value is int) {
-        saved = await p.setInt(key, value);
-      } else {
-        saved = await p.setString(key, value as String);
+      final saving = value is bool
+          ? p.setBool(key, value)
+          : value is int
+          ? p.setInt(key, value)
+          : p.setString(key, value as String);
+      // It counts at once. A slow disk must not hold up a switch. Each change
+      // builds the whole app again, so this is told once.
+      notifyListeners();
+      saved = await saving;
+    } finally {
+      // The preferences have it before it is saved, so take it back.
+      if (!saved) {
+        await p.reload();
+        notifyListeners();
       }
-    } catch (_) {
-      // SharedPreferences updates its cache before calling the platform. A
-      // thrown save must recover that cache just like a false save result.
-      await p.reload();
-      notifyListeners();
-      rethrow;
     }
-    if (!saved) {
-      await p.reload();
-      notifyListeners();
-      throw StateError("The preference could not be saved.");
-    }
-    notifyListeners();
+    if (!saved) throw StateError("The preference could not be saved.");
   }
 
   List<MonitorGroup> monitorGroups(String scope) {
@@ -956,11 +958,11 @@ class PrefsService extends ChangeNotifier {
   }
 
   /// How long the levels take on a recall, in ms.
-  int get recallFade => _prefs?.getInt('openfader.recallFade') ?? 400;
+  int get recallFade => _read<int>('openfader.recallFade') ?? 400;
   Future<void> setRecallFade(int ms) => _set('openfader.recallFade', ms);
 
   bool get followSelection =>
-      _prefs?.getBool('openfader.followSelection') ?? false;
+      _read<bool>('openfader.followSelection') ?? false;
   Future<void> setMeterRate(int v) => _set('openfader.meterRate', v);
   Future<void> setSpectrumPeakHold(int v) =>
       _set('openfader.spectrumPeakHold', v);
@@ -980,8 +982,6 @@ class PrefsService extends ChangeNotifier {
   Future<void> setExclusiveSolo(String scope, bool v) =>
       _set('$_exclusiveSoloPrefix$scope', v);
   Future<void> setAutoBackup(bool v) => _set('openfader.autoBackup', v);
-  Future<void> setBackupCreatedAt(String v) =>
-      _set('openfader.backupCreatedAt', v);
 
   void _applyWakeLock() {
     unawaited(WakelockPlus.toggle(enable: keepAwake).catchError((Object error) {
@@ -1001,7 +1001,6 @@ class PrefsService extends ChangeNotifier {
       'openfader.autoFind',
       'openfader.reconnectLast',
       'openfader.reconnectArmed',
-      'openfader.rememberRecents',
       'openfader.startupDest',
       'openfader.appearance',
       'openfader.accent',
@@ -1022,8 +1021,9 @@ class PrefsService extends ChangeNotifier {
       'openfader.nameHold',
       ...p.getKeys().where((key) => key.startsWith(_exclusiveSoloPrefix)),
       'openfader.autoBackup',
+      'desktop.closeToTray',
     ]) {
-      await _remove(p, key);
+      if (p.containsKey(key)) await _remove(p, key);
     }
     _applyWakeLock();
     notifyListeners();
