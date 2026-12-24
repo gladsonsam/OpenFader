@@ -181,7 +181,7 @@ class _CopyToState extends State<_CopyTo> {
                         : _chosen.add(channel),
                   ),
                   marks: [
-                    if (filled)
+                    if (filled && _chosen.contains(channel))
                       const ConsoleText(
                         'Replaces plugins',
                         role: ConsoleTextRole.smallLabel,

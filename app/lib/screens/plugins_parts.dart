@@ -147,6 +147,7 @@ class PluginTitle extends StatelessWidget {
           role: role,
           maxLines: lines,
           overflow: TextOverflow.ellipsis,
+          shrinks: false,
         ),
         if (detail case final detail?)
           ConsoleText(
@@ -155,10 +156,74 @@ class PluginTitle extends StatelessWidget {
             tone: tone,
             maxLines: lines,
             overflow: TextOverflow.ellipsis,
+            shrinks: false,
           ),
       ],
     );
   }
+}
+
+/// A name and, at the right end of its row, what belongs to it. The name gets
+/// the room first, but a [mark] and the start of the [value] stay in sight.
+class PluginNameLine extends StatelessWidget {
+  final String name, value;
+  final FontWeight? weight;
+  final ConsoleTextRole valueRole;
+  final ConsoleTextTone valueTone;
+  final Widget? mark;
+  const PluginNameLine({
+    super.key,
+    required this.name,
+    this.value = '',
+    this.weight,
+    this.valueRole = ConsoleTextRole.body,
+    this.valueTone = ConsoleTextTone.muted,
+    this.mark,
+  });
+
+  static const _most = .7;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) => Row(
+      children: [
+        ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: box.maxWidth * (value.isEmpty ? 1 : _most),
+          ),
+          child: ConsoleText(
+            name,
+            weight: weight,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            shrinks: false,
+          ),
+        ),
+        if (value.isNotEmpty) ...[
+          const SizedBox(width: AppDesign.spaceSm),
+          Expanded(
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              spacing: AppDesign.spaceSm,
+              children: [
+                ?mark,
+                Flexible(
+                  child: ConsoleText(
+                    value,
+                    role: valueRole,
+                    tone: valueTone,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    shrinks: false,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ],
+    ),
+  );
 }
 
 /// The rows of a list, with a hairline between them. Only those in sight are

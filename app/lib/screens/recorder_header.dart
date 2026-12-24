@@ -342,7 +342,10 @@ class RecorderHeader extends StatelessWidget {
                     child: Align(alignment: Alignment.centerLeft, child: clock),
                   ),
                   Expanded(child: title),
-                  ?device,
+                  if (device case final device?) ...[
+                    const SizedBox(width: AppDesign.spaceSm),
+                    device,
+                  ],
                 ],
               ),
             ),

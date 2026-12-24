@@ -74,6 +74,7 @@ class ConsoleCheckRow extends StatelessWidget {
                           : ConsoleTextTone.normal,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
+                      shrinks: false,
                     ),
                   ),
                 ),

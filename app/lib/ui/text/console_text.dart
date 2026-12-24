@@ -84,6 +84,10 @@ class ConsoleText extends StatelessWidget {
   final int? maxLines;
   final TextOverflow? overflow;
   final TextAlign? textAlign;
+
+  /// Whether a line that is too long gets smaller before it is cut off. Not in
+  /// a list, where the rows would differ.
+  final bool shrinks;
   const ConsoleText(
     this.text, {
     super.key,
@@ -93,6 +97,7 @@ class ConsoleText extends StatelessWidget {
     this.maxLines,
     this.overflow,
     this.textAlign,
+    this.shrinks = true,
   });
 
   @override
@@ -111,7 +116,7 @@ class ConsoleText extends StatelessWidget {
       overflow: overflow,
       textAlign: textAlign,
     );
-    return maxLines == 1 && overflow == TextOverflow.ellipsis
+    return shrinks && maxLines == 1 && overflow == TextOverflow.ellipsis
         ? ConsoleShrink(child: line)
         : line;
   }
