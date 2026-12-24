@@ -108,6 +108,15 @@ impl RemoteAccess {
         true
     }
 
+    /// Whether another device is connected and may do something.
+    pub(crate) fn in_use(&self) -> bool {
+        let state = self.state.lock().unwrap();
+        state
+            .clients
+            .values()
+            .any(|client| !client.actors.is_empty() && !client.waiting)
+    }
+
     /// The connection is gone. What it leaves behind may go on until the result
     /// changes. `None` when it has lost its rights already.
     pub(crate) fn unbind_actor(
