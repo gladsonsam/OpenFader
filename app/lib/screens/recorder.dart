@@ -3232,6 +3232,7 @@ class _RecorderPageState extends State<RecorderPage> {
                     onLoopToggle: marked != null && previewId != null
                         ? () => _toggleLoop(previewId)
                         : null,
+                    onMarker: addMarker,
                     onMarkerMenu: keepsMarkers && previewId != null
                         ? (flag, marker) => _openMarker(
                             flag,

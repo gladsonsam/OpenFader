@@ -216,6 +216,8 @@ class _KeyboardKeys extends StatelessWidget {
           ('L', 'Loop on or off'),
           ('Up / Down', 'Select a track'),
           ('M / S', 'Mute or solo the selected track'),
+          ('K', 'Add a marker'),
+          ('[ / ]', 'Go to the previous or next marker'),
         ]),
       ],
     );

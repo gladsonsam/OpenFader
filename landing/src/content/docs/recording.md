@@ -73,6 +73,13 @@ To hear only some tracks, use **M** (mute) and **S** (solo) beside the names. On
 
 On mixers with snapshots, the menu also has **Link mixer snapshot**. The snapshot is only recalled when you choose **Recall linked snapshot…**.
 
+### Markers
+
+Markers show where a song starts. When a mixer snapshot or scene is loaded while recording, a marker with its name is added. To add your own, tap the flag beside **Record** or **Play**. On a very small screen it is in the menu with the three dots. While recording it marks that moment, in a finished take the play position.
+
+- When the take is ready to play, tap a marker above the tracks to jump to it.
+- Hold it, or right-click it, for **Loop**, **Rename** and **Delete**. **Loop** repeats the part up to the next marker.
+
 ### Keyboard
 
 On a computer, these keys work in the recorder. None of them starts or stops a recording.
@@ -88,6 +95,8 @@ On a computer, these keys work in the recorder. None of them starts or stops a r
 | L | Loop on or off |
 | Up / Down | Select a track |
 | M / S | Mute or solo the selected track |
+| K | Add a marker. Also while recording |
+| [ / ] | Go to the previous or next marker |
 
 After you go to a control with Tab, Space and the arrows work on that control until you click somewhere.
 
@@ -131,7 +140,6 @@ To let someone join by scanning a code, see [Joining with a code](/docs/joining)
 
 ## Limits
 
-- There are no markers yet.
 - A take marked **Recovery needed** was interrupted, for example because the computer lost power. **Recover** in **Takes** keeps the audio up to the last saved point.
 - Recording and playback have not been tested with every interface and mixer.
 

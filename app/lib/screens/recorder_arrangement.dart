@@ -30,6 +30,7 @@ class RecorderArrangement extends StatefulWidget {
     this.loopEndFrame,
     this.loopOn = true,
     this.onLoopToggle,
+    this.onMarker,
     this.onMarkerMenu,
   });
 
@@ -51,6 +52,10 @@ class RecorderArrangement extends StatefulWidget {
 
   /// Null while nothing is marked.
   final VoidCallback? onLoopToggle;
+
+  /// Adds a marker, at a frame that the recorder is still asked to go to or
+  /// where it is. Null while there can be none.
+  final void Function([double? at])? onMarker;
 
   /// Opens the choices for a marker beside its flag. Null while there are none.
   final void Function(BuildContext flag, RecorderMarker marker)? onMarkerMenu;
@@ -266,7 +271,29 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
         if (lane == null || lane >= _laneCount) return;
         _showLane(lane);
         _mixTrack(lane, solo: action == RecorderAction.solo);
+      case RecorderAction.marker:
+        widget.onMarker?.call(_seekTo);
+      case RecorderAction.previousMarker:
+        _toMarker(next: false);
+      case RecorderAction.nextMarker:
+        _toMarker(next: true);
     }
+  }
+
+  /// Just after a marker the one before it is meant, not that one again.
+  void _toMarker({required bool next}) {
+    final markers = widget.store.markersOf(widget.previewTakeId);
+    final now = _seekTo ?? _current, here = _rate / 20;
+    var to = next
+        ? markers.indexWhere((marker) => marker.frame > now + here)
+        : markers.lastIndexWhere((marker) => marker.frame < now - here);
+    if (!next &&
+        to >= 0 &&
+        now - markers[to].frame < _rate &&
+        !markers.any((marker) => (marker.frame - now).abs() <= here)) {
+      to--;
+    }
+    if (to >= 0) _seek(markers[to].frame.toDouble());
   }
 
   /// The first time it takes the first track in view.

@@ -18,6 +18,9 @@ enum RecorderAction {
   trackDown,
   mute,
   solo,
+  marker,
+  previousMarker,
+  nextMarker,
 }
 
 /// The keys for the tracks of the recorder. They are asked before the controls
@@ -52,6 +55,13 @@ class RecorderKeys {
     LogicalKeyboardKey.arrowDown: RecorderAction.trackDown,
     LogicalKeyboardKey.keyM: RecorderAction.mute,
     LogicalKeyboardKey.keyS: RecorderAction.solo,
+    LogicalKeyboardKey.keyK: RecorderAction.marker,
+  };
+
+  /// By what they type: many keyboards have them on other keys, with AltGr.
+  static const _typed = {
+    '[': RecorderAction.previousMarker,
+    ']': RecorderAction.nextMarker,
   };
 
   /// A control that has the keyboard uses these itself.
@@ -113,11 +123,11 @@ class RecorderKeys {
       if (!ConsoleFocus.taps(event)) _pressed = null;
     }
     final keyboard = HardwareKeyboard.instance;
-    final action = _actions[event.logicalKey];
+    final typed = _typed[event.character];
+    final action = typed ?? _actions[event.logicalKey];
     final fine = keyboard.isShiftPressed;
     if (event.synthesized ||
-        keyboard.isControlPressed ||
-        keyboard.isAltPressed ||
+        typed == null && (keyboard.isControlPressed || keyboard.isAltPressed) ||
         keyboard.isMetaPressed ||
         ConsoleFocus.isUsed(event) ||
         ConsoleFocus.typing ||
@@ -140,7 +150,7 @@ class RecorderKeys {
     final moved = _pressed != null && !identical(_pressed, control);
     if (ConsoleFocus.taps(event) && !moved) _pressed = control;
     if (action == null ||
-        fine && !_shifted.contains(action) ||
+        fine && typed == null && !_shifted.contains(action) ||
         control != null && _shared.contains(action) && !moved) {
       return KeyEventResult.ignored;
     }
