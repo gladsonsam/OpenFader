@@ -347,6 +347,30 @@ class ShellRecorderStore extends RecorderStore {
   bool _deviceScanDue = true;
   String? _deviceHost;
 
+  /// Since the recorder last gave no answer. Stopped while it does.
+  final _unheard = Stopwatch();
+  static const _firstPause = Duration(milliseconds: 500);
+  static const _longPause = Duration(seconds: 2);
+  Duration _pause = _firstPause;
+
+  /// A recorder that is away is asked again after a pause, not on every tick.
+  bool get _rests => _unheard.isRunning && _unheard.elapsed < _pause;
+
+  void _noteState({required bool heard}) {
+    if (heard) {
+      _unheard.stop();
+      _pause = _firstPause;
+      return;
+    }
+    if (_unheard.isRunning) {
+      _pause *= 2;
+      if (_pause > _longPause) _pause = _longPause;
+    }
+    _unheard
+      ..reset()
+      ..start();
+  }
+
   void tick({required bool workspaceOpen}) {
     final allowed = canOperate;
     if (_lastCanOperate != allowed) {
@@ -389,7 +413,7 @@ class ShellRecorderStore extends RecorderStore {
     final interval = active && !workspaceOpen
         ? const Duration(milliseconds: 500)
         : const Duration(seconds: 2);
-    if (_stateRefreshing) return;
+    if (_stateRefreshing || _rests) return;
     if (_refreshing == null && now.difference(_lastRefresh) >= interval) {
       unawaited(refresh());
     } else if ((active && workspaceOpen) || verifying) {
@@ -408,6 +432,7 @@ class ShellRecorderStore extends RecorderStore {
     final version = _stateGeneration;
     try {
       final result = await _request('state');
+      _noteState(heard: true);
       if (!_disposed && version == _stateGeneration) {
         // State is a full transport snapshot. Only device-scan metadata is
         // sourced separately. Discard old signal and helper diagnostics.
@@ -424,6 +449,7 @@ class ShellRecorderStore extends RecorderStore {
       }
     } catch (_) {
       // The regular refresh reports connection errors and retries.
+      _noteState(heard: false);
     } finally {
       _stateRefreshing = false;
     }
@@ -514,6 +540,7 @@ class ShellRecorderStore extends RecorderStore {
       if (_disposed) return false;
       final state = results[0].$1;
       _connected = state != null;
+      _noteState(heard: _connected);
       if (state != null) {
         _state = state;
         _followLoop();
