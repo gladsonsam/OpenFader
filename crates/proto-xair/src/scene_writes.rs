@@ -24,7 +24,8 @@ fn same_args(read: &[OscType], written: &[OscType]) -> bool {
 
 /// Settings that nothing else reads back. Levels, mutes, links, preamps and
 /// effect slots have their own checks, and a link or an effect must not be
-/// set again after somebody changed it. Addresses under `/-` are actions.
+/// set again after somebody changed it. A mute group that opens late would
+/// also open what somebody muted meanwhile. Addresses under `/-` are actions.
 fn confirmable(address: &str) -> bool {
     let root = address.trim_start_matches('/').split('/').next();
     matches!(
@@ -40,9 +41,14 @@ fn confirmable(address: &str) -> bool {
     ]
     .iter()
     .any(|leaf| address.ends_with(leaf))
-        && !["/config/chlink", "/config/buslink", "/config/linkcfg"]
-            .iter()
-            .any(|links| address.starts_with(links))
+        && ![
+            "/config/chlink",
+            "/config/buslink",
+            "/config/linkcfg",
+            "/config/mute/",
+        ]
+        .iter()
+        .any(|own| address.starts_with(own))
 }
 
 impl XAirDriver {
@@ -64,6 +70,30 @@ impl XAirDriver {
     pub async fn log_scene_writes(&self, on: bool) -> anyhow::Result<()> {
         self.session().await?.as_ref().unwrap().log_writes(on);
         Ok(())
+    }
+
+    /// Set the master of a mute group and do not go on before the mixer shows
+    /// it. What another client reports after our write stays.
+    pub(super) async fn write_scene_mute_group(
+        &self,
+        address: &str,
+        muted: bool,
+        check: &Check<'_>,
+    ) -> anyhow::Result<()> {
+        let session = self.session().await?.as_ref().unwrap().clone();
+        let args = vec![OscType::Int(i32::from(muted))];
+        for _ in 0..=ROUNDS {
+            session.send_checked(address, args.clone(), check).await?;
+            for wait in [0, 20, 60] {
+                tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
+                let reply = session.query_timeout(address, READ).await?;
+                let theirs = session.reported_since_write(address).is_some();
+                if theirs || same(&reply, &args) {
+                    return Ok(());
+                }
+            }
+        }
+        anyhow::bail!("{address}: the mixer did not confirm the mute group")
     }
 
     /// Read back every plain write of the recall and send the lost ones
