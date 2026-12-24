@@ -70,7 +70,7 @@ On mixers with snapshots, **More** also has **Link mixer snapshot**. The snapsho
 1. If a soundcheck is running, tap **Return to live**.
 2. Open **Takes**, tap the take and tap **Export**.
 3. Choose **Separate tracks** for one WAV file per channel, or **Stereo mix** for one stereo WAV file.
-4. Pick a folder and wait for the message that the take is exported. Long takes can take several minutes.
+4. Pick a folder and wait for the message that the take is exported. Long takes can take several minutes. **Cancel** beside the progress ends the export and removes what was written.
 
 Stereo mix combines every recorded track at equal level, centered. If the combined signal would clip, OpenFader reduces the level of the entire mix to prevent clipping. It does not include the mixer's live fader settings, EQ, dynamics or effects. It does not assume any recorded channel is a master output.
 

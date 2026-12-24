@@ -69,6 +69,10 @@ abstract class RecorderStore extends ChangeNotifier {
   /// Null when it is done, and why not otherwise.
   Future<String?> transferTake(String action, Map<String, dynamic> args);
 
+  /// Ends the running transfer, which then says [transferCancelled]. False when
+  /// the recorder could not be told.
+  Future<bool> cancelTransfer();
+
   /// Asks the host for live input levels in `state['live_peaks']` while a
   /// setup view shows them. Best effort: never sets [error] or [pending].
   void setInputMeter(bool wanted);
@@ -560,6 +564,11 @@ class _LoopDialogState extends State<_LoopDialog> {
   }
 }
 
+/// Ends a copy that this app makes itself.
+class _TransferStopped implements Exception {
+  const _TransferStopped();
+}
+
 class RecorderPage extends StatefulWidget {
   const RecorderPage({
     super.key,
@@ -787,6 +796,7 @@ class _RecorderPageState extends State<RecorderPage> {
   }
 
   bool _transferring = false;
+  bool _transferStopped = false;
   String? _transferLabel;
 
   /// The copy may have been started before this page was opened.
@@ -794,7 +804,17 @@ class _RecorderPageState extends State<RecorderPage> {
       _transferring ||
       _localTransferAvailable && store.state['transfer'] is Map;
 
+  Future<void> _cancelTransfer() async {
+    // The parts that this app copies itself look at this.
+    if (_transferring) setState(() => _transferStopped = true);
+    if (await store.cancelTransfer()) return;
+    if (mounted && store.state['transfer'] is Map) {
+      _fail('The recorder did not answer. Tap Cancel again.');
+    }
+  }
+
   String _transferText() {
+    if (_transferStopped) return 'Cancelling…';
     final transfer = store.state['transfer'];
     if (transfer is! Map) return _transferLabel ?? 'Transferring take…';
     final importing = transfer['action'] == 'import_take';
@@ -917,9 +937,12 @@ class _RecorderPageState extends State<RecorderPage> {
         try {
           await for (final part in File(source).openRead()) {
             // A recording and playback have the disk to themselves.
-            while (mounted && store.state['transport'] != 'stopped') {
+            while (mounted &&
+                !_transferStopped &&
+                store.state['transport'] != 'stopped') {
               await Future<void>.delayed(const Duration(milliseconds: 200));
             }
+            if (_transferStopped) throw const _TransferStopped();
             await output.writeFrom(part);
             copied(part.length);
           }
@@ -1023,11 +1046,13 @@ class _RecorderPageState extends State<RecorderPage> {
     if (!mounted || selected == null) return;
     setState(() {
       _transferring = true;
+      _transferStopped = false;
       _transferLabel = importing ? 'Importing take…' : 'Exporting take…';
     });
     String? staged;
     String? exportDestination;
     var safeToClean = false, failed = false;
+    final cancelled = importing ? 'Import cancelled' : 'Export cancelled';
     try {
       final hostRoot = store.state['transfer_directory'];
       if (hostRoot is! String || !path.isAbsolute(hostRoot)) {
@@ -1084,6 +1109,7 @@ class _RecorderPageState extends State<RecorderPage> {
               : 'Recorder computer disconnected. Reconnect, then try again.',
         );
       }
+      if (_transferStopped) throw const _TransferStopped();
       safeToClean = false;
       final problem = await store.transferTake(
         importing ? 'import_take' : 'export_take',
@@ -1094,13 +1120,16 @@ class _RecorderPageState extends State<RecorderPage> {
         // Once the recorder is heard again and copies nothing, it is done with
         // this file. What it was made from stays.
         safeToClean = store.connected && store.state['transfer'] == null;
-        _fail(problem);
+        problem == transferCancelled
+            ? _snapshotMessage(cancelled)
+            : _fail(problem);
         return;
       }
       // The host acknowledged the transfer. A failed destination copy can
       // discard staging; the source take and import source remain intact.
       safeToClean = true;
       if (!importing) {
+        if (_transferStopped) throw const _TransferStopped();
         final destination = exportDestination!;
         if (mounted) {
           setState(() => _transferLabel = 'Saving export to destination…');
@@ -1110,6 +1139,9 @@ class _RecorderPageState extends State<RecorderPage> {
       } else {
         await _selectImportedTake(id, selected, format);
       }
+    } on _TransferStopped {
+      failed = true;
+      _snapshotMessage(cancelled);
     } catch (e) {
       failed = true;
       debugPrint('Take transfer failed: $e; staging: $staged');
@@ -1142,7 +1174,7 @@ class _RecorderPageState extends State<RecorderPage> {
       }
       if (mounted) {
         setState(() {
-          _transferring = false;
+          _transferring = _transferStopped = false;
           _transferLabel = null;
         });
       }
@@ -2817,6 +2849,11 @@ class _RecorderPageState extends State<RecorderPage> {
                     listenable: store.live,
                     builder: (_, _) => ConsoleText(_transferText()),
                   ),
+                ),
+                ConsoleKey(
+                  label: 'Cancel',
+                  semanticLabel: 'Cancel transfer',
+                  onPressed: _cancelTransfer,
                 ),
               ],
             ),

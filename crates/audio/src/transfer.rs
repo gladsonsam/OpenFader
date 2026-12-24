@@ -139,6 +139,63 @@ fn stage(destination: &Path) -> io::Result<Stage> {
         }
     }
 }
+/// Whether a program with this process ID runs. In doubt it does.
+#[cfg(unix)]
+fn runs(pid: u32) -> bool {
+    let Ok(pid) = libc::pid_t::try_from(pid) else {
+        return true;
+    };
+    // SAFETY: signal 0 only asks whether the process exists.
+    let found = unsafe { libc::kill(pid, 0) } == 0;
+    found || io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+}
+#[cfg(windows)]
+fn runs(pid: u32) -> bool {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut std::ffi::c_void;
+        fn CloseHandle(handle: *mut std::ffi::c_void) -> i32;
+    }
+    const QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const ERROR_INVALID_PARAMETER: i32 = 87;
+    // SAFETY: the call takes no pointers, and a returned handle is closed once.
+    unsafe {
+        let handle = OpenProcess(QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return io::Error::last_os_error().raw_os_error() != Some(ERROR_INVALID_PARAMETER);
+        }
+        CloseHandle(handle);
+    }
+    true
+}
+#[cfg(not(any(unix, windows)))]
+fn runs(_: u32) -> bool {
+    true
+}
+/// The process that made a staging directory of this name.
+fn stage_owner(name: &str) -> Option<u32> {
+    let (pid, number) = name.strip_prefix(".openfader-transfer-")?.split_once('-')?;
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit());
+    (digits(pid) && digits(number))
+        .then(|| pid.parse().ok())
+        .flatten()
+}
+/// Remove half copies in `directory` that a program left when it was ended.
+/// Only a staging directory whose program no longer runs is touched.
+pub fn clear_leftovers(directory: &Path) -> io::Result<()> {
+    reject_link(directory)?;
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        let Some(pid) = entry.file_name().to_str().and_then(stage_owner) else {
+            continue;
+        };
+        if !entry.file_type()?.is_dir() || reject_link(&entry.path()).is_err() || runs(pid) {
+            continue;
+        }
+        fs::remove_dir_all(entry.path())?;
+    }
+    Ok(())
+}
 /// Reject symbolic links and Windows reparse points at a transfer boundary.
 pub fn reject_link(path: &Path) -> io::Result<()> {
     let metadata = fs::symlink_metadata(path)?;
@@ -469,14 +526,32 @@ pub fn import_wav(source: &Path, destination: &Path) -> io::Result<TakeManifest>
 pub fn copy_take(source: &Path, destination: &Path) -> io::Result<TakeManifest> {
     no_target(destination)?;
     let m = validate_take(source)?;
+    let mut total = 0;
+    for s in &m.segments {
+        total += fs::metadata(source.join(&s.file))?.len();
+    }
+    room(destination, total)?;
+    begin(total);
     let tmp = stage(destination)?;
     let staged = tmp.0.join("content");
     fs::create_dir(&staged)?;
-    let frame_bytes = u64::from(m.channels) * 3;
-    begin(m.frames * frame_bytes);
+    // In blocks, so that a recording gets the disk and a cancel is heard
+    // within a part of a second. One segment can hold some gigabytes.
+    let mut block = vec![0u8; 1 << 20];
     for s in &m.segments {
-        fs::copy(source.join(&s.file), staged.join(&s.file))?;
-        advance(s.frames * frame_bytes)?;
+        let mut input = File::open(source.join(&s.file))?;
+        let mut output = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(staged.join(&s.file))?;
+        loop {
+            let n = input.read(&mut block)?;
+            if n == 0 {
+                break;
+            }
+            output.write_all(&block[..n])?;
+            advance(n as u64)?;
+        }
     }
     crate::annotations::copy_sidecars(source, &staged)?;
     publish(&staged, &m)?;

@@ -475,6 +475,13 @@ class ShellRecorderStore extends RecorderStore {
       _connected = state != null;
       if (state != null) {
         _state = state;
+        final place = state['transfer_directory'];
+        if (!_leftoversCleared && canAdminRemote && place is String) {
+          _leftoversCleared = true;
+          if (!_transferring && state['transfer'] == null) {
+            unawaited(_clearLeftovers(place));
+          }
+        }
         if (_uncertain && state['soundcheck_pending'] == true) {
           _observedUncertainPending = true;
         } else if (_uncertain &&
@@ -719,6 +726,52 @@ class ShellRecorderStore extends RecorderStore {
       _transferring = false;
       _notify();
       await _freshSnapshot();
+    }
+  }
+
+  @override
+  Future<bool> cancelTransfer() async {
+    if (!canOperate || _disposed) return false;
+    try {
+      final result = await _request(
+        'command',
+        body: {
+          'request_id': _requestId(),
+          'action': 'cancel_transfer',
+          'args': const <String, dynamic>{},
+        },
+      );
+      return result['ok'] == true;
+    } catch (e) {
+      debugPrint('Transfer could not be cancelled: $e');
+      return false;
+    }
+  }
+
+  static bool _leftoversCleared = false;
+
+  /// Removes what an import or export left when the program was ended in the
+  /// middle of it. Once after a start, before one can begin, and only names
+  /// that this app gives.
+  Future<void> _clearLeftovers(String place) async {
+    final ours = RegExp(r'^transfer-[0-9a-f]{32}$');
+    try {
+      final folder = Directory(place);
+      if (await FileSystemEntity.type(place, followLinks: false) !=
+          FileSystemEntityType.directory) {
+        return;
+      }
+      await for (final left in folder.list(followLinks: false)) {
+        if (left is Link ||
+            !ours.hasMatch(left.uri.pathSegments.lastWhere(
+                (part) => part.isNotEmpty,
+                orElse: () => ''))) {
+          continue;
+        }
+        await left.delete(recursive: true);
+      }
+    } on FileSystemException catch (e) {
+      debugPrint('Transfer files remain in $place: $e');
     }
   }
 

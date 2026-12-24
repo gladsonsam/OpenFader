@@ -851,7 +851,9 @@ async fn recorder_request(
         && request["op"] == "command"
         && matches!(
             request["command"]["action"].as_str(),
-            Some("import_take" | "export_take" | "recover_take" | "delete_take")
+            Some(
+                "import_take" | "export_take" | "cancel_transfer" | "recover_take" | "delete_take"
+            )
         )
     {
         return (
