@@ -371,7 +371,7 @@ mixin ShellNativeLibrary on ShellStoreAdapter {
       throw StateError(
         before.outcome == NativeActionResult.interrupted
             ? stopped
-            : 'The present settings could not be read. Nothing was changed.',
+            : 'The present settings could not be read. Nothing was changed. Try again.',
       );
     }
     final now = DateTime.now();
@@ -388,7 +388,8 @@ mixin ShellNativeLibrary on ShellStoreAdapter {
       _showBackups(await MixerFileBackups.keep(backup));
     } catch (_) {
       throw StateError(
-        'The present settings could not be kept. Nothing was changed.',
+        'The present settings could not be kept. Nothing was changed. '
+        'Check the free space on this device.',
       );
     }
     try {

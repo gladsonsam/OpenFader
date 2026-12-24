@@ -67,7 +67,7 @@ final class _AsyncStore extends SharedPreferencesAsyncPlatform {
 
   Future<void> _change(Map<String, Object?> changes) async {
     if (!await _values.change(changes)) {
-      throw StateError('This could not be saved on this device.');
+      throw StateError('This could not be saved on this device. Check its free space.');
     }
   }
 
