@@ -112,8 +112,7 @@ class ConsoleFormSection extends StatelessWidget {
           header: true,
           child: ConsoleText(
             title,
-            role: ConsoleTextRole.smallLabel,
-            tone: ConsoleTextTone.muted,
+            role: ConsoleTextRole.controlLabel,
             weight: FontWeight.w600,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
@@ -164,7 +163,8 @@ class ConsoleFormLine extends StatelessWidget {
     final press = reason == null ? onPressed : null;
     final name = semanticLabel ?? label;
     final on = this.on;
-    final body = Padding(
+    // The name gives way to the value, which takes up to half of the line.
+    Widget row(double width) => Padding(
       padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
       child: Row(
         spacing: AppDesign.spaceSm,
@@ -190,7 +190,8 @@ class ConsoleFormLine extends StatelessWidget {
               child: const SizedBox.square(dimension: AppDesign.spaceMd),
             ),
           if (value.isNotEmpty)
-            Flexible(
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: width / 2),
               child: ConsoleText(
                 value,
                 tone: ConsoleTextTone.muted,
@@ -209,6 +210,7 @@ class ConsoleFormLine extends StatelessWidget {
         ],
       ),
     );
+    final body = LayoutBuilder(builder: (_, box) => row(box.maxWidth));
     return SizedBox(
       height: ConsoleSectionRow.heightOf(context),
       child: Semantics(
