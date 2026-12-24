@@ -468,7 +468,14 @@ class PrefsService extends ChangeNotifier {
         ? _saveShared(layout)
         : _saveOwn(
             scope,
-            OwnLayout(now.setup, LayoutFile(layout.share(scope))),
+            OwnLayout(
+              now.setup,
+              LayoutFile(
+                layout.share(scope),
+                appearance: now.file.appearance,
+                accent: now.file.accent,
+              ),
+            ),
             before,
           );
   }
