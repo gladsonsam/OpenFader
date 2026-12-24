@@ -783,7 +783,7 @@ class _RecorderPageState extends State<RecorderPage> {
   set _playbackView(bool on) => widget.place.playback = on;
 
   Map<String, dynamic> _snapshotLinks = {};
-  late final Future<bool> _linksLoaded;
+  late final Future<bool> _linksLoaded, _namesLoaded;
   bool _editingLink = false;
   Map<String, String> _importNames = {};
   static const _snapshotKey = 'recorder.native_snapshot_links.v1';
@@ -795,7 +795,7 @@ class _RecorderPageState extends State<RecorderPage> {
     super.initState();
     store.addListener(_observeCapture);
     _linksLoaded = _loadSnapshotLinks();
-    _loadImportNames();
+    _namesLoaded = _loadImportNames();
   }
 
   void _observeCapture() {
@@ -817,7 +817,7 @@ class _RecorderPageState extends State<RecorderPage> {
     super.dispose();
   }
 
-  Future<void> _loadImportNames() async {
+  Future<bool> _loadImportNames() async {
     try {
       final value = await _readJsonPref(_importNamesKey);
       if (mounted && value is Map) {
@@ -829,10 +829,12 @@ class _RecorderPageState extends State<RecorderPage> {
             ..._importNames,
           },
         );
+        return true;
       }
     } catch (_) {
       _fail('Could not read imported take names on this device.');
     }
+    return false;
   }
 
   Future<void> _selectImportedTake(
@@ -3864,6 +3866,23 @@ class _RecorderPageState extends State<RecorderPage> {
       store.places.remove(id);
       store.undo.forget(id);
     });
+    await _forgetTake(id);
+  }
+
+  /// Removes what this device keeps for a take that was deleted.
+  Future<void> _forgetTake(String id) async {
+    try {
+      if (await _namesLoaded && mounted && _importNames.containsKey(id)) {
+        setState(() => _importNames = {..._importNames}..remove(id));
+        await _writeJsonPref(_importNamesKey, _importNames);
+      }
+      if (await _linksLoaded && mounted && _snapshotLinks.containsKey(id)) {
+        setState(() => _snapshotLinks = {..._snapshotLinks}..remove(id));
+        await _writeJsonPref(_snapshotKey, _snapshotLinks);
+      }
+    } catch (_) {
+      _fail('Take deleted. Its name or snapshot link is still on this device.');
+    }
   }
 }
 

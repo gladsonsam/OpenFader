@@ -791,7 +791,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
       if (_canSeek && widget.onPlace == null)
         ConsoleMoreAction('Play from here', Icons.play_arrow, (_) async {
           await _goTo(frame);
-          if (!playing) widget.onPlayPause();
+          if (mounted && !playing) widget.onPlayPause();
         }),
       if (marker != null)
         ConsoleMoreAction(
