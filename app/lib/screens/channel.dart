@@ -32,6 +32,7 @@ import '../ui/console.dart';
 import '../u4law.dart';
 
 import '../widgets/channel_widgets.dart';
+import '../widgets/channel/eq_line.dart';
 import '../widgets/processor_preset_library.dart';
 import '../widgets/destination_control_editor.dart';
 

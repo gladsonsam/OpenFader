@@ -17,6 +17,7 @@ import '../strip_layout.dart';
 import '../design.dart';
 import '../demo.dart';
 import '../../design.dart';
+import '../../widgets/channel/eq_line.dart';
 import '../../ui/text/console_fit_text.dart';
 import 'hold_to_edit.dart';
 import 'strip_parts.dart' show rowOutline, rowSurface;
@@ -840,19 +841,11 @@ class _EqPainter extends CustomPainter {
   final List<EqPreviewBand>? bands;
   _EqPainter(this.palette, this.response, this.bands);
 
-  Path _curve(List<double> values, Size s) {
-    final curve = Path();
-    for (var i = 0; i < values.length; i++) {
-      final x = s.width * i / (values.length - 1);
-      final y = (s.height / 2 - values[i] * s.height / 36).clamp(0.0, s.height);
-      if (i == 0) {
-        curve.moveTo(x, y);
-      } else {
-        curve.lineTo(x, y);
-      }
-    }
-    return curve;
-  }
+  Path _curve(List<double> values, Size s) => eqLine(
+    values,
+    s.width,
+    (db) => (s.height / 2 - db * s.height / 36).clamp(0.0, s.height),
+  );
 
   @override
   void paint(Canvas c, Size s) {
@@ -873,7 +866,7 @@ class _EqPainter extends CustomPainter {
     final contributions = bands;
     if (contributions != null) {
       for (final band in contributions) {
-        if (band.response.length < 2) continue;
+        if (band.response.length < 2 || eqIsFlat(band.response)) continue;
         final area = _curve(band.response, s)
           ..lineTo(s.width, zeroY)
           ..lineTo(0, zeroY)

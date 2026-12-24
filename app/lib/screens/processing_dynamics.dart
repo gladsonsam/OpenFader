@@ -1183,16 +1183,8 @@ class _EqPreviewPainter extends CustomPainter {
         Paint()..color = palette.mutedText.withValues(alpha: .35));
     final response = eqResponseDb(eq);
     if (response.isEmpty) return;
-    final curve = Path();
-    for (var i = 0; i < response.length; i++) {
-      final p = Offset(i / (response.length - 1) * size.width,
-          size.height * (.5 - response[i].clamp(-15, 15) / 30));
-      if (i == 0) {
-        curve.moveTo(p.dx, p.dy);
-      } else {
-        curve.lineTo(p.dx, p.dy);
-      }
-    }
+    final curve = eqLine(response, size.width,
+        (db) => size.height * (.5 - db.clamp(-15, 15) / 30));
     final fill = Path.from(curve)
       ..lineTo(size.width, zeroY)
       ..lineTo(0, zeroY)

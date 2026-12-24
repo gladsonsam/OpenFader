@@ -14,6 +14,7 @@ import '../../ui/overlays/console_dialogs.dart';
 import '../../ui/text/console_text.dart';
 import 'graph_touch_surface.dart';
 import 'graph_node.dart';
+import 'eq_line.dart';
 
 part 'feedback_hint.dart';
 
@@ -256,12 +257,8 @@ class EqCurvePainter extends CustomPainter {
       area.lineTo(size.width, zeroY);
       area.close();
       canvas.drawPath(area, Paint()..color = color.withValues(alpha: .3));
-      final line = Path();
-      for (var i = 0; i < samples.length; i++) {
-        final x = i / (samples.length - 1) * size.width;
-        final y = EqGraphGeom.yOf(samples[i]) * sy;
-        i == 0 ? line.moveTo(x, y) : line.lineTo(x, y);
-      }
+      final line = eqLine(
+          samples, size.width, (db) => EqGraphGeom.yOf(db) * sy);
       canvas.drawPath(
           line,
           Paint()
@@ -364,12 +361,8 @@ class EqCurvePainter extends CustomPainter {
     }
     // Summed curve.
     if (responseDb.isNotEmpty) {
-      final curve = Path();
-      for (var i = 0; i < responseDb.length; i++) {
-        final x = EqGraphGeom.w * i / (responseDb.length - 1) * sx;
-        final y = EqGraphGeom.yOf(responseDb[i]) * sy;
-        i == 0 ? curve.moveTo(x, y) : curve.lineTo(x, y);
-      }
+      final curve = eqLine(
+          responseDb, size.width, (db) => EqGraphGeom.yOf(db) * sy);
       canvas.drawPath(
         curve,
         Paint()

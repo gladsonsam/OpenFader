@@ -8,6 +8,7 @@ import '../../ui/text/console_fit_text.dart';
 import 'package:material_ui/material_ui.dart';
 import '../controller.dart';
 import '../design.dart';
+import '../geometry.dart';
 import '../icons.dart';
 import '../../widgets/channel_symbol.dart';
 import '../../core/channel_icon.dart';
@@ -257,7 +258,8 @@ class MixerNameplate extends StatelessWidget {
                     box.maxWidth >= AppDesign.touchTarget * 1.5
                 ? box.maxWidth / 3
                 : 0.0;
-            final artworkSize = math.min((compact ? 64 : 112) * sx, math.min(
+            final large = box.maxWidth > MixerGeometry.maxStripWidth;
+            final artworkSize = math.min((compact ? 64 : large ? 112 : 86) * sx, math.min(
                 paired ? middle : double.infinity,
                 math.max(0.0, identityHeight - AppDesign.spaceXs * 2)));
             final nameStyle = mixerType(context, fontSize,

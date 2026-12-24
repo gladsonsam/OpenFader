@@ -9,7 +9,7 @@ class MixerGeometry {
   const MixerGeometry({required this.phone, required this.height});
   double get rackH => height / (phone ? 882 : 1259) * (phone ? 62 : 188);
   static const double maxStripWidth = 96;
-  static const double largeStripWidth = 112;
+  static const double largeStripWidth = 108;
   static double stripWidth(double availableWidth, bool phone,
           [int count = 8, double? rail, double most = maxStripWidth]) =>
       phone
