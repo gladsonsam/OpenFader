@@ -1865,9 +1865,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         final trust = await showConsoleDialog<bool>(
           context,
           builder: (context) => ConsoleDialog(
-            title: 'Computer identity changed',
-            content: SelectableText(
-              'The computer at ${server.endpoint.host} has a different TLS identity. Check that it is the right one before continuing.\n\nPrevious: ${server.previousFingerprint}\n\nCurrent: ${server.fingerprint}',
+            title: 'Another computer?',
+            content: Text(
+              'The computer at ${server.endpoint.host} is not the one this device knows. Continue only if OpenFader was installed again there.',
             ),
             actions: consoleDialogActions(
               context,
@@ -1903,7 +1903,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       if (!left()) {
         setState(
           () => _serverConnectionError =
-              'Could not connect. ${plainError(error)}',
+              'Could not connect. ${_hostProblem(error)}',
         );
       }
     } finally {
@@ -1913,6 +1913,27 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       }
       _takeJoinLink();
     }
+  }
+
+  /// Gives up a connection that is on its way.
+  void _cancelServer() {
+    if (!_serverConnecting) return;
+    setState(() {
+      _serverRun++;
+      _serverConnecting = false;
+      _serverConnectionError = null;
+    });
+  }
+
+  static String _hostProblem(Object error) {
+    final said = plainError(
+      error,
+      fallback: 'No OpenFader answered at that address.',
+    );
+    return noAnswer(error) || RegExp(r'(address|network)\.$').hasMatch(said)
+        ? '$said Check the address, the Wi-Fi, and that OpenFader is open on '
+              'that computer.'
+        : said;
   }
 
   /// Asks who is at [endpoint]. When it is not the computer that was there
@@ -2023,7 +2044,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         RemoteHost.pinKey(endpoint),
         host.fingerprint,
       )) {
-        throw StateError('Could not save the identity of the computer');
+        throw StateError('The computer could not be saved here. Try again.');
       }
       final id = await host.boot();
       remoteStore = AppStore(host, id);
@@ -2171,7 +2192,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           endpoint,
     ];
     if (endpoints.isEmpty) {
-      return say('Another computer is known at this address. Not joined.');
+      return say('This device knows another computer at that address. Add it under Add manually.');
     }
     if (!mounted) return;
     final host = await showJoinDialog<RemoteHost>(
@@ -2197,14 +2218,18 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         ..pop(host);
       return;
     }
-    _serverConnecting = true;
-    _serverAddress = '${host.endpoint}';
+    final run = ++_serverRun;
+    bool left() => !mounted || run != _serverRun;
+    setState(() {
+      _serverConnecting = true;
+      _serverAddress = '${host.endpoint}';
+    });
     try {
-      await _openServer(host);
+      await _openServer(host, left);
     } catch (error) {
-      say('Could not join. ${plainError(error)}');
+      if (!left()) say('Could not join. ${_hostProblem(error)}');
     } finally {
-      _serverConnecting = false;
+      if (run == _serverRun) _serverConnecting = false;
     }
   }
 
@@ -2486,7 +2511,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
               } catch (failure) {
                 if (dialogContext.mounted) {
                   update(() {
-                    error = failure.toString();
+                    error = _hostProblem(failure);
                     pending = false;
                   });
                 }
@@ -2513,6 +2538,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                         labelText: 'Password',
                         helperText: ' ',
                         errorText: error,
+                        errorMaxLines: 4,
                       ),
                       onSubmitted: (_) => connect(),
                     ),
@@ -2789,6 +2815,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           drafts: store,
           serverError: _serverConnectionError,
           openingServer: _serverConnecting ? _serverAddress : null,
+          onCancelServer: _cancelServer,
           onConnectServer: widget.api is RemoteHost ? null : _connectServer,
           onOpenBrowser: _openServerBrowser,
           onAddDevice: _onAddDevice,
