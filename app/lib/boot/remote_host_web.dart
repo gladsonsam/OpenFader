@@ -46,6 +46,12 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
 
   /// The name in the code it was joined with, or empty.
   String name = '';
+
+  /// A page belongs to the address it was opened at, so it never moves.
+  Future<List<Uri>> Function()? nearby;
+  void Function(Uri before)? moved;
+  static Future<Uri?> proven(Iterable<Uri> endpoints, String fingerprint) async =>
+      null;
   WebSocketChannel? _socket;
   Future<void>? _connecting;
   bool _disposed = false;

@@ -22,6 +22,9 @@ class ControlNotices extends StatefulWidget {
   /// Whether the bar of the open page says itself that the host is away.
   final bool Function() barTells;
 
+  /// Whether the page of another computer is over this one.
+  final bool Function()? covered;
+
   /// The computer that can give this device access. Null where this window
   /// does not tell about that.
   final String? host;
@@ -32,6 +35,7 @@ class ControlNotices extends StatefulWidget {
     required this.mixerName,
     required this.onReconnect,
     required this.barTells,
+    this.covered,
     this.host,
     required this.child,
   });
@@ -176,7 +180,9 @@ class _ControlNoticesState extends State<ControlNotices> {
 
   void _show(ConsoleNotice notice) =>
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) showConsoleNotice(context, notice);
+        if (mounted && widget.covered?.call() != true) {
+          showConsoleNotice(context, notice);
+        }
       });
 
   @override
