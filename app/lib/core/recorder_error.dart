@@ -212,8 +212,10 @@ String recordingProblem(String error) {
       ? low.contains('recover take')
             ? 'Recording stopped: disk full. Recover the take.'
             : 'Recording ended: disk full. The take is saved.'
+      : low.contains('disk not writable')
+      ? ended('the disk could not be written')
       : low.contains('queue overflow')
-      ? ended('computer too slow')
+      ? ended('computer or disk too slow')
       : low.contains('channel layout')
       ? ended('audio inputs changed')
       : low.contains('sample rate changed')

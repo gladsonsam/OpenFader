@@ -1033,7 +1033,19 @@ class _RecorderPageState extends State<RecorderPage> {
     } on FileSystemException {
       // Another disk.
     }
-    await _copyCounted(staged, destination, 'Saving export to destination…');
+    // It gets its name when it is whole: a stick can be pulled out before.
+    final part = await _freeName(
+      path.dirname(destination),
+      '${path.basename(destination)}.part',
+    );
+    await _copyCounted(staged, part, 'Saving export to destination…');
+    if (await FileSystemEntity.type(destination, followLinks: false) !=
+        FileSystemEntityType.notFound) {
+      throw StateError('$destination already exists. The export is in $part.');
+    }
+    await (await FileSystemEntity.isDirectory(part)
+        ? Directory(part).rename(destination)
+        : File(part).rename(destination));
   }
 
   bool get _localTransferAvailable =>
@@ -1111,7 +1123,7 @@ class _RecorderPageState extends State<RecorderPage> {
           await output.close();
         }
       } catch (_) {
-        await target.delete();
+        await _deleteCopy(target);
         rethrow;
       }
     } else if (type == FileSystemEntityType.directory) {
@@ -1125,11 +1137,20 @@ class _RecorderPageState extends State<RecorderPage> {
           );
         }
       } catch (_) {
-        await Directory(destination).delete(recursive: true);
+        await _deleteCopy(Directory(destination));
         rethrow;
       }
     } else {
       throw StateError('Only files and folders can be transferred ($source).');
+    }
+  }
+
+  /// What ended the copy is told, not that its disk is gone as well.
+  Future<void> _deleteCopy(FileSystemEntity copy) async {
+    try {
+      await copy.delete(recursive: true);
+    } on FileSystemException catch (e) {
+      debugPrint('A part of the copy remains: $e');
     }
   }
 
@@ -1441,6 +1462,11 @@ class _RecorderPageState extends State<RecorderPage> {
       debugPrint('Take transfer failed: $e; staging: $staged');
       final reason = switch (e) {
         StateError(:final message) => message,
+        // Sticks are often sold with a file system that ends at 4 GB.
+        FileSystemException(:final osError?)
+            when osError.errorCode == (Platform.isWindows ? 223 : 27) =>
+          'That disk cannot hold a file this large. Use one with exFAT, or '
+              'export the tracks.',
         FileSystemException(:final path?, :final osError?) =>
           '${osError.message} ($path).',
         FileSystemException(:final message) => message,
@@ -3688,6 +3714,9 @@ class _RecorderPageState extends State<RecorderPage> {
               ],
             ),
           ),
+      ];
+      // This one stays until it is done, so it has a place of its own.
+      final restore = <Widget>[
         if (manualRestore)
           ConsoleGroup(
             title: 'Restore live inputs',
@@ -3743,23 +3772,64 @@ class _RecorderPageState extends State<RecorderPage> {
           InlineFeedbackView(controller: _problem),
           InlineFeedbackView(controller: _feedback),
           Expanded(
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                body,
-                if (notes.isNotEmpty)
-                  Align(
-                    alignment: Alignment.topCenter,
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.all(AppDesign.spaceMd),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        spacing: AppDesign.spaceMd,
-                        children: notes,
+            child: LayoutBuilder(
+              builder: (context, box) {
+                // The ruler, a track and the rows under it stay in view.
+                final kept =
+                    AppDesign.spaceMd * 3 +
+                    AppDesign.touchTarget * 2 +
+                    (roomy ? 0 : ConsoleLinkRow.heightOf(context) * 2);
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (restore.isNotEmpty)
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxHeight: max(
+                            box.maxHeight / 3,
+                            box.maxHeight - kept,
+                          ),
+                        ),
+                        child: SingleChildScrollView(
+                          padding: const EdgeInsets.fromLTRB(
+                            AppDesign.spaceMd,
+                            AppDesign.spaceMd,
+                            AppDesign.spaceMd,
+                            0,
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            spacing: AppDesign.spaceMd,
+                            children: restore,
+                          ),
+                        ),
+                      ),
+                    Expanded(
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          body,
+                          if (notes.isNotEmpty)
+                            Align(
+                              alignment: Alignment.topCenter,
+                              child: SingleChildScrollView(
+                                padding: const EdgeInsets.all(
+                                  AppDesign.spaceMd,
+                                ),
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  spacing: AppDesign.spaceMd,
+                                  children: notes,
+                                ),
+                              ),
+                            ),
+                        ],
                       ),
                     ),
-                  ),
-              ],
+                  ],
+                );
+              },
             ),
           ),
         ],

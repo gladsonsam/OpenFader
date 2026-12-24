@@ -232,13 +232,29 @@ fn header(
     file.write_all(&size.to_le_bytes())?;
     Ok(())
 }
+/// Puts a finished file or folder in its place, over an older file. A virus
+/// scanner can hold either for a moment, and Windows refuses it meanwhile.
+pub fn replace_file(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    for _ in 0..40 {
+        // Access denied, sharing violation and lock violation.
+        match fs::rename(from, to) {
+            Err(e) if matches!(e.raw_os_error(), Some(5 | 32 | 33)) => {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            done => return done,
+        }
+    }
+    fs::rename(from, to)
+}
 fn publish(dir: &Path, manifest: &TakeManifest) -> io::Result<()> {
     let tmp = dir.join("manifest.tmp");
     let mut f = File::create(&tmp)?;
     serde_json::to_writer_pretty(&mut f, manifest).map_err(io::Error::other)?;
     f.write_all(b"\n")?;
     f.sync_all()?;
-    fs::rename(tmp, dir.join("manifest.json"))?;
+    drop(f);
+    replace_file(&tmp, &dir.join("manifest.json"))?;
     // Directory sync is available on Unix; Windows does not permit opening a directory as a File.
     #[cfg(unix)]
     File::open(dir)?.sync_all()?;
