@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/plugin_access.dart';
 import '../../ui/console.dart';
 
 /// How many live inserts are on, in words. None means that it is not known.
@@ -8,6 +9,21 @@ String liveInsertsOn(int count) => switch (count) {
   1 => '1 live insert is on',
   _ => '$count live inserts are on',
 };
+
+/// For something that cannot run beside live inserts: asks, and stops them.
+/// False when they stay on.
+Future<bool> insertsStopped(BuildContext context, InsertStop? inserts) async {
+  if (inserts == null || !inserts.live.value) return true;
+  final sure = await showConsoleConfirmation(
+    context,
+    title: 'Stop live inserts?',
+    message: 'This is only possible while they are off.',
+    confirmLabel: 'Stop inserts',
+    danger: true,
+  );
+  if (!sure || !context.mounted) return false;
+  return inserts.stop(context);
+}
 
 /// Turns every live insert off. Nothing disables it.
 class StopInsertsKey extends StatelessWidget {

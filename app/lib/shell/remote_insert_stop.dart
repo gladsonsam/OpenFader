@@ -55,7 +55,8 @@ class RemoteInsertStop implements InsertStop {
   }
 
   /// Past every queue, like the host does it, and again on every tap.
-  Future<void> _stop(BuildContext context) async {
+  @override
+  Future<bool> stop(BuildContext context) async {
     final random = Random.secure();
     String? problem;
     try {
@@ -83,6 +84,7 @@ class RemoteInsertStop implements InsertStop {
     if (problem != null && context.mounted) {
       showConsoleFeedback(context, problem, problem: true);
     }
+    return problem == null;
   }
 
   @override
@@ -90,7 +92,7 @@ class RemoteInsertStop implements InsertStop {
     valueListenable: _count,
     builder: (context, count, _) => StopInsertsKey(
       text: liveInsertsOn(count),
-      onPressed: () => unawaited(_stop(context)),
+      onPressed: () => unawaited(stop(context)),
     ),
   );
   @override

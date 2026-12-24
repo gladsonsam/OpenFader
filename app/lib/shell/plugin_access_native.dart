@@ -70,6 +70,9 @@ class _Plugins implements PluginAccess {
   @override
   ValueListenable<bool> get ended => _store.inserts.ended;
   @override
+  Future<bool> stop(BuildContext context) =>
+      changePlugins(context, _store.inserts.allOff);
+  @override
   Widget stopKey() => LiveInsertKey(inserts: _store.inserts);
   @override
   Widget stopBar() => LiveInsertBar(inserts: _store.inserts);

@@ -794,6 +794,10 @@ class ShellRecorderStore extends RecorderStore {
   }
 
   @override
+  String? get transferNote => _transferNote;
+  String? _transferNote;
+
+  @override
   Future<String?> transferTake(String action, Map<String, dynamic> args) async {
     if (pending || _transferring || _disposed) {
       return recorderWaits;
@@ -804,6 +808,7 @@ class ShellRecorderStore extends RecorderStore {
     final begun = instance();
     final id = _requestId();
     _transferring = true;
+    _transferNote = null;
     _notify();
     var unheard = 0;
     try {
@@ -817,6 +822,10 @@ class ShellRecorderStore extends RecorderStore {
           if (result['request_id'] != id || result['ok'] != true) {
             throw StateError(
                 '${result['error'] ?? 'Command was not acknowledged'}');
+          }
+          final note = result['note'];
+          if (note is String && note.trim().isNotEmpty) {
+            _transferNote = note.trim();
           }
           return null;
         } on TimeoutException {
