@@ -11,6 +11,7 @@ import '../../ui/console.dart';
 import 'package:material_ui/material_ui.dart';
 import '../controller.dart';
 import 'gain_faders.dart';
+import 'layout_panel.dart' show showMixerPages;
 import 'mix_copy.dart';
 import 'mix_draft.dart';
 import 'local_group.dart';
@@ -30,23 +31,11 @@ Future<void> showMixerLayout(BuildContext context, MixerController controller,
           height: 48,
           value: onLock,
           child: Text(lockAction)),
-    for (final (:key, :page) in controller.shownPages)
+    if (controller.shownPages.isNotEmpty)
       PopupMenuItem(
           height: 48,
-          value: () => controller.openPage(key),
-          child: Row(children: [
-            Expanded(
-                child: Text(page.name,
-                    maxLines: 1, overflow: TextOverflow.ellipsis)),
-            if (key == controller.selectionKey)
-              Icon(Icons.check,
-                  color: ConsolePalette.of(context).accent, size: AppDesign.removeIconSize),
-          ])),
-    const PopupMenuDivider(),
-    PopupMenuItem(
-        height: 48,
-        value: () => showMixerGroupMembership(context, controller),
-        child: const Text('Group members')),
+          value: () => showMixerPages(context, controller),
+          child: const Text('Pages')),
     PopupMenuItem(
         height: 48,
         value: () => showMixerBuses(context, controller),
@@ -56,6 +45,10 @@ Future<void> showMixerLayout(BuildContext context, MixerController controller,
           height: 48,
           value: () => showMixerMuteGroups(context, controller),
           child: const Text('Mute groups')),
+    PopupMenuItem(
+        height: 48,
+        value: () => showMixerGroupMembership(context, controller),
+        child: const Text('Group members')),
   ]);
   if (context.mounted) action?.call();
 }
@@ -210,19 +203,17 @@ Future<void> _showMixTools(
           if (shown.isEmpty)
             const ConsoleText('No tools for this mix',
                 tone: ConsoleTextTone.muted),
-          ConsoleKeys(columns: 2, children: [
-            for (final (label, icon, action) in shown)
-              ConsoleKey(
-                  expand: true,
-                  label: label,
-                  icon: icon,
-                  height: AppDesign.controlHeight,
-                  horizontalPadding: AppDesign.spaceSm,
-                  unavailableReason: 'Reading the mix',
-                  onPressed: action == null
-                      ? null
-                      : () => Navigator.pop(panel, action)),
-          ]),
+          if (shown.isNotEmpty)
+            ConsoleSections(children: [
+              for (final (label, icon, action) in shown)
+                ConsoleLinkRow(
+                    label: label,
+                    icon: icon,
+                    unavailableReason: 'Reading the mix',
+                    onPressed: action == null
+                        ? null
+                        : (_) => Navigator.pop(panel, action)),
+            ]),
         ],
       ),
     );
@@ -269,23 +260,15 @@ Future<void> showMixerBuses(
     // Destinations can arrive separately after recovery. Keep taps attached
     // to their original destination if a row appears above the pointer.
     final rows = store.busRows;
-    Widget toolKey(String label, IconData icon, VoidCallback onPressed) =>
-        ConsoleKey(
-            key: ValueKey(label),
-            label: label,
-            icon: icon,
-            expand: true,
-            height: short ? AppDesign.touchTarget : AppDesign.controlHeight,
-            horizontalPadding: AppDesign.spaceSm,
-            onPressed: onPressed);
-    final tools = [
+    // Not another mix.
+    final more = ConsoleMoreKey(actions: [
       if (store.gainFadersAvailable)
-        toolKey('Gain', Icons.mic_none,
-            () => open(panel, () => showGainFaders(context, controller))),
+        ConsoleMoreAction('Gain', Icons.mic_none,
+            (_) => open(panel, () => showGainFaders(context, controller))),
       if (hasMixTools(controller, gain: false))
-        toolKey('Mix tools', Icons.more_horiz,
-            () => open(panel, () => showMixTools(context, controller))),
-    ];
+        ConsoleMoreAction('Mix tools', Icons.handyman_outlined,
+            (_) => open(panel, () => showMixTools(context, controller))),
+    ]);
     return Column(mainAxisSize: MainAxisSize.min, children: [
       Flexible(
           child: SingleChildScrollView(
@@ -307,6 +290,9 @@ Future<void> showMixerBuses(
                           controller: controller,
                           kind: kind,
                           short: short,
+                          end: index == 0 && more.actions.isNotEmpty
+                              ? more
+                              : null,
                           rows: [
                             for (final row in rows)
                               if (row.kind == kind) row,
@@ -314,11 +300,6 @@ Future<void> showMixerBuses(
                           onPressed: (row) => Navigator.pop(panel, row.id)),
                     ],
                   ]))),
-      // Not another mix.
-      if (tools.isNotEmpty)
-        Padding(
-            padding: AppDesign.panelPadding.copyWith(top: 0),
-            child: ConsoleKeys(columns: tools.length, children: tools)),
     ]);
   }
 
@@ -347,7 +328,11 @@ class _MixGroup extends StatelessWidget {
   /// The name of the kind stands before its keys, where height is short.
   final bool short;
   final ValueChanged<MixerBusRow> onPressed;
+
+  /// At the right end of the first row.
+  final Widget? end;
   const _MixGroup({
+    this.end,
     super.key,
     required this.controller,
     required this.kind,
@@ -405,7 +390,12 @@ class _MixGroup extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (kind == MixKind.main && rows.length == 1) return _keys();
+    if (kind == MixKind.main && rows.length == 1) {
+      return Row(spacing: AppDesign.spaceXs, children: [
+        Expanded(child: _keys()),
+        ?end,
+      ]);
+    }
     final heading = Semantics(
         header: true,
         child: ConsoleText(kind.label,
@@ -420,11 +410,17 @@ class _MixGroup extends StatelessWidget {
                 height: AppDesign.touchTarget,
                 child: Align(alignment: Alignment.centerLeft, child: heading)),
             Expanded(child: _keys()),
+            ?end,
           ])
         : Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             spacing: AppDesign.spaceXs,
-            children: [heading, _keys()]);
+            children: [
+                end == null
+                    ? heading
+                    : Row(children: [Expanded(child: heading), end!]),
+                _keys(),
+              ]);
   }
 }
 

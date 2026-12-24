@@ -534,13 +534,20 @@ class _PageTile extends StatelessWidget {
 const _pageTileHeight = AppDesign.touchTarget * 2;
 
 /// The pages of a list to choose from.
-Widget _pageList(String title, List<Widget> tiles) => SingleChildScrollView(
+Widget _pageList(
+  String title,
+  List<Widget> tiles, {
+  List<ConsoleMoreAction> more = const [],
+}) => SingleChildScrollView(
   primary: false,
   padding: AppDesign.panelPadding,
   child: Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      ConsolePopoverTitle(title),
+      ConsolePopoverTitle(
+        title,
+        end: more.isEmpty ? null : ConsoleMoreKey(actions: more),
+      ),
       _Tiles(
         least: AppDesign.touchTarget * 2 - AppDesign.spaceXs,
         children: tiles,
@@ -633,18 +640,12 @@ Future<bool> showMixerPages(
               ),
             ),
           ),
+      ], more: [
         if (controller.canEditLayout)
-          _Tile(
-            label: 'New page',
-            caption: 'New page',
-            height: _pageTileHeight,
-            padding: const EdgeInsets.all(AppDesign.spaceSm),
-            onTap: () {
-              fresh = true;
-              Navigator.pop(popup, true);
-            },
-            child: const Icon(Icons.add, size: AppDesign.space2xl),
-          ),
+          ConsoleMoreAction('New page', Icons.add, (_) {
+            fresh = true;
+            Navigator.pop(popup, true);
+          }),
       ]),
     ),
   );

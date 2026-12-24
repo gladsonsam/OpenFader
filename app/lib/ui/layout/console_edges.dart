@@ -6,14 +6,27 @@ import '../text/console_text.dart';
 /// The name over the keys of a popover, in line with their left edge.
 class ConsolePopoverTitle extends StatelessWidget {
   final String text;
-  const ConsolePopoverTitle(this.text, {super.key});
+
+  /// A key at the right end, such as the three dots.
+  final Widget? end;
+  const ConsolePopoverTitle(this.text, {super.key, this.end});
 
   @override
-  Widget build(BuildContext context) => Semantics(
+  Widget build(BuildContext context) => switch (end) {
+    null => _name(AppDesign.spaceSm),
+    final end => Row(
+      children: [
+        Expanded(child: _name(0)),
+        end,
+      ],
+    ),
+  };
+
+  Widget _name(double below) => Semantics(
     header: true,
     namesRoute: true,
     child: Padding(
-      padding: const EdgeInsets.only(bottom: AppDesign.spaceSm),
+      padding: EdgeInsets.only(bottom: below),
       child: ConsoleText(
         text,
         role: ConsoleTextRole.smallLabel,
