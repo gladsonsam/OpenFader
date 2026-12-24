@@ -139,41 +139,44 @@ fn read_lines(path: &Path) -> io::Result<(Vec<u8>, usize)> {
     let valid_len = bytes.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
     Ok((bytes, valid_len))
 }
+fn lines(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
+    bytes.split(|b| *b == b'\n').filter(|line| !line.is_empty())
+}
+fn annotation_of(line: &[u8]) -> io::Result<Annotation> {
+    let rec: Record = serde_json::from_slice(line)
+        .map_err(|_| invalid("annotation journal corruption; preserve journal and investigate"))?;
+    if checksum(&serde_json::to_vec(&rec.annotation)?) != rec.checksum {
+        return Err(invalid(
+            "annotation checksum mismatch; journal not modified",
+        ));
+    }
+    Ok(rec.annotation)
+}
+fn edit_of(line: &[u8]) -> io::Result<AnnotationEdit> {
+    let row: EditRecord = serde_json::from_slice(line)
+        .map_err(|_| invalid("the marker changes of this take are damaged"))?;
+    if checksum(&serde_json::to_vec(&row.edit)?) != row.checksum {
+        return Err(invalid("the marker changes of this take are damaged"));
+    }
+    Ok(row.edit)
+}
 fn load(dir: &Path) -> io::Result<(Vec<Annotation>, Vec<u8>, u64)> {
     let (bytes, valid_len) = read_lines(&dir.join(JOURNAL))?;
     let mut result: Vec<Annotation> = Vec::new();
-    for line in bytes[..valid_len]
-        .split(|b| *b == b'\n')
-        .filter(|s| !s.is_empty())
-    {
-        let rec: Record = serde_json::from_slice(line).map_err(|_| {
-            invalid("annotation journal corruption; preserve journal and investigate")
-        })?;
-        if checksum(&serde_json::to_vec(&rec.annotation)?) != rec.checksum {
-            return Err(invalid(
-                "annotation checksum mismatch; journal not modified",
-            ));
-        }
-        if result.iter().any(|a| a.event_id == rec.annotation.event_id) {
+    for line in lines(&bytes[..valid_len]) {
+        let annotation = annotation_of(line)?;
+        if result.iter().any(|a| a.event_id == annotation.event_id) {
             return Err(invalid("duplicate event in annotation journal"));
         }
-        result.push(rec.annotation);
+        result.push(annotation);
     }
     Ok((result, bytes[valid_len..].to_vec(), valid_len as u64))
 }
 fn load_edits(dir: &Path) -> io::Result<(Vec<AnnotationEdit>, Vec<u8>, u64)> {
     let (bytes, valid_len) = read_lines(&dir.join(EDITS))?;
     let mut edits = Vec::new();
-    for line in bytes[..valid_len]
-        .split(|b| *b == b'\n')
-        .filter(|s| !s.is_empty())
-    {
-        let row: EditRecord = serde_json::from_slice(line)
-            .map_err(|_| invalid("the marker changes of this take are damaged"))?;
-        if checksum(&serde_json::to_vec(&row.edit)?) != row.checksum {
-            return Err(invalid("the marker changes of this take are damaged"));
-        }
-        edits.push(row.edit);
+    for line in lines(&bytes[..valid_len]) {
+        edits.push(edit_of(line)?);
     }
     Ok((edits, bytes[valid_len..].to_vec(), valid_len as u64))
 }
@@ -219,14 +222,97 @@ fn append_line(dir: &Path, name: &str, row: &impl Serialize) -> io::Result<()> {
 pub struct Journal {
     pub annotations: Vec<Annotation>,
     pub edits: Vec<AnnotationEdit>,
+    /// Some lines cannot be read and are left out. See [`set_damage_aside`].
+    pub damaged: bool,
 }
 impl Journal {
     pub fn read(dir: &Path) -> io::Result<Self> {
-        Ok(Self {
-            annotations: load(dir)?.0,
-            edits: load_edits(dir)?.0,
-        })
+        let mut journal = Self {
+            annotations: Vec::new(),
+            edits: Vec::new(),
+            damaged: false,
+        };
+        let (bytes, whole) = read_lines(&dir.join(JOURNAL))?;
+        for line in lines(&bytes[..whole]) {
+            match annotation_of(line) {
+                Ok(new) if !journal.holds(&new.event_id) => journal.annotations.push(new),
+                _ => journal.damaged = true,
+            }
+        }
+        let (bytes, whole) = read_lines(&dir.join(EDITS))?;
+        for line in lines(&bytes[..whole]) {
+            match edit_of(line) {
+                Ok(edit) => journal.edits.push(edit),
+                Err(_) => journal.damaged = true,
+            }
+        }
+        Ok(journal)
     }
+    fn holds(&self, event_id: &str) -> bool {
+        self.annotations.iter().any(|a| a.event_id == event_id)
+    }
+}
+/// Take the lines that cannot be read out of the journals, so that markers can
+/// be added again. The damaged file is kept whole beside them, and the take says
+/// that its history has a gap. Returns the number of these lines.
+pub fn set_damage_aside(dir: &Path) -> io::Result<usize> {
+    let _guard = journal_lock(dir, true)?;
+    let mut seen = BTreeSet::new();
+    let markers = keep_readable(dir, JOURNAL, |line| {
+        annotation_of(line).is_ok_and(|a| seen.insert(a.event_id))
+    })?;
+    Ok(markers + keep_readable(dir, EDITS, |line| edit_of(line).is_ok())?)
+}
+fn keep_readable(
+    dir: &Path,
+    name: &str,
+    mut readable: impl FnMut(&[u8]) -> bool,
+) -> io::Result<usize> {
+    let path = dir.join(name);
+    let (bytes, whole) = read_lines(&path)?;
+    let mut kept = Vec::with_capacity(bytes.len());
+    let mut damaged = 0;
+    for line in lines(&bytes[..whole]) {
+        if readable(line) {
+            kept.extend_from_slice(line);
+            kept.push(b'\n');
+        } else {
+            damaged += 1;
+        }
+    }
+    if damaged == 0 {
+        return Ok(0);
+    }
+    // A half line at the end is looked after when the next one is written.
+    kept.extend_from_slice(&bytes[whole..]);
+    let mut n = 0u64;
+    let mut backup = loop {
+        let aside = dir.join(format!("annotations.damaged-{n}.jsonl"));
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(aside)
+        {
+            Ok(f) => break f,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => n += 1,
+            Err(e) => return Err(e),
+        }
+    };
+    backup.write_all(&bytes)?;
+    backup.sync_all()?;
+    let gaps = "annotations-source-gaps.jsonl";
+    crate::transfer::reject_existing_link(&dir.join(gaps))?;
+    let gap = serde_json::json!({"kind":"damaged_markers","reason":"Lines of the marker journal could not be read and were set aside","file":name,"lines":damaged});
+    append_line(dir, gaps, &gap)?;
+    let staged = dir.join(format!("{name}.tmp"));
+    crate::transfer::reject_existing_link(&staged)?;
+    let mut file = File::create(&staged)?;
+    file.write_all(&kept)?;
+    file.sync_all()?;
+    drop(file);
+    crate::replace_file(&staged, &path)?;
+    sync_dir(dir)?;
+    Ok(damaged)
 }
 /// The markers as they are after these changes, in their first order.
 pub fn edited(mut annotations: Vec<Annotation>, edits: &[AnnotationEdit]) -> Vec<Annotation> {
@@ -821,6 +907,7 @@ pub(crate) fn copy_sidecars(source: &Path, destination: &Path) -> io::Result<()>
             || name == "capture-integrity.jsonl"
             || name == "recording-clock.json"
             || (name.starts_with("annotations.torn-") && name.ends_with(".bin"))
+            || (name.starts_with("annotations.damaged-") && name.ends_with(".jsonl"))
         {
             crate::transfer::reject_link(&entry.path())?;
             let target = destination.join(name);
