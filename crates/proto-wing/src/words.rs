@@ -29,7 +29,7 @@ fn numbered(text: &str) -> Option<String> {
     }
     let at = text.find(|c: char| c.is_ascii_digit())?;
     let (name, number) = text.split_at(at);
-    let name = name.strip_suffix(|c| c == '.' || c == ' ').unwrap_or(name);
+    let name = name.strip_suffix(['.', ' ']).unwrap_or(name);
     let (_, words) = STRIPS.iter().find(|(known, _)| *known == name)?;
     digits(number).then(|| format!("{words} {number}"))
 }
