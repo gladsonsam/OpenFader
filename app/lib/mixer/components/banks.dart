@@ -710,8 +710,12 @@ class _GroupMembershipState extends State<_GroupMembership> {
         ? plainKey(target.key)
         : name;
     final current = store.assignmentForChannel(target, id);
-    final fixed = !pending && store.assignmentEditError(target, id) != null;
-    return ConsolePreferenceRow(
+    final error = pending ? null : store.assignmentEditError(target, id);
+    final fixed = error != null;
+    // A tap on a row without a switch says why.
+    return ConsoleReasonTap(
+        reason: error ?? (current == null ? 'Not read yet' : null),
+        child: ConsolePreferenceRow(
         label: label,
         // Dimmed until the mixer has told whether it is in the group.
         foreground: current == null ? p.mutedText : null,
@@ -742,6 +746,6 @@ class _GroupMembershipState extends State<_GroupMembership> {
                               pending = false;
                               status = result.error;
                             });
-                          })));
+                          }))));
   }
 }

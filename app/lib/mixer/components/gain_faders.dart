@@ -195,6 +195,7 @@ class _GainFaderCellState extends State<GainFaderCell> {
       'Locked' => '${widget.channel.name} is locked by another device.',
       'Unconfirmed' =>
         'The mixer did not confirm the gain of ${widget.channel.name}.',
+      'Pending' => 'Waiting for the gain of ${widget.channel.name}.',
       _ => 'The gain of ${widget.channel.name} is being read.',
     }),
   );
@@ -224,7 +225,7 @@ class _GainFaderCellState extends State<GainFaderCell> {
     final phantom =
         widget.markPhantom &&
         controller.preampReadingOf(channel, phantom: true)?.phantom == true;
-    final reason = now.pending ? null : now.reason;
+    final reason = now.pending ? 'Pending' : now.reason;
     return Stack(
       children: [
         if (shown)
@@ -281,7 +282,7 @@ class _GainFaderCellState extends State<GainFaderCell> {
               ),
             ),
           ),
-        if (!ready && !now.pending)
+        if (!ready)
           Positioned.fill(
             child: Semantics(
               button: true,

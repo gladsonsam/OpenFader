@@ -35,23 +35,21 @@ class _HoldToEditState extends State<HoldToEdit> {
   }
 
   @override
-  Widget build(BuildContext context) => !widget.controller.canHoldToEdit
-      ? widget.child
-      // A screen reader has Edit mixer in Settings.
-      : Listener(
-            onPointerDown: (event) => _pointer = event.pointer,
-            child: RawGestureDetector(
-              excludeFromSemantics: true,
-              gestures: {
-                LongPressGestureRecognizer:
-                    GestureRecognizerFactoryWithHandlers<
-                      LongPressGestureRecognizer
-                    >(
-                      () => LongPressGestureRecognizer(duration: HoldToEdit.delay),
-                      (recognizer) => recognizer.onLongPress = _edit,
-                    ),
-              },
-              child: widget.child,
-            ),
-        );
+  Widget build(BuildContext context) => Listener(
+    onPointerDown: (event) => _pointer = event.pointer,
+    // A screen reader has Edit mixer in Settings.
+    child: RawGestureDetector(
+      excludeFromSemantics: true,
+      gestures: {
+        // The child keeps a tap in progress when this comes or goes.
+        if (widget.controller.canHoldToEdit)
+          LongPressGestureRecognizer:
+              GestureRecognizerFactoryWithHandlers<LongPressGestureRecognizer>(
+                () => LongPressGestureRecognizer(duration: HoldToEdit.delay),
+                (recognizer) => recognizer.onLongPress = _edit,
+              ),
+      },
+      child: widget.child,
+    ),
+  );
 }
