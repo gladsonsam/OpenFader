@@ -3,6 +3,11 @@ import 'plain_error.dart';
 /// What a transfer that was cancelled answers.
 const transferCancelled = 'Cancelled.';
 
+/// Nothing is known of what became of the command, so it can be tried again.
+const recorderSlow = 'The recorder took too long. Try again.';
+const recorderLost =
+    'The connection to the recorder computer was lost. Try again.';
+
 /// Why something in the recorder failed, as one short sentence. [action] is
 /// the command that failed; it says what happened when the reason is unknown.
 String recorderError(Object? error, String action) {

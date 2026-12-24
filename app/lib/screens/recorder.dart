@@ -99,11 +99,12 @@ abstract class RecorderStore extends ChangeNotifier {
 
   /// Adds, renames, moves or deletes one, beside whatever else the recorder
   /// does. Null when it is done, and why not otherwise. It is kept in [undo]
-  /// unless it [undoes] something itself.
+  /// unless it [undoes] something itself, which it only does while the marker is
+  /// as that change left it.
   Future<String?> changeMarkers(
     String action,
     Map<String, dynamic> args, {
-    bool undoes = false,
+    RecorderMarkerUndo? undoes,
   });
 
   /// The changes of markers and loops here that can be taken back.
@@ -429,20 +430,30 @@ class _TrackMappingDialogState extends State<_TrackMappingDialog> {
   }
 }
 
-/// Parses seconds or m:ss(.fff); null when the text is not a time.
+/// Parses seconds, m:ss(.fff) or h:mm:ss(.fff); null when the text is not a time.
 double? _parseTime(String value) {
   final parts = value.trim().split(':');
   if (parts.length == 1) {
     final seconds = double.tryParse(parts[0]);
     return seconds != null && seconds.isFinite ? seconds : null;
   }
-  if (parts.length != 2 || !RegExp(r'^\d+$').hasMatch(parts[0])) return null;
-  final minutes = int.tryParse(parts[0]);
-  final seconds = double.tryParse(parts[1]);
-  if (minutes == null || seconds == null || seconds < 0 || seconds >= 60) {
+  final whole = parts.sublist(0, parts.length - 1);
+  if (whole.length > 2 ||
+      whole.any((part) => !RegExp(r'^\d+$').hasMatch(part))) {
     return null;
   }
-  return minutes * 60 + seconds;
+  final minutes = int.tryParse(whole.last);
+  final hours = whole.length == 2 ? int.tryParse(whole.first) : 0;
+  final seconds = double.tryParse(parts.last);
+  if (minutes == null ||
+      hours == null ||
+      whole.length == 2 && minutes >= 60 ||
+      seconds == null ||
+      seconds < 0 ||
+      seconds >= 60) {
+    return null;
+  }
+  return (hours * 60 + minutes) * 60 + seconds;
 }
 
 /// Formats seconds as m:ss with up to [decimals] fractional digits.
@@ -2293,12 +2304,16 @@ class _RecorderPageState extends State<RecorderPage> {
           final problem = await store.changeMarkers(
             step.action,
             step.args,
-            undoes: true,
+            undoes: step,
           );
           if (problem != null) {
             _fail(problem);
-            // Without a connection it can still be done later.
-            if (!store.connected) return;
+            // It can still be done later.
+            if (!store.connected ||
+                problem == recorderSlow ||
+                problem == recorderLost) {
+              return;
+            }
           }
       }
       store.undo.remove(step);
@@ -2319,7 +2334,13 @@ class _RecorderPageState extends State<RecorderPage> {
     }
     final position =
         at ?? (_loaded(takeId) ? s['position_frames'] as num? : null) ?? 0;
-    final frame = position.round();
+    // The place after the last sound belongs to the take, but holds nothing.
+    final frames = store.takes
+        .where((take) => take['id'] == takeId)
+        .firstOrNull?['duration_frames'];
+    final frame = frames is num && frames > 0
+        ? position.round().clamp(0, frames.toInt() - 1)
+        : position.round();
     // A second tap adds nothing in the same place.
     if (_addingMarker ||
         store.markersOf(takeId).any((marker) => marker.frame == frame)) {

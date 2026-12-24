@@ -970,6 +970,8 @@ async fn worker_with_config(
     let mut track_mix = std::collections::BTreeMap::<String, TrackMix>::new();
     let mut track_mix_before: Option<(String, Option<TrackMix>)> = None;
     let mut playing_take: Option<String> = None;
+    // The part that repeats, so that every device can show it.
+    let mut playing_loop = Value::Null;
     let mut shutting_down = false;
     // CoreAudio device drivers can block indefinitely while enumerating. Keep
     // that call off the serialized transport worker and never spawn a second
@@ -1401,6 +1403,15 @@ async fn worker_with_config(
                     && cmd["action"].as_str().is_some_and(enters_playback)
                 {
                     playing_take = cmd["args"]["take_id"].as_str().map(str::to_owned);
+                    playing_loop = Value::Null;
+                }
+                if response["ok"] == true && cmd["action"] == "set_loop" {
+                    let args = &cmd["args"];
+                    playing_loop = json!({
+                        "start_frame": args["start_frame"],
+                        "end_frame": args["end_frame"],
+                        "enabled": args["enabled"],
+                    });
                 }
                 if let Some((take, before)) = track_mix_before.take() {
                     if response["ok"] != true {
@@ -1968,6 +1979,7 @@ async fn worker_with_config(
                                 if client.is_none() && pending.is_none() {
                                     o.insert("transport".into(), json!(state.transport));
                                     if state.input_mode == "soundcheck" {
+                                        o.insert("loop_range".into(), playing_loop.clone());
                                         if let Some(telemetry) =
                                             playback_telemetry.as_ref().and_then(Value::as_object)
                                         {

@@ -67,7 +67,7 @@ While a take is open:
 - Pinch to zoom, or hold Ctrl (Cmd on a Mac) and turn the mouse wheel. On a touch screen, double-tap to show the whole take.
 - The view follows the position. Scroll sideways to look at another part. It follows again when you jump to a point or start playback.
 
-To repeat one part, hold and drag across the waveform, or enter the times in **Loop range** in the menu. With a mouse, just drag. You can do this before you tap **Play**. OpenFader keeps the range of each take until it quits. **Clear loop** in the menu removes it.
+To repeat one part, hold and drag across the waveform, or enter the times in **Loop range** in the menu. With a mouse, just drag. You can do this before you tap **Play**. OpenFader keeps the range of each take until it quits. **Clear loop** in the menu removes it. While a take plays, every connected device shows the same loop.
 
 To hear only some tracks, use **M** (mute) and **S** (solo) beside the names. On a small screen, tap the name of the track. **All on** brings them all back. This changes only what is played, not the take, and it is forgotten when OpenFader quits.
 

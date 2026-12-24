@@ -418,6 +418,7 @@ class ShellRecorderStore extends RecorderStore {
         };
         final quiet = _connected && _onlyMoved(_state, next);
         _state = next;
+        _followLoop();
         _connected = true;
         quiet ? _live.value++ : _notify();
       }
@@ -433,12 +434,45 @@ class ShellRecorderStore extends RecorderStore {
     return _refreshing ??= _readSnapshot().whenComplete(() => _refreshing = null);
   }
 
+  /// Commands that leave every take as it is.
+  static const _playsOnly = {
+    'play',
+    'pause',
+    'seek',
+    'set_loop',
+    'set_track_mix',
+  };
+
+  String? _heardLoop;
+
+  /// Another device may have marked the part that repeats now.
+  void _followLoop() {
+    final id = _state['selected_take_id'], loop = _state['loop_range'];
+    if (_state['input_mode'] != 'soundcheck') {
+      _heardLoop = null;
+      return;
+    }
+    // One of this device is under way, and is newer than what is told here.
+    if (pending || id is! String || loop is! Map) return;
+    final start = loop['start_frame'], end = loop['end_frame'];
+    final on = loop['enabled'] == true;
+    final heard = '$id $start $end $on';
+    if (heard == _heardLoop) return;
+    _heardLoop = heard;
+    if (on && start is num && end is num) {
+      ranges[id] = (start.toInt(), end.toInt());
+      rangesOff.remove(id);
+    } else if (!on && ranges.containsKey(id)) {
+      rangesOff.add(id);
+    }
+  }
+
   // A snapshot started before selection, a command response or a device scan
   // cannot establish that operation's outcome.
-  Future<bool> _freshSnapshot() async {
+  Future<bool> _freshSnapshot({bool takes = true}) async {
     final earlier = _refreshing;
     if (earlier != null) await earlier;
-    _takesDue = true;
+    if (takes) _takesDue = true;
     return refresh();
   }
 
@@ -482,6 +516,7 @@ class ShellRecorderStore extends RecorderStore {
       _connected = state != null;
       if (state != null) {
         _state = state;
+        _followLoop();
         final place = state['transfer_directory'];
         if (!_leftoversCleared && canAdminRemote && place is String) {
           _leftoversCleared = true;
@@ -672,7 +707,8 @@ class ShellRecorderStore extends RecorderStore {
           _verification = null;
         }
         _notify();
-        await _freshSnapshot();
+        // The list is read from the disk of the recorder.
+        await _freshSnapshot(takes: !_playsOnly.contains(action));
         if (stopped &&
             connected &&
             _state['soundcheck_pending'] == false &&
@@ -726,9 +762,8 @@ class ShellRecorderStore extends RecorderStore {
     } catch (e) {
       debugPrint('Recorder command $action failed: $e');
       return switch (e) {
-        TimeoutException() => 'The recorder took too long. Try again.',
-        IOException() =>
-          'The connection to the recorder computer was lost. Try again.',
+        TimeoutException() => recorderSlow,
+        IOException() => recorderLost,
         _ => recorderError(e, action),
       };
     } finally {
@@ -800,7 +835,8 @@ class ShellRecorderStore extends RecorderStore {
     String,
     ({List<RecorderMarker> list, Object? asked, Object? revision, int failed})
   > _markers = {};
-  final _readingMarkers = <String>{}, _changedMarkers = <String>{};
+  final _readingMarkers = <String, Future<void>>{};
+  final _changedMarkers = <String>{};
 
   @override
   List<RecorderMarker> markersOf(String? takeId) =>
@@ -817,17 +853,25 @@ class ShellRecorderStore extends RecorderStore {
   }
 
   @override
-  Future<void> readMarkers(String takeId) async {
+  Future<void> readMarkers(String takeId) {
     if (_disposed ||
         !_connected ||
-        !_markersStale(takeId) && !_changedMarkers.contains(takeId) ||
-        !_readingMarkers.add(takeId)) {
-      return;
+        !_markersStale(takeId) && !_changedMarkers.contains(takeId)) {
+      return Future.value();
     }
+    // One that runs reads again for a change that came meanwhile.
+    return _readingMarkers[takeId] ??=
+        _readMarkers(takeId).whenComplete(() {
+      _readingMarkers.remove(takeId);
+    });
+  }
+
+  Future<void> _readMarkers(String takeId) async {
     Object? asked;
+    var wanted = false;
     try {
       do {
-        _changedMarkers.remove(takeId);
+        wanted = _changedMarkers.remove(takeId);
         asked = (_state['markers'] as Map?)?[takeId];
         final result = await _request('command', body: {
           'request_id': _requestId(),
@@ -864,18 +908,30 @@ class ShellRecorderStore extends RecorderStore {
         revision: known?.revision,
         failed: asked == known?.asked ? (known?.failed ?? 0) + 1 : 1,
       );
-    } finally {
-      _readingMarkers.remove(takeId);
+      // Not read, so the change is still to be shown.
+      if (wanted) _changedMarkers.add(takeId);
     }
   }
 
   @override
   Future<String?> changeMarkers(String action, Map<String, dynamic> args,
-      {bool undoes = false}) async {
+      {RecorderMarkerUndo? undoes}) async {
     if (!canOperate || _disposed) return recorderViewOnly;
     final takeId = '${args['take_id']}';
+    if (undoes != null) {
+      _changedMarkers.add(takeId);
+      await readMarkers(takeId);
+      if (_disposed) return null;
+      if (_changedMarkers.contains(takeId)) return recorderLost;
+    }
     final before =
         markersOf(takeId).where((marker) => marker.id == args['id']).firstOrNull;
+    if (undoes != null &&
+        before != null &&
+        (before.label != (undoes.name ?? before.label) ||
+            before.frame != (undoes.frame ?? before.frame))) {
+      return 'This marker was changed again on another device.';
+    }
     try {
       final result = await _request('command', body: {
         'request_id': _requestId(),
@@ -883,15 +939,16 @@ class ShellRecorderStore extends RecorderStore {
         'args': args,
       });
       if (result['ok'] != true) throw StateError('${result['error']}');
-      if (!undoes) _keepUndo(action, takeId, result['id'], before);
+      if (undoes == null) _keepUndo(action, args, result['id'], before);
     } catch (e) {
       debugPrint('Recorder command $action failed: $e');
-      return switch (e) {
-        TimeoutException() => 'The recorder took too long. Try again.',
-        IOException() =>
-          'The connection to the recorder computer was lost. Try again.',
-        _ => recorderError(e, action),
-      };
+      if (e is TimeoutException || e is IOException) {
+        // It may have been done all the same.
+        _changedMarkers.add(takeId);
+        unawaited(readMarkers(takeId));
+        return e is IOException ? recorderLost : recorderSlow;
+      }
+      return recorderError(e, action);
     }
     // A stopped recorder tells its state only now and then.
     _changedMarkers.add(takeId);
@@ -899,8 +956,9 @@ class ShellRecorderStore extends RecorderStore {
     return null;
   }
 
-  void _keepUndo(
-      String action, String takeId, Object? id, RecorderMarker? before) {
+  void _keepUndo(String action, Map<String, dynamic> done, Object? id,
+      RecorderMarker? before) {
+    final takeId = '${done['take_id']}';
     final (label, back, args) = switch (action) {
       'annotate' => ('Undo add marker', 'delete_marker', const {}),
       'delete_marker' => ('Undo delete marker', 'restore_marker', const {}),
@@ -918,9 +976,14 @@ class ShellRecorderStore extends RecorderStore {
     };
     if (back.isEmpty || id is! String) return;
     undo.add(RecorderMarkerUndo(takeId, label,
-        action: back, args: {'take_id': takeId, 'id': id, ...args}));
+        action: back,
+        args: {'take_id': takeId, 'id': id, ...args},
+        name: done['label'] is String ? '${done['label']}'.trim() : null,
+        frame: done['frame'] is int ? done['frame'] as int : null));
   }
 
+  /// Enough for two views of the widest window.
+  static const _waveformsKept = 24;
   final Map<String, Map<String, dynamic>> _waveformCache = {};
   @override
   Future<Map<String, dynamic>> waveform(
@@ -936,7 +999,7 @@ class ShellRecorderStore extends RecorderStore {
       'packed': true
     });
     if (result['error'] != null) throw StateError('${result['error']}');
-    if (_waveformCache.length >= 8) {
+    if (_waveformCache.length >= _waveformsKept) {
       _waveformCache.remove(_waveformCache.keys.first);
     }
     // A live interval can gain more published PCM bins on the next shell poll.
