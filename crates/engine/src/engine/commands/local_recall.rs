@@ -267,12 +267,7 @@ impl Engine {
             Ok::<_, anyhow::Error>(())
         };
         let result = engine.run_glide(&glide, fade_ms, &req.driver, &check).await;
-        {
-            let mut running = engine.glide.lock().unwrap();
-            if running.as_ref().is_some_and(|now| Arc::ptr_eq(now, &glide)) {
-                *running = None;
-            }
-        }
+        engine.finish_glide(&glide);
         let kept = Some(glide.kept()).filter(|kept| *kept > 0);
         let mut done = done;
         let (status, message) = match result {

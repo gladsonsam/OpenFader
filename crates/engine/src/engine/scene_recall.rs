@@ -113,8 +113,8 @@ impl Engine {
         generation: u64,
     ) -> anyhow::Result<StoredScene> {
         anyhow::ensure!(
-            self.glide.lock().unwrap().is_none(),
-            "The levels are still moving. Save when the recall is complete"
+            self.glides.lock().unwrap().is_empty(),
+            "The levels are still moving. Try again in a moment"
         );
         self.capture_plane(number, name, pin_driver, generation)
             .await
