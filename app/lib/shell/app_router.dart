@@ -480,7 +480,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       if (api is HostTransport && api.supportsAdministration) {
         if (_recorder.pending) {
           throw StateError(
-            'Wait for the recorder operation to finish before quitting.',
+            'The recorder is busy. Quit again in a moment.',
           );
         }
         // Read the host directly: the window may have been hidden for hours,
@@ -489,23 +489,23 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         if (state['error'] != null) throw StateError('${state['error']}');
         if (state['transfer'] != null) {
           throw StateError(
-            'A take is being copied. Wait until it is done before quitting.',
+            'An import or export is running. Wait for it, or cancel it, then quit.',
           );
         }
         if (state['soundcheck_pending'] == true ||
             (state['input_mode'] == 'recovery_required' &&
                 state['manual_routing'] != true)) {
           throw StateError(
-            'Return the recorder to live mode and resolve pending routing recovery before quitting.',
+            'Bring back the live inputs in the Recorder before you quit.',
           );
         }
         if (state['manual_routing'] == true) {
           if (!mounted) return false;
           final stop = await showConsoleConfirmation(
             context,
-            title: 'Stop manual soundcheck?',
-            message: 'Playback will stop. You will then need to restore the mixer’s live input routing before quitting.',
-            confirmLabel: 'Stop output',
+            title: 'Stop playback?',
+            message: 'You then switch the mixer back to its live inputs before OpenFader quits.',
+            confirmLabel: 'Stop playback',
             danger: true,
           );
           if (!stop || !mounted) return false;
@@ -513,14 +513,14 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           if (_recorder.error != null) throw StateError(_recorder.error!);
           state = await api.recorderRequest('state');
           if (state['transport'] != 'stopped') {
-            throw StateError('Playback output could not be confirmed stopped.');
+            throw StateError('Playback did not stop. Try again.');
           }
           if (!mounted) return false;
           final restored = await showConsoleConfirmation(
             context,
             title: 'Restore live inputs',
-            message: 'Playback is stopped. Restore physical live routing on the mixer, then confirm. OpenFader does not change mixer routing in manual mode.',
-            confirmLabel: 'Live routing restored',
+            message: 'Playback has stopped. Switch the mixer back to its live inputs, then confirm.',
+            confirmLabel: 'Live inputs restored',
           );
           if (!restored || !mounted) return false;
           await _recorder.command('return_manual_live', {
@@ -529,7 +529,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           if (_recorder.error != null) throw StateError(_recorder.error!);
           state = await api.recorderRequest('state');
           if (state['manual_routing'] == true) {
-            throw StateError('Manual routing recovery remains active.');
+            throw StateError('The live inputs are not confirmed. Try again.');
           }
         }
         final transport = state['transport'];
@@ -544,12 +544,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             context,
             title: transport == 'recording'
                 ? 'Stop recording and quit?'
-                : 'Stop recorder and quit?',
+                : 'Stop playback and quit?',
             message: transport == 'recording'
-                ? 'The recording will be stopped and the take finalized before OpenFader quits.'
+                ? 'The recording ends and the take is saved.'
                 : state['listening'] == true
-                ? 'Playback will stop before OpenFader quits.'
-                : 'Playback will stop and the mixer will return to live inputs before OpenFader quits.',
+                ? 'The take stops playing.'
+                : 'The take stops playing and the mixer returns to its live inputs.',
             confirmLabel: 'Stop and quit',
             danger: true,
           );

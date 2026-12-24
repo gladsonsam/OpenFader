@@ -2,6 +2,7 @@ import 'dart:math';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../core/recorder_error.dart';
 import '../ui/console.dart';
 import 'recorder.dart';
 import 'recorder_inputs.dart';
@@ -90,16 +91,7 @@ class _RecorderSetupPanelState extends State<RecorderSetupPanel> {
         s['transport'] == 'stopped';
   }
 
-  String? get _selectReason {
-    final s = store.state;
-    if (!store.connected) return 'Reconnect the recorder computer first.';
-    if (s['available'] != true) return 'The recorder is unavailable.';
-    if (s['transport'] != 'stopped') return 'Stop recording or playback first.';
-    if (s['listening'] == true) return 'Close playback first.';
-    if (s['input_mode'] != 'live') return 'Return to live inputs first.';
-    if (store.pending) return 'Wait for the current operation.';
-    return null;
-  }
+  String? get _selectReason => recorderBusy(store);
 
   @override
   Widget build(BuildContext context) {
@@ -259,13 +251,13 @@ class _RecorderSetupPanelState extends State<RecorderSetupPanel> {
 
     if (!store.connected) {
       icon = Icons.cloud_off_outlined;
-      message = 'Recorder computer disconnected';
+      message = 'No connection to the recorder computer';
     } else if (scanning) {
       icon = Icons.sync;
-      message = 'Scanning interfaces';
+      message = 'Searching for interfaces';
     } else if (s['device_scan_error'] != null && store.devices.isEmpty) {
       icon = Icons.error_outline;
-      message = 'Interface scan failed';
+      message = 'The search for interfaces failed';
       // The list of interfaces has this key itself.
       if (!onInterface) {
         fixLabel = 'Refresh';
@@ -287,7 +279,7 @@ class _RecorderSetupPanelState extends State<RecorderSetupPanel> {
         fix = () => setState(() => _tab = RecorderSetupTab.interface);
       }
     } else if (s['device_restore_reason'] != null) {
-      message = '${s['device_restore_reason']}';
+      message = recorderReason(s['device_restore_reason'])!;
     } else if (transport == 'recording') {
       icon = Icons.fiber_manual_record;
       message = 'Recording. Stop to change setup';
@@ -298,7 +290,7 @@ class _RecorderSetupPanelState extends State<RecorderSetupPanel> {
       icon = Icons.tune;
       message = s['listening'] == true
           ? 'Close playback to change setup'
-          : 'Soundcheck. Return to live to change setup';
+          : 'End the soundcheck to change setup';
     } else if (inputs <= 0) {
       icon = Icons.usb_off;
       message = 'This interface has no inputs';
@@ -516,15 +508,15 @@ class _RecorderSetupPanelState extends State<RecorderSetupPanel> {
                       ? null
                       : store.refreshDevices,
                   unavailableReason: !store.connected
-                      ? 'Reconnect the recorder computer first.'
-                      : 'Wait for the current operation.',
+                      ? noRecorderComputer
+                      : recorderWaits,
                 ),
               ),
             ),
             for (final device in devices) _deviceRow(context, device),
             ConsoleFeedback(message: store.error),
             ConsoleFeedback(
-              message: s['device_scan_error']?.toString(),
+              message: recorderReason(s['device_scan_error']),
               problem: true,
             ),
           ],

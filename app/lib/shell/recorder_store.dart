@@ -195,7 +195,7 @@ class ShellRecorderStore extends RecorderStore {
             request ? 'requestMicrophone' : 'microphoneStatus');
     _recordingAccessHint = switch (status) {
       'authorized' || 'notDetermined' => null,
-      'pending' => 'Respond to the macOS microphone prompt, then retry.',
+      'pending' => 'Allow the microphone in the macOS window, then try again.',
       'denied' =>
         'Enable OpenFader in System Settings → Privacy & Security → Microphone.',
       'restricted' => 'macOS restricts microphone access. Contact your administrator.',
@@ -460,7 +460,7 @@ class ShellRecorderStore extends RecorderStore {
       } catch (e) {
         debugPrint('Recorder $path refresh failed: $e');
         return (null,
-            'The recorder computer could not be reached. Check its connection and retry.');
+            noRecorderComputer);
       }
     }
 
@@ -587,7 +587,7 @@ class ShellRecorderStore extends RecorderStore {
           final status = await _microphonePermission(request: true);
           if (status != 'authorized') {
             if (_recordingAccessHint == null) {
-              _error = 'Microphone access unconfirmed. Try Record again.';
+              _error = 'Microphone access is not confirmed. Tap Record again.';
             }
             // A pending system prompt never starts a recording on its own.
             return;
@@ -599,11 +599,11 @@ class ShellRecorderStore extends RecorderStore {
         // Includes Stop and callbacks returning from a previously opened
         // dialog. Recorder commands use HTTP rather than the mixer socket.
         if (!canOperate) {
-          throw StateError('This device may not control the recorder.');
+          throw StateError(recorderViewOnly);
         }
         if (automatic &&
             (owner == null || owner != automaticOwner || epoch != _playbackEpoch)) {
-          throw StateError('Routing access changed. Review playback.');
+          throw StateError('Your access changed. Try again.');
         }
         // Only the original automatic take can need a full PCM read. The
         // helper enforces a 30-minute ceiling plus setup and cleanup time.
@@ -649,7 +649,7 @@ class ShellRecorderStore extends RecorderStore {
         }
         debugPrint('Recorder command $action timed out: $e');
         _error = automatic
-            ? 'Playback unconfirmed. Stop and check the mixer.'
+            ? 'Playback is not confirmed. Tap Stop and check the mixer.'
             : 'The recorder took too long. Check what it shows, then try again.';
       } catch (e) {
         // Permission and command validation failures do not disconnect a
@@ -657,7 +657,7 @@ class ShellRecorderStore extends RecorderStore {
         if (e is IOException) _connected = false;
         debugPrint('Recorder command $action failed: $e');
         _error = e is IOException
-            ? 'The recorder computer disconnected. Reconnect before trying again.'
+            ? 'The connection to the recorder computer was lost. Try again.'
             : recorderError(e, action);
       } finally {
         if (starting) {
@@ -693,9 +693,9 @@ class ShellRecorderStore extends RecorderStore {
   @override
   Future<String?> transferTake(String action, Map<String, dynamic> args) async {
     if (pending || _transferring || _disposed) {
-      return 'Wait for the current operation.';
+      return recorderWaits;
     }
-    if (!canOperate) return 'This device may not control the recorder.';
+    if (!canOperate) return recorderViewOnly;
     String? instance() =>
         host is DesktopHost ? (host as DesktopHost).instanceId : null;
     final begun = instance();
@@ -726,7 +726,7 @@ class ShellRecorderStore extends RecorderStore {
       return switch (e) {
         TimeoutException() => 'The recorder took too long. Try again.',
         IOException() =>
-          'The recorder computer disconnected. Reconnect before trying again.',
+          'The connection to the recorder computer was lost. Try again.',
         _ => recorderError(e, action),
       };
     } finally {
@@ -882,7 +882,7 @@ class ShellRecorderStore extends RecorderStore {
           _state['device_scan_pending'] == false &&
           _state['device_scan_error'] == null;
     } catch (e) {
-      if (current()) _error = 'Could not refresh audio devices. ${plainError(e)}';
+      if (current()) _error = recorderReason(e);
       return false;
     } finally {
       _pending = false;
