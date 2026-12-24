@@ -374,7 +374,8 @@ extension _ChannelClipboard on _AppStorePresets {
   ) async {
     final plan = _channelPlans[proposal];
     _channelPlans[proposal] = null;
-    var confirmed = 0, attempted = 0;
+    var confirmed = 0, attempted = 0, answered = 0;
+    final undoRun = _undoRun;
     var before = const <String, Object?>{};
     final total = proposal.settings;
     _PresetRecall? recall;
@@ -428,6 +429,7 @@ extension _ChannelClipboard on _AppStorePresets {
           field: field,
           value: value,
         );
+        answered++;
         _validateInputSnapshot(recall.target, snapshot, processing: true);
         preset?.verifyStep(previous, snapshot, field, value);
         final row = (snapshot['rows'] as List).singleWhere((r) => r['id'] == field);
@@ -458,7 +460,17 @@ extension _ChannelClipboard on _AppStorePresets {
         _noteUndoPaste(
           plan.preset == null ? 'paste on' : 'preset on',
           recall.target.channel,
-          before,
+          {
+            for (final field in plan.changes.take(attempted))
+              field: before[field],
+          },
+          run: undoRun,
+          unsure: _unsureWrite(
+            plan.changes,
+            plan.copy.values,
+            attempted,
+            answered,
+          ),
         );
       }
       if (recall != null) _endChannelProcessing(recall);
