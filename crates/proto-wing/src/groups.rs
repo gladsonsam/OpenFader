@@ -27,6 +27,13 @@ pub fn member(tags: &str, kind: GroupKind, group: u8) -> anyhow::Result<bool> {
     let wanted = kind.token(group)?;
     Ok(tags.split(',').any(|tag| tag.trim() == wanted))
 }
+/// Whether any DCA or mute group is in these tags.
+pub(crate) fn any_member(tags: &str) -> bool {
+    let has = |kind: GroupKind, count: u8| {
+        (1..=count).any(|group| member(tags, kind, group).unwrap_or(false))
+    };
+    has(GroupKind::Dca, 16) || has(GroupKind::Mute, 8)
+}
 pub fn edit(tags: &str, kind: GroupKind, group: u8, member: bool) -> anyhow::Result<String> {
     let wanted = kind.token(group)?;
     if self::member(tags, kind, group)? == member {
@@ -111,4 +118,14 @@ pub(crate) fn tag_mapping(strip: StripId) -> anyhow::Result<Mapping> {
         kind: WireKind::Text(80),
         model: None,
     })
+}
+
+impl crate::WingDriver {
+    /// Whether a DCA or mute group also acts on this strip.
+    pub async fn in_any_group(&self, strip: StripId) -> anyhow::Result<bool> {
+        match self.read(&tag_mapping(strip)?).await? {
+            openfader_core::ParamValue::Text(tags) => Ok(any_member(&tags)),
+            _ => anyhow::bail!("WING: invalid group tags"),
+        }
+    }
 }

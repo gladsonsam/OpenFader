@@ -293,13 +293,25 @@ impl WingDriver {
         Ok(snapshot)
     }
 
-    pub(crate) async fn guarded_input_processor(
+    /// Whether nothing told of a change since this block was read. Sends nothing.
+    pub fn processor_unchanged(&self, reviewed: &Value) -> anyhow::Result<()> {
+        self.session()?;
+        ensure!(
+            reviewed["generation"].as_u64() == Some(self.generation.load(Ordering::Acquire)),
+            "Connection changed. Review again."
+        );
+        self.observed.unchanged(reviewed)
+    }
+
+    /// `admit` has the last word, right before the write leaves.
+    pub async fn guarded_input_processor(
         &self,
         strip: StripId,
         processor: &str,
         write: Option<(&str, ParamValue)>,
         expected: Option<&Value>,
         check: RecallCheck<'_>,
+        admit: RecallCheck<'_>,
     ) -> anyhow::Result<Value> {
         let session = self.session()?;
         let generation = self.generation.load(Ordering::Acquire);
@@ -343,6 +355,7 @@ impl WingDriver {
         self.ensure_current(&session)?;
         check()?;
         self.observed.unchanged(&before)?;
+        admit()?;
         session
             .send(&m.path, vec![arg])
             .await

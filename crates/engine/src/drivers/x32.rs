@@ -12,6 +12,26 @@ fn mix_sends() -> send_mix::Sends {
     }
 }
 
+#[async_trait::async_trait]
+impl input_groups::GroupedInputs for openfader_proto_x32::X32Driver {
+    fn level_steps(&self) -> Option<u16> { Some(openfader_proto_x32::FADER_STEPS) }
+    fn level_db(&self, position: f32) -> anyhow::Result<f32> { openfader_proto_x32::fader_db(position) }
+    fn level_position(&self, db: f32) -> anyhow::Result<f32> { openfader_proto_x32::fader_position(db) }
+    async fn grouped(&self, strip: StripId) -> anyhow::Result<bool> { self.in_any_group(strip).await }
+    fn block_unchanged(&self, reviewed: &serde_json::Value) -> anyhow::Result<()> { self.processor_unchanged(reviewed) }
+    async fn change_block(
+        &self,
+        strip: StripId,
+        write: (&str, ParamValue),
+        reviewed: &serde_json::Value,
+        check: openfader_core::input_processors::RecallCheck<'_>,
+        admit: openfader_core::input_processors::RecallCheck<'_>,
+    ) -> anyhow::Result<serde_json::Value> {
+        let processor = input_groups::threshold_block(write.0)?;
+        self.guarded_input_processor(strip, processor, Some(write), Some(reviewed), check, admit).await
+    }
+}
+
 impl_dyn_driver!(openfader_proto_x32::X32Driver {
     // ---- Identity and connection ----
     async fn identify(&self, ip: IpAddr, budget: std::time::Duration) -> Option<openfader_transport::discovery::DiscoveredDevice> {
@@ -60,10 +80,14 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
     }
 
     fn param_numeric_default(&self, param: &str) -> Option<f32> { (param == "automix_weight").then_some(0.) }
+    fn param_grid(&self, param: &str) -> Option<(u16, bool)> {
+        openfader_proto_x32::threshold_steps(param).map(|steps| (steps, false))
+    }
 
     // ---- Polling and readback proof ----
     fn param_readback_equivalent(&self, param: &str, read: &ParamValue, written: &ParamValue) -> Option<bool> {
         openfader_proto_x32::send_level_agrees(param, read, written)
+            .or_else(|| openfader_proto_x32::threshold_agrees(param, read, written))
     }
     fn initial_read_timeout(&self) -> std::time::Duration { openfader_transport::session::CONNECT_BURST_TIMEOUT }
     fn mutation_state_from_observations(&self) -> bool { true }
@@ -167,6 +191,10 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
         openfader_proto_x32::X32Driver::paired_preset_field(self, field)
     }
     fn paired_channel_guard(&self) -> bool { true }
+    fn processor_group_fields(&self) -> &'static [&'static str] { &["comp_thr", "gate_thr"] }
+    async fn prepare_processor_input(self: Arc<Self>, strip: StripId, field: &str, check: openfader_core::input_processors::RecallCheck<'_>) -> anyhow::Result<Box<dyn PreparedProcessorInput>> {
+        Ok(Box::new(input_groups::review_threshold(self, strip, field, check).await?))
+    }
     async fn paired_input_processor(
         &self,
         members: [StripId; 2],
@@ -214,6 +242,12 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
         Ok(None)
     }
     fn group_assign_caps(&self) -> (bool, bool) { (true, false) }
+    fn local_group_profile(&self) -> Option<openfader_core::local_group::Profile> { input_groups::profile(self) }
+    async fn local_group_targets(&self, strips: &[StripId]) -> anyhow::Result<Vec<StripId>> { input_groups::targets(self, strips).await }
+    async fn prepare_local_group(self: Arc<Self>, strips: &[StripId], check: openfader_core::mix_copy::Check<'_>) -> anyhow::Result<Box<dyn PreparedLocalGroup>> {
+        Ok(Box::new(input_groups::review_levels(self, strips, check).await?))
+    }
+    async fn independent_layer_inputs(&self, strips: &[StripId]) -> anyhow::Result<Vec<StripId>> { input_groups::unlinked(self, strips).await }
 
     // ---- Solo and monitoring ----
     fn monitor_page(&self) -> openfader_core::shared_controls::MonitorPage {

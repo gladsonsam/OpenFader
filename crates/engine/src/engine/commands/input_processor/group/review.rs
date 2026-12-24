@@ -21,7 +21,7 @@ pub(super) struct Plan {
     pub inputs: Vec<Input>,
 }
 pub(super) struct Input {
-    pub position: i32,
+    pub before: f64,
     pub review: Box<dyn PreparedProcessorInput>,
 }
 pub(super) struct Scope {
@@ -39,6 +39,8 @@ pub(super) struct Field {
     min_db: f64,
     max_db: f64,
     step_db: f64,
+    /// The mixer takes any value, so each input keeps its place between steps.
+    free: bool,
     #[serde(skip)]
     intervals: i32,
 }
@@ -47,8 +49,11 @@ impl Client<'_> {
     pub(super) fn field(&self, id: &str) -> Option<Field> {
         let d = self.e.drv(&self.req.driver);
         let p = self.e.registry(&self.req.driver).find(id)?;
-        let (intervals, false) = d.param_grid(id)? else {
-            return None;
+        let free = d.processor_group_step(id);
+        let intervals = match (free, d.param_grid(id)) {
+            (Some(step), _) if step > 0. => ((p.max - p.min) / step).round() as u16,
+            (None, Some((intervals, false))) => intervals,
+            _ => return None,
         };
         if !d.channel_processing_guard()
             || !d.input_processor_guard()
@@ -75,6 +80,7 @@ impl Client<'_> {
             min_db,
             max_db,
             step_db: (max_db - min_db) / f64::from(intervals),
+            free: free.is_some(),
             intervals: i32::from(intervals),
         })
     }
@@ -84,10 +90,10 @@ impl Field {
     pub(super) fn offset(self, step: i32) -> f64 {
         f64::from(step) * self.step_db
     }
-    pub(super) fn db(self, position: i32) -> f64 {
+    fn db(self, position: i32) -> f64 {
         self.min_db + self.offset(position)
     }
-    pub(super) fn position(self, e: &Engine, value: f32) -> Result<i32> {
+    fn position(self, e: &Engine, value: f32) -> Result<i32> {
         let n = ((f64::from(value) - self.min_db) / self.step_db).round() as i32;
         ensure!(
             value.is_finite()
@@ -101,15 +107,37 @@ impl Field {
         );
         Ok(n)
     }
+    /// A reading as it is shown and moved from.
+    pub(super) fn reading(self, e: &Engine, value: f32) -> Result<f64> {
+        if !self.free {
+            return Ok(self.db(self.position(e, value)?));
+        }
+        let shown = (f64::from(value) * 100.).round() / 100.;
+        ensure!(
+            shown.is_finite() && shown >= self.min_db - 0.01 && shown <= self.max_db + 0.01,
+            "Invalid threshold reading"
+        );
+        Ok(shown.clamp(self.min_db, self.max_db))
+    }
+    /// Whether a reading confirms what was written.
+    pub(super) fn confirms(self, e: &Engine, value: f32, desired: f64) -> Result<bool> {
+        let now = self.reading(e, value)?;
+        let near = if self.free {
+            0.05
+        } else {
+            self.step_db / 1000.
+        };
+        Ok((now - desired).abs() <= near)
+    }
     pub(super) fn common_steps(self, inputs: &[Input]) -> Vec<i32> {
         let mut steps = -self.intervals..=self.intervals;
         steps
             .by_ref()
             .filter(|&delta| {
                 delta != 0
-                    && inputs
-                        .iter()
-                        .all(|i| (0..=self.intervals).contains(&(i.position + delta)))
+                    && inputs.iter().all(|i| {
+                        (self.min_db..=self.max_db).contains(&(i.before + self.offset(delta)))
+                    })
             })
             .collect()
     }

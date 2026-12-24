@@ -2,7 +2,9 @@
 mod paired;
 
 use crate::{
-    mapping::{mapping, Mapping},
+    codec,
+    driver::readback_agrees,
+    mapping::{mapping, Mapping, WireKind},
     presentation, X32Driver, QUERY_TIMEOUT,
 };
 use anyhow::{ensure, Context};
@@ -157,6 +159,40 @@ fn only_changed<'a>(before: &Value, after: &'a Value, id: &str) -> anyhow::Resul
     Ok(&actual["value"])
 }
 
+/// The same number. A value that went to the mixer and back can differ in its
+/// last digit.
+fn reads(shown: &Value, desired: &ParamValue) -> bool {
+    match (desired, shown.as_f64()) {
+        (ParamValue::Float(wanted), Some(now)) => {
+            (now - f64::from(*wanted)).abs() <= 1e-6 * f64::from(wanted.abs()).max(10.0)
+        }
+        _ => *shown == value(desired),
+    }
+}
+
+/// The lowest threshold in dB. The highest one is 0.
+fn lowest_threshold(param: &str) -> Option<f32> {
+    match param {
+        "gate_thr" => Some(-80.0),
+        "comp_thr" => Some(-60.0),
+        _ => None,
+    }
+}
+
+/// How many equal steps a threshold has.
+pub fn threshold_steps(param: &str) -> Option<u16> {
+    let lowest = lowest_threshold(param)?;
+    let step = codec::linf_step(lowest, 0.0)?;
+    let values = codec::linf_wire_steps(lowest, 0.0, step)?;
+    u16::try_from(values - 1).ok()
+}
+
+/// Whether the mixer shows this threshold, in its own steps.
+pub fn threshold_agrees(param: &str, read: &ParamValue, written: &ParamValue) -> Option<bool> {
+    let kind = WireKind::Linf(lowest_threshold(param)?, 0.0);
+    Some(readback_agrees(written, read, &kind))
+}
+
 impl X32Driver {
     /// Static processor-plane applicability, independent of live hydration.
     pub fn guarded_processor_applicable(&self, strip: StripId, processor: &str) -> bool {
@@ -244,13 +280,25 @@ impl X32Driver {
         )
     }
 
-    pub(crate) async fn guarded_input_processor(
+    /// Whether nothing told of a change since this block was read. Sends nothing.
+    pub fn processor_unchanged(&self, reviewed: &Value) -> anyhow::Result<()> {
+        let generation = crate::routing::generation_for_session(&self.session()?)?;
+        ensure!(
+            reviewed["generation"].as_u64() == Some(generation),
+            "Connection changed. Review again."
+        );
+        snapshot_still_observed(reviewed, generation)
+    }
+
+    /// `admit` has the last word, right before the write leaves.
+    pub async fn guarded_input_processor(
         &self,
         strip: StripId,
         processor: &str,
         write: Option<(&str, ParamValue)>,
         expected: Option<&Value>,
         check: RecallCheck<'_>,
+        admit: RecallCheck<'_>,
     ) -> anyhow::Result<Value> {
         let session = self.session()?;
         let generation = crate::routing::generation_for_session(&session)?;
@@ -290,6 +338,7 @@ impl X32Driver {
         self.ensure_current(&session)?;
         check()?;
         snapshot_still_observed(&before, generation)?;
+        admit()?;
         session
             .send(&m.path, vec![arg])
             .await
@@ -300,7 +349,7 @@ impl X32Driver {
                 .map_err(|e| anyhow::anyhow!("Input write attempted: {e}; result uncertain"))
         };
         let mut after = capture().await?;
-        let moves = |row: &Value| row["id"] == id && row["value"] != value(&desired);
+        let moves = |row: &Value| row["id"] == id && !reads(&row["value"], &desired);
         if after == before
             && before["rows"]
                 .as_array()
@@ -314,7 +363,7 @@ impl X32Driver {
             .map_err(|e| anyhow::anyhow!("{e}; result uncertain"))?;
         check().map_err(|e| anyhow::anyhow!("{e}; result uncertain"))?;
         ensure!(
-            *only_changed(&before, &after, id)? == value(&desired),
+            reads(only_changed(&before, &after, id)?, &desired),
             "Input readback differs; result uncertain"
         );
         snapshot_still_observed(&after, generation)

@@ -33,7 +33,7 @@ class _GroupProcessors implements ProcessorGroupStore {
     if (meta == null || meta['kind'] != 'float' || meta['unit'] != 'dB') {
       return null;
     }
-    final grid = ParameterGrid.fromMetadata(
+    final grid = ParameterGrid.forGroup(
       parameterPresentation(meta, (_) => null),
     );
     if (grid == null || grid.logarithmic) return null;
@@ -63,7 +63,8 @@ class _GroupProcessors implements ProcessorGroupStore {
         now != null &&
         original.min == now.min &&
         original.max == now.max &&
-        original.intervals == now.intervals;
+        original.intervals == now.intervals &&
+        original.free == now.free;
   }
 
   bool get scopeCurrent {
@@ -90,7 +91,7 @@ class _GroupProcessors implements ProcessorGroupStore {
       final value = host.engine.params[strip.ch]?[field];
       if (value is! num ||
           !grid.includes(value.toDouble()) ||
-          grid.snap(value.toDouble()) != grid.snap(shown.before[i])) {
+          !grid.same(value.toDouble(), shown.before[i])) {
         return false;
       }
     }
@@ -166,6 +167,7 @@ class _GroupProcessors implements ProcessorGroupStore {
           row == null ||
           row['min_db'] != grid.min ||
           row['max_db'] != grid.max ||
+          (row['free'] == true) != grid.free ||
           row['step_db'] != (grid.max - grid.min) / grid.intervals) {
         continue;
       }

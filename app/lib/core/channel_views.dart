@@ -82,7 +82,21 @@ class ParameterGrid {
   final double min, max;
   final int intervals;
   final bool logarithmic;
-  const ParameterGrid._(this.min, this.max, this.intervals, this.logarithmic);
+
+  /// The mixer takes any value. The steps are those of a common change, and
+  /// each input keeps its place between them.
+  final bool free;
+  const ParameterGrid._(this.min, this.max, this.intervals, this.logarithmic, {this.free = false});
+
+  /// What a threshold has when several inputs move together.
+  static ParameterGrid? forGroup(Map<String, dynamic>? metadata) {
+    final step = metadata?['group_step'];
+    if (step is! num) return fromMetadata(metadata);
+    final range = parameterRange(metadata);
+    if (range == null || step <= 0) return null;
+    final intervals = ((range.last - range.first) / step).round();
+    return intervals <= 0 ? null : ParameterGrid._(range.first, range.last, intervals, false, free: true);
+  }
 
   static ParameterGrid? fromMetadata(Map<String, dynamic>? metadata) {
     final grid = metadata?['grid'];
@@ -117,9 +131,14 @@ class ParameterGrid {
   double snap(double value) =>
       at((position(value) * intervals).round() / intervals);
 
-  bool includes(double value) =>
-      value.isFinite &&
-      (snap(value) - value).abs() <= .000002 * math.max(1, value.abs());
+  bool includes(double value) => free
+      ? value >= min - _near && value <= max + _near
+      : value.isFinite &&
+            (snap(value) - value).abs() <= .000002 * math.max(1, value.abs());
+
+  /// Whether two readings are the same value of the mixer.
+  bool same(double a, double b) => free ? (a - b).abs() <= _near : snap(a) == snap(b);
+  static const _near = .02;
 }
 
 /// One normalized fader step on the attached provider. Both rounding
@@ -387,6 +406,7 @@ Map<String, dynamic>? parameterPresentation(
       result['destination'] = row['destination'];
     }
     if (row.containsKey('step')) result['step'] = row['step'];
+    if (row.containsKey('group_step')) result['group_step'] = row['group_step'];
     if (row.containsKey('grid')) result['grid'] = row['grid'];
     if (row.containsKey('detents')) {
       result['detents'] = row['detents'];

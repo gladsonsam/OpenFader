@@ -139,7 +139,8 @@ class _GroupThresholdsState extends State<_GroupThresholds> {
   }
 
   String _change(double db) => '${db > 0 ? "+" : ""}${_db(db)} dB';
-  String _db(double amount) => amount == amount.truncate() ? amount.toStringAsFixed(0) : amount.toString();
+  String _db(double amount) =>
+      amount == amount.truncate() ? amount.toStringAsFixed(0) : '${double.parse(amount.toStringAsFixed(2))}';
 
   Widget _adjust(ProcessorGroupCapture shown, ConsolePalette colors) {
     final change = delta, values = steps;

@@ -29,7 +29,9 @@ mod stereo_link;
 pub(crate) mod telemetry;
 
 pub use addrs::{X32_STRIPS, X32_TOPOLOGY};
+pub use codec::{db_to_fader as fader_position, fader_db};
 pub use driver::send_level_agrees;
+pub use input_processors::{threshold_agrees, threshold_steps};
 pub use stereo_link::STEREO_PAIRS;
 pub use telemetry::{fx_return_strips, fx_target};
 
@@ -40,6 +42,9 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::sync::broadcast;
+
+/// Equal steps of the whole fader travel.
+pub const FADER_STEPS: u16 = (codec::FADER_WIRE_STEPS - 1) as u16;
 
 const QUERY_TIMEOUT: Duration = Duration::from_millis(700);
 

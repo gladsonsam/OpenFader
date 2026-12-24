@@ -145,6 +145,11 @@ impl Engine {
                         frame.presentations.insert(0, json!({ "grid": { "intervals": intervals, "log": logarithmic } }));
                     }
                 }
+                if let Some(step) = self.drv(&driver).processor_group_step(def.id) {
+                    if step.is_finite() && step > 0.0 && step <= def.max - def.min {
+                        frame.presentations.insert(0, json!({ "group_step": step }));
+                    }
+                }
                 if let Some(step) = self.drv(&driver).param_step(def.id) {
                     if step.is_finite() && step > 0.0 && step <= def.max - def.min {
                         frame.presentations.insert(0, json!({ "step": step }));
