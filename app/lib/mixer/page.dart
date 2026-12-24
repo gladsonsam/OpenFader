@@ -34,7 +34,7 @@ import 'components/not_live.dart';
 import 'components/own_page.dart';
 import 'components/space_strip.dart';
 import 'components/strip.dart';
-import 'components/toggle.dart' show showMuteLocked;
+import 'components/toggle.dart' show toggleStripMute, toggleStripSolo;
 import 'components/strip_edit.dart';
 import 'components/toolbar.dart';
 
@@ -992,13 +992,12 @@ class _MixerPageState extends State<MixerPage> {
         controller.nudgeSelected(up ? .01 : -.01);
       }
     } else if (event is KeyDownEvent) {
-      if (key == LogicalKeyboardKey.keyM) {
-        controller.muteLocked(ch)
-            ? showMuteLocked(context)
-            : controller.toggleMute(ch);
-      } else {
-        mixerSoloAction(context, controller, ch);
-      }
+      final ready = controller.store
+          .controlReadyNote(ch.master ? -1 : ch.channel ?? -1)
+          .value;
+      key == LogicalKeyboardKey.keyM
+          ? toggleStripMute(context, controller, ch, ready)
+          : toggleStripSolo(context, controller, ch, ready);
     }
     return KeyEventResult.handled;
   }
