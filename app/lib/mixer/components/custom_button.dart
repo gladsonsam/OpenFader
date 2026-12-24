@@ -582,10 +582,16 @@ class _HeldLevel implements _Holding {
 
 /// The same for what has an on and an off.
 class _Held implements _Holding {
+  /// In the order in which they were pressed.
+  static final _all = <_Held>{};
+
   final Object button;
   final MixerController controller;
   final ButtonAction action;
   final bool to;
+
+  /// What it goes back to.
+  bool _before;
 
   /// A mute belongs to the mix it was made in, so it ends with that mix.
   final bool _ofMix;
@@ -595,18 +601,51 @@ class _Held implements _Holding {
   Timer? _patience;
   bool _done = false;
 
-  _Held(this.button, this.controller, this.action, this.to)
+  _Held._(this.button, this.controller, this.action, this.to, this._before)
     : _ofMix = action.kind == ButtonKind.mute,
       _session = controller.store.connectionEpoch,
       _mix = controller.store.mixerFaderDestination,
       _changes = _ButtonNow.changes(controller, action) {
     controller.store.forgetLetGo(_controlOf(action));
     if (_ofMix) controller.store.beforeMixChange.add(_leaveMix);
+    _all.add(this);
   }
+
+  /// Null when it is so already, unless another button holds it so.
+  static _Held? press(
+    Object button,
+    MixerController controller,
+    ButtonAction action, {
+    required bool now,
+    required bool to,
+  }) {
+    if (now != to) return _Held._(button, controller, action, to, now);
+    final session = controller.store.connectionEpoch;
+    final first = _all
+        .where((held) => held._holds(action, session) && held.to == to)
+        .firstOrNull;
+    return first == null
+        ? null
+        : _Held._(button, controller, action, to, first._before);
+  }
+
+  /// Whether it is still pressed and holds the control of [other].
+  bool _holds(ButtonAction other, Object session) =>
+      _patience == null && _session == session && action.sameControl(other);
 
   @override
   void release() {
     if (_done || _patience != null) return;
+    // Another button that is still held keeps it, and the last one brings it
+    // back to where the first one found it.
+    final held = _all.where((held) => held._holds(action, _session)).toList();
+    final at = held.indexOf(this);
+    if (at > 0 && held[at - 1].to == to) return _finish();
+    if (at + 1 < held.length) {
+      held[at + 1]._before = _before;
+      return _finish();
+    }
+    if (_before == to) return _finish();
     _patience = Timer(const Duration(seconds: 3), _giveUp);
     _changes.addListener(_back);
     _back();
@@ -664,6 +703,7 @@ class _Held implements _Holding {
     _patience?.cancel();
     _changes.removeListener(_back);
     controller.store.beforeMixChange.remove(_leaveMix);
+    _all.remove(this);
   }
 }
 
@@ -1099,9 +1139,7 @@ class _CustomButtonKeyState extends State<CustomButtonKey>
       for (final step in all.usable) {
         // Read again for each, as two of them can be linked.
         final now = _ButtonNow.of(controller, step);
-        if (now.on == to) continue;
-        _held.add(_Held(this, controller, step, to));
-        unawaited(controller.store.asOneChange(this, () => _act(now)));
+        if (now.on case final on?) _holdSwitch(step, now, on: on, to: to);
       }
       return;
     }
@@ -1112,8 +1150,24 @@ class _CustomButtonKeyState extends State<CustomButtonKey>
       return;
     }
     final now = _now;
-    if (now.holds) _held.add(_Held(this, controller, _action, !now.on!));
+    if (now.holds) {
+      return _holdSwitch(_action, now, on: now.on!, to: !now.on!);
+    }
     unawaited(_run());
+  }
+
+  void _holdSwitch(
+    ButtonAction action,
+    _ButtonNow now, {
+    required bool on,
+    required bool to,
+  }) {
+    final controller = widget.controller;
+    final held = _Held.press(this, controller, action, now: on, to: to);
+    if (held != null) _held.add(held);
+    if (on != to) {
+      unawaited(controller.store.asOneChange(this, () => _act(now)));
+    }
   }
 
   /// Steps with a level among them. What cannot be used now stays out of it
@@ -1129,9 +1183,8 @@ class _CustomButtonKeyState extends State<CustomButtonKey>
       } else if (step.kind == ButtonKind.level) {
         final held = _HeldLevel.press(this, controller, step);
         if (held != null) _held.add(held);
-      } else if (now.on != step.to) {
-        _held.add(_Held(this, controller, step, step.to!));
-        unawaited(controller.store.asOneChange(this, () => _act(now)));
+      } else {
+        _holdSwitch(step, now, on: now.on!, to: step.to!);
       }
     }
     if (left.isNotEmpty) {
