@@ -47,7 +47,7 @@ Things to know:
 ## Look and controls
 
 - **Appearance:** Dark or Light. Dark is the default. **High contrast** makes text and lines stronger in both. **Accent color** is **Lime**, **Ocean**, **Violet** or **Your own**.
-- **Interface size:** Compact, Comfortable, Large, Larger or Largest. Comfortable is the default.
+- **Interface size:** Compact, Comfortable, Large, Larger or Largest. Comfortable is the default. Sizes that would look the same on a device with large text are left out.
 - **Keep screen awake:** stop the device sleeping while a mixer is open. On by default.
 - **Meters:** **Refresh rate** (30 or 60 fps, 30 is the default), **Peak hold** (1, 3 or 5 seconds) and **Hold clip indicators**. A lower rate saves battery.
 - **Faders and selecting:**

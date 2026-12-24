@@ -17,7 +17,7 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
     app.onRecallEnded = (scene, muted) {
       // The own recall tells about itself.
       if (_recallNotice?.pending == true) return;
-      _tell('The recall of $scene stopped${_muted(muted)} · Check levels and routing.');
+      _tell('Recall of $scene stopped${_muted(muted)} · Check levels and routing.');
     };
   }
 

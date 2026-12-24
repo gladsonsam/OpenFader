@@ -674,8 +674,7 @@ mixin _AppStorePoll on _AppStoreContext {
         if (e['type'] == 'error' || notSent != null) {
           final reason = notSent?.message ?? plainError(e['message']);
           _stopPresetRecalls(
-              'The mixer reported an error during recall. $reason '
-              'The last setting may have changed. Check the mixer.');
+              'The recall stopped. $reason Check the last setting.');
           final ch = (e['ch'] as num?)?.toInt();
           // Colours, icons, names and solos are sent without an id of their own.
           final other = e['request_id'] != null;
