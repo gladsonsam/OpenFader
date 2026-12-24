@@ -127,6 +127,17 @@ class _MixerPanState extends State<MixerPan> {
   }
 
   @override
+  void didUpdateWidget(covariant MixerPan oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // The drag area drops the finger without a word when the pan goes away.
+    if (widget.onChanged == null && _drag != null) {
+      _gesture?.finish(true);
+      _gesture = null;
+      _drag = null;
+    }
+  }
+
+  @override
   void dispose() {
     _gesture?.finish(true);
     super.dispose();
