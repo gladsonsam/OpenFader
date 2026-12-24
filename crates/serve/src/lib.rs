@@ -1795,15 +1795,17 @@ pub async fn run_with_full(
         scanner: None,
     });
 
-    // Initial driver connect. Hardware may be unreachable at boot; stay up
-    // so a browser client can retry via the `connect` command.
+    // Hardware may be unreachable at boot. Go on, and connect when it answers
+    // unless a client chooses another connection first.
     if let Err(e) = engine.connect(&opts.driver, opts.addr.as_deref()).await {
         eprintln!(
-            "openfader-serve: initial connect ({} @ {}) failed: {e:#}; continuing, \
-             retry with {{\"cmd\":\"connect\",...}}",
+            "openfader-serve: initial connect ({} @ {}) failed: {e:#}; \
+             connecting as soon as the mixer answers",
             opts.driver,
             opts.addr.as_deref().unwrap_or("(default)"),
         );
+        let (engine, driver, addr) = (engine.clone(), opts.driver.clone(), opts.addr.clone());
+        tokio::spawn(async move { engine.connect_when_found(&driver, addr.as_deref()).await });
     }
 
     let static_dir = resolve_static_dir(opts.static_dir).map(Arc::new);

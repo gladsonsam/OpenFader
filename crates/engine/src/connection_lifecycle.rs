@@ -31,6 +31,11 @@ impl ConnectionLifecycle {
         self.lane.try_lock().is_ok()
     }
 
+    /// How many connection changes were asked for so far.
+    pub(crate) fn intents(&self) -> u64 {
+        self.intent.load(Ordering::Acquire)
+    }
+
     /// Cancel older connection work before waiting for its lane. Dropping the
     /// old future retires its temporary provider session; the winning intent
     /// owns normal engine generation/cache cleanup and status publication.

@@ -698,6 +698,7 @@ impl Engine {
                 let Some(check) = weak.upgrade().map(|e| Arc::clone(&e.link_check)) else {
                     return;
                 };
+                let mut revival = link::Revival::default();
                 loop {
                     let asked = tokio::select! {
                         _ = tick.tick() => false,
@@ -708,9 +709,12 @@ impl Engine {
                     };
                     if asked {
                         engine.run_link_check().await;
+                        // Whoever asked does not wait for the next attempt.
+                        revival = link::Revival::default();
                     } else {
                         engine.publish_link().await;
                     }
+                    engine.revive_link(&mut revival).await;
                 }
             });
         }

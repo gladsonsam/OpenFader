@@ -8,6 +8,35 @@ use super::*;
 const SAMPLE_RATE_GRACE: Duration = Duration::from_millis(100);
 const SAMPLE_RATE_WAIT: Duration = Duration::from_secs(1);
 
+/// How long a mixer has to answer a question outside of the lost session.
+const REVIVE_ASK: Duration = Duration::from_secs(1);
+/// The same while somebody waits for the verdict of a check.
+const REVIVE_ASK_NOW: Duration = Duration::from_millis(500);
+/// A mixer behind an address with a port of its own cannot be asked first. Its
+/// session gets this long to come back by itself.
+const REVIVE_BLIND: Duration = Duration::from_secs(8);
+
+/// What is known about a lost connection that is to be made again.
+pub(super) struct Revival {
+    lost: Option<Instant>,
+    /// Not before this, after an attempt that failed.
+    next: Option<Instant>,
+    pause: openfader_transport::Backoff,
+}
+
+impl Default for Revival {
+    fn default() -> Self {
+        Self {
+            lost: None,
+            next: None,
+            pause: openfader_transport::Backoff::new(
+                Duration::from_secs(2),
+                Duration::from_secs(30),
+            ),
+        }
+    }
+}
+
 impl Engine {
     /// Do `work` and read the sample rate at the same time. The rate is `None`
     /// when it did not come within `grace` after the end of `work`.
@@ -356,7 +385,16 @@ impl Engine {
             {
                 break;
             }
-            tokio::time::sleep(LINK_CHECK_PAUSE).await;
+            let epoch = self.connection_generation();
+            let (answers, ()) = tokio::join!(
+                self.mixer_answers(REVIVE_ASK_NOW),
+                tokio::time::sleep(LINK_CHECK_PAUSE)
+            );
+            if answers && self.connection_lifecycle.idle() {
+                openfader_core::diagnostic!("engine: only the session is dead; connecting again");
+                self.redial(epoch).await;
+                break;
+            }
         }
         self.checking_link.store(false, Ordering::Release);
     }
@@ -590,6 +628,62 @@ impl Engine {
             return;
         }
         openfader_core::diagnostic!("engine: another mixer answers at this address; connecting to it");
+        self.redial(epoch).await;
+    }
+
+    /// Whether the linked mixer answers a question from a new socket. Nothing
+    /// about the session in use changes.
+    async fn mixer_answers(&self, budget: Duration) -> bool {
+        let ip = self.link.read().unwrap().ip.parse::<IpAddr>();
+        let Ok(ip) = ip else {
+            return false;
+        };
+        let drv = self.active_drv();
+        let asked = tokio::time::timeout(budget, drv.identify(ip, budget)).await;
+        matches!(asked, Ok(Some(_)))
+    }
+
+    /// A session does not survive everything: its socket keeps the address that
+    /// this device had when it was opened, and a closed connection stays
+    /// closed. When the mixer answers and the session does not, open a new one.
+    /// This never gives up, and needs no client to ask for it.
+    pub(super) async fn revive_link(&self, revival: &mut Revival) {
+        if self.reads_suspended.load(Ordering::Acquire) || !self.connection_lifecycle.idle() {
+            return;
+        }
+        let epoch = self.connection_generation();
+        let link = self.link.read().unwrap().clone();
+        if link.state != "reconnecting"
+            || link.offline
+            || link.ip.is_empty()
+            || !self.active_drv().is_hardware()
+        {
+            *revival = Revival::default();
+            return;
+        }
+        let now = Instant::now();
+        let lost = *revival.lost.get_or_insert(now);
+        if revival.next.is_some_and(|at| now < at) {
+            return;
+        }
+        let answers = if link.ip.parse::<IpAddr>().is_ok() {
+            self.mixer_answers(REVIVE_ASK).await
+        } else {
+            now.duration_since(lost) >= REVIVE_BLIND
+        };
+        if !answers || !self.connection_lifecycle.idle() {
+            return;
+        }
+        openfader_core::diagnostic!("engine: the mixer is back but the session is not; connecting again");
+        self.redial(epoch).await;
+        if self.link.read().unwrap().state == "reconnecting" {
+            revival.next = Some(Instant::now() + revival.pause.next_delay());
+        }
+    }
+
+    /// A full connect to the linked address, unless the connection is another
+    /// one by now.
+    async fn redial(&self, epoch: u64) {
         self.run_connection_intent(async {
             let _session = self.command_session.write().await;
             if self.connection_generation() != epoch {
@@ -615,7 +709,7 @@ impl Engine {
                 Err(error) => Err(error),
             };
             if let Err(error) = result {
-                openfader_core::diagnostic!("engine: connect to the new mixer failed: {error:#}");
+                openfader_core::diagnostic!("engine: connecting again failed: {error:#}");
             }
             let sync = self.sync_state.lock().unwrap();
             for event in out {
@@ -623,6 +717,40 @@ impl Engine {
             }
         })
         .await;
+    }
+
+    /// Connect to a mixer that was not there when the host started, as soon as
+    /// it answers. Ends when somebody chooses a connection meanwhile.
+    pub async fn connect_when_found(&self, driver: &str, addr: Option<&str>) {
+        if !self.known(driver) || !self.real_drv(driver).is_hardware() {
+            return;
+        }
+        let target = addr.unwrap_or_else(|| self.default_addr(driver)).to_owned();
+        let mut chosen = self.connection_lifecycle.intents();
+        loop {
+            tokio::time::sleep(LINK_INTERVAL).await;
+            let Some(ip) = Self::discovery_ip(&target).await else {
+                continue;
+            };
+            let found = self.real_drv(driver).identify(ip, REVIVE_ASK).await.is_some();
+            if self.connection_lifecycle.intents() != chosen {
+                return;
+            }
+            if !found {
+                continue;
+            }
+            let Err(error) = self.connect(driver, Some(&target)).await else {
+                return;
+            };
+            // The attempt itself is one.
+            chosen += 1;
+            if self.connection_lifecycle.intents() != chosen {
+                return;
+            }
+            openfader_core::diagnostic!(
+                "engine: the mixer answered but the connect failed: {error:#}"
+            );
+        }
     }
 
     /// Give the listed device at this address the model that answered there.
