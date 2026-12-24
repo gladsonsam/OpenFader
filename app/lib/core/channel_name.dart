@@ -98,7 +98,10 @@ class ChannelAssignmentChoice {
 /// A matching state observation is not a correlated command receipt.
 class ChannelAssignmentResult {
   final String? error;
-  const ChannelAssignmentResult(this.error);
+
+  /// The mixer itself said so, not only the engine that sent it.
+  final bool verified;
+  const ChannelAssignmentResult(this.error, {this.verified = false});
 }
 
 typedef ChannelLinkChange = ({

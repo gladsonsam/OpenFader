@@ -496,7 +496,7 @@ class _NameEditorState extends State<_NameEditor> {
       final result = await widget.store
           .assignChannel(widget.target, id, value, expected: expected);
       _report(result.error,
-          'Assignment matches your choice. Mixer confirmation is unavailable.');
+          result.verified ? 'Assignment changed' : 'Assignment sent to mixer');
     });
     if (mounted) {
       setState(() {
