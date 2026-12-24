@@ -178,12 +178,13 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     }
   }
 
-  /// Where the keys want the take to play, until the recorder is there.
+  /// Where the user wants the take to play, until the recorder is there.
   double? _seekTo;
   Object? _seekTake;
   bool _seeking = false;
 
-  /// Keys come faster than the recorder answers: only the last place counts.
+  /// Taps and keys come faster than the recorder answers: only the last place
+  /// counts.
   Future<void> _sendSeek() async {
     final state = widget.store.state;
     if (_seekTo != null &&
@@ -211,10 +212,15 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     }
   }
 
-  /// [at] and [frames] are frames of the take.
-  void _seekByKey(double at, double frames) {
+  /// [at] and [frames] are frames of the take. With a loop everything beside
+  /// it plays from its start.
+  void _seek(double at, double frames) {
     if (!widget.store.connected) return;
-    final to = at.clamp(0.0, frames);
+    var to = at.clamp(0.0, frames);
+    if ((widget.loopStartFrame, widget.loopEndFrame)
+        case (final start?, final end?) when to < start || to >= end) {
+      to = start.toDouble();
+    }
     setState(() {
       _seekTo = to;
       _seekTake = widget.store.state['selected_take_id'];
@@ -225,6 +231,20 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
       if (x < _offset || x > _offset + _view) _place(_zoom, x - _view / 2);
     }
     _sendSeek();
+  }
+
+  /// Home and End. The end of a loop is its last second, which leads on to its
+  /// start.
+  void _seekEnd(bool last, double frames, double rate) {
+    final start = widget.loopStartFrame, end = widget.loopEndFrame;
+    _seek(
+      !last
+          ? 0
+          : start == null || end == null
+          ? frames
+          : math.max(start.toDouble(), end - rate),
+      frames,
+    );
   }
 
   static String _clock(double seconds) {
@@ -896,13 +916,11 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     _head = recording || prepared && s['transport'] == 'playing'
         ? current / frames
         : null;
-    final enabled = widget.store.connected && !widget.store.pending;
-    final canSeek = enabled && prepared && caps['seek'] == true;
     final canLoop = widget.onLoopSelection != null;
     // Kept while the recorder is busy, or a key would lose its place.
-    final keysSeek = prepared && caps['seek'] == true && !recording;
+    final canSeek = prepared && caps['seek'] == true && !recording;
     void step(double seconds) =>
-        _seekByKey((_seekTo ?? current) + seconds * rate, frames);
+        _seek((_seekTo ?? current) + seconds * rate, frames);
     return LayoutBuilder(
       builder: (context, arrangementConstraints) {
         final labelWidth = RecorderArrangement.labelWidth(
@@ -1133,143 +1151,151 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                                               rulerHeight +
                                               laneHeight * laneCount,
                                           child: GestureDetector(
-                                            behavior: HitTestBehavior.opaque,
+                                            // A click of the mouse does not
+                                            // wait for a second one.
+                                            supportedDevices: {
+                                              ...PointerDeviceKind.values,
+                                            }..remove(PointerDeviceKind.mouse),
                                             onDoubleTap: () {
                                               if (!_touchNavigation) {
                                                 _setZoom(1);
                                               }
                                             },
-                                            onTapUp: canSeek
-                                                ? (d) {
-                                                    if (_touchNavigation) {
-                                                      return;
+                                            child: GestureDetector(
+                                              behavior: HitTestBehavior.opaque,
+                                              onTapUp: canSeek
+                                                  ? (d) {
+                                                      if (_touchNavigation) {
+                                                        return;
+                                                      }
+                                                      _seek(
+                                                        d.localPosition.dx /
+                                                            width *
+                                                            frames,
+                                                        frames,
+                                                      );
                                                     }
-                                                    widget.store.command(
-                                                      'seek',
-                                                      {
-                                                        'position_frames':
-                                                            (d.localPosition.dx /
-                                                                    width *
-                                                                    frames)
-                                                                .round(),
-                                                      },
-                                                    );
-                                                  }
-                                                : null,
-                                            onLongPressStart: canLoop
-                                                ? (d) {
-                                                    if (_touchNavigation) {
-                                                      return;
+                                                  : null,
+                                              onLongPressStart: canLoop
+                                                  ? (d) {
+                                                      if (_touchNavigation) {
+                                                        return;
+                                                      }
+                                                      final at =
+                                                          (d.localPosition.dx /
+                                                                  width)
+                                                              .clamp(0.0, 1.0);
+                                                      _marking.value = (at, at);
                                                     }
-                                                    final at =
+                                                  : null,
+                                              onLongPressMoveUpdate: canLoop
+                                                  ? (d) {
+                                                      if (_touchNavigation) {
+                                                        return;
+                                                      }
+                                                      final from =
+                                                          _marking.value?.$1;
+                                                      if (from == null) return;
+                                                      _marking.value = (
+                                                        from,
                                                         (d.localPosition.dx /
                                                                 width)
-                                                            .clamp(0.0, 1.0);
-                                                    _marking.value = (at, at);
-                                                  }
-                                                : null,
-                                            onLongPressMoveUpdate: canLoop
-                                                ? (d) {
-                                                    if (_touchNavigation) {
-                                                      return;
+                                                            .clamp(0.0, 1.0),
+                                                      );
                                                     }
-                                                    final from =
-                                                        _marking.value?.$1;
-                                                    if (from == null) return;
-                                                    _marking.value = (
-                                                      from,
-                                                      (d.localPosition.dx /
-                                                              width)
-                                                          .clamp(0.0, 1.0),
-                                                    );
-                                                  }
-                                                : null,
-                                            onLongPressEnd: canLoop
-                                                ? (_) {
-                                                    if (_touchNavigation) {
-                                                      return;
+                                                  : null,
+                                              onLongPressEnd: canLoop
+                                                  ? (_) {
+                                                      if (_touchNavigation) {
+                                                        return;
+                                                      }
+                                                      _markRange(width, frames);
                                                     }
-                                                    _markRange(width, frames);
-                                                  }
-                                                : null,
-                                            child: _wheelSurface(
-                                              overTimes: true,
-                                              // Each in a layer of its own:
-                                              // the waveforms cost most and
-                                              // change least.
-                                              // Only what is in view is
-                                              // drawn: a long take is many
-                                              // screens wide.
-                                              Stack(
-                                                clipBehavior: Clip.none,
-                                                children: [
-                                                  inView(
-                                                    _LanesPainter(
-                                                      palette: p,
-                                                      laneHeight: laneHeight,
-                                                      colors: colors,
-                                                      start: -scrollOffset,
-                                                      end:
-                                                          (recording
-                                                                  ? recordedFrames /
-                                                                        frames
-                                                                  : take == null
-                                                                  ? 0
-                                                                  : 1) *
-                                                              width -
-                                                          scrollOffset,
-                                                      view: viewport,
+                                                  : null,
+                                              child: _wheelSurface(
+                                                overTimes: true,
+                                                // Each in a layer of its own:
+                                                // the waveforms cost most and
+                                                // change least.
+                                                // Only what is in view is
+                                                // drawn: a long take is many
+                                                // screens wide.
+                                                Stack(
+                                                  clipBehavior: Clip.none,
+                                                  children: [
+                                                    inView(
+                                                      _LanesPainter(
+                                                        palette: p,
+                                                        laneHeight: laneHeight,
+                                                        colors: colors,
+                                                        start: -scrollOffset,
+                                                        end:
+                                                            (recording
+                                                                    ? recordedFrames /
+                                                                          frames
+                                                                    : take ==
+                                                                          null
+                                                                    ? 0
+                                                                    : 1) *
+                                                                width -
+                                                            scrollOffset,
+                                                        view: viewport,
+                                                      ),
                                                     ),
-                                                  ),
-                                                  inView(
-                                                    _TimelinePainter(
-                                                      palette: p,
-                                                      laneHeight: laneHeight,
-                                                      laneCount: laneCount,
-                                                      seconds: frames / rate,
-                                                      width: width,
-                                                      offset: scrollOffset,
-                                                      marking: _marking,
-                                                      loop: loop,
+                                                    inView(
+                                                      _TimelinePainter(
+                                                        palette: p,
+                                                        laneHeight: laneHeight,
+                                                        laneCount: laneCount,
+                                                        seconds: frames / rate,
+                                                        width: width,
+                                                        offset: scrollOffset,
+                                                        marking: _marking,
+                                                        loop: loop,
+                                                      ),
                                                     ),
-                                                  ),
-                                                  if (_peaksRange case (
-                                                    final from,
-                                                    final to,
-                                                  ))
-                                                    Positioned(
-                                                      left:
-                                                          from / frames * width,
-                                                      width:
-                                                          (to - from) /
-                                                          frames *
-                                                          width,
-                                                      top: 0,
-                                                      bottom: 0,
-                                                      child: RepaintBoundary(
-                                                        child: CustomPaint(
-                                                          painter: _WavesPainter(
-                                                            palette: p,
-                                                            waveformGain:
-                                                                _waveformGain,
-                                                            laneHeight:
-                                                                laneHeight,
-                                                            start: from,
-                                                            end: to,
-                                                            peaks: _peaks,
-                                                            colors: colors,
+                                                    if (_peaksRange case (
+                                                      final from,
+                                                      final to,
+                                                    ))
+                                                      Positioned(
+                                                        left:
+                                                            from /
+                                                            frames *
+                                                            width,
+                                                        width:
+                                                            (to - from) /
+                                                            frames *
+                                                            width,
+                                                        top: 0,
+                                                        bottom: 0,
+                                                        child: RepaintBoundary(
+                                                          child: CustomPaint(
+                                                            painter: _WavesPainter(
+                                                              palette: p,
+                                                              waveformGain:
+                                                                  _waveformGain,
+                                                              laneHeight:
+                                                                  laneHeight,
+                                                              start: from,
+                                                              end: to,
+                                                              peaks: _peaks,
+                                                              colors: colors,
+                                                            ),
                                                           ),
                                                         ),
                                                       ),
+                                                    inView(
+                                                      _PositionPainter(
+                                                        p,
+                                                        current /
+                                                                frames *
+                                                                width -
+                                                            scrollOffset,
+                                                      ),
                                                     ),
-                                                  inView(
-                                                    _PositionPainter(
-                                                      p,
-                                                      current / frames * width -
-                                                          scrollOffset,
-                                                    ),
-                                                  ),
-                                                ],
+                                                  ],
+                                                ),
                                               ),
                                             ),
                                           ),
@@ -1351,26 +1377,26 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                             right: 0,
                             height: rulerHeight,
                             child: Semantics(
-                              slider: keysSeek,
-                              label: keysSeek ? 'Position' : null,
-                              value: keysSeek
+                              slider: canSeek,
+                              label: canSeek ? 'Position' : null,
+                              value: canSeek
                                   ? '${_clock(current / rate)} of ${_clock(frames / rate)}'
                                   : null,
-                              increasedValue: keysSeek
+                              increasedValue: canSeek
                                   ? _clock(
                                       math.min(frames, current + rate * 5) /
                                           rate,
                                     )
                                   : null,
-                              decreasedValue: keysSeek
+                              decreasedValue: canSeek
                                   ? _clock(
                                       math.max(0, current - rate * 5) / rate,
                                     )
                                   : null,
-                              onIncrease: keysSeek ? () => step(5) : null,
-                              onDecrease: keysSeek ? () => step(-5) : null,
+                              onIncrease: canSeek ? () => step(5) : null,
+                              onDecrease: canSeek ? () => step(-5) : null,
                               child: ConsoleFocus(
-                                onStep: !keysSeek
+                                onStep: !canSeek
                                     ? null
                                     : (on) {
                                         final by =
@@ -1381,10 +1407,9 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                                             : 5.0;
                                         step(on ? by : -by);
                                       },
-                                onEnd: !keysSeek
+                                onEnd: !canSeek
                                     ? null
-                                    : (last) =>
-                                          _seekByKey(last ? frames : 0, frames),
+                                    : (last) => _seekEnd(last, frames, rate),
                                 child: IgnorePointer(
                                   child: ClipRect(
                                     child: CustomPaint(
