@@ -801,6 +801,9 @@ class _MixerStripState extends State<MixerStrip> {
           ),
         ),
       );
+      // How far a strip is scrolled must not share a place with how far the
+      // list of strips is.
+      final scrollKey = PageStorageKey(('strip', ch.key));
       if (edit != null) {
         final scrolls = contentHeight > box.maxHeight;
         final locked = Stack(
@@ -843,12 +846,14 @@ class _MixerStripState extends State<MixerStrip> {
         );
         return scrolls
             ? SingleChildScrollView(
+                key: scrollKey,
                 child: SizedBox(height: contentHeight, child: locked),
               )
             : locked;
       }
       return contentHeight > box.maxHeight
           ? SingleChildScrollView(
+              key: scrollKey,
               child: SizedBox(height: contentHeight, child: content),
             )
           : content;
