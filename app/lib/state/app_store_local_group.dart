@@ -235,10 +235,11 @@ mixin _AppStoreLocalGroups
         labels[strip.key] = _mixStripLabel(strip.key);
       }
       if (linked.isNotEmpty) _localPairToken = token as String;
+      final mix = engine.strips.where((s) => s.key == destination).firstOrNull;
       return _localMenu = LocalGroupMenu(
         owner: owner,
         destination: destination,
-        title: _mixLabel(destination),
+        title: mix == null ? _mixLabel(destination) : engine.stripName(mix),
         maxMembers: limit,
         identities: Map.unmodifiable(labels),
         names: Map.unmodifiable(names),
