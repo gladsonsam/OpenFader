@@ -649,7 +649,12 @@ struct Clock {
     lowest: usize,
     window: usize,
     last_gap: Option<u64>,
+    /// Fewest frames left over since then.
+    spare: usize,
 }
+
+/// Seconds without a gap that show how much of a larger cushion is not needed.
+const CALM: u64 = 60;
 
 /// Lives in the output callback.
 pub(crate) struct Engine {
@@ -784,14 +789,19 @@ impl Engine {
         } else if ready < frames {
             clock.waiting = true;
             clock.starved = 0;
-            // Once may be chance; twice within 10 s needs a larger cushion.
-            let again = clock
-                .last_gap
-                .is_some_and(|at| self.at - at < 10 * self.rate as u64);
-            if again {
+            // Once may be chance; twice within 10 s needs a larger cushion. What
+            // was never used of it goes again: here the sound stops anyway.
+            let rate = self.rate as u64;
+            let since = clock.last_gap.map_or(u64::MAX, |at| self.at - at);
+            if since < 10 * rate {
                 let more = clock.cushion.max(frames);
                 clock.cushion = (clock.cushion + more).min(LARGEST);
+            } else if since > CALM * rate {
+                let least = if self.together { 0 } else { self.delay };
+                let unused = clock.spare.min(clock.cushion) / 2;
+                clock.cushion = (clock.cushion - unused).max(least);
             }
+            clock.spare = usize::MAX;
             clock.last_gap = Some(self.at);
             self.interrupt();
             return false;
@@ -828,7 +838,9 @@ impl Engine {
 
         // An output that missed its turn leaves frames behind for good.
         let clock = &mut self.clock;
-        clock.lowest = clock.lowest.min(self.input.slots());
+        let left = self.input.slots();
+        clock.lowest = clock.lowest.min(left);
+        clock.spare = clock.spare.min(left);
         clock.window += frames;
         if clock.window >= self.rate {
             let extra = clock.lowest.saturating_sub(clock.cushion);
@@ -1257,6 +1269,7 @@ impl LiveInserts {
                 lowest: usize::MAX,
                 window: 0,
                 last_gap: None,
+                spare: usize::MAX,
             },
             // Far from zero, so that an earlier frame always has a number.
             at: 1 << 40,
