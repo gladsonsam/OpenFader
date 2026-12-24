@@ -1637,6 +1637,12 @@ pub trait DynDriver: Send + Sync {
     fn scene_controls_available(&self) -> bool {
         false
     }
+    /// Whether an input of a scene is told by its saved name and source, and
+    /// only unlinked inputs take part. Otherwise the saved routing of the
+    /// provider and its links decide.
+    fn scene_controls_by_name(&self) -> bool {
+        false
+    }
     /// A scene control may only move to another independent input when
     /// the provider can pin its complete live selectors for every step.
     fn layer_remap_available(&self) -> bool {

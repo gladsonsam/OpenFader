@@ -3,6 +3,11 @@
 use super::*;
 use openfader_core::layer_action::{Check, Control, Readback, SceneInput, Setting, State, Step};
 
+/// How far a saved level may lie from a step of the fader, in steps.
+const OFF_STEP: f32 = 0.01;
+/// Nearer pans count as the same.
+const SAME_PAN: f32 = 0.11;
+
 /// The levels that a key can set, in dB. Off is always there too.
 const LEVELS: [f32; 10] = [-60., -40., -30., -20., -15., -12., -10., -6., -3., 0.];
 
@@ -32,11 +37,63 @@ pub(in crate::drivers) fn levels<D: GroupedInputs>(drv: &D, strip: StripId) -> V
         .collect()
 }
 
+/// The level as the mixer means it, without the tiny error of its number.
+fn clean_level<D: GroupedInputs>(drv: &D, value: f32) -> Result<Number> {
+    let value = match drv.level_steps().map(f32::from) {
+        Some(steps) => (value * steps).round() / steps,
+        None => drv.level_position((drv.level_db(value)? * 100.).round() / 100.)?,
+    };
+    number(drv, value)
+}
+
+fn clean_pan(value: f32) -> Result<Number> {
+    ensure!((-100. ..=100.).contains(&value), "Could not read a pan");
+    // Adding zero takes the sign from a rounded -0.
+    let value = (value * 10.).round() / 10. + 0.;
+    let label = match value {
+        v if v < 0. => format!("L {}", -v),
+        v if v > 0. => format!("R {v}"),
+        _ => "C".to_owned(),
+    };
+    Ok(Number { value, label })
+}
+
+/// A saved value of a scene, only where this mixer can have exactly that.
+pub(in crate::drivers) fn saved<D: GroupedInputs>(
+    drv: &D,
+    field: Control,
+    value: f32,
+) -> Option<Number> {
+    match field {
+        Control::Fader => {
+            openfader_core::validate_fader(value).ok()?;
+            let steps = drv.level_steps().map(|steps| value * f32::from(steps));
+            if steps.is_some_and(|at| (at - at.round()).abs() > OFF_STEP) {
+                return None;
+            }
+            clean_level(drv, value).ok()
+        }
+        Control::Pan => clean_pan(value).ok(),
+        Control::Mute => None,
+    }
+}
+
+/// An unlinked input. Its name and source are compared apart from this.
+pub(in crate::drivers) fn scene_input() -> SceneInput {
+    SceneInput {
+        pair: None,
+        selectors: BTreeMap::new(),
+    }
+}
+
 async fn setting<D: GroupedInputs>(drv: &D, strip: StripId, field: Control) -> Result<Setting> {
     Ok(match field {
         Control::Mute => Setting::Mute(flag(drv, strip, "mute").await?),
-        Control::Fader => Setting::Fader(number(drv, level(drv, strip).await?)?),
-        Control::Pan => anyhow::bail!("Pan is not available here"),
+        Control::Fader => Setting::Fader(clean_level(drv, level(drv, strip).await?)?),
+        Control::Pan => match drv.get_param(strip, "pan").await? {
+            ParamValue::Float(value) => Setting::Pan(clean_pan(value)?),
+            _ => anyhow::bail!("Could not read a pan"),
+        },
     })
 }
 
@@ -73,6 +130,7 @@ async fn read<D: GroupedInputs>(drv: &D, strip: StripId, field: Control) -> Resu
 fn agrees<D: GroupedInputs>(drv: &D, a: &Setting, b: &Setting) -> bool {
     match (a, b) {
         (Setting::Fader(a), Setting::Fader(b)) => same_level(drv, a.value, b.value),
+        (Setting::Pan(a), Setting::Pan(b)) => (a.value - b.value).abs() <= SAME_PAN,
         (a, b) => a == b,
     }
 }
@@ -119,7 +177,11 @@ pub(in crate::drivers) async fn controls<D: GroupedInputs>(
     step: Option<Step<'_>>,
     check: Check<'_>,
 ) -> Result<Vec<Readback>> {
-    ensure!(scene.is_none(), "Choose the whole scene");
+    let pan = fields.contains(&Control::Pan);
+    ensure!(
+        scene.map_or(!pan, |rows| rows.iter().all(|row| row.pair.is_none())),
+        "Select unlinked inputs"
+    );
     ensure!(
         !strips.is_empty()
             && fields.len() == strips.len()
@@ -143,7 +205,7 @@ pub(in crate::drivers) async fn controls<D: GroupedInputs>(
     if was == step.desired {
         return Ok(before);
     }
-    if let Setting::Fader(level) = step.desired {
+    if let (Setting::Fader(level), None) = (step.desired, scene) {
         ensure!(levels(drv, strip).contains(level), "Level unavailable");
     }
     let field = step.desired.control();

@@ -98,7 +98,95 @@ pub(super) fn resolve(req: &Request, saved: &BTreeMap<String, Saved>) -> Result<
     Ok(actions)
 }
 
+/// What a scene has for one input. None without its source.
+fn saved_row(
+    provider: &dyn crate::drivers::DynDriver,
+    policy: &Policy,
+    strip: StripId,
+    saved: &StoredStrip,
+    scope: SceneInput,
+) -> Option<Saved> {
+    let source = saved.params.get("source").and_then(Value::as_str);
+    let pan = saved.params.get("pan").and_then(Value::as_f64);
+    Some(Saved {
+        name: saved.name.clone(),
+        source: source.filter(|v| !v.is_empty())?.to_owned(),
+        muted: Some(saved.mute),
+        partner: None,
+        shared: scope
+            .pair
+            .as_ref()
+            .map(|pair| pair.shared.clone())
+            .unwrap_or_default(),
+        scope,
+        fader: provider
+            .layer_scene_number(Control::Fader, saved.fader)
+            .filter(|v| policy.allow_fader(strip, v.value).is_ok()),
+        pan: pan
+            .and_then(|v| provider.layer_scene_number(Control::Pan, v as f32))
+            .filter(|_| policy.allow_strip(strip).is_ok()),
+    })
+}
+
 impl Engine {
+    /// The unlinked inputs of a scene from this kind of mixer. The review
+    /// compares the saved name and source with what the mixer has now.
+    async fn named_inputs(
+        &self,
+        provider: &dyn crate::drivers::DynDriver,
+        driver: &str,
+        scene: &StoredScene,
+        allowed: &BTreeMap<String, StripId>,
+        policy: &Policy,
+    ) -> Result<BTreeMap<String, Saved>> {
+        let topo = provider.topology();
+        let here = |saved: &StoredStrip| {
+            let key = saved.key.as_deref();
+            key.and_then(|key| openfader_core::strip_index_for_key(&topo, key))
+                == Some(usize::from(saved.strip))
+        };
+        let elsewhere = scene
+            .link_settings
+            .as_ref()
+            .is_some_and(|links| links.provider != driver);
+        ensure!(
+            !elsewhere && scene.strips.iter().all(here),
+            "This scene was saved on another kind of mixer"
+        );
+        if allowed.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let inputs = |strip: &&StoredStrip| allowed.values().any(|id| id.0 == strip.strip);
+        ensure!(
+            scene
+                .strips
+                .iter()
+                .filter(inputs)
+                .any(|strip| strip.params.contains_key("source")),
+            "This scene is from an older version. Save it again to use this"
+        );
+        let strips: Vec<_> = allowed.values().copied().collect();
+        let unlinked = provider.independent_layer_inputs(&strips).await?;
+        let pairs = provider.stereo_pairs();
+        let mut choices = BTreeMap::new();
+        for (key, &strip) in allowed {
+            let mut rows = scene.strips.iter().filter(|row| row.strip == strip.0);
+            let (Some(saved), None) = (rows.next(), rows.next()) else {
+                continue;
+            };
+            if !unlinked.contains(&strip)
+                || !remap::saved_independent(strip, &pairs, &scene.strips, &topo)
+            {
+                continue;
+            }
+            let scope = provider.layer_remap_scope(strip).await?;
+            if let Some(row) = saved_row(provider, policy, strip, saved, scope) {
+                choices.insert(key.clone(), row);
+            }
+        }
+        Ok(choices)
+    }
+
     pub(super) fn layer_scene_access(&self, writer: &str, scene: &LayerScene) -> Result<()> {
         self.policy_of(writer).allow_recall()?;
         ensure!(
@@ -145,6 +233,14 @@ impl Engine {
         }
         .ok_or_else(|| anyhow!("Choose a current, full OpenFader scene"))?;
         let provider = self.drv(driver);
+        let policy_of = || self.policy_of(writer);
+        if provider.scene_controls_by_name() {
+            let rows = self
+                .named_inputs(provider.as_ref(), driver, &scene, allowed, &policy_of())
+                .await?;
+            self.layer_scene_access(writer, target)?;
+            return Ok(rows);
+        }
         let settings = scene
             .link_settings
             .as_ref()
@@ -183,7 +279,7 @@ impl Engine {
             .layer_scene_links(&strips, &settings.settings)
             .await?;
         self.layer_scene_access(writer, target)?;
-        let policy = self.policy_of(writer);
+        let policy = policy_of();
         let mut choices = BTreeMap::new();
         for (key, strip) in allowed {
             let Some(pair) = links.get(strip) else {
@@ -239,43 +335,17 @@ impl Engine {
             }) {
                 continue;
             }
-            let Some(source) = saved
-                .params
-                .get("source")
-                .and_then(Value::as_str)
-                .filter(|v| !v.is_empty())
-            else {
-                continue;
+            let scope = SceneInput {
+                pair: pair.clone(),
+                selectors: routes[&strip.0]
+                    .iter()
+                    .map(|route| (route.target, route.desired))
+                    .collect(),
             };
-            choices.insert(
-                key.clone(),
-                Saved {
-                    name: saved.name.clone(),
-                    source: source.to_owned(),
-                    muted: Some(saved.mute),
-                    partner,
-                    shared: pair
-                        .as_ref()
-                        .map(|pair| pair.shared.clone())
-                        .unwrap_or_default(),
-                    scope: SceneInput {
-                        pair: pair.clone(),
-                        selectors: routes[&strip.0]
-                            .iter()
-                            .map(|route| (route.target, route.desired))
-                            .collect(),
-                    },
-                    fader: provider
-                        .layer_scene_number(Control::Fader, saved.fader)
-                        .filter(|v| policy.allow_fader(*strip, v.value).is_ok()),
-                    pan: saved
-                        .params
-                        .get("pan")
-                        .and_then(Value::as_f64)
-                        .and_then(|v| provider.layer_scene_number(Control::Pan, v as f32))
-                        .filter(|_| policy.allow_strip(*strip).is_ok()),
-                },
-            );
+            let row = saved_row(provider.as_ref(), &policy, *strip, saved, scope);
+            if let Some(row) = row {
+                choices.insert(key.clone(), Saved { partner, ..row });
+            }
         }
         // Keep each field only if its complete physical scope is eligible.
         // Unlike paired pan, a shared fader or mute must have one target.
