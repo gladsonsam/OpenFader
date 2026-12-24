@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import '../core/mixer_file.dart';
+import '../core/model_names.dart';
 import '../core/plain_error.dart';
 import '../core/native_library.dart';
 import '../core/native_library_store.dart';
@@ -283,7 +284,7 @@ mixin ShellNativeLibrary on ShellStoreAdapter {
     final now = DateTime.now().toString();
     return MixerFile.save(
       document,
-      '${mixer.name.trim().isEmpty ? mixer.model : mixer.name} '
+      '${mixer.name.trim().isEmpty ? ModelNames.of(mixer.model) : mixer.name} '
       '${kind.label}${slot == null ? '' : ' $slot'} '
       '${now.substring(0, 10)} ${now.substring(11, 16).replaceAll(':', '.')}',
     );
@@ -382,7 +383,7 @@ mixin ShellNativeLibrary on ShellStoreAdapter {
       id: '${now.microsecondsSinceEpoch}',
       driver: mixer.driver,
       model: mixer.model,
-      mixer: mixer.name.trim().isEmpty ? mixer.model : mixer.name,
+      mixer: mixer.name.trim().isEmpty ? ModelNames.of(mixer.model) : mixer.name,
       file: file,
       savedAt: now.millisecondsSinceEpoch,
       document: present,

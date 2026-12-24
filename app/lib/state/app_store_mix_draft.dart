@@ -712,8 +712,9 @@ mixin _AppStoreMixDrafts
       case 'rebase':
         final owner = request.owner;
         final names = [
-          owner.model,
-          if (owner.deskName.trim().isNotEmpty && owner.deskName != owner.model)
+          ModelNames.of(owner.model),
+          if (owner.deskName.trim().isNotEmpty &&
+              owner.deskName != ModelNames.of(owner.model))
             owner.deskName,
           owner.address,
         ];

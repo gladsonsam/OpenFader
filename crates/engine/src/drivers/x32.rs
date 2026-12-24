@@ -75,6 +75,9 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
     fn claims_device(&self, id: &str, model: &str) -> bool {
         id.starts_with("x32-") || openfader_proto_x32::models::facts(model).is_some()
     }
+    fn model_name(&self, model: &str) -> String {
+        openfader_proto_x32::models::facts(model).map_or_else(|| model.to_string(), |facts| facts.label.to_string())
+    }
     fn display_name(&self, model: &str) -> String {
         openfader_proto_x32::models::display_name(model)
     }

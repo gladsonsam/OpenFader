@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart'
 
 import 'channel_views.dart' show FaderQuantization;
 import 'fader_law.dart';
+import 'model_names.dart';
 import 'plain_error.dart';
 
 part 'mix_draft_rebase.dart';
@@ -256,7 +257,7 @@ class MixDraft {
 
   String get sourceLabel {
     final when = DateTime.fromMillisecondsSinceEpoch(capturedAt);
-    return '${grid.driver == 'sim' ? 'Offline' : grid.model} · ${when.toString().substring(0, 16)}';
+    return '${grid.driver == 'sim' ? 'Offline' : ModelNames.of(grid.model)} · ${when.toString().substring(0, 16)}';
   }
 
   static List<MixDraftInput> unavailable(Map result, MixDraftGrid grid) {

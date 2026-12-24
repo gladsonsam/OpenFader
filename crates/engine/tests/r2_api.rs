@@ -118,6 +118,7 @@ impl openfader_engine::engine::DeviceScanner for FakeScanner {
                         id,
                         name,
                         model,
+                        model_name: String::new(),
                         ip,
                         kind,
                         state: "available".to_string(),
