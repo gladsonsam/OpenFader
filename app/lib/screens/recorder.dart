@@ -7,6 +7,7 @@ import '../core/plain_error.dart';
 import '../core/recorder_error.dart';
 import '../widgets/inline_feedback.dart';
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -1579,9 +1580,43 @@ class _RecorderPageState extends State<RecorderPage> {
         : recorderOutdated;
   }
 
+  /// Waits for what was asked for just before, such as another position. False
+  /// when that takes too long.
+  Future<bool> _whenFree() async {
+    final asked = store;
+    final waited = Stopwatch()..start();
+    const limit = Duration(seconds: 2);
+    // Each answer can be followed by the next thing that was asked for.
+    while (asked.pending && waited.elapsed < limit) {
+      final free = Completer<void>();
+      void look() {
+        if (!asked.pending && !free.isCompleted) free.complete();
+      }
+
+      asked.addListener(look);
+      await free.future.timeout(limit - waited.elapsed, onTimeout: () {});
+      asked.removeListener(look);
+    }
+    return mounted && identical(asked, store) && !asked.pending;
+  }
+
+  /// The space bar was pressed and waits. Once more takes it back.
+  bool _spaceWaits = false;
+
   /// For the space bar, which starts nothing: only a take that is loaded, and
   /// never beside a recording.
-  void _pauseOrResume() {
+  Future<void> _pauseOrResume() async {
+    if (_spaceWaits) {
+      _spaceWaits = false;
+      return;
+    }
+    if (store.pending) {
+      _spaceWaits = true;
+      final free = await _whenFree();
+      if (!_spaceWaits) return;
+      _spaceWaits = false;
+      if (!free) return;
+    }
     final s = store.state;
     if (!mounted ||
         !store.connected ||
@@ -2089,7 +2124,7 @@ class _RecorderPageState extends State<RecorderPage> {
       keep(range);
       return;
     }
-    if (store.pending || !store.connected || !store.canOperate) return;
+    if (!await _whenFree() || !store.connected || !store.canOperate) return;
     final before = store.ranges[id], off = store.rangesOff.contains(id);
     keep(range);
     await _repeat(range, frames);
@@ -2098,9 +2133,9 @@ class _RecorderPageState extends State<RecorderPage> {
 
   /// Plays past the marked part, or repeats it again. It stays marked.
   Future<void> _toggleLoop(String id) async {
+    if (!await _whenFree()) return;
     final range = store.ranges[id];
     if (range == null ||
-        store.pending ||
         !store.connected ||
         !store.canOperate) {
       return;

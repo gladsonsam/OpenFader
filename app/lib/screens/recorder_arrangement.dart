@@ -1892,7 +1892,7 @@ class _TimelinePainter extends CustomPainter {
       if (ruler) {
         canvas.drawRect(
           Rect.fromLTRB(part.left, size.height - 12, part.right, size.height),
-          Paint()..color = on ? palette.accent : palette.mutedText,
+          Paint()..color = on ? palette.accent : palette.lineCtl,
         );
       }
       if (on) canvas.drawRect(part, Paint()..color = palette.selectionFill);
