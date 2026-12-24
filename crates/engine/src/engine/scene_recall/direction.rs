@@ -10,6 +10,17 @@ const DB: f32 = 0.1;
 /// How long a mixer may take to tell the levels, if only their order needs them.
 const TOLD: Duration = Duration::from_secs(2);
 
+/// How long a mixer may stay silent before the comparison ends. Every read
+/// left over would wait for its own answer, and there are thousands.
+const GONE: Duration = Duration::from_secs(3);
+
+/// Ends when the mixer has not answered for that long.
+async fn gone(drv: &dyn DynDriver) {
+    while drv.silent_for() < GONE {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
 /// Settings of a scene that make a channel quieter or louder.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Way {
@@ -127,7 +138,10 @@ impl Engine {
             }));
         }
         let read: Vec<Option<((u16, String), ParamValue)>> = if reviews {
-            futures::future::join_all(reads).await
+            tokio::select! {
+                read = futures::future::join_all(reads) => read,
+                () = gone(drv) => anyhow::bail!("The mixer does not answer: timed out"),
+            }
         } else {
             let most = self.load_inflight(driver).max(1);
             let until = tokio::time::Instant::now() + TOLD;
