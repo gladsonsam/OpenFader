@@ -460,6 +460,8 @@ class NativeLibraryPanel extends StatelessWidget with _SlotActions {
     MixerFileBackup backup,
     String label,
   ) => _file(context, () async {
+    // The one that is open now, whatever comes while this is read.
+    final mixer = store.writableMixer();
     final ok = await showConsoleConfirmation(
       context,
       title: 'Put these settings back?',
@@ -468,7 +470,7 @@ class NativeLibraryPanel extends StatelessWidget with _SlotActions {
           'mixer, also what was changed since.',
       confirmLabel: 'Put back',
     );
-    return ok ? store.putBackMixerFile(backup) : null;
+    return ok ? store.putBackMixerFile(backup, mixer) : null;
   });
 
   /// Integer-argument prompt driven by a provider-described copy form.
