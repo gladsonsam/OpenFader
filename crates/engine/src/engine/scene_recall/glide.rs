@@ -34,6 +34,8 @@ pub(in crate::engine) struct Row {
 #[derive(Default)]
 struct State {
     hand: Hand,
+    /// How often a hand moved the fader.
+    moves: usize,
     shown: Option<Instant>,
 }
 
@@ -72,7 +74,13 @@ impl Row {
     }
 
     fn take(&self, seen: Option<f32>) {
-        self.state.lock().unwrap().hand.take(seen);
+        let mut state = self.state.lock().unwrap();
+        state.hand.take(seen);
+        state.moves += 1;
+    }
+
+    fn moves(&self) -> usize {
+        self.state.lock().unwrap().moves
     }
 
     fn sends(&self, value: f32) -> bool {
@@ -84,7 +92,9 @@ impl Row {
     }
 
     fn moved(&self, value: f32) {
-        self.state.lock().unwrap().hand.moved(value);
+        let mut state = self.state.lock().unwrap();
+        state.hand.moved(value);
+        state.moves += 1;
     }
 
     fn rests(&self) -> Option<f32> {
@@ -507,7 +517,10 @@ impl Engine {
         check: &(dyn Fn() -> anyhow::Result<()> + Send + Sync),
     ) -> anyhow::Result<()> {
         for row in glide.rows.values() {
+            let moves = row.moves();
             let Some(seen) = row.rests() else { continue };
+            // A command of this app waits for this, and has the last word.
+            let _writing = row.writing.lock().await;
             let strip = StripId(row.strip);
             let Ok(now) = drv.get_fader(strip).await else {
                 continue;
@@ -516,13 +529,21 @@ impl Engine {
                 continue;
             }
             check()?;
+            if row.moves() != moves {
+                // It moved on.
+                continue;
+            }
             let put_back = if row.guarded {
                 drv.set_param_guarded_checked(
                     strip,
                     "fader",
                     ParamValue::Float(seen),
                     &BTreeMap::new(),
-                    &|_| check(),
+                    &|_| {
+                        check()?;
+                        anyhow::ensure!(row.moves() == moves, "Fader taken");
+                        Ok(())
+                    },
                 )
                 .await
             } else {
