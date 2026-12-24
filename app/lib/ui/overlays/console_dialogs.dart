@@ -92,7 +92,8 @@ class ConsoleDialog extends StatelessWidget {
                 ),
               ),
             ),
-      actions: actions,
+      // An empty bar still takes room.
+      actions: actions.isEmpty ? null : actions,
       // Keep standard action spacing when the action bar stacks on narrow
       // screens; Material's default overflow spacing is zero.
       actionsOverflowButtonSpacing: AppDesign.spaceSm,

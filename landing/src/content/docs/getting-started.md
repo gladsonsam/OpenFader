@@ -36,7 +36,7 @@ The app opens on the Connections screen and starts looking for mixers straight a
 
 ![The Connections screen](/screenshots/ipad-2026-11-07/start-connections-framed.png)
 
-1. Tap **Search** beside **Mixers found** if your mixer is not listed yet. On Android, allow the Nearby Wi-Fi devices permission when asked (older Android versions ask for Location).
+1. Tap **Discover** if your mixer is not listed yet. On Android, allow the Nearby Wi-Fi devices permission when asked (older Android versions ask for Location).
 2. Tap **Connect** next to your mixer.
 3. The mixer opens when the connection is ready. If it does not, tap **Open mixer**.
 
@@ -53,9 +53,9 @@ You can change the layout later. See [Edit mixer](/docs/mixing#edit-mixer).
 
 ### Add a mixer by IP address
 
-If your mixer does not show up, use **Connect by address**. The mixer shows its IP address in its own network settings.
+If your mixer does not show up, add it by its address. The mixer shows its IP address in its own network settings.
 
-1. Tap **Add mixer**.
+1. Tap **Add manually**.
 2. Enter the **Address**. A join link works too.
 3. Choose the **Type**, or leave it on **Automatic**.
 4. Tap **Connect**.
@@ -121,13 +121,13 @@ Tapping **Disconnect** stops the app from reconnecting to that mixer at the next
 
 ## Try it without a mixer
 
-Tap **Work offline** under **Without a mixer** on the Connections screen. You get a simulated mixer with moving meters, so you can learn the app or plan a layout before the gig.
+Tap **Work offline** at the bottom of the start screen. You get a simulated mixer with moving meters, so you can learn the app or plan a layout before the gig.
 
 Nothing you change there reaches a real mixer.
 
 To connect to a real mixer afterwards, tap **Settings**, then **Connections**.
 
-To set up a show at home and put it on your mixer later, tap **Prepare a show**. See [Preparing a show](/docs/scenes#preparing-a-show).
+To set up a show at home and put it on your mixer later, tap **More** on the start screen, then **Prepare a show**. See [Preparing a show](/docs/scenes#preparing-a-show).
 
 ## If it cannot find your mixer
 

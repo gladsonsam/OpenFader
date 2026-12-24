@@ -68,7 +68,7 @@ Set up names, levels and processing at home, then put them on your mixer at the 
 
 ### At home
 
-1. On the Connections screen, tap **Prepare a show** under **Without a mixer**.
+1. On the start screen, tap **More**, then **Prepare a show**.
 2. Choose your mixer. The menu lists the models this works for.
 3. If a show for this model exists, tap **Continue**, or **Start over** to delete it and begin again.
 4. Set up the mixer as usual.
