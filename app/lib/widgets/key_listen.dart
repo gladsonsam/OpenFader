@@ -48,6 +48,10 @@ class _KeyListenButtonState extends State<KeyListenButton>
       _owned = null;
       _wanted = false;
     }
+    // It went off, so what comes on after this is not ours.
+    if (!_busy && oldWidget.control.value == 1 && widget.control.value == 0) {
+      _failed = false;
+    }
   }
 
   @override
@@ -133,17 +137,25 @@ class _KeyListenButtonState extends State<KeyListenButton>
     final active = row.value == 1;
     final canTap =
         !_busy &&
-        (!active || row == _owned) &&
+        (!active || row == _owned || _failed) &&
         _store.destinationControlIsCurrent(row);
     final palette = ConsolePalette.of(context);
     final hint = _failed
-        ? 'Check key listen on the mixer'
+        ? active
+              ? 'Turn key listen off'
+              : 'Check key listen on the mixer'
         : active && row != _owned && !_busy
         ? 'Listening on another device'
         : !canTap && !_busy
         ? 'Key listen'
         : 'Listen to ${row.label.toLowerCase()}';
-    void toggle() => active ? _stop() : unawaited(_start());
+    void toggle() {
+      if (!active) return unawaited(_start());
+      // The answer to the last change was lost, so this can be ours.
+      if (_failed) _owned = row;
+      _stop();
+    }
+
     return Semantics(
       button: true,
       label: hint,

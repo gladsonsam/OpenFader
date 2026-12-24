@@ -891,6 +891,15 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
                   ..onLongPressUp = _release
                   ..onLongPressCancel = _release,
               ),
+          // Shorter than that is a short hold, not nothing.
+          TapGestureRecognizer:
+              GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
+                TapGestureRecognizer.new,
+                (recognizer) => recognizer.onTap = () {
+                  _press();
+                  _release();
+                },
+              ),
         },
         child: ExcludeFocus(child: IgnorePointer(child: key)),
       ),),
@@ -1235,7 +1244,16 @@ Future<void> showButtonSteps(
       final button = !edit.active
           ? null
           : edit.buttonsAt(place).where((other) => other.id == id).firstOrNull;
-      if (button == null) return const SizedBox.shrink();
+      if (button == null) {
+        // Nothing is left to show, so the page under it takes taps again.
+        final route = ModalRoute.of(context);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (context.mounted && route?.isCurrent == true) {
+            Navigator.pop(context);
+          }
+        });
+        return const SizedBox.shrink();
+      }
       final steps = button.steps;
       void put(List<ButtonAction> next) => edit.changeButton(
         place,

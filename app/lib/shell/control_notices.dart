@@ -174,10 +174,12 @@ class _ControlNoticesState extends State<ControlNotices> {
           problem: true,
         );
 
-  void _show(ConsoleNotice notice) =>
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) showConsoleNotice(context, notice);
-      });
+  void _show(ConsoleNotice notice) => WidgetsBinding.instance
+    ..addPostFrameCallback((_) {
+      if (mounted) showConsoleNotice(context, notice);
+    })
+    // Nothing else may ask for a frame on a page that stands still.
+    ..ensureVisualUpdate();
 
   @override
   Widget build(BuildContext context) => widget.child;
