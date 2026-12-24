@@ -57,6 +57,10 @@ abstract class RecorderStore extends ChangeNotifier {
 
   /// The computer that records and plays, when it is not this one.
   String? get recorderComputer => null;
+
+  /// The part of a take that was marked, as its first frame and the one after
+  /// its last. It repeats while the take plays, and is kept until the app quits.
+  final Map<String, (int, int)> ranges = {};
   Map<String, dynamic> get state;
 
   /// Fires when only levels and positions in [state] moved. The store itself
@@ -619,8 +623,6 @@ class _RecorderPageState extends State<RecorderPage> {
   bool _startingRecord = false, _stoppingRecord = false;
   String? _startingId;
   bool _cancelledStart = false;
-  int? _loopStart, _loopEnd;
-  Object? _loopTake;
   String? _previewTakeId;
   bool _startingPlay = false;
   bool _enlargeWaveforms = false;
@@ -736,7 +738,6 @@ class _RecorderPageState extends State<RecorderPage> {
       if (_canPrepare) {
         _previewTakeId = id;
         _draftId = _draftName = _draftDeviceId = null;
-        _forgetLoop();
       }
       _importNames = {..._importNames, id: name};
     });
@@ -777,11 +778,6 @@ class _RecorderPageState extends State<RecorderPage> {
       _feedback.clear();
       _problem.show(text);
     }
-  }
-
-  void _forgetLoop() {
-    _loopStart = _loopEnd = null;
-    _loopTake = null;
   }
 
   bool _takeAvailable(String id) =>
@@ -1423,6 +1419,7 @@ class _RecorderPageState extends State<RecorderPage> {
     if (mounted && store.error == null && computer != null) {
       _snapshotMessage('Playing on $computer.');
     }
+    await _repeatMarked(takeId);
   }
 
   /// False once the recorder computer says that it cannot play takes.
@@ -1582,6 +1579,7 @@ class _RecorderPageState extends State<RecorderPage> {
           }
         }
         await store.command('enter_soundcheck', args);
+        await _repeatMarked(takeId);
       } else {
         if (listens) {
           var listen = true;
@@ -1696,6 +1694,7 @@ class _RecorderPageState extends State<RecorderPage> {
           } catch (_) {
             _fail('Playing. This mapping could not be saved on this device.');
           }
+          await _repeatMarked(takeId);
         }
       }
     } catch (error) {
@@ -1793,7 +1792,6 @@ class _RecorderPageState extends State<RecorderPage> {
       _draftName = draft.name;
       _draftDeviceId = draft.deviceId;
       _previewTakeId = null;
-      _forgetLoop();
     });
   }
 
@@ -1824,7 +1822,6 @@ class _RecorderPageState extends State<RecorderPage> {
       _draftId = id;
       _draftName = name;
       _draftDeviceId = deviceId;
-      _forgetLoop();
     });
     await store.command('start_recording', {'take_id': id, 'name': name});
     if (!mounted) return;
@@ -1904,7 +1901,7 @@ class _RecorderPageState extends State<RecorderPage> {
   }
 
   Future<void> _setLoop(Map<String, dynamic> take) async {
-    final id = take['id'];
+    final id = take['id'] as String;
     final frames = (take['duration_frames'] as num?)?.toInt() ?? 0;
     final rate = (take['sample_rate'] as num?)?.toDouble() ?? 0;
     if (frames <= 0 || rate <= 0) return;
@@ -1913,29 +1910,49 @@ class _RecorderPageState extends State<RecorderPage> {
       builder: (_) => _LoopDialog(
         frames: frames,
         rate: rate,
-        start: _loopTake == id ? _loopStart : null,
-        end: _loopTake == id ? _loopEnd : null,
+        start: store.ranges[id]?.$1,
+        end: store.ranges[id]?.$2,
       ),
     );
-    if (range == null ||
-        !store.connected ||
-        store.pending ||
-        store.state['selected_take_id'] != id ||
-        (store.state['capabilities'] as Map?)?['loop'] != true) {
+    if (range == null || !mounted || !_takeAvailable(id)) return;
+    await _keepRange(id, (range[0], range[1]), frames);
+  }
+
+  /// Marks [range] of a take with [frames], or nothing of it. A take that is
+  /// loaded repeats it at once, any other one when it is played.
+  Future<void> _keepRange(String id, (int, int)? range, int frames) async {
+    void keep((int, int)? value) => setState(
+      () => value == null ? store.ranges.remove(id) : store.ranges[id] = value,
+    );
+    if (!_loaded(id)) {
+      keep(range);
       return;
     }
-    await store.command('set_loop', {
-      'start_frame': range[0],
-      'end_frame': range[1],
-      'enabled': true,
-    });
-    if (mounted && store.error == null) {
-      setState(() {
-        _loopStart = range[0];
-        _loopEnd = range[1];
-        _loopTake = id;
+    if (store.pending || !store.connected || !store.canOperate) return;
+    final before = store.ranges[id];
+    keep(range);
+    await _repeat(range, frames);
+    if (mounted && store.error != null) keep(before);
+  }
+
+  bool _loaded(String id) =>
+      store.state['input_mode'] == 'soundcheck' &&
+      store.state['selected_take_id'] == id;
+
+  Future<void> _repeat((int, int)? range, int frames) =>
+      store.command('set_loop', {
+        'start_frame': range?.$1 ?? 0,
+        'end_frame': range?.$2 ?? frames,
+        'enabled': range != null,
       });
+
+  /// Once a take is loaded, only what was marked of it plays.
+  Future<void> _repeatMarked(String id) async {
+    final range = store.ranges[id];
+    if (range == null || !mounted || store.error != null || !_loaded(id)) {
+      return;
     }
+    await _repeat(range, range.$2);
   }
 
   Future<void> _inspectTake(Map<String, dynamic> take) async {
@@ -1992,15 +2009,8 @@ class _RecorderPageState extends State<RecorderPage> {
 
   Future<void> _clearLoop(Map<String, dynamic> take) async {
     final frames = (take['duration_frames'] as num?)?.toInt();
-    if (frames == null || frames <= 0 || store.pending) return;
-    await store.command('set_loop', {
-      'start_frame': 0,
-      'end_frame': frames,
-      'enabled': false,
-    });
-    if (mounted && store.error == null) {
-      setState(() => _loopStart = _loopEnd = null);
-    }
+    if (frames == null || frames <= 0) return;
+    await _keepRange(take['id'] as String, null, frames);
   }
 
   @override
@@ -2125,7 +2135,6 @@ class _RecorderPageState extends State<RecorderPage> {
           _playbackView = true;
           _previewTakeId = id;
           _draftId = _draftName = _draftDeviceId = null;
-          _forgetLoop();
         });
       case RecorderTakeAction.importTake:
         await _transferTake(importing: true);
@@ -2150,8 +2159,7 @@ class _RecorderPageState extends State<RecorderPage> {
     required bool recovery,
     required bool manualRestore,
     required bool canSeek,
-    required bool canLoop,
-    required bool hasLoop,
+    required bool loops,
     required bool canExport,
   }) async {
     final s0 = store.state;
@@ -2187,10 +2195,10 @@ class _RecorderPageState extends State<RecorderPage> {
         if (prepared) ...[
           if (caps['seek'] == true)
             _menuItem('goto', 'Go to time', enabled: canSeek),
-          if (caps['loop'] == true)
-            _menuItem('loop', 'Loop range', enabled: canLoop),
-          if (hasLoop) _menuItem('clear_loop', 'Clear loop', enabled: enabled),
         ],
+        if (loops) _menuItem('loop', 'Loop range', enabled: enabled),
+        if (loops && store.ranges.containsKey(take['id']))
+          _menuItem('clear_loop', 'Clear loop', enabled: enabled),
         if (complete) ...[
           if (_localTransferAvailable)
             _menuItem(
@@ -2389,13 +2397,12 @@ class _RecorderPageState extends State<RecorderPage> {
           (take?['complete'] == true || soundcheck);
       final canSeek =
           enabled && prepared && caps['seek'] == true && take != null;
-      final canLoop =
-          enabled && prepared && caps['loop'] == true && take != null;
-      final hasLoop =
-          prepared &&
+      // A part can be marked before the take plays.
+      final loops =
           caps['loop'] == true &&
-          (s['loop_enabled'] == true ||
-              (_loopTake == previewId && _loopStart != null));
+          take?['complete'] == true &&
+          (prepared || playbackView && !soundcheck && !recovery);
+      final marked = loops ? store.ranges[previewId] : null;
       final playReason = !store.connected
           ? 'Recorder computer unavailable. Reconnect to continue.'
           : !store.canOperate
@@ -2621,8 +2628,7 @@ class _RecorderPageState extends State<RecorderPage> {
                   recovery: recovery,
                   manualRestore: manualRestore,
                   canSeek: canSeek,
-                  canLoop: canLoop,
-                  hasLoop: hasLoop,
+                  loops: loops,
                   canExport: canExport,
                 ),
               ),
@@ -2961,20 +2967,12 @@ class _RecorderPageState extends State<RecorderPage> {
                     enlargeWaveforms: _enlargeWaveforms,
                     fitRequest: _fitTimelineRequest,
                     followRequest: _followTimelineRequest,
-                    loopStartFrame: playbackView && _loopTake == previewId
-                        ? _loopStart
+                    loopStartFrame: marked?.$1,
+                    loopEndFrame: marked?.$2,
+                    onLoopSelection: enabled && loops && previewId != null
+                        ? (start, end, frames) =>
+                              _keepRange(previewId, (start, end), frames)
                         : null,
-                    loopEndFrame: playbackView && _loopTake == previewId
-                        ? _loopEnd
-                        : null,
-                    onLoopSelection: (start, end, total) {
-                      if (!playbackView) return;
-                      setState(() {
-                        _loopStart = start;
-                        _loopEnd = end;
-                        _loopTake = store.state['selected_take_id'];
-                      });
-                    },
                   ),
           ),
         ],
@@ -3276,7 +3274,7 @@ class _RecorderPageState extends State<RecorderPage> {
     setState(() {
       if (_previewTakeId == id) _previewTakeId = null;
       if (_capturePreviewId == id) _capturePreviewId = null;
-      if (_loopTake == id) _forgetLoop();
+      store.ranges.remove(id);
     });
   }
 }

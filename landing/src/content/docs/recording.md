@@ -62,8 +62,9 @@ If OpenFader can switch the inputs of your mixer, the take plays through the mix
 While a take is ready to play:
 
 - Tap the waveform to jump to that point. **More**, **Go to time** takes an exact time.
-- Hold and drag across the waveform to choose a **Loop range**. **Clear loop** in **More** turns it off.
 - Pinch to zoom. Double-tap to show the whole take.
+
+To repeat one part, hold and drag across the waveform, or enter the times in **More**, **Loop range**. You can do this before you tap **Play**. OpenFader keeps the range of each take until it quits. **Clear loop** in **More** removes it.
 
 To hear only some tracks, use **M** (mute) and **S** (solo) beside the names. On a small screen, tap the name of the track. **All on** brings them all back. This changes only what is played, not the take, and it is forgotten when OpenFader quits.
 
