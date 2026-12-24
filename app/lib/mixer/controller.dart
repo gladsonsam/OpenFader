@@ -2262,6 +2262,14 @@ class MixerController extends ChangeNotifier {
     await saving;
   }
 
+  /// The key of a page: from another page of the app it also brings the mixer
+  /// back when that page is already the chosen one.
+  void tapPage(String key) {
+    final again = !edit.holding && key == selectionKey;
+    unawaited(openPage(key));
+    if (again) onShowMixer?.call();
+  }
+
   List<String> _pageKeys(MixerLayer page) =>
       page.followsBank
           ? store.bankKeys(page.id)

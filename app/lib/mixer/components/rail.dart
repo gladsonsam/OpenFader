@@ -320,7 +320,7 @@ class _MixerRailState extends State<MixerRail> {
                             open: pages[i].key == selection,
                             key(pages[i].page.name,
                         () => pick == null
-                            ? controller.openPage(pages[i].key)
+                            ? controller.tapPage(pages[i].key)
                             : pick(ButtonAction(ButtonKind.page, pages[i].key,
                                 pages[i].page.name)),
                         open: pages[i].key == selection,
