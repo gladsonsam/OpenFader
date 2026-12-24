@@ -30,6 +30,7 @@ class RecorderArrangement extends StatefulWidget {
     this.loopEndFrame,
     this.loopOn = true,
     this.onLoopToggle,
+    this.onMarkerMenu,
   });
 
   /// Null while no part of the take can be marked.
@@ -50,6 +51,9 @@ class RecorderArrangement extends StatefulWidget {
 
   /// Null while nothing is marked.
   final VoidCallback? onLoopToggle;
+
+  /// Opens the choices for a marker beside its flag. Null while there are none.
+  final void Function(BuildContext flag, RecorderMarker marker)? onMarkerMenu;
   final RecorderStore store;
   final String? previewTakeId;
 
@@ -365,6 +369,115 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     });
   }
 
+  /// The markers in view, as drawn last.
+  List<_Flag> _flags = const [];
+  final _flagPlaces = <String, GlobalKey>{};
+  final _nameWidths = <String, double>{};
+
+  /// Where a hold on a flag began.
+  _Flag? _heldFlag;
+
+  void _readMarkers() {
+    if (widget.previewTakeId case final take?) widget.store.readMarkers(take);
+  }
+
+  double _nameWidth(String name) => _nameWidths[name] ??= () {
+    final text = _FlagsPainter.text(name, null)..layout();
+    final width = text.width;
+    text.dispose();
+    return width;
+  }();
+
+  /// The flags between [offset] and [offset] + [view], with [pixels] for each
+  /// frame. A name ends before the next flag, and is left out when it has
+  /// hardly any room.
+  List<_Flag> _flagsIn(double pixels, double offset, double view) {
+    final markers = widget.store.markersOf(widget.previewTakeId);
+    final flags = <_Flag>[];
+    for (final (i, marker) in markers.indexed) {
+      final x = marker.frame * pixels - offset;
+      if (x > view) break;
+      final room = i + 1 < markers.length
+          ? (markers[i + 1].frame - marker.frame) * pixels - AppDesign.spaceXs
+          : double.infinity;
+      final name = marker.label.isEmpty ? '${i + 1}' : marker.label;
+      final wanted = _nameWidth(name) + AppDesign.spaceXs * 3;
+      final width = room >= wanted
+          ? wanted
+          : room >= AppDesign.space2xl
+          ? room
+          : 0.0;
+      if (x + width < 0) continue;
+      flags.add((marker: marker, name: name, x: x, width: width));
+    }
+    return flags;
+  }
+
+  /// The flag at a place of the tracks, up to [reach] beside its line.
+  _Flag? _flagAt(Offset at, double reach) {
+    if (_flags.isEmpty || at.dy - _vertical.offset > rulerHeight) return null;
+    final x = at.dx - _horizontal.offset;
+    double away(_Flag flag) => (x - flag.x).abs();
+    _Flag? nearest;
+    for (final flag in _flags) {
+      if (x >= flag.x && x <= flag.x + flag.width) return flag;
+      if (away(flag) <= reach &&
+          (nearest == null || away(flag) < away(nearest))) {
+        nearest = flag;
+      }
+    }
+    return nearest;
+  }
+
+  void _openFlag(_Flag? flag) {
+    final place = _flagPlaces[flag?.marker.id]?.currentContext;
+    if (flag != null && place != null) {
+      widget.onMarkerMenu?.call(place, flag.marker);
+    }
+  }
+
+  Widget? _flagKeys;
+  (List<_Flag>, bool, bool)? _flagKeysOf;
+
+  /// The flags for the keyboard and for a screen reader. Clicks go through to
+  /// the tracks, which know where the flags are.
+  Widget _flagButtons({required bool seek, required bool menu}) {
+    if ((_flagKeys, _flagKeysOf)
+        case (final known?, (final flags, final s, final m))
+        when s == seek && m == menu && listEquals(flags, _flags)) {
+      return known;
+    }
+    _flagKeysOf = (_flags, seek, menu);
+    return _flagKeys = Stack(
+      children: [
+        for (final flag in _flags)
+          Positioned(
+            key: ValueKey(flag.marker.id),
+            left: math.max(0, flag.x),
+            width: math.max(
+              AppDesign.spaceSm,
+              flag.width + math.min(0, flag.x),
+            ),
+            top: 0,
+            bottom: 0,
+            child: Semantics(
+              key: _flagPlaces.putIfAbsent(flag.marker.id, GlobalKey.new),
+              button: true,
+              enabled: seek || menu,
+              label: 'Marker ${flag.name}',
+              onTap: seek ? () => _seek(flag.marker.frame.toDouble()) : null,
+              onLongPress: menu ? () => _openFlag(flag) : null,
+              child: ConsoleFocus(
+                onTap: seek ? () => _seek(flag.marker.frame.toDouble()) : null,
+                onHold: menu ? () => _openFlag(flag) : null,
+                child: const SizedBox.expand(),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
   static String _clock(double seconds) {
     final whole = seconds.floor();
     return '${whole ~/ 60}:${(whole % 60).toString().padLeft(2, '0')}';
@@ -574,8 +687,10 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     widget.store
       ..addListener(_sendMix)
       ..addListener(_sendSeek)
-      ..addListener(_onTransport);
+      ..addListener(_onTransport)
+      ..addListener(_readMarkers);
     _transport = widget.store.state['transport'];
+    _readMarkers();
   }
 
   @override
@@ -585,11 +700,13 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
       oldWidget.store
         ..removeListener(_sendMix)
         ..removeListener(_sendSeek)
-        ..removeListener(_onTransport);
+        ..removeListener(_onTransport)
+        ..removeListener(_readMarkers);
       widget.store
         ..addListener(_sendMix)
         ..addListener(_sendSeek)
-        ..addListener(_onTransport);
+        ..addListener(_onTransport)
+        ..addListener(_readMarkers);
       _transport = widget.store.state['transport'];
       _seekTo = null;
       _mixTaps.clear();
@@ -615,6 +732,11 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
       _requestKey = null;
       _desiredKey = null;
       _seekTo = null;
+      _heldFlag = null;
+      _flagPlaces.clear();
+      _flagKeys = null;
+      _nameWidths.clear();
+      _readMarkers();
       _selectedLane = null;
       _marking.value = null;
       _follow = true;
@@ -736,7 +858,8 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     widget.store
       ..removeListener(_sendMix)
       ..removeListener(_sendSeek)
-      ..removeListener(_onTransport);
+      ..removeListener(_onTransport)
+      ..removeListener(_readMarkers);
     _mixShown.dispose();
     _marking.dispose();
     _horizontal.dispose();
@@ -1059,10 +1182,19 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     // On the ruler the mouse marks at once, without holding first.
     double shareAt(double x, double width) =>
         ((_offset + x) / width).clamp(0.0, 1.0);
+    void clicked(Offset at, double width, double reach) => _seek(
+      _flagAt(at, reach)?.marker.frame.toDouble() ?? at.dx / width * frames,
+    );
     void dragged(double width) {
       final from = _marking.value?.$1;
       final marked = _markRange(width, frames, AppDesign.spaceSm);
-      if (!marked && from != null) _seek(from * frames);
+      if (!marked && from != null) {
+        clicked(
+          Offset(from * width, _vertical.offset),
+          width,
+          AppDesign.spaceSm,
+        );
+      }
     }
 
     return LayoutBuilder(
@@ -1212,6 +1344,8 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                         (final from, final to) => (from / frames, to / frames),
                         null => null,
                       };
+                      _flags = _flagsIn(width / frames, scrollOffset, viewport);
+                      final canMenu = widget.onMarkerMenu != null;
                       Widget inView(CustomPainter painter) => Positioned(
                         left: scrollOffset,
                         width: viewport,
@@ -1312,18 +1446,39 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                                                       if (_touchNavigation) {
                                                         return;
                                                       }
-                                                      _seek(
-                                                        d.localPosition.dx /
-                                                            width *
-                                                            frames,
+                                                      clicked(
+                                                        d.localPosition,
+                                                        width,
+                                                        d.kind ==
+                                                                PointerDeviceKind
+                                                                    .mouse
+                                                            ? AppDesign.spaceSm
+                                                            : AppDesign
+                                                                      .touchTarget /
+                                                                  2,
                                                       );
                                                     }
                                                   : null,
-                                              onLongPressStart: canLoop
+                                              onSecondaryTapUp: canMenu
+                                                  ? (d) => _openFlag(
+                                                      _flagAt(
+                                                        d.localPosition,
+                                                        AppDesign.spaceSm,
+                                                      ),
+                                                    )
+                                                  : null,
+                                              onLongPressStart:
+                                                  canLoop || canMenu
                                                   ? (d) {
                                                       if (_touchNavigation) {
                                                         return;
                                                       }
+                                                      _heldFlag = _flagAt(
+                                                        d.localPosition,
+                                                        AppDesign.touchTarget /
+                                                            2,
+                                                      );
+                                                      if (!canLoop) return;
                                                       final at =
                                                           (d.localPosition.dx /
                                                                   width)
@@ -1347,16 +1502,23 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                                                       );
                                                     }
                                                   : null,
-                                              onLongPressEnd: canLoop
+                                              onLongPressEnd: canLoop || canMenu
                                                   ? (_) {
+                                                      final flag = _heldFlag;
+                                                      _heldFlag = null;
                                                       if (_touchNavigation) {
                                                         return;
                                                       }
-                                                      _markRange(
-                                                        width,
-                                                        frames,
-                                                        kTouchSlop,
-                                                      );
+                                                      // Held without a drag.
+                                                      if (_marking.value ==
+                                                              null ||
+                                                          !_markRange(
+                                                            width,
+                                                            frames,
+                                                            kTouchSlop,
+                                                          )) {
+                                                        _openFlag(flag);
+                                                      }
                                                     }
                                                   : null,
                                               child: _wheelSurface(
@@ -1431,6 +1593,14 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                                                               colors: colors,
                                                             ),
                                                           ),
+                                                        ),
+                                                      ),
+                                                    if (_flags.isNotEmpty)
+                                                      inView(
+                                                        _FlagsPainter(
+                                                          p,
+                                                          _flags,
+                                                          ruler: false,
                                                         ),
                                                       ),
                                                     inView(
@@ -1596,23 +1766,39 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                                       : (_) => dragged(width),
                                   child: IgnorePointer(
                                     child: ClipRect(
-                                      child: CustomPaint(
-                                        painter: _RulerPainter(
-                                          times: _TimelinePainter(
-                                            palette: p,
-                                            seconds: frames / rate,
-                                            width: width,
-                                            offset: scrollOffset,
-                                            marking: _marking,
-                                            loop: loop,
-                                            loopOn: widget.loopOn,
+                                      child: Stack(
+                                        fit: StackFit.expand,
+                                        children: [
+                                          RepaintBoundary(
+                                            child: CustomPaint(
+                                              painter: _RulerPainter(
+                                                times: _TimelinePainter(
+                                                  palette: p,
+                                                  seconds: frames / rate,
+                                                  width: width,
+                                                  offset: scrollOffset,
+                                                  marking: _marking,
+                                                  loop: loop,
+                                                  loopOn: widget.loopOn,
+                                                ),
+                                                flags: _FlagsPainter(
+                                                  p,
+                                                  _flags,
+                                                  ruler: true,
+                                                ),
+                                              ),
+                                            ),
                                           ),
-                                          position: _PositionPainter(
-                                            p,
-                                            current / frames * width -
-                                                scrollOffset,
+                                          RepaintBoundary(
+                                            child: CustomPaint(
+                                              painter: _PositionPainter(
+                                                p,
+                                                current / frames * width -
+                                                    scrollOffset,
+                                              ),
+                                            ),
                                           ),
-                                        ),
+                                        ],
                                       ),
                                     ),
                                   ),
@@ -1620,6 +1806,14 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                               ),
                             ),
                           ),
+                          if (_flags.isNotEmpty)
+                            Positioned(
+                              left: labelWidth,
+                              top: 0,
+                              right: 0,
+                              height: rulerHeight,
+                              child: _flagButtons(seek: canSeek, menu: canMenu),
+                            ),
                         ],
                       );
                     },
@@ -1736,23 +1930,102 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
   }
 }
 
+/// A marker that is drawn: where it is in the view, and the width of its name,
+/// which is nothing without room for it.
+typedef _Flag = ({RecorderMarker marker, String name, double x, double width});
+
+/// The markers: their names on the ruler, and a thin line through the tracks.
+class _FlagsPainter extends CustomPainter {
+  const _FlagsPainter(this.palette, this.flags, {required this.ruler});
+  final ConsolePalette palette;
+  final List<_Flag> flags;
+  final bool ruler;
+
+  /// Below the times.
+  static const _height = AppDesign.spaceLg + 2;
+
+  static TextPainter text(String name, Color? color) => TextPainter(
+    text: TextSpan(
+      text: name,
+      style: AppDesign.type(AppDesign.caption, color: color),
+    ),
+    textDirection: TextDirection.ltr,
+    maxLines: 1,
+    ellipsis: '…',
+  );
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (!ruler) {
+      final line = Paint()..color = palette.mutedText.withValues(alpha: .6);
+      for (final flag in flags) {
+        canvas.drawRect(
+          Rect.fromLTRB(
+            flag.x,
+            _RecorderArrangementState.rulerHeight,
+            flag.x + 1,
+            size.height,
+          ),
+          line,
+        );
+      }
+      return;
+    }
+    final top = size.height - _height;
+    for (final flag in flags) {
+      if (flag.width > 0) {
+        final tag = RRect.fromRectAndCorners(
+          Rect.fromLTWH(flag.x, top, flag.width, _height),
+          topRight: const Radius.circular(AppDesign.spaceXs),
+          bottomRight: const Radius.circular(AppDesign.spaceXs),
+        );
+        canvas.drawRRect(tag, Paint()..color = palette.panel);
+        canvas.drawRRect(
+          tag.deflate(.5),
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..color = palette.lineCtl,
+        );
+        final name = text(flag.name, palette.text)
+          ..layout(maxWidth: math.max(0, flag.width - AppDesign.spaceXs * 2.5));
+        name.paint(
+          canvas,
+          Offset(
+            flag.x + AppDesign.spaceXs * 1.5,
+            top + (_height - name.height) / 2,
+          ),
+        );
+        name.dispose();
+      }
+      canvas.drawRect(
+        Rect.fromLTWH(flag.x, top, 2, _height),
+        Paint()..color = palette.text,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _FlagsPainter old) =>
+      old.palette != palette || !listEquals(old.flags, flags);
+}
+
 /// The times over the tracks. They stay when the tracks scroll up and down.
 class _RulerPainter extends CustomPainter {
-  _RulerPainter({required this.times, required this.position})
+  _RulerPainter({required this.times, required this.flags})
     : super(repaint: times.marking);
   final _TimelinePainter times;
-  final _PositionPainter position;
+  final _FlagsPainter flags;
 
   @override
   void paint(Canvas canvas, Size size) {
     canvas.drawRect(Offset.zero & size, Paint()..color = times.palette.well);
     times.paint(canvas, size);
-    position.paint(canvas, size);
+    flags.paint(canvas, size);
   }
 
   @override
   bool shouldRepaint(covariant _RulerPainter old) =>
-      times.shouldRepaint(old.times) || position.shouldRepaint(old.position);
+      times.shouldRepaint(old.times) || flags.shouldRepaint(old.flags);
 }
 
 /// The lanes and the length of the take on them.

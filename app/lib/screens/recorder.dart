@@ -2173,6 +2173,82 @@ class _RecorderPageState extends State<RecorderPage> {
     if (mounted && store.error != null) toggle();
   }
 
+  bool _addingMarker = false;
+
+  /// While recording at this moment, and otherwise at the play position, or at
+  /// [at] when the take is still on its way there.
+  Future<void> _addMarker(String takeId, [double? at]) async {
+    final s = store.state;
+    if (s['transport'] == 'recording') {
+      await _changeMarkers('annotate', {'take_id': takeId, 'label': ''});
+      return;
+    }
+    final position =
+        at ?? (_loaded(takeId) ? s['position_frames'] as num? : null) ?? 0;
+    final frame = position.round();
+    // A second tap adds nothing in the same place.
+    if (_addingMarker ||
+        store.markersOf(takeId).any((marker) => marker.frame == frame)) {
+      return;
+    }
+    _addingMarker = true;
+    await _changeMarkers('annotate', {
+      'take_id': takeId,
+      'label': '',
+      'frame': frame,
+    });
+    _addingMarker = false;
+  }
+
+  Future<void> _changeMarkers(String action, Map<String, dynamic> args) async {
+    if (await store.changeMarkers(action, args) case final problem?) {
+      _fail(problem);
+    }
+  }
+
+  /// The choices for a marker. With the [frames] of a take that can repeat, the
+  /// part up to the next marker is one.
+  Future<void> _openMarker(
+    BuildContext flag,
+    String takeId,
+    RecorderMarker marker, {
+    int? frames,
+  }) async {
+    final end = frames == null
+        ? marker.frame
+        : store
+                  .markersOf(takeId)
+                  .where((other) => other.frame > marker.frame)
+                  .firstOrNull
+                  ?.frame ??
+              frames;
+    final action = await showAnchoredMenu<String>(flag, [
+      if (end > marker.frame) _menuItem('loop', 'Loop', icon: Icons.repeat),
+      _menuItem('rename', 'Rename', icon: Icons.edit_outlined),
+      _menuItem('delete', 'Delete', icon: Icons.delete_outline),
+    ]);
+    if (!mounted) return;
+    final args = {'take_id': takeId, 'id': marker.id};
+    switch (action) {
+      case 'loop':
+        await _keepRange(takeId, (marker.frame, end), frames!);
+      case 'rename':
+        final entered = await showConsoleNameDialog(
+          context,
+          title: 'Rename marker',
+          confirmLabel: 'Rename',
+          initialValue: marker.label,
+          maxLength: 120,
+          typeOver: true,
+        );
+        final label = entered?.trim();
+        if (label == null || label == marker.label || !mounted) return;
+        await _changeMarkers('rename_marker', {...args, 'label': label});
+      case 'delete':
+        await _changeMarkers('delete_marker', args);
+    }
+  }
+
   bool _loaded(String id) =>
       store.state['input_mode'] == 'soundcheck' &&
       store.state['selected_take_id'] == id;
@@ -2216,6 +2292,9 @@ class _RecorderPageState extends State<RecorderPage> {
   /// From here the bar has room for the name of the interface.
   static const double _deviceBreakpoint = 1100;
   static const double _shortWindowHeight = 720;
+
+  /// From here a phone has room for the key that adds a marker.
+  static const double _markerBreakpoint = 360;
 
   static String _hms(dynamic frames, dynamic rate) {
     final seconds = (frames is num && rate is num && rate > 0)
@@ -2368,6 +2447,7 @@ class _RecorderPageState extends State<RecorderPage> {
     /// Set where the page has no room for their rows.
     required VoidCallback? onDevice,
     required VoidCallback? onMonitor,
+    required VoidCallback? onMarker,
   }) async {
     final s0 = store.state;
     final caps = s0['capabilities'] is Map
@@ -2478,6 +2558,8 @@ class _RecorderPageState extends State<RecorderPage> {
             onMonitor != null ||
             dropouts > 0)
           const PopupMenuDivider(),
+        if (onMarker != null)
+          _menuItem('marker', 'Add marker', icon: Icons.outlined_flag),
         _menuItem('fit', 'Show whole take', icon: Icons.fit_screen_outlined),
         if (recording || prepared)
           _menuItem(
@@ -2516,6 +2598,8 @@ class _RecorderPageState extends State<RecorderPage> {
         onMonitor?.call();
       case 'dropouts':
         showConsoleNotice(context, ConsoleNotice(dropoutsHelp(store)));
+      case 'marker':
+        onMarker?.call();
       case 'fit':
         setState(() => _fitTimelineRequest++);
       case 'waveforms':
@@ -2663,6 +2747,14 @@ class _RecorderPageState extends State<RecorderPage> {
           store.canOperate &&
           (prepared || playbackView && !soundcheck && !recovery);
       final marked = loops ? store.ranges[previewId] : null;
+      final keepsMarkers =
+          store.hasMarkers && store.canOperate && store.connected;
+      final addMarker =
+          keepsMarkers &&
+              previewId != null &&
+              (recording || take?['complete'] == true)
+          ? ([double? at]) => _addMarker(previewId, at)
+          : null;
       final playReason = !store.connected
           ? recorderGone(store)
           : !store.canOperate
@@ -2828,6 +2920,11 @@ class _RecorderPageState extends State<RecorderPage> {
           (soundcheck ||
               !oneBar ||
               size.width >= AppDesign.settingsSidebarBreakpoint);
+      // A narrow phone has no room for it beside the words, only More has.
+      final barMarker =
+          !tight ||
+          modes == null ||
+          !wordless && size.width >= _markerBreakpoint;
       final more = Builder(
         builder: (anchor) => ConsoleIconButton(
           label: 'More recorder actions',
@@ -2849,6 +2946,7 @@ class _RecorderPageState extends State<RecorderPage> {
                 : null,
             onDevice: roomy ? openDevice : null,
             onMonitor: roomy && monitorState != null ? openMonitor : null,
+            onMarker: barMarker ? null : addMarker,
           ),
           child: Icon(
             Icons.more_vert,
@@ -2862,6 +2960,20 @@ class _RecorderPageState extends State<RecorderPage> {
       Widget desk(Widget title, Widget clock, Widget transport) {
         final keys = [
           if (barSoundcheck) soundcheckKey,
+          // It keeps its place, so that nothing moves when it comes and goes.
+          if (store.hasMarkers && barMarker)
+            SizedBox(
+              width: AppDesign.touchTarget,
+              child: addMarker == null
+                  ? null
+                  : RecorderKey(
+                      label: 'Add marker',
+                      icon: Icons.outlined_flag,
+                      iconOnly: true,
+                      expand: true,
+                      onPressed: addMarker,
+                    ),
+            ),
           SizedBox(width: _transportWidth, child: transport),
         ];
         return RecorderHeader(
@@ -3119,6 +3231,16 @@ class _RecorderPageState extends State<RecorderPage> {
                     loopOn: !store.rangesOff.contains(previewId),
                     onLoopToggle: marked != null && previewId != null
                         ? () => _toggleLoop(previewId)
+                        : null,
+                    onMarkerMenu: keepsMarkers && previewId != null
+                        ? (flag, marker) => _openMarker(
+                            flag,
+                            previewId,
+                            marker,
+                            frames: loops
+                                ? (take?['duration_frames'] as num?)?.toInt()
+                                : null,
+                          )
                         : null,
                     onPlayPause: _pauseOrResume,
                     // Also while the recorder is busy: a drag can follow a click.
