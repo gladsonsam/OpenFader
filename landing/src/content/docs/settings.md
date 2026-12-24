@@ -44,9 +44,9 @@ Turn on **Back up changes automatically** to keep a copy of your local mixes on 
 
 ## Backup
 
-**Export backup** saves local mixes, shows, local snapshots, layouts and presets to one file. Prepared shows are not in it. Open the mixer first to include its layouts. The file has no passcodes, join codes or network addresses in it.
+**Export backup** saves local mixes, shows, prepared shows, local snapshots, layouts and presets to one file. Open the mixer first to include its layouts. The file has no passcodes, join codes or network addresses in it.
 
-**Import backup** shows what is in the file. Choose what to add. Nothing is replaced: if a name is already in use, the added one gets a number. Layouts are added under **Setups**.
+**Import backup** shows what is in the file. Choose what to add. Nothing is replaced: if a name is already in use, the added one gets a number. Layouts are added under **Setups**. There is one prepared show for each mixer model: if you have another one already, choose which to keep.
 
 ## Access limits
 
