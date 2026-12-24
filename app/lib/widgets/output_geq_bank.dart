@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/destination_controls.dart';
 import '../core/output_processing.dart';
+import '../core/store.dart' show lateMoveMs;
 import '../ui/console.dart';
 import 'inline_feedback.dart';
 import 'number_entry.dart';
@@ -88,7 +89,7 @@ class _OutputGeqBankState extends State<OutputGeqBank> {
     while (mounted && identical(_active, move) && move.next != null) {
       final value = move.next!;
       move.next = null;
-      final error = move.age.elapsedMilliseconds > 320
+      final error = move.age.elapsedMilliseconds > lateMoveMs
           ? 'EQ response delayed. Check the level.'
           : await move.send(value);
       if (!mounted || !identical(_active, move)) return;

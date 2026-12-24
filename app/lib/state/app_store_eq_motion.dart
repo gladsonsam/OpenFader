@@ -215,7 +215,7 @@ class _LinkedMotion {
   static const _answerMs = 10000;
 
   /// How long after the last movement a failed edit is still tried again.
-  static const _lateMs = 10000;
+  static const _lateMs = ps.lateMoveMs;
   static const _tries = 7;
   static const _retryMs = 300;
 
