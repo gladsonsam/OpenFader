@@ -2021,7 +2021,7 @@ class _WavesPainter extends CustomPainter {
         if (values is! Float32List || values.isEmpty) continue;
         final step = (to - from) / (values.length / 2) * pixels;
         // No gaps where the steps are wider than a pixel, as while recording.
-        wave.strokeWidth = math.max(1, step);
+        wave.strokeWidth = math.max(1, step + .5);
         canvas.drawRawPoints(
           PointMode.lines,
           _waveLines(
