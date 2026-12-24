@@ -36,6 +36,9 @@ pub(super) const APPLIED: Duration = Duration::from_millis(100);
 /// How long after a move its lost write is sent again.
 const RESEND: Duration = Duration::from_secs(2);
 
+/// An older move can reach the mixer this long after the newest one left.
+const OVERTAKES: Duration = Duration::from_millis(300);
+
 /// How long the values of a control stay known after its last move.
 const KNOWN: Duration = Duration::from_secs(5);
 
@@ -53,7 +56,18 @@ struct Control {
     earlier: std::sync::Mutex<VecDeque<Value>>,
     /// The level that the newest of these moves sets.
     level: std::sync::Mutex<Option<(u16, String, Value)>>,
+    /// The levels that left for the mixer, and the move that sent the last.
+    left: std::sync::Mutex<VecDeque<(Instant, Value)>>,
+    sent: std::sync::Mutex<Option<Sent>>,
     used: std::sync::Mutex<Instant>,
+}
+
+/// A move of a level that left for the mixer.
+#[derive(Clone)]
+struct Sent {
+    turn: u64,
+    cmd: Cmd,
+    generation: u64,
 }
 
 impl Default for Control {
@@ -64,6 +78,8 @@ impl Default for Control {
             moved: Arc::default(),
             earlier: Default::default(),
             level: Default::default(),
+            left: Default::default(),
+            sent: Default::default(),
             used: std::sync::Mutex::new(Instant::now()),
         }
     }
@@ -74,6 +90,19 @@ impl Control {
         let turn = self.newest.fetch_add(1, Ordering::AcqRel) + 1;
         self.moved.notify_waiters();
         turn
+    }
+
+    fn leaves(&self, value: &Value, sent: Sent) {
+        let now = Instant::now();
+        let mut left = self.left.lock().unwrap();
+        match left.back_mut().filter(|last| last.1 == *value) {
+            Some(last) => last.0 = now,
+            None => left.push_back((now, value.clone())),
+        }
+        if left.len() > EARLIER {
+            left.pop_front();
+        }
+        *self.sent.lock().unwrap() = Some(sent);
     }
 
     fn held(&self, value: Value) {
@@ -334,12 +363,25 @@ impl Engine {
             let window = EditWindow::new(made).replaced_when(control.moved.clone(), move || {
                 moves.newest.load(Ordering::Acquire) != turn
             });
+            let generation = self.connection_generation();
+            let leaves = || {
+                if let Some(wanted) = wanted.as_ref().filter(|_| cmd.moves_level()) {
+                    let cmd = cmd.clone();
+                    control.leaves(&wanted.value, Sent { turn, cmd, generation });
+                }
+            };
             let work = window.run(self.apply_edit(writer, cmd.clone()));
             tokio::pin!(work);
             let (applied, out) = tokio::select! {
                 biased;
-                done = &mut work => done,
+                done = &mut work => {
+                    if window.wrote() {
+                        leaves();
+                    }
+                    done
+                }
                 () = window.left() => {
+                    leaves();
                     // Later moves need not wait for this one to be read back.
                     lane = None;
                     work.await
@@ -429,6 +471,111 @@ impl Engine {
                     .iter()
                     .any(|step| self.reads_as(field, value, step))
         })
+    }
+
+    /// The mixer was asked at `asked` and holds this level. On its way it may
+    /// have got an older move after the newest one, also after that one was
+    /// read back. Then the newest goes out again. Any other level that differs
+    /// was set by someone else and stays.
+    pub(super) fn repair_overtaken(
+        self: &Arc<Self>,
+        ch: u16,
+        field: &str,
+        read: &ParamValue,
+        asked: Instant,
+    ) {
+        let found = {
+            let controls = self.live_edits.controls.lock().unwrap();
+            // Whoever moved this level last.
+            let last = controls
+                .iter()
+                .filter(|(_, control)| {
+                    let level = control.level.lock().unwrap();
+                    level
+                        .as_ref()
+                        .is_some_and(|level| level.0 == ch && level.1 == field)
+                })
+                .filter_map(|((writer, _), control)| {
+                    let left = control.left.lock().unwrap().back().map(|last| last.0)?;
+                    Some((left, writer, control))
+                })
+                .max_by_key(|(left, ..)| *left);
+            last.and_then(|(at, writer, control)| {
+                if asked < at + OVERTAKES || asked >= at + RESEND {
+                    return None;
+                }
+                // A recall that began since then has its own steps.
+                if self.recalled_since(at) {
+                    return None;
+                }
+                let sent = control.sent.lock().unwrap().clone()?;
+                if control.newest.load(Ordering::Acquire) != sent.turn {
+                    return None;
+                }
+                let left = control.left.lock().unwrap();
+                let (_, newest) = left.back()?;
+                let older = !self.reads_as(field, read, newest)
+                    && left
+                        .iter()
+                        .any(|(step, value)| at < *step + RESEND && self.reads_as(field, read, value));
+                older.then(|| (writer.clone(), control.clone(), sent))
+            })
+        };
+        if let Some((writer, control, sent)) = found {
+            let engine = Arc::clone(self);
+            tokio::spawn(async move { engine.send_again(&writer, &control, sent).await });
+        }
+    }
+
+    /// Send the newest move of a control again, unless a newer one came.
+    async fn send_again(&self, writer: &str, control: &Arc<Control>, sent: Sent) {
+        let stop = self.live_edits.stop.notified();
+        tokio::pin!(stop);
+        stop.as_mut().enable();
+        let Ok(_active) = self.live_edits.lane.try_read() else {
+            return;
+        };
+        if sent.generation != self.connection_generation()
+            || self.reads_suspended.load(Ordering::Acquire)
+            || self.link.read().unwrap().state == "reconnecting"
+            || !self.has_client(writer)
+        {
+            return;
+        }
+        let turn = sent.turn;
+        let mut lane = Some(control.lane.lock().await);
+        if control.newest.load(Ordering::Acquire) != turn {
+            return;
+        }
+        let moves = control.clone();
+        let window = EditWindow::new(Instant::now())
+            .replaced_when(control.moved.clone(), move || {
+                moves.newest.load(Ordering::Acquire) != turn
+            });
+        let work = async {
+            let work = window.run(self.apply_edit(writer, sent.cmd));
+            tokio::pin!(work);
+            tokio::select! {
+                biased;
+                done = &mut work => done,
+                () = window.left() => {
+                    drop(lane.take());
+                    work.await
+                }
+            }
+        };
+        let (applied, out) = tokio::select! {
+            biased;
+            () = &mut stop => return,
+            done = work => done,
+        };
+        if let Err(error) = &applied.result {
+            openfader_core::diagnostic!("level not sent again: {error}");
+        }
+        // Otherwise the client goes on showing what the mixer has.
+        if matches!(applied.result, Ok(None)) {
+            self.finish_cmd(writer, applied, out, false);
+        }
     }
 
     fn wanted(&self, cmd: &Cmd) -> Option<Wanted> {

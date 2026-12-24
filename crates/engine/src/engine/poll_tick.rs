@@ -180,6 +180,7 @@ impl Engine {
                     Ok(pv) => {
                         engine.note_read_ok(&driver, ch, &param);
                         engine.apply_received(ch, &param, &pv, Instant::now(), Some(started));
+                        engine.repair_overtaken(ch, &param, &pv, started);
                         None
                     }
                     Err(e) => {
