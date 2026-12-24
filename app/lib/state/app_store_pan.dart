@@ -22,6 +22,10 @@ class _StripPanMotion {
   double? sent, desired;
   double sentAt = 0;
 
+  /// The step did not get through. The newest position goes out at this time.
+  double? retryAt;
+  int tries = 1;
+
   bool get active => identical(store._panMotions[ch], this);
   _LinkedEdit? read() =>
       store.sendsOnFaders ? null : store._linkedEdit(ch, 'pan', fields);
@@ -82,8 +86,13 @@ class _StripPanMotion {
 
   void observe(Map<String, dynamic> event) {
     final type = event['type'], member = event['ch'];
-    if (type == 'error' && (member == null || member == ch)) {
-      stop('Pan unconfirmed. Check the mixer.');
+    if (type == 'error' && (member == null || member == ch) ||
+        type == 'edit_not_sent' && member == ch && event['field'] == 'pan') {
+      if (sent == null || event['locked_by'] != null || tries >= ps.moveTries) {
+        stop('Pan unconfirmed. Check the mixer.');
+      } else {
+        retryAt ??= store._nowMs() + ps.moveRetryMs * tries;
+      }
       return;
     }
     if (type == 'caps') {
@@ -98,7 +107,9 @@ class _StripPanMotion {
         type == 'param' && event['field'] == 'link' ||
         type == 'params' &&
             (event['values'] as Map?)?.containsKey('link') == true) {
-      if (read()?.scope != capture.scope) {
+      // A reading that is missing for a moment does not end the drag.
+      final now = read();
+      if (now == null ? sent == null : now.scope != capture.scope) {
         changed();
         return;
       }
@@ -128,20 +139,52 @@ class _StripPanMotion {
     }
   }
 
+  /// Whether nothing but the pan differs from what the drag knew, and the pan
+  /// is where it was or where the last step put it.
+  bool _ours(_LinkedEdit now) =>
+      now.rows.length == capture.rows.length &&
+      now.rows.entries.every((row) {
+        final had = capture.rows[row.key];
+        return had != null &&
+            row.value.length == had.length &&
+            row.value.entries.every(
+              (item) =>
+                  item.value == had[item.key] ||
+                  item.key == 'pan' && item.value == sent,
+            );
+      });
+
   void settle() {
     if (!active) return;
     final current = read();
-    if (current == null || current.scope != capture.scope) {
+    if (current == null
+        ? sent == null
+        : current.scope != capture.scope) {
       changed();
       return;
     }
     if (sent == null) {
-      if (current.identity != capture.identity) changed();
+      if (current!.identity != capture.identity) changed();
       return;
     }
     final now = store._nowMs();
     if (now - sentAt >= _LinkedMotion._answerMs) {
       stop('Pan unconfirmed. Check the mixer.');
+      return;
+    }
+    if (current == null) return;
+    if (retryAt case final at?) {
+      if (now < at) return;
+      if (!_ours(current)) {
+        changed();
+        return;
+      }
+      retryAt = null;
+      tries++;
+      capture = current;
+      observed = verified = false;
+      sent = null;
+      dispatch();
       return;
     }
     if (!verified) return;
@@ -152,6 +195,7 @@ class _StripPanMotion {
     capture = current;
     observed = verified = false;
     sent = null;
+    tries = 1;
     // The position where the finger let go is sent, however late.
     dispatch();
   }
