@@ -530,10 +530,11 @@ impl Engine {
         }
         let unchanged = std::sync::Mutex::new(Vec::new());
         let events = std::sync::Mutex::new(BTreeMap::new());
+        let turn = tokio::sync::Mutex::new(());
         let mut work = Vec::<Vec<crate::side_by_side::Step<'_>>>::new();
         for rows in lanes.into_values() {
             let (drv, outputs, strip_of) = (drv.as_ref(), &outputs, &strip_of);
-            let (unchanged, events) = (&unchanged, &events);
+            let (unchanged, events, turn) = (&unchanged, &events, &turn);
             let mut lane = Vec::<crate::side_by_side::Step<'_>>::new();
             for (place, row) in rows {
                 lane.push(Box::pin(async move {
@@ -566,12 +567,19 @@ impl Engine {
                         row.target
                     );
                     let strip = strip_of(row);
+                    // Look again after the wait, as somebody may have stopped it.
+                    let alone = match drv.scene_sources_together() {
+                        true => None,
+                        false => Some(turn.lock().await),
+                    };
+                    check()?;
                     let patch = if row.group.is_empty() && row.index == 0 {
                         drv.patch_target_clear(StripId(strip), &row.target).await?
                     } else {
                         drv.patch_target_set(StripId(strip), &row.target, &row.group, row.index)
                             .await?
                     };
+                    drop(alone);
                     let mut told = Vec::new();
                     self.project_routing_patch(strip, writer, &patch, &mut told).await;
                     events.lock().unwrap().insert(place, told);

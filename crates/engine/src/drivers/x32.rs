@@ -770,6 +770,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
     /// A long round trip allows more of them, for the same number of packets
     /// per second.
     fn scene_strips_at_once(&self) -> usize { (self.load_window() / 2).clamp(8, 64) }
+    fn scene_sources_together(&self) -> bool { true }
     fn scene_route_group<'a>(&self, target: &'a str) -> &'a str { x32_routing::route_group(target) }
     async fn scene_link_state(&self) -> anyhow::Result<Option<openfader_core::link_settings::SceneLinkState>> {
         self.read_scene_link_state().await.map(Some)
