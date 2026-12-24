@@ -372,8 +372,17 @@ abstract interface class LocalGroupStore implements Listenable {
   /// decided about yet.
   List<MonitorGroup> groupsToShare(LocalGroupMenu menu);
 
-  /// Gives them to the host, or keeps them on this device for good.
-  Future<void> shareGroups(LocalGroupMenu menu, {required bool share});
+  /// Whether the host keeps groups and this one is on this device only.
+  bool isUnsharedGroup(LocalGroupMenu menu, MonitorGroup group);
+  bool get mayShareGroups;
+
+  /// Gives [groups] of this device to the host, or keeps them here without
+  /// asking again.
+  Future<void> shareGroups(
+    LocalGroupMenu menu,
+    List<MonitorGroup> groups, {
+    required bool share,
+  });
   Future<LocalGroupCapture> captureLocalGroup(
     LocalGroupMenu menu,
     MonitorGroup group,

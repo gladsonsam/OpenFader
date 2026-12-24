@@ -355,17 +355,22 @@ mixin _AppStoreLocalGroups
     );
   }
 
-  bool get _mayShareGroups =>
+  @override
+  bool isUnsharedGroup(LocalGroupMenu menu, MonitorGroup group) =>
+      localGroupsCurrent(menu) && _shared?.has(group.id) == false;
+
+  @override
+  bool get mayShareGroups =>
       _shared != null && engine.canLeadSelection && blockedAccess.isEmpty;
 
   @override
   bool canEditLocalGroup(LocalGroupMenu menu, MonitorGroup group) =>
-      _mayShareGroups || _shared?.has(group.id) != true;
+      mayShareGroups || _shared?.has(group.id) != true;
 
   @override
   List<MonitorGroup> groupsToShare(LocalGroupMenu menu) {
     final shared = _shared;
-    if (shared == null || !_mayShareGroups) return const [];
+    if (shared == null || !mayShareGroups) return const [];
     final key = _localGroupKey(menu);
     final kept = PrefsService.instance.groupsDecided(key)[''];
     return [
@@ -375,12 +380,23 @@ mixin _AppStoreLocalGroups
   }
 
   @override
-  Future<void> shareGroups(LocalGroupMenu menu, {required bool share}) async {
-    final key = _localGroupKey(menu), groups = groupsToShare(menu);
+  Future<void> shareGroups(
+    LocalGroupMenu menu,
+    List<MonitorGroup> groups, {
+    required bool share,
+  }) async {
+    final key = _localGroupKey(menu), own = _ownGroups(menu);
     if (groups.isEmpty) return;
+    if (_shared == null || !groups.every((group) => own.any(group.matches))) {
+      throw _groupsChanged;
+    }
+    if (!mayShareGroups) {
+      throw const LocalGroupException('You may not change shared groups');
+    }
     if (_localSaving || _localRequest != null || _localReceipt != null) {
       throw const LocalGroupException('Finish the current group');
     }
+    _clearLocal(release: true);
     _localSaving = true;
     try {
       var list = '';
@@ -484,7 +500,7 @@ mixin _AppStoreLocalGroups
   @override
   bool _sharedGroupsAllowed(Map command) =>
       _sharedAsk?.payload == jsonEncode(command) &&
-      (!command.containsKey('groups') || _mayShareGroups);
+      (!command.containsKey('groups') || mayShareGroups);
 
   @override
   bool _receiveSharedGroups(Map<String, dynamic> frame) {
@@ -560,7 +576,7 @@ mixin _AppStoreLocalGroups
     bool isShared(MonitorGroup group) =>
         shared != null &&
         (shared.has(group.id) ||
-            _mayShareGroups && !saved.any((old) => old.id == group.id));
+            mayShareGroups && !saved.any((old) => old.id == group.id));
     bool same(List<MonitorGroup> a, List<MonitorGroup> b) =>
         a.length == b.length &&
         a.indexed.every((row) => row.$2.matches(b[row.$1]));
@@ -575,7 +591,7 @@ mixin _AppStoreLocalGroups
           group,
     ];
     final share = shared != null && !same(nextShared, shared.groups);
-    if (share && !_mayShareGroups) {
+    if (share && !mayShareGroups) {
       throw const LocalGroupException('You may not change shared groups');
     }
     _clearLocal(release: true);

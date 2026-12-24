@@ -50,7 +50,7 @@ Future<void> _offerSharing(BuildContext context, LocalGroupStore store, LocalGro
           'Every device of this mixer can then use them. Otherwise they stay on this device.',
       confirmLabel: 'Share',
     );
-    if (store.localGroupsCurrent(menu)) await store.shareGroups(menu, share: share);
+    if (store.localGroupsCurrent(menu)) await store.shareGroups(menu, groups, share: share);
   } on MonitorGroupException catch (e) {
     if (context.mounted) showConsoleFeedback(context, e.message, problem: true);
   }
@@ -158,6 +158,27 @@ class _InputGroupsState extends State<_InputGroups> {
         ),
     ],
   );
+
+  /// Gives a group of this device to every device.
+  Future<void> _share(MonitorGroup item) async {
+    if (busy || !current || receipt != null) return;
+    setState(() {
+      keeping = true;
+      capture = null;
+      notice = null;
+    });
+    String? failed;
+    try {
+      await store.shareGroups(menu, [item], share: true);
+    } on MonitorGroupException catch (e) {
+      failed = e.message;
+    }
+    if (!mounted) return;
+    setState(() => keeping = false);
+    if (!current) return;
+    _load(item.id);
+    if (failed != null) setState(() => notice = failed);
+  }
 
   void _edit(MonitorGroup? item) {
     if (busy || !current || receipt != null) return;
@@ -363,12 +384,30 @@ class _InputGroupsState extends State<_InputGroups> {
                         title: 'Groups · ${menu.title}',
                         busy: busy,
                         // It stays in its place while it cannot be used.
-                        end: ConsoleIconButton(
-                          label: 'Close',
-                          onPressed: !writing && !keeping && (verified == null || !live)
-                              ? () => Navigator.pop(context)
-                              : null,
-                          child: const Icon(Icons.close),
+                        end: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (live && !busy && verified == null &&
+                                selected != null && store.isUnsharedGroup(menu, selected))
+                              ConsoleMoreKey(
+                                actions: [
+                                  ConsoleMoreAction(
+                                    'Share group',
+                                    Icons.devices_outlined,
+                                    (_) => _share(selected),
+                                    detail: 'For every device of this mixer',
+                                    unavailableReason: store.mayShareGroups ? null : _notYours,
+                                  ),
+                                ],
+                              ),
+                            ConsoleIconButton(
+                              label: 'Close',
+                              onPressed: !writing && !keeping && (verified == null || !live)
+                                  ? () => Navigator.pop(context)
+                                  : null,
+                              child: const Icon(Icons.close),
+                            ),
+                          ],
                         ),
                         keys: [
                           if (writing)
