@@ -4235,6 +4235,19 @@ class _WebHostingSettingsState extends State<_WebHostingSettings> {
   }
 }
 
+/// What is wrong with a running recording, short enough for the toolbar of the
+/// other pages. Quiet inputs are no news there.
+String? recorderTrouble(Map state) {
+  if (state['transport'] != 'recording') return null;
+  if (state['control_error'] != null) return 'Recorder does not answer';
+  final warning = state['capture_warning'];
+  return switch (warning is Map ? warning['kind'] : null) {
+    'no_frames' => 'Recording gets no sound',
+    'digital_zero' => 'Recording is silent',
+    _ => null,
+  };
+}
+
 /// Remaining capture time on [freeBytes] of disk for 24-bit WAV segments of
 /// [channels] at [rate]; null when any input is unknown.
 /// How many minutes a running recording still has, once they are few.
