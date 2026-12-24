@@ -9,6 +9,7 @@ mod inserts;
 mod mute_groups;
 mod order;
 mod output_taps;
+mod overtaken;
 mod presses;
 mod protected;
 mod retry;
@@ -1762,9 +1763,6 @@ impl Engine {
         self.verify_scene_link_settings(link_settings.as_ref(), &driver, &check)
             .await?;
         let wrong = drv.confirm_scene_writes(&check).await?;
-        // The main fader can have crossed a hand as well.
-        fade.leave_to_hands().await.map_err(surface::incomplete)?;
-        fade.finish().await.map_err(surface::incomplete)?;
         let main_level = scene
             .main_fader
             .filter(|_| scope.is_none_or(|sc| sc.allows_global("main")))
@@ -1772,6 +1770,19 @@ impl Engine {
                 let main = topo.iter().find(|family| family.kind == StripKind::Main)?;
                 Some((main.first as u16, level))
             });
+        // Before anything opens, and before the recall calls itself complete.
+        let mut set: BTreeMap<u16, f32> = strips
+            .iter()
+            .filter(|_| want_fader)
+            .map(|(saved, index)| (*index, saved.fader))
+            .collect();
+        set.extend(main_level);
+        set.retain(|strip, _| !fade.glides.contains_key(strip));
+        let set: Vec<_> = set.into_iter().collect();
+        fade.outlast_steps(&set).await.map_err(surface::incomplete)?;
+        // The main fader can have crossed a hand as well.
+        fade.leave_to_hands().await.map_err(surface::incomplete)?;
+        fade.finish().await.map_err(surface::incomplete)?;
         fade.open_last(&strips, &waiting, want_fader, main_level)
             .await
             .map_err(surface::incomplete)?;
