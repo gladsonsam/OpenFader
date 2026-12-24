@@ -89,9 +89,16 @@ Future<void> _openPresets(
   String? error;
   switch (action) {
     case 'store':
-      final rows = await store
-          .loadFxPresets(captured)
-          .catchError((Object _) => const <FxPreset>[]);
+      final List<FxPreset> rows;
+      try {
+        rows = await store.loadFxPresets(captured);
+      } catch (failure) {
+        // Without the names it could replace one unseen.
+        if (anchor.mounted) {
+          InlineFeedbackScope.show(anchor, plainError(failure));
+        }
+        return;
+      }
       if (!anchor.mounted) return;
       final name = await showConsoleNameDialog(
         anchor,

@@ -292,6 +292,7 @@ class _FocusedValueState extends State<_FocusedValue> {
   bool _editing = false;
   Object? _entry;
   String? _error;
+  String _shown = '';
 
   bool get _currentEntry =>
       _editing &&
@@ -346,7 +347,8 @@ class _FocusedValueState extends State<_FocusedValue> {
   void _start() {
     if (!widget.focus.enabled || !widget.isCurrent()) return;
     _entry = widget.focus.editIdentity?.call();
-    _controller.text = widget.focus.entryText?.call() ?? widget.focus.text();
+    _controller.text = _shown =
+        widget.focus.entryText?.call() ?? widget.focus.text();
     _controller.selection =
         TextSelection(baseOffset: 0, extentOffset: _controller.text.length);
     setState(() {
@@ -362,14 +364,27 @@ class _FocusedValueState extends State<_FocusedValue> {
       setState(() => _editing = false);
       return;
     }
+    // What is only confirmed stays as it is, also what the text rounds off.
+    if (_controller.text == _shown) {
+      setState(() {
+        _editing = false;
+        _error = null;
+      });
+      _inputFocus.unfocus();
+      return;
+    }
     var input = _controller.text.trim().toLowerCase()
         .replaceAll(',', '.').replaceAll('−', '-');
     final frequency = focus.label == 'Frequency';
     final kilo = frequency && (input.endsWith('k') || input.endsWith('khz'));
     if (frequency) input = input.replaceFirst(RegExp(r'\s*(khz|hz|k)$'), '');
-    final negativeInfinity = widget.allowNegativeInfinity &&
-        const ['-inf', '-infinity', '-∞'].contains(input.trim());
-    final parsed = negativeInfinity
+    final silent = const ['-inf', '-infinity', '-∞'].contains(input.trim());
+    final silence = focus.silence;
+    final negativeInfinity =
+        silent && silence == null && widget.allowNegativeInfinity;
+    final parsed = silent && silence != null
+        ? silence
+        : negativeInfinity
         ? double.negativeInfinity
         : double.tryParse(input.trim());
     var value = parsed == null ? null : parsed * (kilo ? 1000 : 1);

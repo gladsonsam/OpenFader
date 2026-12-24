@@ -190,8 +190,11 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
   void didUpdateWidget(covariant MixerProcessingRack oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.channel.key != widget.channel.key ||
-        widget.gainRange == null) {
-      _gainDrag = null;
+        widget.gainRange == null ||
+        widget.gain == null ||
+        widget.waiting) {
+      // Also ends a drag: its finger is dropped without a word.
+      _gainDrag = _gainStart = _held = null;
     }
   }
 

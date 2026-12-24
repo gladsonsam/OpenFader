@@ -108,7 +108,6 @@ class _DynTab extends StatelessWidget {
         return;
       }
       store.setDynParam(kind, k.prop, v);
-      focus(k);
     }
 
     String controlText(_KnobDef k) =>
@@ -163,7 +162,9 @@ class _DynTab extends StatelessWidget {
           color: sliderColor(),
           onFocus: () => focus(k),
           onChanged: release ? (_) {} : choose,
-          onChangeEnd: release ? choose : null);
+          onChangeEnd: release ? choose : null,
+          // Nothing was sent yet.
+          onChangeCancel: release ? () {} : null);
     }
 
     Widget controlNow(_KnobDef k) {
@@ -197,7 +198,8 @@ class _DynTab extends StatelessWidget {
           trailing: edit?.paired == true ? const _LinkedEditIcon() : null,
           onFocus: () => focus(k),
           onChanged: edit == null ? commit : (_) {},
-          onChangeEnd: edit == null ? null : commit);
+          onChangeEnd: edit == null ? null : commit,
+          onChangeCancel: edit == null ? null : () {});
     }
 
     // A drag moves its own row and the graph, not the page.
@@ -500,7 +502,6 @@ class _AdvancedDynamics extends StatelessWidget {
       void commit(double v) {
         if (current != target(leaf) || !store.supports(leaf)) return;
         store.cmdParam(leaf, grid?.snap(v) ?? v);
-        focus();
       }
       controls.add(ListenableBuilder(
           listenable: store.valueChangesOf(leaf),
@@ -525,7 +526,8 @@ class _AdvancedDynamics extends StatelessWidget {
               onFocus: focus,
               // A linked edit commits once on release to every reviewed input.
               onChanged: edit == null ? commit : (_) {},
-              onChangeEnd: edit == null ? null : commit)));
+              onChangeEnd: edit == null ? null : commit,
+              onChangeCancel: edit == null ? null : () {})));
     }
     return controls;
   }
@@ -836,6 +838,22 @@ class _DynamicsGraphState extends State<_DynamicsGraph> {
   VoidCallback? _undo;
 
   @override
+  void didUpdateWidget(_DynamicsGraph oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final held = _held.value;
+    if (held == null ||
+        widget.enabled(held) && widget.dyn.ranges[held] != null) {
+      return;
+    }
+    // The handle went away under the finger, which is not heard of again.
+    _undo = null;
+    _pointer = null;
+    _drag = null;
+    _preview = null;
+    _held.value = null;
+  }
+
+  @override
   void dispose() {
     _held.dispose();
     super.dispose();
@@ -902,8 +920,10 @@ class _DynamicsGraphState extends State<_DynamicsGraph> {
                           ConsolePalette.of(context).display,
                           _held,
                           _focused)))),
-              for (final prop in geom.handles(widget.dyn))
+              // One that is held stays, wherever it is dragged to.
+              for (final prop in {...geom.handles(widget.dyn), ?_held.value})
                 Positioned(
+                    key: ValueKey(prop),
                     left: (geom.node(shown, prop).dx - AppDesign.graphNodeHitRadius)
                         .clamp(0, size.width - AppDesign.graphNodeHitRadius * 2),
                     top: (geom.node(shown, prop).dy - AppDesign.graphNodeHitRadius)
@@ -932,10 +952,8 @@ class _DynamicsGraphState extends State<_DynamicsGraph> {
                             ? const SizedBox.expand()
                             : U4GraphTouchSurface(
                                 onDown: (event) {
-                                  if (_pointer != null) {
-                                    _finish();
-                                    return;
-                                  }
+                                  // The first finger keeps what it holds.
+                                  if (_pointer != null) return;
                                   _pointer = event.pointer;
                                   widget.onFocus(prop);
                                   _held.value = prop;
@@ -988,7 +1006,9 @@ class _DynamicsGraphState extends State<_DynamicsGraph> {
                                     _finish(commit: true);
                                   }
                                 },
-                                onCancel: (_) => _finish(),
+                                onCancel: (event) {
+                                  if (_pointer == event.pointer) _finish();
+                                },
                                 child: const SizedBox.expand())))),
             ]);
       });

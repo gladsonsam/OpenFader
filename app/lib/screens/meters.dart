@@ -147,12 +147,12 @@ class _U4MetersPageState extends State<U4MetersPage> {
                   ]),
             ];
             if (banks.isEmpty) {
-              return store.online
-                  ? const SizedBox.shrink()
-                  : const ConsoleStatus(
-                      label: 'No meters while offline',
-                      icon: Icons.bar_chart,
-                    );
+              return ConsoleStatus(
+                label: store.online
+                    ? 'No meters yet'
+                    : 'No meters while offline',
+                icon: Icons.bar_chart,
+              );
             }
             return Padding(
               padding: const EdgeInsets.all(AppDesign.spaceSm),

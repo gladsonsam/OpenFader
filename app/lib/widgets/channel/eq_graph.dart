@@ -736,12 +736,15 @@ class _EqGraphGestureState extends State<_EqGraphGesture> {
       _tapStart = event.localPosition;
       _tapCandidate = true;
       _tapDownTime = event.timeStamp;
-    } else {
+    }
+    final resting = _tapCandidate;
+    if (_pointers.isNotEmpty) {
       _tapCandidate = false;
       _lastTapTime = null;
     }
     _pointers[event.pointer] = event.localPosition;
-    if (_pointers.length == 2 && _dragBand == null) {
+    // Not once the first finger scrolls the page.
+    if (_pointers.length == 2 && _dragBand == null && resting) {
       _focus(widget.eq.selectedBand);
     }
     _span = _pointerSpan;
@@ -876,8 +879,7 @@ class _EqGraphGestureState extends State<_EqGraphGesture> {
       // Empty graph space belongs to page navigation/scrolling. A node owns
       // its edit immediately; a second finger retains the Q gesture.
       capturePointer: (event) =>
-          _pointers.keys.any((pointer) => pointer != event.pointer) ||
-          _hitBand(event.localPosition) != null,
+          _dragBand != null || _hitBand(event.localPosition) != null,
       onDown: _down,
       onMove: _move,
       onUp: _up,

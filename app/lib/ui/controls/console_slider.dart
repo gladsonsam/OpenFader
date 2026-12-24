@@ -37,7 +37,8 @@ class ConsoleSlider extends StatefulWidget {
   /// Called once when a drag, reset or step finishes.
   final ValueChanged<double>? onChangeEnd;
 
-  /// Called instead of [onChangeEnd] when the system takes a drag away.
+  /// Called instead of [onChangeEnd] when the system takes a drag away or the
+  /// control goes away under the finger. Without it the value is sent back.
   final VoidCallback? onChangeCancel;
 
   /// What one step of a screen reader moves, as a part of the travel.
@@ -164,7 +165,13 @@ class _ConsoleSliderState extends State<ConsoleSlider> {
     // The rest of a drag no longer comes in.
     if (_drag != null && (!widget.enabled || widget.sent)) {
       _drag = null;
-      widget.onChangeCancel?.call();
+      // Not while the page around it is being built.
+      final cancel = widget.onChangeCancel;
+      if (cancel != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) cancel();
+        });
+      }
     }
   }
 

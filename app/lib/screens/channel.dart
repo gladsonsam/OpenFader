@@ -282,6 +282,9 @@ class ChannelFocus {
   /// An idle readout follows the desk. A typed entry belongs to the exact
   /// setting and participants the operator saw when opening the editor.
   final Object? Function()? editIdentity;
+
+  /// The value that shows as -∞, for a control that has one.
+  final double? silence;
   final double _min;
   final double _max;
   final List<double>? Function()? resolveRange;
@@ -308,6 +311,7 @@ class ChannelFocus {
     entryText: entryText,
     valueListenable: valueListenable,
     editIdentity: editIdentity,
+    silence: silence,
     min: _min,
     max: _max,
     resolveRange: resolveRange,
@@ -328,6 +332,7 @@ class ChannelFocus {
     this.entryText,
     this.valueListenable,
     this.editIdentity,
+    this.silence,
     required this._min,
     required this._max,
     this.resolveRange,

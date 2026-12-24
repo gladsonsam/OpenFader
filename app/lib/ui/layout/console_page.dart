@@ -36,44 +36,55 @@ class ConsoleTitleChoice extends StatelessWidget {
   final String label;
   final String value;
   final VoidCallback? onTap;
+
+  /// Why [onTap] is null, where there is a choice at other times. A tap says
+  /// it.
+  final String? unavailableReason;
   const ConsoleTitleChoice({
     super.key,
     required this.label,
     required this.value,
     required this.onTap,
+    this.unavailableReason,
   });
 
   @override
-  Widget build(BuildContext context) => Semantics(
-    button: true,
-    enabled: onTap != null,
-    label: label,
-    value: value,
-    onTap: onTap,
-    excludeSemantics: true,
-    child: Material(
-      type: MaterialType.transparency,
-      child: InkWell(
-        onTap: onTap,
-        child: SizedBox(
-          height: ConsolePageRow.height,
-          child: Row(
-            children: [
-              Flexible(
-                child: ConsoleText(
-                  value,
-                  role: ConsoleTextRole.dialogTitle,
-                  weight: FontWeight.w500,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+  Widget build(BuildContext context) => ConsoleReason(
+    reason: onTap == null ? unavailableReason : null,
+    builder: (context, say) => Semantics(
+      button: true,
+      enabled: onTap != null,
+      label: label,
+      value: value,
+      hint: say == null ? null : unavailableReason,
+      onTap: onTap ?? say,
+      excludeSemantics: true,
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          onTap: onTap ?? say,
+          canRequestFocus: onTap != null,
+          child: SizedBox(
+            height: ConsolePageRow.height,
+            child: Row(
+              children: [
+                Flexible(
+                  child: ConsoleText(
+                    value,
+                    role: ConsoleTextRole.dialogTitle,
+                    weight: FontWeight.w500,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
-              ),
-              if (onTap != null)
-                Icon(
-                  Icons.arrow_drop_down,
-                  color: ConsolePalette.of(context).mutedText,
-                ),
-            ],
+                // Stays while the choice is held, so that nothing moves.
+                if (onTap != null || say != null)
+                  Icon(
+                    Icons.arrow_drop_down,
+                    color: ConsolePalette.of(context).mutedText,
+                  ),
+              ],
+            ),
           ),
         ),
       ),

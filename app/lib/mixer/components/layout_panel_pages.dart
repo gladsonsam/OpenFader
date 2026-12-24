@@ -588,7 +588,7 @@ Future<bool> showMixerPages(
                   page,
                   selected: key == controller.selectionKey,
                   onTap: () {
-                    controller.openPage(key);
+                    controller.tapPage(key);
                     Navigator.pop(popup, true);
                   },
                 ),
