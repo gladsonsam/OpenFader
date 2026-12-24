@@ -25,6 +25,7 @@ fn stalled_pair() -> (ClientEntry, ClientMailbox) {
         joined_params: false,
         quiet: false,
         spectrum: true,
+        meters: true,
         caps_full: false,
     };
     (entry, ClientMailbox::new(rx, tx, rt, queued))
