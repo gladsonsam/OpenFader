@@ -1639,13 +1639,24 @@ class _DescriptorBanks extends StatelessWidget {
                       guard(() async {
                         int? slot;
                         if (kind.slotMin case final min?) {
-                          final input = await onSlotName(
-                            'Export ${kind.label}',
-                            min,
-                            kind.slotMax!,
+                          final input = await onCopy(
+                            NativeCopyForm(
+                              id: kind.id,
+                              op: archive.exportOp,
+                              title: 'Export ${kind.label}',
+                              submitLabel: 'Export',
+                              fields: [
+                                NativeCopyField(
+                                  key: 'slot',
+                                  label: 'Slot',
+                                  min: min,
+                                  max: kind.slotMax!,
+                                ),
+                              ],
+                            ),
                           );
                           if (input == null) return;
-                          slot = input['slot'] as int;
+                          slot = input['slot'];
                         }
                         await onExport(kind, slot);
                       }),
