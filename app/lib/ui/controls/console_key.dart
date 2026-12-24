@@ -241,6 +241,9 @@ class ConsoleKey extends StatelessWidget {
   /// Fixed painted width; null sizes the key to its label.
   final double? width;
 
+  /// Painted width inside [width], where neighbours share their touch areas.
+  final double? bodyWidth;
+
   /// Label/icon colour overriding the tone's (for example a red Record label).
   final Color? foreground;
 
@@ -270,6 +273,7 @@ class ConsoleKey extends StatelessWidget {
     this.fit,
     this.expand = false,
     this.width,
+    this.bodyWidth,
     this.foreground,
     this.trailing,
   });
@@ -333,10 +337,15 @@ class ConsoleKey extends StatelessWidget {
                       foregroundColor: skin.text,
                       disabledForegroundColor: p.disabledText,
                       minimumSize: Size(
-                        width ?? (expand || section ? double.infinity : 0),
+                        bodyWidth ??
+                            width ??
+                            (expand || section ? double.infinity : 0),
                         visual,
                       ),
-                      maximumSize: Size(width ?? double.infinity, visual),
+                      maximumSize: Size(
+                        bodyWidth ?? width ?? double.infinity,
+                        visual,
+                      ),
                       padding: EdgeInsets.symmetric(
                         horizontal: horizontalPadding,
                       ),

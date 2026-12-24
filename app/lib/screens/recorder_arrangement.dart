@@ -1876,6 +1876,7 @@ class _LaneHeader extends StatelessWidget {
       tone: tone,
       size: ConsoleKeySize.compact,
       width: AppDesign.touchTarget,
+      bodyWidth: AppDesign.touchTarget - AppDesign.spaceSm,
       horizontalPadding: 0,
       onPressed: press,
     );
@@ -1961,7 +1962,6 @@ class _LaneHeader extends StatelessWidget {
           padding: const EdgeInsets.only(right: AppDesign.spaceXs),
           child: Row(
             mainAxisSize: MainAxisSize.min,
-            spacing: AppDesign.spaceXs,
             children: [
               key('M', 'Mute', ConsoleKeyTone.mute, muted, mute),
               key('S', 'Solo', ConsoleKeyTone.solo, solo, solos),
