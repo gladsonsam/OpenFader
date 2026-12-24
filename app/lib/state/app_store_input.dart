@@ -179,6 +179,28 @@ mixin _AppStoreInput on _AppStoreContext {
     return engine.withSocket(name, group['key'] as String, index);
   }
 
+  /// The source in use where one routing row chooses between a fixed source
+  /// and a second row. The provider marks that second row as active or not.
+  String? _routedSourceName() {
+    String? mode;
+    var dormant = false;
+    for (final row in _inputDestinations) {
+      final route = _inputRoute(row.destination);
+      final group = _routingList(row.destination['source_groups'])
+          .whereType<Map>()
+          .where((group) => group['key'] == route?['group'])
+          .firstOrNull;
+      final index = route?['index'];
+      if (group == null || group['label'] is! String || index is! int) continue;
+      final guard = route?['guard'];
+      final active = guard is Map ? guard['active'] : null;
+      if (active == true) return _inputSourceLabel(group, index);
+      if (active == false) dormant = true;
+      if (group['mode'] == true) mode = _inputSourceLabel(group, index);
+    }
+    return dormant ? mode : null;
+  }
+
   @override
   ChannelInputSourceVm? get inputSource => inputSourcePatches.firstOrNull;
 
@@ -733,14 +755,15 @@ mixin _AppStoreInput on _AppStoreContext {
             .where((choice) => choice.value == activeValue)
             .firstOrNull
             ?.label;
+    final routed = activeLabel ?? _routedSourceName();
     return ChannelSourceVm(
       // Some providers expose a source field without a descriptive value.
       // Do not infer a physical route from the strip number or seed defaults.
       srcName:
           raw is String && raw.trim().isNotEmpty
               ? raw
-              : activeLabel ?? 'Source unavailable',
-      named: activeLabel != null || raw is String && raw.trim().isNotEmpty,
+              : routed ?? 'Source unavailable',
+      named: routed != null || raw is String && raw.trim().isNotEmpty,
       sourceA: paramNum('source_a')?.toInt(),
       sourceB: paramNum('source_b')?.toInt(),
       // The provider converts its selector into the displayed A/B index.

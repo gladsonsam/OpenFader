@@ -720,17 +720,7 @@ class _InputTab extends StatelessWidget {
             _ => _editSources,
           };
 
-    final patches = store.inputSourcePatches;
-    final sourceName = src.named
-        ? src.srcName
-        : (patches.where((patch) => patch.active == true).firstOrNull ??
-                      patches.firstOrNull)
-                  ?.choices
-                  .where((choice) => choice.selected)
-                  .firstOrNull
-                  ?.label ??
-              'Choose';
-
+    final sourceName = src.named ? src.srcName : 'Choose';
     final nameWidth = _namesWidth(context, const [
       'Source',
       'Balance',
