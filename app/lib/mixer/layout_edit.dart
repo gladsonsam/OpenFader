@@ -767,7 +767,12 @@ class LayoutEdit {
                 height: height,
               ),
             );
-      if (piece == null) return;
+      if (piece == null) {
+        if (!isSpace(key)) {
+          _mixer.store.showControlNotice('No room on ${at.name}.');
+        }
+        return;
+      }
       final next = layout.changedOn(
         layout.madeOn,
         layout,
