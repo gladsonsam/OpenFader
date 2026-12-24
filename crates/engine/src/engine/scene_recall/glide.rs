@@ -285,7 +285,7 @@ impl ScopedSceneFade<'_> {
 
 impl Engine {
     /// The strip whose fader or mute this value is.
-    pub(super) fn master_strip(&self, ch: u16, param: &str) -> Option<u16> {
+    pub(in crate::engine) fn master_strip(&self, ch: u16, param: &str) -> Option<u16> {
         let master = ["fader", "mute"]
             .into_iter()
             .find_map(|field| param.strip_suffix(field))?;
