@@ -41,6 +41,7 @@ mod sidechain;
 pub mod soundcheck;
 pub mod source;
 mod told;
+mod words;
 pub(crate) use catalogue::capabilities;
 pub use inserts::WEIGHT_STEP as AUTOMIX_WEIGHT_STEP;
 pub use processors::validate_complete_native_processor_snapshot;

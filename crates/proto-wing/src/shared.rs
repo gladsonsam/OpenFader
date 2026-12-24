@@ -4,7 +4,7 @@
 use crate::{
     console_metadata::{child, encode, readback_agrees, value_of},
     native::{self, Definition, Kind},
-    WingDriver, QUERY_TIMEOUT,
+    words, WingDriver, QUERY_TIMEOUT,
 };
 use anyhow::Context;
 use openfader_core::{
@@ -191,7 +191,7 @@ fn describe(control: &mut DestinationControl, def: &Definition) -> bool {
         Kind::Fader => control.range = Some(range(-144., 10., "dB", None)),
         Kind::Enum(options) => {
             let named = |(i, (value, label)): (usize, &(String, String))| {
-                choice(i, if label.is_empty() { value } else { label })
+                choice(i, &words::choice(value, label))
             };
             control.choices = options.iter().enumerate().map(named).collect();
             return control.choices.iter().all(|c| !c.label.is_empty());
