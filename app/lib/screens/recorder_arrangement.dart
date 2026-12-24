@@ -28,6 +28,8 @@ class RecorderArrangement extends StatefulWidget {
     this.followRequest = 0,
     this.loopStartFrame,
     this.loopEndFrame,
+    this.loopOn = true,
+    this.onLoopToggle,
   });
 
   /// Null while no part of the take can be marked.
@@ -42,6 +44,12 @@ class RecorderArrangement extends StatefulWidget {
   final bool enlargeWaveforms;
   final int fitRequest, followRequest;
   final int? loopStartFrame, loopEndFrame;
+
+  /// Whether the marked part repeats.
+  final bool loopOn;
+
+  /// Null while nothing is marked.
+  final VoidCallback? onLoopToggle;
   final RecorderStore store;
   final String? previewTakeId;
 
@@ -242,10 +250,21 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
       case RecorderAction.follow:
         setState(() => _follow = !_follow);
         if (_follow) _reveal(_current);
+      case RecorderAction.loop:
+        widget.onLoopToggle?.call();
     }
   }
 
   void _step(double seconds) => _seek((_seekTo ?? _current) + seconds * _rate);
+
+  (int, int)? get _marked =>
+      switch ((widget.loopStartFrame, widget.loopEndFrame)) {
+        (final start?, final end?) => (start, end),
+        _ => null,
+      };
+
+  /// The part that repeats.
+  (int, int)? get _loop => widget.loopOn ? _marked : null;
 
   /// [at] is a frame of the take. With a loop everything beside it plays from
   /// its start.
@@ -255,8 +274,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     }
     final frames = _frames;
     var to = at.clamp(0.0, frames);
-    if ((widget.loopStartFrame, widget.loopEndFrame)
-        case (final start?, final end?) when to < start || to >= end) {
+    if (_loop case (final start, final end) when to < start || to >= end) {
       to = start.toDouble();
     }
     setState(() {
@@ -293,10 +311,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
       return;
     }
     _beforeFit = (_offset / (_view * _zoom) * _frames, _frames / _zoom);
-    if ((widget.loopStartFrame, widget.loopEndFrame) case (
-      final start?,
-      final end?,
-    )) {
+    if (_marked case (final start, final end)) {
       // A little of what is around it.
       final beside = (end - start) / 20;
       show(start - beside, end - start + beside * 2);
@@ -308,14 +323,11 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
   /// Home and End. The end of a loop is its last second, which leads on to its
   /// start.
   void _seekEnd(bool last) {
-    final start = widget.loopStartFrame, end = widget.loopEndFrame;
-    _seek(
-      !last
-          ? 0
-          : start == null || end == null
-          ? _frames
-          : math.max(start.toDouble(), end - _rate),
-    );
+    _seek(switch (_loop) {
+      _ when !last => 0,
+      (final start, final end) => math.max(start.toDouble(), end - _rate),
+      null => _frames,
+    });
   }
 
   static String _clock(double seconds) {
@@ -1158,11 +1170,10 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                         (take?['duration_frames'] as num?)?.toInt() ?? 0,
                         rate,
                       );
-                      final from = widget.loopStartFrame;
-                      final to = widget.loopEndFrame;
-                      final loop = from == null || to == null
-                          ? null
-                          : (from / frames, to / frames);
+                      final loop = switch (_marked) {
+                        (final from, final to) => (from / frames, to / frames),
+                        null => null,
+                      };
                       Widget inView(CustomPainter painter) => Positioned(
                         left: scrollOffset,
                         width: viewport,
@@ -1350,6 +1361,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                                                         offset: scrollOffset,
                                                         marking: _marking,
                                                         loop: loop,
+                                                        loopOn: widget.loopOn,
                                                       ),
                                                     ),
                                                     if (_peaksRange case (
@@ -1555,6 +1567,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                                             offset: scrollOffset,
                                             marking: _marking,
                                             loop: loop,
+                                            loopOn: widget.loopOn,
                                           ),
                                           position: _PositionPainter(
                                             p,
@@ -1805,6 +1818,7 @@ class _TimelinePainter extends CustomPainter {
     required this.offset,
     required this.marking,
     required this.loop,
+    required this.loopOn,
     this.laneHeight = 0,
     this.laneCount = 0,
   }) : super(repaint: marking);
@@ -1820,6 +1834,9 @@ class _TimelinePainter extends CustomPainter {
   /// As shares of the timeline.
   final (double, double)? loop;
 
+  /// One that does not repeat is only a line on the ruler.
+  final bool loopOn;
+
   /// The part being marked, shown in place of the other one.
   final ValueNotifier<(double, double)?> marking;
 
@@ -1827,6 +1844,7 @@ class _TimelinePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final ruler = laneCount == 0;
     if (marking.value ?? loop case (final from, final to)) {
+      final on = loopOn || marking.value != null;
       final part = Rect.fromLTRB(
         (math.min(from, to) * width - offset).clamp(0.0, size.width),
         0,
@@ -1836,10 +1854,10 @@ class _TimelinePainter extends CustomPainter {
       if (ruler) {
         canvas.drawRect(
           Rect.fromLTRB(part.left, size.height - 12, part.right, size.height),
-          Paint()..color = palette.accent,
+          Paint()..color = on ? palette.accent : palette.mutedText,
         );
       }
-      canvas.drawRect(part, Paint()..color = palette.selectionFill);
+      if (on) canvas.drawRect(part, Paint()..color = palette.selectionFill);
     }
     final grid = Paint()
       ..color = palette.line
@@ -1897,7 +1915,8 @@ class _TimelinePainter extends CustomPainter {
       old.seconds != seconds ||
       old.width != width ||
       old.offset != offset ||
-      old.loop != loop;
+      old.loop != loop ||
+      old.loopOn != loopOn;
 }
 
 /// One line from top to bottom for each step of [values], around [middle].

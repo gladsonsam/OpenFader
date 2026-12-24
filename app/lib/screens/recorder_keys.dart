@@ -13,6 +13,7 @@ enum RecorderAction {
   zoomOut,
   zoomFit,
   follow,
+  loop,
 }
 
 /// The keys for the tracks of the recorder. They are asked before the controls
@@ -42,6 +43,7 @@ class RecorderKeys {
     LogicalKeyboardKey.numpadSubtract: RecorderAction.zoomOut,
     LogicalKeyboardKey.keyZ: RecorderAction.zoomFit,
     LogicalKeyboardKey.keyF: RecorderAction.follow,
+    LogicalKeyboardKey.keyL: RecorderAction.loop,
   };
 
   /// A control that has the keyboard uses these itself.

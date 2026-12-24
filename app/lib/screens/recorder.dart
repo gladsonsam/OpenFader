@@ -61,6 +61,9 @@ abstract class RecorderStore extends ChangeNotifier {
   /// The part of a take that was marked, as its first frame and the one after
   /// its last. It repeats while the take plays, and is kept until the app quits.
   final Map<String, (int, int)> ranges = {};
+
+  /// Takes whose marked part does not repeat now.
+  final Set<String> rangesOff = {};
   Map<String, dynamic> get state;
 
   /// Fires when only levels and positions in [state] moved. The store itself
@@ -2078,18 +2081,37 @@ class _RecorderPageState extends State<RecorderPage> {
   /// Marks [range] of a take with [frames], or nothing of it. A take that is
   /// loaded repeats it at once, any other one when it is played.
   Future<void> _keepRange(String id, (int, int)? range, int frames) async {
-    void keep((int, int)? value) => setState(
-      () => value == null ? store.ranges.remove(id) : store.ranges[id] = value,
-    );
+    void keep((int, int)? value, {bool off = false}) => setState(() {
+      value == null ? store.ranges.remove(id) : store.ranges[id] = value;
+      off ? store.rangesOff.add(id) : store.rangesOff.remove(id);
+    });
     if (!_loaded(id)) {
       keep(range);
       return;
     }
     if (store.pending || !store.connected || !store.canOperate) return;
-    final before = store.ranges[id];
+    final before = store.ranges[id], off = store.rangesOff.contains(id);
     keep(range);
     await _repeat(range, frames);
-    if (mounted && store.error != null) keep(before);
+    if (mounted && store.error != null) keep(before, off: off);
+  }
+
+  /// Plays past the marked part, or repeats it again. It stays marked.
+  Future<void> _toggleLoop(String id) async {
+    final range = store.ranges[id];
+    if (range == null ||
+        store.pending ||
+        !store.connected ||
+        !store.canOperate) {
+      return;
+    }
+    void toggle() => setState(() {
+      if (!store.rangesOff.remove(id)) store.rangesOff.add(id);
+    });
+    toggle();
+    if (!_loaded(id)) return;
+    await _repeat(store.rangesOff.contains(id) ? null : range, range.$2);
+    if (mounted && store.error != null) toggle();
   }
 
   bool _loaded(String id) =>
@@ -2106,7 +2128,11 @@ class _RecorderPageState extends State<RecorderPage> {
   /// Once a take is loaded, only what was marked of it plays.
   Future<void> _repeatMarked(String id) async {
     final range = store.ranges[id];
-    if (range == null || !mounted || store.error != null || !_loaded(id)) {
+    if (range == null ||
+        store.rangesOff.contains(id) ||
+        !mounted ||
+        store.error != null ||
+        !_loaded(id)) {
       return;
     }
     await _repeat(range, range.$2);
@@ -3031,6 +3057,10 @@ class _RecorderPageState extends State<RecorderPage> {
                     followRequest: _followTimelineRequest,
                     loopStartFrame: marked?.$1,
                     loopEndFrame: marked?.$2,
+                    loopOn: !store.rangesOff.contains(previewId),
+                    onLoopToggle: marked != null && previewId != null
+                        ? () => _toggleLoop(previewId)
+                        : null,
                     onPlayPause: _pauseOrResume,
                     onLoopSelection: enabled && loops && previewId != null
                         ? (start, end, frames) =>
@@ -3371,6 +3401,7 @@ class _RecorderPageState extends State<RecorderPage> {
       if (_previewTakeId == id) _previewTakeId = null;
       if (_capturePreviewId == id) _capturePreviewId = null;
       store.ranges.remove(id);
+      store.rangesOff.remove(id);
     });
   }
 }
