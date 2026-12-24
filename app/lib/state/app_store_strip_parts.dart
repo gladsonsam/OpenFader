@@ -74,6 +74,118 @@ extension StripParts on AppStore {
     };
   }
 
+  /// The mix whose sends the faders show, as in [stripSends].
+  String? get openSendMix => _mixRoute == null ? null : masterProcessingTarget;
+
+  /// The control behind a level that a button sets: the fader of a channel, or
+  /// its send to [mix], whatever mix the faders show.
+  String? _stripLevelField(int ch, String? mix) {
+    final field = mix == null
+        ? 'fader'
+        : stripHasSend(ch, mix)
+        ? _routes[mix]!.level
+        : null;
+    return field != null && _stripParamApplies(ch, field) ? field : null;
+  }
+
+  bool stripHasLevel(int ch, String? mix) => _stripLevelField(ch, mix) != null;
+
+  /// Whether this client may move it, also while the mixer is not ready.
+  bool stripLevelOpen(int ch, String? mix) {
+    final field = _stripLevelField(ch, mix);
+    if (field == null) return false;
+    final policy = engine.clientPolicy;
+    return policy?.waiting == true ||
+        _levelsAllowed(ch) &&
+            (mix == null
+                ? policy?.allowMainFaders != false
+                : accessTargetAllowed(_routes[mix]!.target)) &&
+            _accessParamAllowed(ch, field, lasting: true);
+  }
+
+  /// Whether a finger could move it now.
+  bool stripLevelReady(int ch, String? mix) {
+    final field = _stripLevelField(ch, mix);
+    final scope = field == null || !_hasFaderLaw
+        ? null
+        : _inputScope(ch, field);
+    if (scope == null ||
+        scope.members.any((member) {
+          final holder = engine.locks[member];
+          return holder != null && holder != engine.clientId;
+        })) {
+      return false;
+    }
+    return {ch, if (!scope.native) ...scope.members}.every(
+      (member) => mix == null
+          ? canEditControl(member, 'fader')
+          : canEditStripSend(member, mix),
+    );
+  }
+
+  /// Where its fader is. Not finite until the mixer has sent it.
+  double stripLevel(int ch, String? mix) {
+    final field = _stripLevelField(ch, mix);
+    if (field == null ||
+        !stripLevelReady(ch, mix) && !engine.valueKnown(ch, field)) {
+      return double.nan;
+    }
+    if (mix == null) return faderOf(ch).value;
+    final db = _sendParamValue(ch, field);
+    return db == null ? double.nan : dbToPos(db);
+  }
+
+  /// False while it is only what was asked for.
+  bool stripLevelConfirmed(int ch, String? mix) {
+    final field = _stripLevelField(ch, mix);
+    return field == null ||
+        ![
+          ch,
+          ?_canonicalParamChannel(ch, field),
+          ...?_inputScope(ch, field)?.members,
+        ].any((member) => ps.isPending(_maps, member, field));
+  }
+
+  /// Fires when [stripLevel] moves.
+  Listenable? stripLevelNote(int ch, String? mix) {
+    if (mix == null) return faderOf(ch);
+    final slot = _routes[mix]?.slot;
+    return slot == null ? null : stripSendNote(ch, slot);
+  }
+
+  /// The place of the fader for a level in dB, or null when it shows that
+  /// level already.
+  double? stripLevelPosition(int ch, String? mix, double db) =>
+      _typedFaderPosition(db, stripLevel(ch, mix), send: mix != null);
+
+  /// The same as a finger on the fader does, with its limits.
+  void setStripLevel(
+    int ch,
+    String? mix,
+    double position, {
+    required bool Function() guard,
+  }) {
+    final field = _stripLevelField(ch, mix);
+    if (field == null || !position.isFinite || !stripLevelReady(ch, mix)) {
+      return;
+    }
+    final scope = _inputScope(ch, field)!;
+    // Client-managed pairs require one command per channel.
+    for (final member in {ch, if (!scope.native) ...scope.members}) {
+      if (mix == null) {
+        setFader(member, position, guard: guard);
+      } else {
+        _setSendDb(
+          member,
+          field,
+          faderDb(position),
+          guard: guard,
+          reviewedMotion: true,
+        );
+      }
+    }
+  }
+
   static final _controlGroupField = RegExp(r'^dca([1-9]\d*)_assign$');
 
   Iterable<(int, String)> _controlGroupsOf(int ch) sync* {

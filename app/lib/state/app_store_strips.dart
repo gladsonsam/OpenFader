@@ -886,14 +886,23 @@ mixin _AppStoreStrips on _AppStoreContext {
       return;
     }
     final field = _mixerSendLevel(ch);
+    if (field != null) {
+      _setSendDb(ch, field, db, guard: guard, reviewedMotion: reviewedMotion);
+    }
+  }
+
+  /// [field] is the level of a send to any mix.
+  void _setSendDb(int ch, String field, double db,
+      {bool Function()? guard, bool reviewedMotion = false}) {
     final metadata = _editableMixParam(ch, field);
     final range = parameterRange(metadata);
-    if (field == null || range == null) return;
+    if (range == null) return;
     final level = parameterDetent(
         metadata, db.isFinite ? db.clamp(range.first, range.last) : range.first);
     if (level == null) return;
     if (_writeNativeInput(ch, field, level, guard: guard)) return;
     _writeMixParam(ch, field, level, guard: guard, reviewedMotion: reviewedMotion);
+    _sendParamNotes[(ch, field)]?.value = _sendParamValue(ch, field);
     mixerFaderOf(ch).value = _mixerFaderValue(ch);
   }
 
