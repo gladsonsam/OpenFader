@@ -887,13 +887,16 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     return widget.store.stripKey == key;
   }
 
+  /// The page in the address the app was opened with.
+  bool _openAsked() => switch (BrowserPlace.instance?.take()) {
+    final place? => _openPlace(place),
+    null => false,
+  };
+
   /// The page that was open on this mixer. The mixer itself knows its layer.
   void _resumePage(String addr) {
     if (_frontOfHouseRun != _conn.connectionRun) return;
-    if (BrowserPlace.instance?.take() case final place?
-        when _openPlace(place)) {
-      return;
-    }
+    if (_openAsked()) return;
     final saved = PrefsService.instance.lastPage(addr);
     final name = saved.split(':').first;
     final tab = _keptPages.where((tab) => tab.name == name).firstOrNull;
@@ -1391,6 +1394,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _mixer.focusSelected();
     final run = _conn.connectionRun;
     setState(() => _frontOfHouseRun = run);
+    _openAsked();
     _rememberPage();
     // Layouts belong to a mixer, so wait until it has said which one it is.
     void apply() {
@@ -2733,6 +2737,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                         _rememberRole('front');
                         _mixer.focusSelected();
                         setState(() => _frontOfHouseRun = _conn.connectionRun);
+                        _openAsked();
                         _rememberPage();
                       },
                       onMonitor: _enterMix,
