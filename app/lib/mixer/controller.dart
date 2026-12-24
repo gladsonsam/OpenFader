@@ -387,6 +387,14 @@ class MixerController extends ChangeNotifier {
   /// The gain under a finger, before the mixer is told.
   final gainInHand = ValueNotifier<({String key, String text})?>(null);
 
+  /// Ends [gainInHand] without the finger, once the strips are built.
+  void dropGainInHand() {
+    final held = gainInHand.value;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_disposed && gainInHand.value == held) gainInHand.value = null;
+    });
+  }
+
   /// Whether the faders of the strips set the input gains.
   bool get gainOnFaders => _gainOnFaders;
 
