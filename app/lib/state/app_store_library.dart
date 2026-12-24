@@ -208,6 +208,10 @@ mixin _AppStoreLibrary on _AppStoreContext {
       request.epoch == engine.syncEpoch &&
       request.access == controlAccessEpoch;
 
+  /// A recall of another device ended half way, because the device is gone or
+  /// lost its rights. These strips are left muted.
+  void Function(String scene, List<int> muted)? onRecallEnded;
+
   bool canStopLocalRecall(Object owner) => _libraryRecalls.any((r) =>
       identical(owner, r.owner) && !r.done.isCompleted && !r.stopSent);
 
@@ -259,7 +263,19 @@ mixin _AppStoreLibrary on _AppStoreContext {
     final request = _libraryRecalls
         .where((r) => r.id == frame['request_id'] && r.sent)
         .firstOrNull;
-    if (request == null) return;
+    if (request == null) {
+      final scene = frame['scene'], missed = frame['missed'] ?? const [];
+      if (frame['status'] == 'partial' &&
+          frame['driver'] == engine.driver &&
+          frame['epoch'] == engine.syncEpoch &&
+          scene is Map &&
+          scene['name'] is String &&
+          missed is List) {
+        onRecallEnded?.call(
+            scene['name'] as String, missed.whereType<int>().toList());
+      }
+      return;
+    }
     _checkLibraryRecall(request, _nowMs());
     final result = LocalRecallResult.fromJson(frame,
         request.id, request.driver, request.epoch, request.target);

@@ -133,7 +133,8 @@ class LocalRecallResult {
   /// Levels that somebody moved while they were on their way.
   final int kept;
 
-  /// Strips whose level or mute is not the saved one after the recall.
+  /// Strips whose level or mute is not the saved one after the recall. When it
+  /// ended half way, the ones that it was to open and that are muted.
   final List<int> missed;
 
   /// The mixer did not answer when they were read back.
@@ -178,7 +179,8 @@ class LocalRecallResult {
     }
     return switch (frame['status']) {
       'partial' when revision == target.revision =>
-        LocalRecallResult._(LocalRecallStatus.partial, 0, message),
+        LocalRecallResult._(LocalRecallStatus.partial, 0, message, const [], 0,
+            missed.cast<int>()),
       'refused' => LocalRecallResult.refused(message),
       _ => null,
     };

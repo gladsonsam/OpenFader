@@ -819,7 +819,7 @@ async fn handle_socket(
             _ = &mut sender => {},
         }
         // Who was sent away recalls nothing any more. Who only lost the
-        // connection gets the whole scene.
+        // connection gets the whole scene, unless the rights go meanwhile.
         if !*active.borrow() {
             engine.stop_recalls(&id);
         }
@@ -827,11 +827,35 @@ async fn handle_socket(
         pump.abort();
         sender.abort();
         if let Some(session) = remote {
-            session.host.access.unbind_actor(&session.id, &id);
+            let rights = session.host.access.unbind_actor(&session.id, &id);
+            match rights {
+                Some(rights) => {
+                    tokio::spawn(end_recalls_with(rights, Arc::clone(&engine), id.clone()));
+                }
+                None => engine.stop_recalls(&id),
+            }
         }
         engine.detach_client(&id).await;
     } else {
         let _ = tokio::join!(inbound, pump, sender);
+    }
+}
+
+/// End what a client that is gone recalled as soon as its rights are limited or
+/// it is removed.
+async fn end_recalls_with(
+    mut rights: tokio::sync::watch::Receiver<()>,
+    engine: Arc<openfader_engine::Engine>,
+    client: String,
+) {
+    while engine.recall_runs(&client) {
+        // Only an end of the rights comes here, as nothing is ever sent.
+        if tokio::time::timeout(Duration::from_secs(1), rights.changed())
+            .await
+            .is_ok()
+        {
+            engine.stop_recalls(&client);
+        }
     }
 }
 
