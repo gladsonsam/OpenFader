@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 pub(super) struct SimLibrary {
     revision: u64,
     current: Option<u32>,
+    follower: Option<openfader_core::snapshot_history::SnapshotFollower>,
     slots: std::collections::BTreeMap<u32, (String, MixerSnapshot)>,
 }
 
@@ -19,6 +20,13 @@ impl SimDriver {
             "slots":lib.slots.iter().map(|(slot,(name,_))|json!({"slot":slot,"name":name})).collect::<Vec<_>>(),
             "current":lib.current,
             "limitations":"Memory-only simulation of strip fader/mute/pan/name state. Slot IDs remain stable on delete; this is not native DL32S compaction. No native files, factory presets, safes or full DL32S show semantics. Capture does not write the OpenFader local library."})
+    }
+    /// Tell each load from now on.
+    pub(super) fn follow_library(&self) {
+        let mut lib = self.native_library.write().unwrap();
+        let follower = self.snapshot_log.begin("simulated-library");
+        follower.settle(lib.current, std::time::Instant::now());
+        lib.follower = Some(follower);
     }
     pub(super) fn library_inventory(&self) -> Option<Value> {
         Some(self.library_view(&self.native_library.read().unwrap()))
@@ -78,16 +86,18 @@ impl SimDriver {
                     .as_u64()
                     .and_then(|v| u32::try_from(v).ok())
                     .ok_or_else(|| anyhow::anyhow!("Invalid slot"))?;
-                let snapshot = lib
+                let (name, snapshot) = lib
                     .slots
                     .get(&slot)
                     .ok_or_else(|| anyhow::anyhow!("Unknown simulated slot"))?
-                    .1
                     .clone();
                 anyhow::ensure!(check(), "Simulation access changed");
                 if action["op"] == "recall" {
                     *self.write() = snapshot.strips;
                     lib.current = Some(slot);
+                    if let Some(follower) = &lib.follower {
+                        follower.loaded(slot, Some(name), None, std::time::Instant::now());
+                    }
                 } else {
                     lib.slots.remove(&slot);
                     if lib.current == Some(slot) {

@@ -37,14 +37,13 @@ mod tests {
         let engine = Engine::new(EngineConfig::default());
         let sim = engine.snapshot_history(None).await;
         assert_eq!(sim.status, "unavailable");
+        assert!(sim.unavailable_reason.unwrap().contains("disconnected"));
         assert!(sim.events.is_empty());
         assert!(engine.subscribe_snapshot_history().await.is_none());
-        let dl = engine.drv("dl32s").snapshot_history(None).await;
-        assert_eq!(dl.status, "unavailable");
-        assert!(dl.unavailable_reason.unwrap().contains("disconnected"));
-        for provider in ["xair", "x32", "wing"] {
+        for provider in ["dl32s", "xair", "x32", "wing"] {
             let batch = engine.drv(provider).snapshot_history(None).await;
-            assert!(batch.unavailable_reason.unwrap().contains("unsupported"));
+            assert_eq!(batch.status, "unavailable");
+            assert!(batch.unavailable_reason.unwrap().contains("disconnected"));
             assert!(batch.events.is_empty());
         }
     }

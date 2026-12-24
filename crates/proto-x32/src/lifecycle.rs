@@ -172,6 +172,9 @@ impl X32Driver {
             .begin(route_generation, crate::effect_inserts::points());
         let (scene_tx, scene_rx) = tokio::sync::mpsc::unbounded_channel();
         self.scene_names.lock().unwrap().begin(&session, scene_tx.clone());
+        self.snapshot_log.end();
+        let position_news = self.position_ear.open();
+        let position_ear = self.position_ear.clone();
         let note_shared = self.note_shared();
         let note_inserts = self.note_inserts();
         let mut reported_fx = crate::fx::ReportedFx::default();
@@ -189,6 +192,7 @@ impl X32Driver {
                     value = received.recv() => match value {
                         Ok((at, msg)) => {
                             reported_links.note(at, &msg);
+                            position_ear.hear(at, &msg);
                             note_shared(at, &msg);
                             note_inserts(at, &msg);
                             (at, msg, false)
@@ -324,6 +328,13 @@ impl X32Driver {
                 self.scene_names.clone(),
                 scene_rx,
             )));
+            tasks.push(tokio::spawn(crate::native::current::follow_position(
+                session.clone(),
+                self.scene_names.clone(),
+                self.snapshot_log.begin("mixer-show"),
+                self.position_ear.clone(),
+                position_news,
+            )));
         }
         *self.link.write().unwrap() = Some(Link {
             session: session.clone(),
@@ -351,6 +362,8 @@ impl X32Driver {
         self.stop_signals().await;
         self.shared.end();
         self.inserts.end();
+        self.position_ear.close();
+        self.snapshot_log.end();
         self.link.write().unwrap().take();
         *self.last_control.lock().unwrap() = None;
         // New epoch + cleared caches: late in-flight blobs cannot

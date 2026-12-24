@@ -4,8 +4,9 @@ use openfader_core::native_library::{receipt, Check};
 use serde_json::{json, Value};
 use std::hash::{BuildHasher, RandomState};
 use std::sync::{atomic::Ordering, Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+pub(crate) mod current;
 mod save;
 
 // Another app may use the last slot's name as a plaintext password and
@@ -480,6 +481,11 @@ impl XAirDriver {
             ),
         };
         // Once dispatch is attempted UDP cannot establish whether the desk applied it.
+        match op {
+            "recall" => self.snapshot_ear.tell(current::News::Load(Instant::now(), slot)),
+            "replace" => self.snapshot_ear.tell(current::News::Save(Instant::now())),
+            _ => {}
+        }
         let sent = session.send_checked(&path, args, &check_dispatch).await;
         invalidate();
         let message = match sent {

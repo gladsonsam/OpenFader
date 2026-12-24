@@ -122,6 +122,13 @@ impl XAirDriver {
         if self.known_model() {
             self.native.lock().unwrap().observe(&session)?;
         }
+        self.snapshot_ear.close();
+        self.snapshot_log.end();
+        if self.known_model() && access == Access::Full {
+            let log = self.snapshot_log.begin("mixer-snapshots");
+            self.keep_task(tokio::spawn(self.snapshot_ear.follow(session.clone(), log)));
+        }
+        let snapshot_ear = self.snapshot_ear.clone();
         *self.receive_since.lock().unwrap() = std::time::Instant::now();
         *self.meter_banks.lock().unwrap() = meter_banks::Banks {
             generation: connection,
@@ -263,6 +270,7 @@ impl XAirDriver {
                         if generation.load(std::sync::atomic::Ordering::Acquire) != connection {
                             break;
                         }
+                        snapshot_ear.hear(received_at, &msg);
                         if known_model && super::soundcheck_readback::capture_route_unverified(&msg)
                         {
                             capture_revision.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
@@ -863,6 +871,8 @@ impl XAirDriver {
     }
 
     pub(super) async fn driver_disconnect(&self) -> anyhow::Result<()> {
+        self.snapshot_ear.close();
+        self.snapshot_log.end();
         *self.health_session.lock().unwrap() = Default::default();
         *self.exclusive_solo.lock().unwrap() = Default::default();
         *self.mute_group.lock().unwrap() = Default::default();

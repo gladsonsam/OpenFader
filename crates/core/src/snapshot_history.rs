@@ -2,6 +2,9 @@
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+use tokio::sync::watch;
 
 /// OS-wide monotonic time, comparable between processes on the same host/boot.
 /// Returns None on unsupported platforms or a failed OS clock read.
@@ -58,6 +61,15 @@ impl ObservedAt {
             clock_authority: "host_transport_ingress_first_frame_byte; OS monotonic and host wall clock; not mixer event time".into(),
         }
     }
+    /// The same for something that arrived at `instant`.
+    pub fn at(instant: Instant) -> Self {
+        let ago = u64::try_from(instant.elapsed().as_nanos()).unwrap_or(0);
+        let mut at = Self::now();
+        for ns in [&mut at.unix_ns, &mut at.monotonic_ns] {
+            *ns = ns.map(|ns| ns.saturating_sub(ago));
+        }
+        at
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -73,6 +85,9 @@ pub struct SnapshotChange {
     pub slot: u32,
     pub name: Option<String>,
     pub name_unavailable_reason: Option<String>,
+    /// What `slot` counts when it is not a snapshot, such as `cue`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<String>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SnapshotHistoryGap {
@@ -116,6 +131,7 @@ pub struct SnapshotHistory {
     baseline_observed_at: Option<ObservedAt>,
     events: VecDeque<SnapshotChange>,
     capacity: usize,
+    silent: bool,
 }
 impl SnapshotHistory {
     pub fn new(source: &str, capacity: usize) -> Self {
@@ -134,6 +150,7 @@ impl SnapshotHistory {
             baseline_observed_at: None,
             events: VecDeque::new(),
             capacity: capacity.max(1),
+            silent: false,
         }
     }
     pub fn observe(&mut self, slot: u32, name: Option<String>, observed_at: ObservedAt) -> bool {
@@ -144,6 +161,17 @@ impl SnapshotHistory {
         let Some(previous_slot) = previous.filter(|old| *old != slot) else {
             return false;
         };
+        self.push(previous_slot, slot, name, None, observed_at);
+        true
+    }
+    fn push(
+        &mut self,
+        previous_slot: u32,
+        slot: u32,
+        name: Option<String>,
+        item: Option<&str>,
+        observed_at: ObservedAt,
+    ) {
         self.sequence += 1;
         let name_unavailable_reason = name
             .is_none()
@@ -155,11 +183,38 @@ impl SnapshotHistory {
             slot,
             name,
             name_unavailable_reason,
+            item: item.map(str::to_owned),
         });
         if self.events.len() > self.capacity {
             self.events.pop_front();
         }
-        true
+    }
+    /// A load that the driver has seen for itself, also of the same slot again.
+    fn loaded(
+        &mut self,
+        slot: u32,
+        name: Option<String>,
+        item: Option<&str>,
+        observed_at: ObservedAt,
+    ) {
+        let previous = self.current.replace(slot).unwrap_or(slot);
+        if self.baseline_observed_at.is_none() {
+            self.baseline_observed_at = Some(observed_at.clone());
+        }
+        self.push(previous, slot, name, item, observed_at);
+    }
+    /// The current slot without a load: after connecting, or after a save.
+    /// `None` is a mixer that says it has no current slot.
+    fn settle(&mut self, slot: Option<u32>, observed_at: ObservedAt) {
+        self.current = slot;
+        self.silent = false;
+        self.baseline_observed_at.get_or_insert(observed_at);
+    }
+    /// The mixer stopped answering, so changes may be missed from now on.
+    fn lost(&mut self) {
+        self.current = None;
+        self.baseline_observed_at = None;
+        self.silent = true;
     }
     pub fn cursor(&self) -> SnapshotCursor {
         SnapshotCursor {
@@ -200,9 +255,16 @@ impl SnapshotHistory {
                 });
             }
         }
+        let status = if self.silent {
+            "unavailable"
+        } else {
+            "available"
+        };
         SnapshotHistoryBatch {
-            status: "available".into(),
-            unavailable_reason: None,
+            status: status.into(),
+            unavailable_reason: self
+                .silent
+                .then(|| "The mixer does not say which snapshot is current".into()),
             cursor: Some(self.cursor()),
             baseline_slot: self.current,
             baseline_observed_at: self.baseline_observed_at.clone(),
@@ -215,6 +277,64 @@ impl SnapshotHistory {
                 .collect(),
             gaps,
         }
+    }
+}
+
+/// The history of a driver that follows the current slot with a task of its own.
+#[derive(Default)]
+pub struct SnapshotLog(Mutex<Option<SnapshotFollower>>);
+
+/// What the task of one connection writes to. After the next connection
+/// nobody reads it any more.
+#[derive(Clone)]
+pub struct SnapshotFollower {
+    history: Arc<Mutex<SnapshotHistory>>,
+    news: Arc<watch::Sender<u64>>,
+}
+
+/// Says that there is something new to read.
+pub type SnapshotNews = watch::Receiver<u64>;
+
+impl SnapshotLog {
+    pub fn begin(&self, source: &str) -> SnapshotFollower {
+        let follower = SnapshotFollower {
+            history: Arc::new(Mutex::new(SnapshotHistory::new(source, 1024))),
+            news: Arc::new(watch::channel(0).0),
+        };
+        *self.0.lock().unwrap() = Some(follower.clone());
+        follower
+    }
+    pub fn end(&self) {
+        self.0.lock().unwrap().take();
+    }
+    pub fn read(&self, cursor: Option<&SnapshotCursor>) -> SnapshotHistoryBatch {
+        match self.0.lock().unwrap().as_ref() {
+            Some(follower) => follower.history.lock().unwrap().read(cursor),
+            None => SnapshotHistoryBatch::unavailable(
+                "Provider disconnected; previous in-memory history unavailable",
+            ),
+        }
+    }
+    pub fn subscribe(&self) -> Option<SnapshotNews> {
+        let log = self.0.lock().unwrap();
+        log.as_ref().map(|follower| follower.news.subscribe())
+    }
+}
+
+impl SnapshotFollower {
+    pub fn loaded(&self, slot: u32, name: Option<String>, item: Option<&str>, at: Instant) {
+        let mut history = self.history.lock().unwrap();
+        history.loaded(slot, name, item, ObservedAt::at(at));
+        self.news.send_replace(history.sequence);
+    }
+    pub fn settle(&self, slot: Option<u32>, at: Instant) {
+        self.history
+            .lock()
+            .unwrap()
+            .settle(slot, ObservedAt::at(at));
+    }
+    pub fn lost(&self) {
+        self.history.lock().unwrap().lost();
     }
 }
 

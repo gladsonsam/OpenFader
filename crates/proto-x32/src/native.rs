@@ -6,6 +6,7 @@
 mod tables;
 
 mod archive;
+pub(crate) mod current;
 mod inventory;
 mod scene_names;
 mod showdump;
@@ -19,7 +20,7 @@ use rosc::OscType;
 use serde_json::{json, Value};
 use std::{
     sync::{Arc, Mutex, Weak},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use crate::{X32Driver, QUERY_TIMEOUT};
@@ -829,6 +830,8 @@ impl X32Driver {
         }
         anyhow::ensure!(check(), "x32 native: session changed");
         *dispatched = true;
+        self.position_ear
+            .tell(current::News::Saving(Instant::now(), slot));
         dataset_op(
             session,
             "save",
@@ -878,6 +881,7 @@ impl X32Driver {
             .is_some_and(|slots| slots.iter().any(|s| s["slot"] == leaf));
         anyhow::ensure!(known, "x32 native: refresh {key} first");
         *dispatched = true;
+        let sent = Instant::now();
         dataset_op(
             session,
             "load",
@@ -886,6 +890,10 @@ impl X32Driver {
             check,
         )
         .await?;
+        if dataset == "scene" {
+            self.position_ear
+                .tell(current::News::Loaded(sent, leaf as u8));
+        }
         Ok((
             "uncertain",
             format!(

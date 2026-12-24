@@ -60,6 +60,10 @@ impl SceneNames {
             .is_some_and(|owner| Arc::ptr_eq(&owner, session))
     }
 
+    pub(super) fn name_of(&self, slot: u32) -> Option<String> {
+        self.slots.get(&u8::try_from(slot).ok()?)?.clone()
+    }
+
     /// The scenes read so far, from the first one on.
     pub(super) fn view(&self, session: &Arc<OscSession>) -> NativeSnapshots {
         if !self.belongs_to(session) {

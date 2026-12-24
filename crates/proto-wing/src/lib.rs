@@ -7,6 +7,7 @@ mod changes;
 mod console_controls;
 mod console_metadata;
 mod control;
+mod current_scene;
 pub mod delay;
 mod discovery;
 mod driver;
@@ -62,6 +63,7 @@ pub struct WingDriver {
     generation: AtomicU64,
     native_revision: AtomicU64,
     show_library: Mutex<show_library::State>,
+    snapshot_log: openfader_core::snapshot_history::SnapshotLog,
     lifecycle: tokio::sync::Mutex<()>,
     shared_reads: shared_reads::SharedReads,
     changes: changes::Changes,
@@ -96,6 +98,7 @@ impl WingDriver {
             generation: AtomicU64::new(0),
             native_revision: AtomicU64::new(0),
             show_library: Mutex::new(show_library::State::default()),
+            snapshot_log: Default::default(),
             lifecycle: tokio::sync::Mutex::new(()),
             shared_reads: Default::default(),
             changes: Default::default(),

@@ -24,13 +24,14 @@ pub(crate) struct Link {
     pub(crate) updates: JoinHandle<()>,
     pub(crate) shared: Option<JoinHandle<()>>,
     pub(crate) inserts: Option<JoinHandle<()>>,
+    pub(crate) scene: Option<JoinHandle<()>>,
     pub(crate) meters: Option<openfader_transport::wing::WingMeterSession>,
     pub(crate) gate_scales: crate::gain_reduction::GateScales,
 }
 impl Drop for Link {
     fn drop(&mut self) {
         self.updates.abort();
-        for task in [&self.shared, &self.inserts].into_iter().flatten() {
+        for task in [&self.shared, &self.inserts, &self.scene].into_iter().flatten() {
             task.abort();
         }
     }
@@ -116,6 +117,7 @@ impl WingDriver {
         self.key_listen.reset();
         self.shared.end();
         self.inserts.end();
+        self.snapshot_log.end();
         self.preamp_users.begin();
         self.observed.reset();
         *self.last_control.lock().unwrap() = None;
@@ -221,6 +223,10 @@ impl WingDriver {
             let rack = crate::effect_inserts::InsertRack::new(session.clone());
             tokio::spawn(self.inserts.clone().follow(rack, generation, INSERTS_AFTER))
         });
+        let scene = (access == Access::Full).then(|| {
+            let log = self.snapshot_log.begin("mixer-show");
+            tokio::spawn(crate::current_scene::follow(session.clone(), log))
+        });
         self.start_rta(session.clone(), peer, generation);
         *self.link.write().unwrap() = Some(Link {
             session,
@@ -229,6 +235,7 @@ impl WingDriver {
             updates,
             shared,
             inserts,
+            scene,
             meters,
             gate_scales,
         });

@@ -69,6 +69,8 @@ pub struct X32Driver {
     inserts: Arc<openfader_core::effect_inserts::EffectInserts>,
     pub(crate) native: std::sync::Mutex<native::NativeState>,
     scene_names: Arc<Mutex<native::SceneNames>>,
+    snapshot_log: openfader_core::snapshot_history::SnapshotLog,
+    position_ear: Arc<native::current::Ear>,
     name_changes: tokio::sync::watch::Sender<openfader_core::mixer_name::Change>,
 }
 
@@ -97,6 +99,8 @@ impl X32Driver {
             inserts: Default::default(),
             native: std::sync::Mutex::new(native::NativeState::default()),
             scene_names: Default::default(),
+            snapshot_log: Default::default(),
+            position_ear: Default::default(),
             name_changes: tokio::sync::watch::channel(Default::default()).0,
         }
     }

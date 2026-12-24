@@ -866,6 +866,7 @@ pub struct SimDriver {
     selector_routes: RwLock<[[i32; 3]; 32]>,
     fx_controls: RwLock<Vec<fx_controls::FxSlot>>,
     native_library: RwLock<native_library::SimLibrary>,
+    snapshot_log: openfader_core::snapshot_history::SnapshotLog,
     output_routes: RwLock<HashMap<String, (String, u64)>>,
     globals: RwLock<Vec<openfader_core::destinations::DestinationControl>>,
     processor_revision: AtomicU64,
@@ -1005,6 +1006,7 @@ impl SimDriver {
             connected: RwLock::new(false),
             preset,
             native_library: RwLock::new(Default::default()),
+            snapshot_log: Default::default(),
             fx: RwLock::new(default_fx()),
             subgroups: RwLock::new([(0.0, false); SIM_SUBGROUPS]),
             mute_groups: RwLock::new([false; SIM_MUTE_GROUPS]),
@@ -1624,6 +1626,17 @@ impl MixerDriver for SimDriver {
         })
     }
 
+    async fn snapshot_history(
+        &self,
+        cursor: Option<&openfader_core::snapshot_history::SnapshotCursor>,
+    ) -> openfader_core::snapshot_history::SnapshotHistoryBatch {
+        self.snapshot_log.read(cursor)
+    }
+    async fn subscribe_snapshot_history(
+        &self,
+    ) -> Option<openfader_core::snapshot_history::SnapshotNews> {
+        self.snapshot_log.subscribe()
+    }
     fn native_library(&self) -> Option<serde_json::Value> {
         self.library_inventory()
     }
@@ -1720,6 +1733,7 @@ impl MixerDriver for SimDriver {
             .expect("sim output routes poisoned");
         self.processor_generation.fetch_add(1, Ordering::AcqRel);
         *self.connected.write().expect("sim flag poisoned") = true;
+        self.follow_library();
         Ok(())
     }
 

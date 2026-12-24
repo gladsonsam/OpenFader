@@ -172,6 +172,8 @@ pub struct XAirDriver {
     rta_settings_write: tokio::sync::Mutex<()>,
     rta: std::sync::Mutex<Option<std::sync::Arc<rta::RtaStream>>>,
     native: std::sync::Mutex<native_library::Inventory>,
+    snapshot_log: openfader_core::snapshot_history::SnapshotLog,
+    snapshot_ear: native_library::current::Ear,
     scene_capture: Mutex<()>,
     session: Mutex<Option<std::sync::Arc<OscSession>>>,
     // Read-only probe handle. Ordinary commands can queue on session for
@@ -294,6 +296,8 @@ impl XAirDriver {
             fx_route_write: Default::default(),
             rta: std::sync::Mutex::new(None),
             native: std::sync::Mutex::new(native_library::Inventory::default()),
+            snapshot_log: Default::default(),
+            snapshot_ear: Default::default(),
             scene_capture: Mutex::new(()),
             session: Mutex::new(None),
             health_session: Default::default(),
@@ -724,6 +728,17 @@ impl MixerDriver for XAirDriver {
         }
         self.renew_channel_link(strip, param).await;
         self.direct_control_members(strip, param)
+    }
+
+    async fn snapshot_history(
+        &self,
+        cursor: Option<&openfader_core::snapshot_history::SnapshotCursor>,
+    ) -> openfader_core::snapshot_history::SnapshotHistoryBatch {
+        self.snapshot_log.read(cursor)
+    }
+
+    async fn subscribe_snapshot_history(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
+        self.snapshot_log.subscribe()
     }
 
     fn native_library(&self) -> Option<serde_json::Value> {

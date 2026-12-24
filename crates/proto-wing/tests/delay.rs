@@ -89,6 +89,10 @@ impl Desk {
             loop {
                 let (n, peer) = socket.recv_from(&mut data).await.unwrap();
                 for msg in osc::flatten(osc::decode_packet(&data[..n]).unwrap()) {
+                    // The driver also asks for the active scene.
+                    if msg.addr.starts_with("/$ctl/lib/") {
+                        continue;
+                    }
                     let reply = if msg.addr == "/?" {
                         vec![O::String(
                             "WING,127.0.0.1,Delay fixture,wing-compact,TEST,3.0.5".into(),

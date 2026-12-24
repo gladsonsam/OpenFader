@@ -669,6 +669,15 @@ impl MixerDriver for X32Driver {
     async fn read_lan(&self) -> anyhow::Result<openfader_core::lan::LanSnapshot> {
         self.read_lan_settings().await
     }
+    async fn snapshot_history(
+        &self,
+        cursor: Option<&openfader_core::snapshot_history::SnapshotCursor>,
+    ) -> openfader_core::snapshot_history::SnapshotHistoryBatch {
+        self.snapshot_log.read(cursor)
+    }
+    async fn subscribe_snapshot_history(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
+        self.snapshot_log.subscribe()
+    }
     fn native_library(&self) -> Option<serde_json::Value> {
         // Poisoned state reads as unavailable (never panics, never stale).
         self.native
