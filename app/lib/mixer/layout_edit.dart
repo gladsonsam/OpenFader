@@ -255,17 +255,23 @@ class LayoutEdit {
     _mixer._editChanged();
   }
 
+  bool _saving = false;
+
   Future<void> done() async {
     release();
-    if (!_active) return;
+    if (!_active || _saving) return;
     _pointing = null;
-    final start = _start!;
-    if (!identical(_setup, start.states[start.at].setup)) {
+    if (changed) {
       final scope = _mixer.mixerScope;
-      await PrefsService.instance.keepPreviousLayout(scope);
-      // Another mixer answered meanwhile, and the edit is gone.
-      if (!_active || _scope != scope) return;
-      await PrefsService.instance.saveLayout(_setup, scope);
+      _saving = true;
+      try {
+        await PrefsService.instance.keepPreviousLayout(scope);
+        // Another mixer answered meanwhile, and the edit is gone.
+        if (!_active || _scope != scope) return;
+        await PrefsService.instance.saveLayout(_setup, scope);
+      } finally {
+        _saving = false;
+      }
     }
     _active = false;
     _start = null;
@@ -275,10 +281,14 @@ class LayoutEdit {
   /// Whether cancelling would lose something.
   bool get changed {
     final start = _start;
-    return start != null && !identical(_setup, start.states[start.at].setup);
+    if (start == null) return false;
+    final before = start.states[start.at].setup;
+    return !identical(_setup, before) && _setup.encode() != before.encode();
   }
 
   void cancel() {
+    // It is being saved already.
+    if (_saving) return;
     revert();
     final start = _start;
     if (!_active || start == null) return;
