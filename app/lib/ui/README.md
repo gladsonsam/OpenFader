@@ -30,7 +30,8 @@ acyclic and avoid accidentally coupling primitives to the whole library.
   is a `ConsoleLinkRow` (name, value, arrow) that opens a `ConsoleToolPanel`
   over the page, so nothing under it moves. Nothing opens in place.
 - What is needed rarely: `ConsoleMoreKey`, the three dots at the right end of
-  the first row. One on a surface, with every such action in its menu.
+  the first row. One on a surface, with every such action in its menu. In a
+  panel it stands in `ConsolePanelHeading`, before the key that closes it.
 - One thing on a page: `ConsoleGroup` (a surface with its name, `end` for a
   switch, `children` below). Stack groups with `AppDesign.spaceMd` between
   them. Inside: `ConsoleSlider(headed: true)` for a value, `ConsoleChoiceRow`,

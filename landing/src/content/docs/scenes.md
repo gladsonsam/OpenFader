@@ -5,15 +5,15 @@ order: 9
 description: Saving and recalling scenes, and preparing a show at home.
 ---
 
-Open **Tools**, then **Scenes**. There are up to three lists:
+Open **Tools**, then **Scenes**. The page has the scenes of one show. A show is a named set of scenes, stored on this device. Tap its name at the top to open another one.
 
-- **Shows:** named sets of scenes, stored on this device.
+Everything else is in the menu with the three dots at the top right:
+
+- **Fade** and **Protected channels** set what a recall does.
 - **Local snapshots:** numbered saves of the whole mix, stored on this device.
 - **Mixer snapshots:** the scenes stored on the mixer itself, if OpenFader can read them.
-
-Where your mixer allows it, **Prepared at home** is here too. See [Preparing a show](#preparing-a-show).
-
-On a phone, tap **Shows** or **Local snapshots** at the top to change the list.
+- **Prepared shows**, where your mixer allows it. See [Preparing a show](#preparing-a-show).
+- **Open file** opens a scene or preset file.
 
 ![The Scenes screen](/screenshots/ipad-2026-11-07/scenes-framed.png)
 
@@ -31,7 +31,7 @@ Tap a scene to recall it. The dots beside it have **Selective recall…**, **Mov
 
 ### Channels a recall leaves alone
 
-Tap **Protected channels** under **Fade** and choose channels and mixes, such as the pastor's microphone or the stream. Recalls from this show then leave everything on them as it is: level, mute, processing, sends and assignments. The number of protected channels is in the question before the recall.
+Tap **Protected channels** in the menu and choose channels and mixes, such as the pastor's microphone or the stream. Recalls from this show then leave everything on them as it is: level, mute, processing, sends and assignments. The number of protected channels is in the question before the recall.
 
 - A linked pair is protected together.
 - What other channels send to a protected mix stays too.
@@ -42,7 +42,7 @@ Tap **Protected channels** under **Fade** and choose channels and mixes, such as
 
 ## Local snapshots
 
-Tap **Save snapshot** to save the mix in the next free number, from 001 to 999. Tap a snapshot to recall it. The dots beside it have **Selective recall…**, **Rename** and **Delete**. **Delete all** removes every local snapshot, after asking.
+Open **Local snapshots** in the menu. Tap **Save snapshot** to save the mix in the next free number, from 001 to 999. Tap a snapshot to recall it. The dots beside it have **Selective recall…**, **Rename** and **Delete**. **Delete all**, behind the dots at the top, removes every local snapshot, after asking.
 
 ### Selective recall
 
@@ -52,11 +52,11 @@ Tap **Save snapshot** to save the mix in the next free number, from 001 to 999. 
 
 ## Fade
 
-**Fade** sets how long the faders take to reach their new places when you recall a whole scene or snapshot, from **At once** to **10 s**. It applies to shows and local snapshots recalled from this device, and is shown only where the mixer supports it. Mutes, sends and everything else change at once. A fader that somebody moves meanwhile, in OpenFader or on the mixer, leaves the fade and stays where it was put. **Stop recall** ends it where it is.
+**Fade**, in the menu of the page, sets how long the faders take to reach their new places when you recall a whole scene or snapshot, from **At once** to **10 s**. It applies to shows and local snapshots recalled from this device, and is shown only where the mixer supports it. Mutes, sends and everything else change at once. A fader that somebody moves meanwhile, in OpenFader or on the mixer, leaves the fade and stays where it was put. **Stop recall** ends it where it is.
 
 ## Mixer snapshots
 
-What you can do here depends on the mixer. Tap **Show snapshots** to read the list, then tap a snapshot to see its actions, such as **Recall**, **Rename** and **Delete**. Every change asks you first.
+Open **Mixer snapshots** in the menu. What you can do here depends on the mixer. Tap **Show snapshots** to read the list, then tap a snapshot to see its actions, such as **Recall**, **Rename** and **Delete**. Every change asks you first.
 
 - **X Air:** 64 slots. **Recall scope** chooses which parts come back.
 - **DL32S:** the stored show. **Recall Default** resets the mixer. **Save show file** copies the show to this device, and **Open show file** opens one to look at.
@@ -75,12 +75,12 @@ Set up names, levels and processing at home, then put them on your mixer at the 
 
 OpenFader saves the show on this device by itself. There is one for each model.
 
-To begin with the settings of a real mixer, connect to it first. Then open **Tools**, **Scenes**, **Prepared shows** and tap **Save a copy** under **Copy from this mixer**.
+To begin with the settings of a real mixer, connect to it first. Then open **Tools**, **Scenes**, choose **Prepared shows** in the menu and tap **Save a copy** under **Copy from this mixer**.
 
 ### At the mixer
 
 1. Connect to the mixer.
-2. Open **Tools**, **Scenes**, then tap **Prepared shows**.
+2. Open **Tools**, **Scenes**, then choose **Prepared shows** in the menu.
 3. Tap the show. OpenFader compares it with the mixer. Nothing is sent yet.
 4. Under **What**, **Channels** and **Effects**, choose what to send. **Names, colors and icons** and **Channel EQ and dynamics** are chosen at first.
 5. Tap **Put on mixer** and confirm.
@@ -90,12 +90,12 @@ What gets louder is sent last. Faders and mutes work meanwhile and stay as you s
 - For a show that began as a copy from a mixer, **Send** chooses between **My changes** and **Everything**.
 - Phantom power and routing are never sent.
 - [Protected channels](#channels-a-recall-leaves-alone) of the open show are left out, unless you choose them under **Protected**.
-- **Undo** under **Prepared at home** takes it back. What was changed on the mixer since then stays. **Undo** is gone after a scene recall or when the mixer disconnects.
+- **Undo prepared show** in the menu takes it back. What was changed on the mixer since then stays. It is gone after a scene recall or when the mixer disconnects.
 - To delete a show, tap the dots beside it, then **Delete**.
 
 ## Scene and preset files
 
-**Open file**, under **Shows**, opens a scene or preset file to look at and edit without a mixer. **Save a copy** writes your changes to a new file.
+**Open file**, in the menu, opens a scene or preset file to look at and edit without a mixer. **Save a copy** writes your changes to a new file.
 
 ## Before the gig
 

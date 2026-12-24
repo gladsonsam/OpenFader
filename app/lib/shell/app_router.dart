@@ -753,17 +753,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   /// Null where this mixer cannot be prepared.
   PreparedAccess? _preparedAccess(AppStore store) =>
       store.engine.prepared
-      ? (
-          note: 'Saved here. Connect the mixer to put it there.',
-          held: 'Connect the mixer first',
-          onOpen: null,
-          onUndo: null,
-        )
+      ? (onOpen: null, onUndo: null)
       : !store.canPrepareMixer
       ? null
       : (
-          note: 'Made without the mixer, or copied from it',
-          held: null,
           onOpen: _openPrepared,
           onUndo: store.preparedUndo == null
               ? null
