@@ -21,6 +21,7 @@ const BASIS: &str = "What it belongs to changed on the mixer";
 const PAIRED: &str = "A stereo link changed on the mixer";
 const BY_HAND: &str = "Somebody muted it";
 const HELD: &str = "Somebody moved it";
+const CUT: &str = "The connection to the mixer was lost";
 const LOST: &str = "The connection to the mixer changed. Check the mixer";
 const STOPPED: &str = "Stopped";
 /// How many settings are read together, right before they are written.
@@ -136,7 +137,7 @@ impl<'a> Run<'a> {
             engine.session_live(&self.access.driver, self.access.generation),
             LOST
         );
-        ensure!(!self.silent.load(Ordering::Acquire), SILENT);
+        ensure!(!self.silent(), CUT);
         ensure!((self.progress.active)(), STOPPED);
         engine
             .check_scene_recall(self.access)
@@ -146,8 +147,20 @@ impl<'a> Run<'a> {
     /// Whether the mixer can still be asked what it has.
     fn reads(&self, engine: &Engine) -> bool {
         engine.session_live(&self.access.driver, self.access.generation)
-            && !self.silent.load(Ordering::Acquire)
+            && !self.silent()
             && !engine.prepared.leaving()
+    }
+
+    pub(super) fn silent(&self) -> bool {
+        self.silent.load(Ordering::Acquire)
+    }
+
+    /// Whether the mixer is gone, asked after something had no answer.
+    async fn gone(&self) -> bool {
+        if self.drv.control_health().await.is_err() {
+            self.silent.store(true, Ordering::Release);
+        }
+        self.silent()
     }
 
     fn leave(&self, row: &Row, left: Left) {
@@ -210,6 +223,16 @@ fn step_of(drv: &dyn DynDriver, row: &Row) -> Step {
         Some(ParamValue::Float(_)) if lower && is_level(row.param) => Step::Quiet,
         _ => Step::Loud,
     }
+}
+
+/// The strips of the mixes that a send goes to.
+fn mixes(topology: &[StripFamily], row: &Row) -> Vec<u16> {
+    let strips = row.into.iter().filter_map(|key| {
+        openfader_core::strip_index_for_key(topology, key).map(|index| index as u16)
+    });
+    let mut strips: Vec<_> = strips.collect();
+    strips.sort_unstable();
+    strips
 }
 
 /// The step of each row. None comes before the ones that decide about it.
@@ -388,17 +411,27 @@ impl Engine {
             places.extend(row.given.iter().map(|(id, _)| (row.strip(), *id)));
         }
         let (driver, epoch) = (&run.access.driver, run.access.generation);
-        let members = watched
-            .iter()
-            .filter(|row| going.contains(&row.id))
-            .map(|row| (row.strip(), row.param))
-            .collect();
+        let topology = self.driver_topology(driver);
+        let mut members = HashSet::new();
+        for row in watched.iter().filter(|row| going.contains(&row.id)) {
+            members.insert((row.strip(), row.param));
+            members.extend(mixes(&topology, row).first().map(|mix| (*mix, "fader")));
+        }
         let reads = futures::future::join(
             self.read_settings(driver, epoch, places.into_iter().collect(), false),
-            self.members_of(driver, members),
+            self.members_of(driver, members.into_iter().collect()),
         );
         let (now, members) = self.unless_leaving(reads).await?;
         let now = now.ok()?;
+        let quiet = now
+            .values()
+            .any(|read| read.as_ref().is_err_and(is_timeout_error))
+            || members
+                .values()
+                .any(|read| read.as_ref().is_err_and(is_timeout_error));
+        if quiet && self.unless_leaving(run.gone()).await? {
+            return None;
+        }
 
         let mut ready = Vec::new();
         for row in watched {
@@ -439,6 +472,13 @@ impl Engine {
             }
             match members.get(&(row.strip(), row.param)) {
                 Some(Ok(now)) if *now != row.members => left = Some(PAIRED.into()),
+                Some(Err(error)) => left = Some(why(error)),
+                _ => {}
+            }
+            // The same for the mixes that a send goes to.
+            let into = mixes(&topology, row);
+            match into.first().and_then(|mix| members.get(&(*mix, "fader"))) {
+                Some(Ok(now)) if *now != into => left = Some(PAIRED.into()),
                 Some(Err(error)) => left = Some(why(error)),
                 _ => {}
             }
@@ -545,8 +585,8 @@ impl Engine {
                     return;
                 }
                 Err(error) => {
-                    if is_timeout_error(&error) && run.drv.control_health().await.is_err() {
-                        run.silent.store(true, Ordering::Release);
+                    if is_timeout_error(&error) {
+                        run.gone().await;
                     }
                     let reason = why(&error);
                     let sent = {
@@ -725,6 +765,9 @@ impl Engine {
             let Some(Ok(now)) = self.unless_leaving(read).await else {
                 break;
             };
+            let quiet = now
+                .values()
+                .any(|read| read.as_ref().is_err_and(is_timeout_error));
             let mut lost = Vec::new();
             waiting.retain(|row| {
                 let mut held = Vec::new();
@@ -758,6 +801,9 @@ impl Engine {
                 }
                 !there
             });
+            if quiet && self.unless_leaving(run.gone()).await != Some(false) {
+                break;
+            }
             for (row, strips) in lost {
                 self.write_row(run, row, &strips).await;
             }
@@ -822,6 +868,9 @@ impl Engine {
                     continue;
                 }
                 Err(error) => {
+                    if self.unless_leaving(run.gone()).await != Some(false) {
+                        return;
+                    }
                     leave(why(&error));
                     continue;
                 }
@@ -839,8 +888,8 @@ impl Engine {
                     None
                 }
                 Err(error) => {
-                    if is_timeout_error(&error) && drv.control_health().await.is_err() {
-                        run.silent.store(true, Ordering::Release);
+                    if is_timeout_error(&error) {
+                        run.gone().await;
                     }
                     Some(why(&error))
                 }
@@ -854,6 +903,9 @@ impl Engine {
             else {
                 return;
             };
+            if now.is_err() && self.unless_leaving(run.gone()).await != Some(false) {
+                return;
+            }
             match now.map(|now| (effect_arrived(row, &now), now)) {
                 Ok((true, now)) => {
                     run.board.lock().unwrap().effects_done.insert(row.slot, now);
@@ -864,13 +916,25 @@ impl Engine {
         }
     }
 
-    /// The strips that change together with each of these.
+    /// The strips that change together with each of these, asked now.
     pub(super) async fn members_of(
         &self,
         driver: &str,
         places: Vec<Place>,
     ) -> HashMap<Place, anyhow::Result<Vec<u16>>> {
         let drv = self.drv(driver);
+        let controls: Vec<_> = places
+            .iter()
+            .map(|(strip, id)| (StripId(*strip), *id))
+            .collect();
+        let mut asked = drv.renew_members(&controls).await;
+        if asked.as_ref().is_err_and(is_timeout_error) {
+            asked = drv.renew_members(&controls).await;
+        }
+        if let Err(error) = asked {
+            let failed = |place| (place, Err(anyhow::anyhow!("{error:#}")));
+            return places.into_iter().map(failed).collect();
+        }
         let most = self.load_inflight(driver).max(1);
         let mut reads = Vec::<BoxFuture<'_, _>>::with_capacity(places.len());
         for (strip, id) in places {

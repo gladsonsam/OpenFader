@@ -552,6 +552,12 @@ pub trait DynDriver: Send + Sync {
     /// independent input controls local; the engine checks every member
     /// before any write. An unavailable link state must fail closed.
     async fn control_members(&self, strip: StripId, param: &str) -> anyhow::Result<Vec<StripId>>;
+    /// Ask the mixer now for what [`control_members`](Self::control_members)
+    /// goes by. Only for a driver that takes an answer of some seconds ago,
+    /// which is not enough for what was compared before.
+    async fn renew_members(&self, _controls: &[(StripId, &str)]) -> anyhow::Result<()> {
+        Ok(())
+    }
     fn current_control_members(
         &self,
         _strip: StripId,

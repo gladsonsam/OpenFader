@@ -452,6 +452,75 @@ impl XAirDriver {
         Ok(linked)
     }
 
+    /// Read every link and link preference that decides which strips these
+    /// controls change together. The answers go where the writes look.
+    pub async fn renew_control_members(&self, controls: &[(StripId, &str)]) -> anyhow::Result<()> {
+        use openfader_core::params::LinkedControl;
+        use std::sync::atomic::Ordering;
+        let mut asked = std::collections::BTreeSet::new();
+        for &(strip, param) in controls.iter().filter(|(_, param)| *param != "link") {
+            if let Some((_, first)) = self.bus_pair(strip)? {
+                asked.insert(format!("/config/buslink/{first}-{}", first + 1));
+                continue;
+            }
+            let coupling = self.linked_control(param);
+            if strip.0 >= 16 || matches!(coupling, Some(LinkedControl::Independent)) {
+                continue;
+            }
+            asked.insert(channel_link_address(strip)?.1);
+            if let Some(LinkedControl::Policy { control, .. }) = coupling {
+                asked.insert(format!("/config/linkcfg/{control}"));
+            }
+        }
+        if asked.is_empty() {
+            return Ok(());
+        }
+        let asked: Vec<_> = asked.into_iter().collect();
+        let generation = self.connection_generation.load(Ordering::Acquire);
+        let current = || self.connection_generation.load(Ordering::Acquire) == generation;
+        let session = self.live_session().await?;
+        let started = std::time::Instant::now();
+        let revisions = self.bus_link_cache.lock().unwrap().map(|cell| cell.0);
+        let answers = session
+            .query_all(&asked, openfader_transport::session::DEFAULT_QUERY_TIMEOUT)
+            .await?;
+        for (received, msg) in answers {
+            if let Some(link) = parse_channel_link(&msg) {
+                admit_input_links(
+                    &self.link_cache,
+                    &self.link_writes,
+                    started,
+                    received,
+                    [link],
+                    current,
+                )?;
+            } else if let Some((pair, linked)) = parse_bus_link(&msg) {
+                let mut cache = self.bus_link_cache.lock().unwrap();
+                let pending = self.bus_link_pending.load(Ordering::Acquire) & (1 << pair) != 0;
+                if !pending && cache[pair].0 == revisions[pair] && current() {
+                    cache[pair].0 = cache[pair].0.wrapping_add(1);
+                    cache[pair].1 = Some((received, linked));
+                }
+            } else {
+                anyhow::ensure!(
+                    link_policy::parse(&msg).is_some(),
+                    "{}: invalid link reply",
+                    msg.addr
+                );
+                link_policy::record(
+                    &self.link_policy_cache,
+                    &self.link_policy_pending,
+                    &msg,
+                    received,
+                    &self.connection_generation,
+                    generation,
+                );
+            }
+        }
+        anyhow::ensure!(current(), "Input link connection changed");
+        Ok(())
+    }
+
     /// The telemetry loop keeps the links fresh. Read one here only when it
     /// is unknown, as after a reconnect. Without an answer both strips stay
     /// protected.

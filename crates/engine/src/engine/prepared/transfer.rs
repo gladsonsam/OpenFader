@@ -806,9 +806,14 @@ impl Engine {
                 apart.push(place);
                 continue;
             };
+            // Both values come from the show, so one between two steps of the
+            // mixer is the same as itself too.
+            let to = &row.legs[0].to;
             let two = strips.iter().any(|strip| {
                 let other = shown.get(&(*strip, row.param));
-                other.is_some_and(|other| !agrees(drv.as_ref(), row.param, other, &row.legs[0].to))
+                other.is_some_and(|other| {
+                    other != to && !agrees(drv.as_ref(), row.param, other, to)
+                })
             });
             if two {
                 let what = format!("pair:{}", row.param);
@@ -1227,6 +1232,8 @@ impl Engine {
         let board = std::mem::take(&mut *run.board.lock().unwrap());
         let unsettled = rows.iter().any(|row| !board.settled(row))
             || effects.iter().any(|row| !board.effect_settled(row.slot));
+        // A lost connection is told even where each row has its reason.
+        let lost = run.silent() || !self.session_live(driver, epoch);
         let missing: Vec<_> = rows
             .iter()
             .filter(|row| !board.done.contains_key(&row.id))
@@ -1257,11 +1264,12 @@ impl Engine {
                     }),
             )
             .collect();
+        let tells = unsettled || lost && !missing.is_empty();
         let result = json!({
             "ok": true, "total": total,
             "arrived": board.done.len() + board.effects_done.len(),
             "missing": missing, "overrode_locks": board.locks,
-            "message": stopped.filter(|_| unsettled),
+            "message": stopped.filter(|_| tells),
         });
         Ok((result, board))
     }
