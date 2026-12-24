@@ -4,8 +4,9 @@
 
 use crate::take_folders::TakeFolders;
 use serde_json::{json, Value};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use tokio::sync::oneshot;
 
 /// Between two looks.
@@ -58,6 +59,8 @@ impl DiskLook {
         if retry {
             (folders, folder_error) = TakeFolders::begin(data);
         }
+        let settled_but = take.clone().filter(|_| growing);
+        let (folders, listed) = folders.look(move |folder| listing(folder, settled_but.as_deref()));
         let recordings = folders.to_json(folder_error.as_deref());
         let transfers = folders.transfers();
         // Where its disk is away, another one can be at the same path.
@@ -66,7 +69,7 @@ impl DiskLook {
             None => openfader_audio::available_storage_bytes(folders.current())
                 .map_err(|e| e.to_string()),
         };
-        let revision = takes_revision(&folders, take.as_deref().filter(|_| growing));
+        let revision = revision_of(listed.into_iter().flatten());
         let note = !growing && revision != noted;
         let take = take.map(|id| {
             let bytes = take_storage_bytes(folders.of(&id), &id).map_err(|e| e.to_string());
@@ -194,18 +197,21 @@ pub(crate) async fn choose_folder(
 /// is asked for only then. `growing` is the one being recorded: its manifest is
 /// written every few seconds.
 fn takes_revision(folders: &TakeFolders, growing: Option<&str>) -> Option<String> {
-    use std::hash::{DefaultHasher, Hash, Hasher};
-    let there: Vec<_> = folders
-        .all()
-        .iter()
-        .filter_map(|folder| std::fs::read_dir(folder).ok())
-        .collect();
-    if there.is_empty() {
-        return None;
-    }
-    let mut takes: Vec<_> = there
-        .into_iter()
-        .flatten()
+    revision_of(
+        folders
+            .all()
+            .iter()
+            .filter_map(|folder| listing(folder, growing)),
+    )
+}
+
+/// The name of a take, and when its manifest was written and how long it is.
+type Listed = (OsString, Option<(Option<SystemTime>, u64)>);
+
+/// The takes in one folder, or nothing where it cannot be read.
+fn listing(folder: &Path, growing: Option<&str>) -> Option<Vec<Listed>> {
+    let takes = std::fs::read_dir(folder)
+        .ok()?
         .filter_map(|entry| {
             let entry = entry.ok()?;
             let manifest = std::fs::metadata(entry.path().join("manifest.json")).ok()?;
@@ -215,6 +221,16 @@ fn takes_revision(folders: &TakeFolders, growing: Option<&str>) -> Option<String
             Some((name, state))
         })
         .collect();
+    Some(takes)
+}
+
+fn revision_of(folders: impl Iterator<Item = Vec<Listed>>) -> Option<String> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let there: Vec<_> = folders.collect();
+    if there.is_empty() {
+        return None;
+    }
+    let mut takes: Vec<Listed> = there.into_iter().flatten().collect();
     takes.sort();
     let mut hash = DefaultHasher::new();
     takes.hash(&mut hash);

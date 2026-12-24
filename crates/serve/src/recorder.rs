@@ -1513,6 +1513,14 @@ async fn worker_with_config(
             {
                 eprintln!("the recordings folder is not used: {e}");
             }
+            if look.folders.all() != folders.all() {
+                // An old disk stopped answering, or answers again.
+                if let Ok(service) = &mut service {
+                    if let Err(e) = service.set_take_folders(look.folders.all().to_vec()) {
+                        eprintln!("the recordings folders stay as they were: {e}");
+                    }
+                }
+            }
             folders = look.folders;
             folder_error = look.folder_error;
             folder_state = look.recordings;
