@@ -315,7 +315,20 @@ impl WingDriver {
     ) -> anyhow::Result<Value> {
         let session = self.session()?;
         let generation = self.generation.load(Ordering::Acquire);
-        let _alone = self.writes.write().await;
+        // Many answers are awaited here, and the other strips must not wait for
+        // them. A capture alone needs no turn: a change meanwhile shows in it.
+        let _turn = if write.is_some() {
+            let shared = self.writes.read().await;
+            let strip_turn = self
+                .strip_writes
+                .get(usize::from(strip.0))
+                .context("WING: strip out of range")?
+                .lock()
+                .await;
+            Some((shared, strip_turn))
+        } else {
+            None
+        };
         self.ensure_current(&session)?;
         check()?;
         let before = self
