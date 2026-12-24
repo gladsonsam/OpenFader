@@ -27,11 +27,15 @@ abstract interface class LayoutFileStore {
   /// is used. Null when all of it is here as it was.
   String? fitOf(LayoutFile file);
 
-  /// Returns what to say: that it is open, and what this mixer does not have.
-  Future<String> open(LayoutFile file);
+  /// The mixer that is open, to ask about before one of these two.
+  String get mixer;
 
-  /// Replaces the layout with one to start from.
-  Future<void> startFrom(StartLayout start);
+  /// Returns what to say: that it is open, and what this mixer does not have.
+  /// Changes nothing when [on] is not the mixer that is open now.
+  Future<String> open(LayoutFile file, {required String on});
+
+  /// Replaces the layout with one to start from. [on] as for [open].
+  Future<void> startFrom(StartLayout start, {required String on});
 
   /// Swaps the present layout with the one from before.
   Future<void> goBack();
