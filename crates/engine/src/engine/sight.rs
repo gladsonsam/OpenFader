@@ -137,6 +137,7 @@ impl Hidden {
             | Event::DestinationControlResult { .. }
             | Event::ProcessorGroupResult { .. }
             | Event::LocalGroupResult { .. }
+            | Event::SharedGroups { .. }
             | Event::LayerActionResult { .. }
             | Event::MonitorGroupResult { .. } => Shown::Part,
             // The other mixers and servers on the network.
@@ -371,6 +372,9 @@ impl Hidden {
                     *result = json!({"status": result["status"], "message": HIDDEN});
                 }
             }
+            Event::SharedGroups { groups, .. } => {
+                groups.retain(|group| !group.strips.iter().any(|key| self.keys.contains(key)));
+            }
             // Decided in [`Self::sees`].
             _ => {}
         }
@@ -542,6 +546,7 @@ fn about_strips(cmd: &Cmd) -> bool {
             | Cmd::DestinationParam { .. }
             | Cmd::ProcessorGroup(_)
             | Cmd::LocalGroup(_)
+            | Cmd::SharedGroups(_)
             | Cmd::MonitorGroup(_)
     )
 }

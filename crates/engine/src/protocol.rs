@@ -40,6 +40,32 @@ pub struct LocalGroupCommand {
     pub choice: Option<usize>,
 }
 
+/// Inputs that move together, kept for every device of this computer.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SharedGroup {
+    pub id: String,
+    pub name: String,
+    pub strips: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pairs: Vec<[String; 2]>,
+}
+
+/// Reads the shared groups of a mix, or replaces all of them with `groups`
+/// when `expected_revision` is still the last one.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SharedGroupsCommand {
+    pub request_id: String,
+    pub driver: String,
+    pub epoch: u64,
+    pub destination: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_revision: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub groups: Option<Vec<SharedGroup>>,
+}
+
 /// A comparison can only name an engine-retained capture and desired
 /// values. Never accept baseline values, scope or device data from a file.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -675,6 +701,7 @@ pub enum Cmd {
         action: Value,
     },
     LocalGroup(LocalGroupCommand),
+    SharedGroups(SharedGroupsCommand),
     ProcessorGroup(ProcessorGroupCommand),
     MixDraft(MixDraftCommand),
     GainCompensation(GainCompensationCommand),
@@ -1045,6 +1072,7 @@ impl Cmd {
             "local_library_mutate",
             "scene_file",
             "local_group",
+            "shared_groups",
             "processor_group",
             "mix_draft",
             "gain_compensation",
@@ -2425,6 +2453,22 @@ pub enum Event {
         operation: String,
         result: Value,
     },
+    /// The shared groups of a mix. Without `request_id` another device has
+    /// changed them. With `error` there is no list.
+    SharedGroups {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        request_id: Option<String>,
+        driver: String,
+        epoch: u64,
+        destination: String,
+        /// Which list it is. Empty until there is a first group.
+        list: String,
+        /// Counts the changes for this mix.
+        revision: u64,
+        groups: Vec<SharedGroup>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
     MixDraftResult {
         request_id: String,
         driver: String,
@@ -2639,6 +2683,7 @@ impl Event {
             Event::PrepareProgress { .. } => "prepare_progress",
             Event::ProcessorGroupResult { .. } => "processor_group_result",
             Event::LocalGroupResult { .. } => "local_group_result",
+            Event::SharedGroups { .. } => "shared_groups",
             Event::MixDraftResult { .. } => "mix_draft_result",
             Event::GainCompensationResult { .. } => "gain_compensation_result",
             Event::InputLinkResult { .. } => "input_link_result",
@@ -2874,6 +2919,9 @@ pub(crate) fn parse_session_cmd(text: &str) -> Result<(Cmd, Option<u64>), String
         }
         if tag == "local_group" && text.len() > 4096 {
             return Err("local group command too large".into());
+        }
+        if tag == "shared_groups" && text.len() > 128 * 1024 {
+            return Err("shared groups command too large".into());
         }
         if tag == "mix_draft" && text.len() > 32 * 1024 {
             return Err("mix draft command too large".into());

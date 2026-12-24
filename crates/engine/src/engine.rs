@@ -77,6 +77,7 @@ mod scene_output_eq;
 mod scene_recall;
 pub mod selector_session;
 mod session;
+mod shared_groups;
 mod sight;
 mod snapshot_history;
 mod state;
@@ -302,6 +303,8 @@ pub struct Engine {
     fx_preset_stops: commands::FxPresetStops,
     processor_groups: commands::ProcessorGroups,
     local_groups: commands::LocalGroups,
+    /// Held from the read to the write of the shared groups.
+    shared_groups_lock: std::sync::Mutex<()>,
     mix_drafts: commands::MixDrafts,
     gain_reviews: commands::GainReviews,
     input_links: commands::InputLinks,
@@ -595,6 +598,7 @@ impl Engine {
             fx_preset_stops: Default::default(),
             processor_groups: Default::default(),
             local_groups: Default::default(),
+            shared_groups_lock: Default::default(),
             mix_drafts: Default::default(),
             gain_reviews: Default::default(),
             input_links: Default::default(),

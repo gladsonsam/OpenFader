@@ -290,6 +290,10 @@ impl Engine {
             ("monitor_groups", drv.monitor_group_capabilities().is_some()),
             ("fixed_mix_levels", drv.target_mix_capabilities().is_some()),
             ("local_groups", drv.local_group_profile().is_some()),
+            (
+                "shared_groups",
+                self.data_dir.is_some() && drv.local_group_profile().is_some(),
+            ),
             ("mix_draft", drv.mix_draft_connection().is_some()),
             ("layer_actions", drv.layer_actions_available()),
             ("scene_controls", drv.scene_controls_available()),
