@@ -125,6 +125,7 @@ impl Engine {
         );
         // Another fade of this fader ends here.
         self.take_levels(&members).await;
+        self.forget_moves(&members);
         let start = drv.get_fader(StripId(strip)).await?;
         ensure!(
             self.session_live(&req.driver, req.epoch)

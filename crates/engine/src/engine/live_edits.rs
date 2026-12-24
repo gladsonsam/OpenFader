@@ -473,6 +473,18 @@ impl Engine {
         })
     }
 
+    /// Something newer moves these faders. Their last moves do not go out again.
+    pub(super) fn forget_moves(&self, strips: &[StripId]) {
+        for control in self.live_edits.controls.lock().unwrap().values() {
+            let level = control.level.lock().unwrap();
+            if level.as_ref().is_some_and(|(ch, field, _)| {
+                field == "fader" && strips.contains(&StripId(*ch))
+            }) {
+                *control.sent.lock().unwrap() = None;
+            }
+        }
+    }
+
     /// The mixer was asked at `asked` and holds this level. On its way it may
     /// have got an older move after the newest one, also after that one was
     /// read back. Then the newest goes out again. Any other level that differs
