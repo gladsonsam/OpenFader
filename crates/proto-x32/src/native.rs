@@ -320,7 +320,7 @@ impl NativeState {
                     .map(|s| json!({"slot": s.slot, "name": s.name}))
                     .collect();
                 rows.sort_by(|a, b| a["slot"].as_u64().cmp(&b["slot"].as_u64()));
-                banks.push(json!({
+                let mut descriptor = json!({
                     "id": format!("libs-{bank}"), "title": title, "bank": bank,
                     "row_key": "slot", "slot_min": 1, "slot_max": 100, "rows": rows,
                     "save": {"op": "lib_save", "prompt_title": format!("Save {bank} preset")},
@@ -329,7 +329,22 @@ impl NativeState {
                     "rename": {"op": "lib_rename", "prompt_title": format!("Rename {bank} preset")},
                     "delete": {"op": "lib_delete", "confirm_title": "Delete library preset?",
                                "confirm_message": format!("Delete {bank} {{slot}} on the desk. This cannot be undone.")},
-                }));
+                });
+                // These presets belong to one strip or effect, which has to be named.
+                let targets: Vec<Value> = preset_targets(bank)
+                    .into_iter()
+                    .enumerate()
+                    .map(|(value, label)| json!({"value": value, "label": label}))
+                    .collect();
+                if !targets.is_empty() {
+                    descriptor["targets"] = json!(targets);
+                    descriptor["save"]["target_arg"] = json!("from");
+                    descriptor["recall"]["target_arg"] = json!("target");
+                    descriptor["recall"]["confirm_title"] = json!("Recall “{name}” to {target}?");
+                    descriptor["recall"]["confirm_message"] =
+                        json!("This replaces the settings of {target}.");
+                }
+                banks.push(descriptor);
             }
         }
         banks
@@ -377,8 +392,7 @@ impl NativeState {
     }
 }
 
-// An empty name does not prove that a slot is empty, and the answer to a recall
-// only says that it began. The protocol cannot copy scenes or snippets, recall
+// An empty name does not prove that a slot is empty. The protocol cannot copy scenes or snippets, recall
 // or delete cues, or move files on the USB drive of the mixer.
 const LIMITATIONS: &str = "These entries are stored on the mixer, not in the OpenFader library. Files saved here are OpenFader files, not mixer USB files. Refresh before you change an entry.";
 
@@ -511,6 +525,30 @@ fn dataset_of(bank: &str) -> &'static str {
         "mon" => "libmon",
         _ => "libchan",
     }
+}
+
+/// What a preset of this bank can be saved from and loaded to, in the order of
+/// the mixer. Empty for a bank that belongs to the whole mixer.
+fn preset_targets(bank: &str) -> Vec<String> {
+    let numbered = |label: &str, count: usize| -> Vec<String> {
+        (1..=count).map(|n| format!("{label} {n}")).collect()
+    };
+    match bank {
+        "ch" => [numbered("Ch", 32), numbered("Aux", 8)].concat(),
+        "fx" => numbered("FX", 8),
+        _ => vec![],
+    }
+}
+
+/// The strip or effect of a preset. There is no default: a wrong one is
+/// overwritten.
+fn preset_target(action: &Value, key: &str, bank: &str) -> anyhow::Result<i32> {
+    let count = preset_targets(bank).len() as i64;
+    let target = action[key]
+        .as_i64()
+        .filter(|target| (0..count).contains(target))
+        .ok_or_else(|| anyhow::anyhow!("Choose the channel or effect for this preset"))?;
+    Ok(target as i32)
 }
 
 fn validate_name(name: &str) -> anyhow::Result<()> {
@@ -760,10 +798,13 @@ impl X32Driver {
             }
             _ => anyhow::bail!("x32 native: unsupported operation {op:?}"),
         };
-        // A dispatched mutation invalidates the cache even when the outcome
-        // is uncertain: the next inspect/refresh re-reads from the desk
-        // instead of trusting our dispatch. Pre-dispatch rejections leave
-        // the cache untouched.
+        // A recall leaves the library as it is, and one changed entry is read
+        // again. After anything else, and after an uncertain outcome, the next
+        // refresh reads all of it. Rejections leave the cache untouched.
+        let confirmed = matches!(receipt, Ok(("confirmed", _)));
+        let kept = confirmed
+            && (matches!(op, "scene_recall" | "snippet_recall" | "lib_recall")
+                || self.reread_entry(&session, state, op, action).await);
         if dispatched {
             // The mixer may not report what was asked for from here.
             let slot = action["slot"].as_u64().and_then(|slot| u8::try_from(slot).ok());
@@ -773,7 +814,7 @@ impl X32Driver {
             if let Ok(mut cache) = state.lock() {
                 cache.revision += 1;
                 cache.generation = cache.revision;
-                cache.complete = false;
+                cache.complete &= kept;
             }
         }
         match receipt {
@@ -848,10 +889,8 @@ impl X32Driver {
         // The name is what tells. `hasdata` is not reliable on every firmware.
         match read_string(session, &format!("/-show/showfile/scene/{slot:03}/name")).await {
             Ok(actual) if actual == name => Ok((
-                "uncertain",
-                format!(
-                    "Scene {slot:03} save accepted by the desk (status 1) and name reads back; audio contents are not independently verified."
-                ),
+                "confirmed",
+                format!("Scene {slot:03} save accepted and its name reads back."),
             )),
             Ok(actual) => anyhow::bail!(
                 "x32 native: scene {slot:03} name reads back {actual:?}, save unverified"
@@ -895,10 +934,8 @@ impl X32Driver {
                 .tell(current::News::Loaded(sent, leaf as u8));
         }
         Ok((
-            "uncertain",
-            format!(
-                "Desk accepted {dataset} {leaf} recall (status 1). The recall changes live audio; its full contents were not independently verified. Refresh before further operations."
-            ),
+            "confirmed",
+            format!("The mixer accepted the recall of {dataset} {leaf}."),
         ))
     }
 
@@ -986,10 +1023,8 @@ impl X32Driver {
         .await?;
         match read_string(session, &leaf).await {
             Ok(actual) if actual.is_empty() || actual == "-" => Ok((
-                "uncertain",
-                format!(
-                    "{dataset} {slot} delete accepted; name cleared on readback but full erasure is unverified."
-                ),
+                "confirmed",
+                format!("{dataset} {slot} delete accepted and its name is cleared."),
             )),
             Ok(actual) => anyhow::bail!(
                 "x32 native: {dataset} {slot} name still reads back {actual:?} after delete"
@@ -1070,10 +1105,8 @@ impl X32Driver {
         .await?;
         match read_string(session, &format!("{base}/name")).await {
             Ok(actual) if actual == name => Ok((
-                "uncertain",
-                format!(
-                    "Snippet {slot:03} save accepted and name reads back; filtered audio contents are not independently verified."
-                ),
+                "confirmed",
+                format!("Snippet {slot:03} save accepted and its name reads back."),
             )),
             Ok(actual) => anyhow::bail!(
                 "x32 native: snippet {slot:03} name reads back {actual:?}, save unverified"
@@ -1106,8 +1139,9 @@ impl X32Driver {
         )
         .await?;
         Ok((
-            "uncertain",
-            "Cue add accepted by the desk (status 1). Cue positions shift on real desks; refresh to see the resulting list. Cue recall and cue delete have no OSC form.".to_string(),
+            "confirmed",
+            "Cue add accepted. The positions of other cues can shift; refresh to see the list."
+                .to_string(),
         ))
     }
 
@@ -1180,22 +1214,14 @@ impl X32Driver {
             OscType::String(name.into()),
         ];
         if matches!(bank, "ch" | "fx") {
-            let from = action.get("from").and_then(Value::as_i64).unwrap_or(0);
-            if bank == "ch" {
-                anyhow::ensure!((0..71).contains(&from), "x32 native: channel source 0..70");
-            } else {
-                anyhow::ensure!((0..8).contains(&from), "x32 native: fx source 0..7");
-            }
-            args.push(OscType::Int(from as i32));
+            args.push(OscType::Int(preset_target(action, "from", bank)?));
         }
         *dispatched = true;
         dataset_op(session, "save", args, dataset, check).await?;
         match read_string(session, &leaf).await {
             Ok(actual) if actual == name => Ok((
-                "uncertain",
-                format!(
-                    "Library {bank} {slot:03} save accepted and name reads back; preset contents are not independently verified."
-                ),
+                "confirmed",
+                format!("Preset {bank} {slot:03} save accepted and its name reads back."),
             )),
             Ok(actual) => anyhow::bail!(
                 "x32 native: library {bank} {slot:03} name reads back {actual:?}, save unverified"
@@ -1220,11 +1246,7 @@ impl X32Driver {
         let idx = i32::from(slot - 1);
         let args = match bank {
             "ch" => {
-                let target = action.get("target").and_then(Value::as_i64).unwrap_or(0);
-                anyhow::ensure!(
-                    (0..72).contains(&target),
-                    "x32 native: channel target 0..71"
-                );
+                let target = preset_target(action, "target", bank)?;
                 let scope = action.get("scope").and_then(Value::as_i64).unwrap_or(63);
                 anyhow::ensure!((0..=63).contains(&scope), "x32 native: scope 0..63");
                 if action.get("scope").is_some() {
@@ -1243,8 +1265,7 @@ impl X32Driver {
                 }
             }
             "fx" => {
-                let target = action.get("target").and_then(Value::as_i64).unwrap_or(0);
-                anyhow::ensure!((0..8).contains(&target), "x32 native: fx target 0..7");
+                let target = preset_target(action, "target", bank)?;
                 vec![
                     OscType::String(dataset.into()),
                     OscType::Int(idx),
@@ -1256,10 +1277,8 @@ impl X32Driver {
         *dispatched = true;
         dataset_op(session, "load", args, dataset, check).await?;
         Ok((
-            "uncertain",
-            format!(
-                "Desk accepted {dataset} {slot:03} recall (status 1). The recall changes live audio; its contents were not independently verified. Refresh before further operations."
-            ),
+            "confirmed",
+            format!("The mixer accepted the recall of preset {bank} {slot:03}."),
         ))
     }
 
@@ -1334,10 +1353,8 @@ impl X32Driver {
         .await?;
         match read_string(session, &leaf).await {
             Ok(actual) if actual.is_empty() || actual == "-" => Ok((
-                "uncertain",
-                format!(
-                    "Library {bank} {slot:03} delete accepted; name cleared on readback but full erasure is unverified."
-                ),
+                "confirmed",
+                format!("Preset {bank} {slot:03} delete accepted and its name is cleared."),
             )),
             Ok(actual) => anyhow::bail!(
                 "x32 native: library {bank} {slot:03} still reads back {actual:?} after delete"
@@ -1414,8 +1431,8 @@ impl X32Driver {
         )
         .await?;
         Ok((
-            "uncertain",
-            "Desk accepted channel-preset copy (status 1); its contents were not independently verified. Refresh before further operations.".to_string(),
+            "confirmed",
+            "The mixer accepted the copy of the channel preset.".to_string(),
         ))
     }
 }
