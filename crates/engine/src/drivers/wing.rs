@@ -218,7 +218,7 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
     async fn prepare_processor_input(self: Arc<Self>, strip: StripId, field: &str, check: openfader_core::input_processors::RecallCheck<'_>) -> anyhow::Result<Box<dyn PreparedProcessorInput>> {
         Ok(Box::new(input_groups::review_threshold(self, strip, field, check).await?))
     }
-    /// The mixer takes any threshold. Half a dB is a useful step for a group.
+    /// The mixer keeps thresholds in steps of half a dB.
     fn processor_group_step(&self, field: &str) -> Option<f32> {
         DynDriver::processor_group_fields(self).contains(&field).then_some(0.5)
     }

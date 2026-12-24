@@ -548,9 +548,6 @@ impl Engine {
             let mut here = HashMap::new();
             let mut there = HashMap::new();
             for id in decides {
-                if let Ok(value) = desk.get_param(StripId(strip), id).await {
-                    here.extend(number(&value).map(|value| (id, value)));
-                }
                 // One that goes along has the value of the show by then.
                 let goes = wanted.params.get(&(strip, id.to_string())).and_then(number);
                 let live = read
@@ -559,6 +556,16 @@ impl Engine {
                 // One that was not read does not go.
                 let then = live.map(|live| goes.unwrap_or(live));
                 there.extend(then.map(|value| (id, value)));
+                // A desk at home does not know what an input plays. The gain
+                // is for the source of the mixer, which has to stay the same
+                // until the write.
+                let known = if never(drv.as_ref(), id) {
+                    then
+                } else {
+                    let value = desk.get_param(StripId(strip), id).await.ok();
+                    value.as_ref().and_then(number)
+                };
+                here.extend(known.map(|value| (id, value)));
             }
             let meant = meanings(drv.as_ref(), id, &|id| here.get(id).copied());
             if meant != meanings(drv.as_ref(), id, &|id| there.get(id).copied()) {
