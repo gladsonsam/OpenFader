@@ -83,7 +83,7 @@ impl Engine {
     ) -> anyhow::Result<ParamValue> {
         let rested = self.read_rests(driver, ch, param);
         ask(|| async move {
-            let error = match self.read_param_now(driver, ch, param).await {
+            let error = match self.read_param(driver, ch, param).await {
                 Ok(value) => {
                     if rested {
                         self.note_read_ok(driver, ch.0, param);

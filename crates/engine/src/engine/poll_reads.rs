@@ -75,8 +75,9 @@ impl Engine {
             .is_some_and(|(_, retry)| *retry > Instant::now())
     }
 
-    /// Read one catalogue param from the named driver, unless the read rests.
-    pub(super) async fn read_param(
+    /// A read that nobody waits for. It leaves out what the mixer did not
+    /// answer a short time ago, so that others do not wait for it.
+    pub(super) async fn read_unless_resting(
         &self,
         driver: &str,
         ch: StripId,
@@ -85,16 +86,20 @@ impl Engine {
         if self.read_rests(driver, ch, param) {
             anyhow::bail!("read in scoped retry cooldown");
         }
-        self.read_param_now(driver, ch, param).await
+        self.read_param(driver, ch, param).await
     }
 
-    /// The same for a read that somebody waits for.
-    pub(super) async fn read_param_now(
+    /// Read one catalogue param from the named driver. This always asks: an
+    /// edit or a save must not fail because an earlier read got no answer.
+    pub(super) async fn read_param(
         &self,
         driver: &str,
         ch: StripId,
         param: &str,
     ) -> anyhow::Result<ParamValue> {
+        // Solo is a poll-set id, not a catalogue param (no `get_param`
+        // arm serves it): drivers with solo state answer the bank read
+        // directly; the rest stay honestly unsupported.
         let drv = self.drv(driver);
         if group_updates::master_field(param).is_some() {
             let index = u8::try_from(ch.0)?;
@@ -181,7 +186,7 @@ impl Engine {
     pub(super) async fn poll_read(&self, driver: &str, ch: u16, param: &str) {
         let started = Instant::now();
         let generation = self.connection_gen.load(Ordering::Acquire);
-        match self.read_param(driver, StripId(ch), param).await {
+        match self.read_unless_resting(driver, StripId(ch), param).await {
             Ok(pv) => {
                 self.note_read_ok(driver, ch, param);
                 if self.connection_gen.load(Ordering::Acquire) == generation {

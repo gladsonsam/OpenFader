@@ -75,6 +75,7 @@ impl Engine {
             self.evict_param_unless_fresh(ch, param, write_started);
             return None;
         }
+        self.note_read_ok(&driver, ch.0, param);
         self.apply_received(ch.0, param, &pv, Instant::now(), Some(started));
         self.param_cache
             .read()

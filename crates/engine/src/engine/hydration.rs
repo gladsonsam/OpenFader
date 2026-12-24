@@ -253,8 +253,9 @@ impl Engine {
             .filter(|(_, id)| drv.param_loads_later(id))
             .map(|leaf| (leaf, false))
             .collect();
-        // The next read is at the end.
-        waiting.sort_by_key(|((ch, _), _)| std::cmp::Reverse(*ch));
+        // The next read is at the end. The open strip comes first.
+        let open = self.visible.read().unwrap().first().copied();
+        waiting.sort_by_key(|((ch, _), _)| std::cmp::Reverse((open != Some(*ch), *ch)));
         let mut running = FuturesUnordered::new();
         loop {
             let quiet = drv.silent_for();
@@ -595,7 +596,7 @@ impl Engine {
         let work = async {
             match (&read.section, read.leaves.as_slice()) {
                 (_, &[(ch, id)]) => {
-                    let value = self.read_param(driver, StripId(ch), id).await?;
+                    let value = self.read_unless_resting(driver, StripId(ch), id).await?;
                     Ok(vec![(ch, id, value)])
                 }
                 (Some(section), _) => self.drv(driver).read_section(section).await,

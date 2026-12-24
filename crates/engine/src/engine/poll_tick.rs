@@ -64,6 +64,7 @@ impl Engine {
                 None => break,
             }
         }
+        batch.extend(self.take_opened(&driver));
         // Everything that was not asked for is read again elsewhere.
         let rechecked = self.drv(&driver).reports_can_get_lost();
         if batch.len() < n && !rechecked {
@@ -171,7 +172,7 @@ impl Engine {
             let driver = driver.to_owned();
             set.spawn(async move {
                 let started = Instant::now();
-                let result = engine.read_param(&driver, StripId(ch), &param).await;
+                let result = engine.read_unless_resting(&driver, StripId(ch), &param).await;
                 if engine.connection_gen.load(Ordering::Acquire) != generation {
                     return None;
                 }

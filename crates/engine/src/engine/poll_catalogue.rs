@@ -257,6 +257,31 @@ impl Engine {
         }
     }
 
+    /// What the open strip waits for because the load left it out. These few go
+    /// together: a page must not fill one step of the poller after the other.
+    pub(super) fn take_opened(&self, driver: &str) -> Vec<(u16, String)> {
+        let Some(open) = self.visible.read().unwrap().first().copied() else {
+            return Vec::new();
+        };
+        let drv = self.drv(driver);
+        let cache = self.param_cache.read().unwrap();
+        let known = cache.get(&open);
+        let mut taken = Vec::new();
+        self.focus_queue.write().unwrap().retain(|(d, ch, id, _)| {
+            let own = d == driver
+                && *ch == open
+                && drv.param_loads_later(id)
+                && !known.is_some_and(|values| values.contains_key(id));
+            if own {
+                taken.push((*ch, id.clone()));
+            }
+            !own
+        });
+        let dropped = self.param_dropped.read().unwrap();
+        taken.retain(|(_, id)| !dropped.contains(&(driver.to_string(), id.clone())));
+        taken
+    }
+
     /// Pop the next focus entry for `driver`, skipping stale entries and
     /// params dropped since they were queued.
     pub(super) fn pop_focus(&self, driver: &str) -> Option<(u16, String)> {
