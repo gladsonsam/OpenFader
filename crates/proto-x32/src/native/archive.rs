@@ -20,8 +20,13 @@ async fn read_node_text(session: &Arc<OscSession>, path: &str) -> anyhow::Result
         .map_err(|e| anyhow::anyhow!("x32 native: node socket ({e:#})"))?;
     let out =
         openfader_transport::osc::encode_message("/node", vec![OscType::String(bare.into())])?;
+    // Only this mixer can answer.
     socket
-        .send_to(&out, peer)
+        .connect(peer)
+        .await
+        .map_err(|e| anyhow::anyhow!("x32 native: node socket ({e:#})"))?;
+    socket
+        .send(&out)
         .await
         .map_err(|e| anyhow::anyhow!("x32 native: /node send ({e:#})"))?;
     let deadline = tokio::time::Instant::now() + LEAF_TIMEOUT;
@@ -31,7 +36,7 @@ async fn read_node_text(session: &Arc<OscSession>, path: &str) -> anyhow::Result
         if now >= deadline {
             anyhow::bail!("x32 native: /node {path} timed out");
         }
-        let (n, _) = tokio::time::timeout(deadline - now, socket.recv_from(&mut buf))
+        let n = tokio::time::timeout(deadline - now, socket.recv(&mut buf))
             .await
             .map_err(|_| anyhow::anyhow!("x32 native: /node {path} timed out"))?
             .map_err(|e| anyhow::anyhow!("x32 native: /node recv ({e:#})"))?;
@@ -63,9 +68,8 @@ pub(super) fn decode_node_text(buf: &[u8]) -> Option<String> {
     }
     off = (off + tag_end + 4) & !3;
     let text_end = buf.get(off..)?.iter().position(|&b| b == 0)?;
-    std::str::from_utf8(&buf[off..off + text_end])
-        .ok()
-        .map(str::to_string)
+    // A name can end in the middle of a letter. It must not hide the line.
+    Some(String::from_utf8_lossy(&buf[off..off + text_end]).into_owned())
 }
 
 /// `/` node write: single string `"<path-without-slash> <values>"`.
@@ -175,6 +179,15 @@ pub fn validate_archive(archive: &Value) -> anyhow::Result<Value> {
         anyhow::ensure!(
             text.len() <= 2048 && !text.contains('\0'),
             "x32 native: archive node text out of bounds"
+        );
+        // Without its own path in front, all of it would be sent as values.
+        let line = text.trim_end();
+        anyhow::ensure!(
+            !line.contains(['\n', '\r'])
+                && line
+                    .strip_prefix(path)
+                    .is_some_and(|values| values.is_empty() || values.starts_with(' ')),
+            "x32 native: archive node text does not belong to {path:?}"
         );
     }
     Ok(json!({

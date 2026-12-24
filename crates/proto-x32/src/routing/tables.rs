@@ -208,6 +208,7 @@ pub fn input_source_label(index: i32) -> anyhow::Result<String> {
     if index == 0 {
         return Ok("-".to_string());
     }
+    anyhow::ensure!(index > 0, "x32: input source {index} out of range 0..64");
     let mut raw = index;
     for (key, _, count) in INPUT_SOURCE_GROUPS {
         if raw <= *count as i32 {
