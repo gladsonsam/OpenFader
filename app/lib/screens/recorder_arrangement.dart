@@ -1948,6 +1948,13 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                                           frames,
                                           laneCount,
                                           _waveformGain,
+                                          [
+                                            for (final marker
+                                                in widget.store.markersOf(
+                                                  widget.previewTakeId,
+                                                ))
+                                              marker.frame,
+                                          ],
                                         ),
                                       ),
                                     ),
@@ -2383,7 +2390,11 @@ class _OverviewPainter extends CustomPainter {
     this.frames,
     this.laneCount,
     this.waveformGain,
+    this.markers,
   );
+
+  /// The frames of the markers.
+  final List<int> markers;
   final ConsolePalette p;
   final List<Map<String, dynamic>> peaks;
   final double frames;
@@ -2426,6 +2437,19 @@ class _OverviewPainter extends CustomPainter {
         );
       }
     }
+    // Above the waves, which leave this room.
+    final tick = Paint()..color = p.mutedText;
+    for (final frame in markers) {
+      c.drawRect(
+        Rect.fromLTWH(
+          (frame / frames * size.width).clamp(0.0, size.width - 1),
+          0,
+          1,
+          AppDesign.spaceSm,
+        ),
+        tick,
+      );
+    }
   }
 
   @override
@@ -2434,7 +2458,8 @@ class _OverviewPainter extends CustomPainter {
       old.peaks != peaks ||
       old.frames != frames ||
       old.laneCount != laneCount ||
-      old.waveformGain != waveformGain;
+      old.waveformGain != waveformGain ||
+      !listEquals(old.markers, markers);
 }
 
 /// The part of the take in view, and the position.
