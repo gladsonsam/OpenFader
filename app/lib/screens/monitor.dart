@@ -89,8 +89,13 @@ class _MonitorPageState extends State<MonitorPage> {
           if (store.talk(part) case final talk?) (part, talk),
       ];
       final latch = talks.any((talk) => talk.$1.latch);
+      bool hasSettings(MonitorPart part) =>
+          part.controls.any((control) => control != part.enable);
+      // The only talkback has how its key works among its own settings.
+      final alone =
+          talkback.length == 1 && shared.isEmpty && hasSettings(talkback.first);
       final talkSettings = [
-        if (latch || shared.isNotEmpty)
+        if (!alone && (latch || shared.isNotEmpty))
           _Part(
             store: store,
             part: shared.firstOrNull,
@@ -100,9 +105,14 @@ class _MonitorPageState extends State<MonitorPage> {
         for (final part in shared.skip(1))
           _Part(store: store, part: part, title: part.name),
         for (final part in talkback)
-          if (!shares(part) &&
-              part.controls.any((control) => control != part.enable))
-            _Part(store: store, part: part, title: part.name, talkback: true),
+          if (!shares(part) && hasSettings(part))
+            _Part(
+              store: store,
+              part: part,
+              title: part.name,
+              mode: alone && latch,
+              talkback: true,
+            ),
       ];
       final groups = [
         [
@@ -274,7 +284,7 @@ class _Part extends StatelessWidget {
   /// Without the name of the part, which stands over it.
   String _label(DestinationControlVm control) {
     if (const {'enable', 'power'}.contains(control.id)) return 'On';
-    final label = control.label;
+    final label = MonitorPart.labelOf(control);
     if (!label.toLowerCase().startsWith('${title.toLowerCase()} ')) {
       return label;
     }
@@ -346,7 +356,7 @@ class _Part extends StatelessWidget {
         .firstOrNull;
     return ConsoleGroup(
       title: title,
-      note: oscillator && part?.enable == null
+      note: oscillator && part?.enable?.endsWithApp != true
           ? 'Keeps running after the app closes.'
           : null,
       end: power == null

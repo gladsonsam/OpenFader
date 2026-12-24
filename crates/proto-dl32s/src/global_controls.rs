@@ -3,11 +3,44 @@
 //! the transport's historical MUTE_GROUP constant also names the global bank.
 use crate::Dl32sDriver;
 use openfader_core::destinations::{DestinationControl, DestinationValue};
+use openfader_core::shared_controls::{log_law, MonitorPage, Part};
 use openfader_transport::mackie::{MackieSession, REQUEST_TIMEOUT, VALUE_TYPE_MUTE_GROUP};
 use std::{
     collections::BTreeMap,
     sync::{atomic::Ordering, OnceLock},
 };
+
+/// How the travel of a slider on the page maps to a level. The mixer gets the
+/// level itself.
+const LEVEL: &[(f32, f32)] = &[
+    (0., -120.),
+    (0.0625, -60.),
+    (0.25, -30.),
+    (0.5, -10.),
+    (1., 10.),
+];
+const SIGNAL_LEVEL: &[(f32, f32)] = &[(0., -120.), (0.0625, -60.), (0.5, -20.), (1., 0.)];
+
+/// Which settings belong to the monitor, the talkback and the oscillator. Solo
+/// stays with the settings of the mixer, as solo in place changes the main mix.
+pub fn monitor_page() -> MonitorPage {
+    let frequency = log_law(20., 20000.);
+    MonitorPage {
+        monitor: vec![Part::new("monitor", &[("level", LEVEL)])],
+        talkback: vec![Part {
+            latch: true,
+            ..Part::new("talkback", &[("level", LEVEL)])
+        }],
+        oscillator: vec![Part::new(
+            "oscillator",
+            &[
+                ("level", SIGNAL_LEVEL),
+                ("frequency", frequency.as_slice()),
+            ],
+        )],
+        ..Default::default()
+    }
+}
 
 fn specs() -> &'static [(u32, DestinationControl)] {
     static SPECS: OnceLock<Vec<(u32, DestinationControl)>> = OnceLock::new();
