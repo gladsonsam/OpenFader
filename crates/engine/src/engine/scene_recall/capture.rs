@@ -68,7 +68,174 @@ pub(super) fn not_saved(error: anyhow::Error) -> anyhow::Error {
     NotSaved(why.into()).into()
 }
 
+/// Settings of one strip that a save reads at the same time.
+pub(super) const SETTINGS_AT_ONCE: usize = 8;
+
+/// What the strips of one save have in common.
+pub(super) struct StripCapture<'a> {
+    pub(super) driver: &'a str,
+    pub(super) generation: u64,
+    pub(super) drv: &'a dyn DynDriver,
+    pub(super) topo: &'a [openfader_core::StripFamily],
+    pub(super) caps: &'a [&'static str],
+    pub(super) native: Option<&'a openfader_core::native_processor::NativeProcessorSnapshot>,
+    pub(super) at_once: usize,
+}
+
+type Values = BTreeMap<String, ParamValue>;
+/// A value that belongs to a source, with what identified that source.
+pub(super) type RoutedValue = (StripId, &'static str, Values);
+
+struct Setting {
+    id: &'static str,
+    value: ParamValue,
+    /// Read right before the value.
+    context: Vec<(&'static str, ParamValue)>,
+    routed: Option<Values>,
+}
+
 impl Engine {
+    /// One strip for a save. An unreadable value ends the save, so that no
+    /// partial scene is kept.
+    pub(super) async fn capture_strip(
+        &self,
+        from: &StripCapture<'_>,
+        fam: &openfader_core::StripFamily,
+        s: usize,
+    ) -> anyhow::Result<(StoredStrip, Vec<RoutedValue>)> {
+        use futures::stream::{StreamExt, TryStreamExt};
+        let StripCapture { driver, drv, topo, .. } = *from;
+        let strip = StripId(s as u16);
+        let read = |id: &'static str| async move {
+            let value = self.capture_read_param(driver, strip, id).await;
+            value.map_err(|error| self.missing(driver, strip, id, error))
+        };
+        let mut params = HashMap::new();
+        let mut context = BTreeMap::new();
+        // Pin provider-required identities before sampling this strip. The
+        // context read below verifies them even if no writable control was
+        // applicable to the observed source.
+        for &id in drv.scene_strip_context(fam.kind) {
+            anyhow::ensure!(
+                from.caps.contains(&id) && drv.param_read_only(id),
+                "snapshot capture incomplete: invalid strip context {id}"
+            );
+            context.insert(id, read(id).await?);
+        }
+        let (fader, mute, name) = futures::try_join!(read("fader"), read("mute"), read("name"))?;
+        let (ParamValue::Float(fader), ParamValue::Bool(mute), ParamValue::Text(name)) =
+            (fader, mute, name)
+        else {
+            anyhow::bail!(
+                "snapshot capture incomplete: strip {s} level, mute or name unavailable"
+            );
+        };
+        let reg = self.registry(driver);
+        let key = openfader_core::strip_key_for_index(topo, s);
+        let mut reads = Vec::new();
+        for &id in from.caps {
+            if matches!(id, "fader" | "mute" | "name") || drv.param_read_only(id) {
+                continue;
+            }
+            let covered = from.native.is_some_and(|snapshot| {
+                key.as_deref()
+                    .is_some_and(|key| providers::native_processors::covers(snapshot, key, id))
+            });
+            let scoped = reg
+                .find(id)
+                .map(|def| drv.param_applies_at(def, fam, strip))
+                .unwrap_or(true);
+            if !covered && scoped {
+                reads.push(self.capture_setting(from, strip, id));
+            }
+        }
+        let settings: Vec<_> = futures::stream::iter(reads)
+            .buffered(from.at_once)
+            .try_collect()
+            .await?;
+        let mut routed = Vec::new();
+        for setting in settings.into_iter().flatten() {
+            for (id, value) in setting.context {
+                if *context.entry(id).or_insert_with(|| value.clone()) != value {
+                    return Err(moved(&self.setting_name(driver, strip, id)));
+                }
+            }
+            params.insert(setting.id.to_string(), param_value_json(&setting.value));
+            routed.extend(setting.routed.map(|values| (strip, setting.id, values)));
+        }
+        for (id, value) in context {
+            if read(id).await? != value {
+                return Err(moved(&self.setting_name(driver, strip, id)));
+            }
+            params.insert(id.to_string(), param_value_json(&value));
+        }
+        // Legacy documents use an empty name to mean no name capture.
+        // An explicit parameter preserves a deliberately blank name.
+        if name.is_empty() {
+            params.insert("name".to_string(), json!(""));
+        }
+        // Fail fast when the desk changes meanwhile. The commit barrier
+        // re-validates before publish in any case.
+        self.ensure_capture_session(from.generation)?;
+        let strip = StoredStrip { strip: s as u16, key, name, fader, mute, params };
+        Ok((strip, routed))
+    }
+
+    /// One setting of a strip, or `None` where it has no meaning now.
+    async fn capture_setting(
+        &self,
+        from: &StripCapture<'_>,
+        strip: StripId,
+        id: &'static str,
+    ) -> anyhow::Result<Option<Setting>> {
+        let StripCapture { driver, drv, .. } = *from;
+        let missing = |id: &str, error| self.missing(driver, strip, id, error);
+        // Inapplicable fields must not trigger source-context reads.
+        let applies = ask(|| drv.capture_param_applicable(strip, id)).await;
+        if !applies.map_err(|error| missing(id, error))? {
+            return Ok(None);
+        }
+        let mut context = Vec::new();
+        for &field in drv.param_write_context(id) {
+            let value = self.capture_read_param(driver, strip, field).await;
+            context.push((field, value.map_err(|error| missing(field, error))?));
+        }
+        // Pin the source and the value together. Keep this transient identity
+        // out of the saved library document.
+        if drv.route_guarded_params().contains(&id) {
+            let values = ask(|| drv.scene_route_param_context(strip, id, &[], None)).await;
+            let values = values.map_err(|error| missing(id, error))?;
+            let value = values.get(id).cloned().ok_or_else(|| {
+                anyhow::anyhow!("snapshot capture incomplete: strip {} {id} unavailable", strip.0)
+            })?;
+            return Ok(Some(Setting { id, value, context, routed: Some(values) }));
+        }
+        let value = match drv.capture_param_override(strip, id).await {
+            Some(Ok(value)) => Ok(value),
+            Some(Err(_)) => {
+                ask(|| async move {
+                    let value = drv.capture_param_override(strip, id).await;
+                    value.unwrap_or_else(|| Err(anyhow::anyhow!("setting unavailable")))
+                })
+                .await
+            }
+            None => self.capture_read_param(driver, strip, id).await,
+        };
+        let value = value.map_err(|error| missing(id, error))?;
+        Ok(Some(Setting { id, value, context, routed: None }))
+    }
+
+    /// A setting of this strip that a save could not read.
+    fn missing(
+        &self,
+        driver: &str,
+        strip: StripId,
+        id: &str,
+        error: anyhow::Error,
+    ) -> anyhow::Error {
+        unread(&self.setting_name(driver, strip, id), &error)
+    }
+
     /// Read one value for a save. One that rests for the poll, because the
     /// mixer left it without an answer before, is asked for all the same.
     ///
