@@ -97,7 +97,6 @@ class _LastMixer extends StatelessWidget {
     final actions = BarActions(
       onNavigate: (_) {},
       onHome: () {},
-      onOpenTools: () {},
       onRecorder: () {},
       onEditLayout: () {},
       // The same keys as on the live page, so that none of them moves.

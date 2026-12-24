@@ -272,7 +272,6 @@ class _PageWindowShellState extends State<PageWindowShell>
     final known = engine.connected && engine.capsReady;
     return BarActions(
       onNavigate: _navigate,
-      onOpenTools: () => _ask('home'),
       onSnapshotSteps: snapshotStepShortcut(
         context,
         _scenes,

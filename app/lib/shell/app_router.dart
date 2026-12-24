@@ -57,7 +57,6 @@ import '../u4law.dart' show fmtDb, panText;
 import 'control_notices.dart';
 import 'shell.dart';
 import 'marketing_fixture.dart';
-import 'workspace_home.dart';
 import '../screens/channel.dart';
 import '../screens/channel_names.dart';
 import '../screens/output_processing.dart';
@@ -123,7 +122,6 @@ class _ServerRoute extends MaterialPageRoute<RemoteHost> {
 }
 
 enum AppTab {
-  home('Tools'),
   mixer('Mixer'),
   recorder('Recorder'),
   meters('Meters'),
@@ -415,7 +413,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           !_showStart &&
           (_personalMix.active ||
               const {
-                AppTab.home,
                 AppTab.mixer,
                 AppTab.channel,
               }.contains(_tab)) &&
@@ -3426,7 +3423,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                 widget.store.outputProcessingTarget != null
           ? 'Output processing'
           : _tab.label,
-      onOpenTools: () => _go(AppTab.home),
+      undo: widget.store.undoName,
+      onUndo: () => undoMixChange(widget.store),
       onSnapshotSteps: _tab == AppTab.mixer && !waiting
           ? snapshotStepShortcut(context, _scenes, _mixer.midi.release)
           : null,
@@ -3542,42 +3540,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       );
     }
     return switch (t) {
-      AppTab.home => ValueListenableBuilder(
-        valueListenable: store.undoName,
-        builder: (context, last, _) => WorkspaceHome(
-          absent: _absentKeys(),
-          item: (item) => BarKey(
-            item,
-            controller: _mixer,
-            actions: _barActions(context),
-            tile: true,
-          ),
-          undo: last == null
-              ? null
-              : ConsoleTile(
-                  label: 'Undo',
-                  detail: last,
-                  icon: Icon(
-                    Icons.undo,
-                    size: AppDesign.iconSize,
-                    color: ConsolePalette.of(context).mutedText,
-                  ),
-                  onTap: () => undoMixChange(store),
-                ),
-          notice: switch (_access(context)) {
-            final access? => ConsoleTile(
-              label: access.label,
-              icon: Icon(
-                access.icon,
-                size: AppDesign.iconSize,
-                color: access.color,
-              ),
-              onTap: access.onOpen,
-            ),
-            null => null,
-          },
-        ),
-      ),
       AppTab.mixer => _mixerPage(),
       AppTab.recorder => RecorderPage(
         store: _recorder,

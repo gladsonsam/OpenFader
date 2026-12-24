@@ -1011,7 +1011,7 @@ class _MixerPageState extends State<MixerPage> {
 
   BarActions get _bar =>
       widget.bar ??
-      BarActions(onNavigate: widget.onNavigate, onOpenTools: widget.onHome);
+      BarActions(onNavigate: widget.onNavigate);
 
   @override
   Widget build(BuildContext context) => Listener(

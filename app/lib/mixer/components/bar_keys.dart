@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 
 import '../../ui/console.dart';
@@ -10,6 +11,7 @@ import 'banks.dart' show mixerSoloAction, showMixTools;
 import 'hold_to_edit.dart';
 import 'layout_setup_menu.dart';
 import 'talkback_key.dart';
+import 'tools_menu.dart';
 
 /// Something that goes on in the background, such as a recording.
 typedef BarActivity = ({
@@ -26,7 +28,11 @@ class BarActions {
   /// Back to the mixer from [pageTitle], which is null on the mixer itself.
   final VoidCallback? onHome;
   final String? pageTitle;
-  final VoidCallback? onOpenTools, onSnapshotSteps, onRecorder, onEditLayout;
+  final VoidCallback? onSnapshotSteps, onRecorder, onEditLayout;
+
+  /// What [onUndo] takes back. Null while there is nothing.
+  final ValueListenable<String?>? undo;
+  final VoidCallback? onUndo;
 
   /// Opens the layout editor at a key.
   final ValueChanged<BarItem>? onEditKey;
@@ -51,7 +57,8 @@ class BarActions {
     required this.onNavigate,
     this.onHome,
     this.pageTitle,
-    this.onOpenTools,
+    this.undo,
+    this.onUndo,
     this.onSnapshotSteps,
     this.onRecorder,
     this.onEditLayout,
@@ -129,6 +136,25 @@ class BarItemIcon extends StatelessWidget {
   @override
   Widget build(BuildContext context) => draw(context, item, color, on);
 
+  static IconData data(BarItem item, {bool on = false}) => switch (item) {
+    BarItem.solo => Icons.headset_off,
+    BarItem.effects || BarItem.tools => Icons.apps,
+    BarItem.settings => Icons.settings_outlined,
+    BarItem.meters => Icons.bar_chart,
+    BarItem.monitor => Icons.headphones,
+    BarItem.scenes => Icons.bookmarks_outlined,
+    BarItem.routing => Icons.alt_route,
+    BarItem.recorder => Icons.fiber_manual_record,
+    BarItem.talkback =>
+      on ? Icons.record_voice_over : Icons.record_voice_over_outlined,
+    BarItem.mixTools => Icons.handyman_outlined,
+    BarItem.names => Icons.label_outline,
+    BarItem.channels => Icons.checklist,
+    BarItem.setups => Icons.switch_account_outlined,
+    BarItem.connections => Icons.router_outlined,
+    BarItem.layout => Icons.dashboard_customize_outlined,
+  };
+
   static Widget draw(
     BuildContext context,
     BarItem item,
@@ -137,27 +163,45 @@ class BarItemIcon extends StatelessWidget {
   ) => switch (item) {
     BarItem.effects => const EffectsIcon(),
     _ => Icon(
-      switch (item) {
-        BarItem.solo => Icons.headset_off,
-        BarItem.effects || BarItem.tools => Icons.apps,
-        BarItem.settings => Icons.settings_outlined,
-        BarItem.meters => Icons.bar_chart,
-        BarItem.monitor => Icons.headphones,
-        BarItem.scenes => Icons.bookmarks_outlined,
-        BarItem.routing => Icons.alt_route,
-        BarItem.recorder => Icons.fiber_manual_record,
-        BarItem.talkback =>
-          on ? Icons.record_voice_over : Icons.record_voice_over_outlined,
-        BarItem.mixTools => Icons.handyman_outlined,
-        BarItem.names => Icons.label_outline,
-        BarItem.channels => Icons.checklist,
-        BarItem.setups => Icons.switch_account_outlined,
-        BarItem.connections => Icons.router_outlined,
-        BarItem.layout => Icons.dashboard_customize_outlined,
-      },
+      data(item, on: on),
       size: AppDesign.iconSize,
       color: color ?? ConsolePalette.of(context).mutedText,
     ),
+  };
+}
+
+/// What a tap on [item] does, from the key at [context].
+VoidCallback? barAction(
+  BuildContext context,
+  BarItem item,
+  MixerController controller,
+  BarActions actions,
+) {
+  VoidCallback go(MixerDestination to) =>
+      () => actions.onNavigate(to);
+  return switch (item) {
+    BarItem.solo =>
+      controller.store.canClearSolos
+          ? () => mixerSoloAction(context, controller)
+          : null,
+    BarItem.effects => go(MixerDestination.fx),
+    BarItem.settings => go(MixerDestination.settings),
+    BarItem.tools => () => unawaited(showTools(context, controller, actions)),
+    BarItem.meters => go(MixerDestination.meters),
+    BarItem.monitor => go(MixerDestination.monitor),
+    BarItem.scenes => go(MixerDestination.scenes),
+    BarItem.routing => go(MixerDestination.routing),
+    BarItem.recorder => actions.onRecorder,
+    BarItem.talkback => null,
+    BarItem.mixTools => () => unawaited(showMixTools(context, controller)),
+    BarItem.names => go(MixerDestination.names),
+    BarItem.channels => () {
+      actions.onHome?.call();
+      controller.choice.start();
+    },
+    BarItem.setups => () => unawaited(showLayoutSetups(context, controller)),
+    BarItem.connections => go(MixerDestination.connect),
+    BarItem.layout => actions.onEditLayout,
   };
 }
 
@@ -173,9 +217,6 @@ class BarKey extends StatelessWidget {
 
   /// With its name, over the full width it is given.
   final bool wide;
-
-  /// Among the tiles of Tools.
-  final bool tile;
   const BarKey(
     this.item, {
     super.key,
@@ -183,15 +224,7 @@ class BarKey extends StatelessWidget {
     required this.actions,
     this.badge = false,
     this.wide = false,
-    this.tile = false,
   });
-
-  /// The name of the page it opens.
-  String get _page => switch (item) {
-    BarItem.effects => 'FX',
-    BarItem.connections => 'Connection',
-    _ => item.label,
-  };
 
   @override
   Widget build(BuildContext context) {
@@ -204,7 +237,7 @@ class BarKey extends StatelessWidget {
       if (edit == null ||
           item == BarItem.solo ||
           item == BarItem.talkback ||
-          item == BarItem.tools && !tile && actions.onSnapshotSteps != null) {
+          item == BarItem.tools && actions.onSnapshotSteps != null) {
         return _key(context);
       }
       return HoldToEdit(
@@ -225,46 +258,17 @@ class BarKey extends StatelessWidget {
     final on = live ?? false;
     final solo = item == BarItem.solo;
     final soloed = solo && controller.hasSolo;
-    final open = actions.pageTitle == _page;
+    final open = actions.pageTitle == item.label;
     final reason = solo && !soloed
         ? 'No channel is soloed'
         : open
         ? null
         : actions.unavailable[item];
-    VoidCallback go(MixerDestination to) =>
-        () => actions.onNavigate(to);
     final action = open
         ? actions.onHome
         : live != null
         ? () {}
-        : switch (item) {
-            BarItem.solo =>
-              controller.store.canClearSolos
-                  ? () => mixerSoloAction(context, controller)
-                  : null,
-            BarItem.effects => go(MixerDestination.fx),
-            BarItem.settings => go(MixerDestination.settings),
-            BarItem.tools => actions.onOpenTools,
-            BarItem.meters => go(MixerDestination.meters),
-            BarItem.monitor => go(MixerDestination.monitor),
-            BarItem.scenes => go(MixerDestination.scenes),
-            BarItem.routing => go(MixerDestination.routing),
-            BarItem.recorder => actions.onRecorder,
-            BarItem.talkback => null,
-            BarItem.mixTools => () => unawaited(
-              showMixTools(context, controller),
-            ),
-            BarItem.names => go(MixerDestination.names),
-            BarItem.channels => () {
-              actions.onHome?.call();
-              controller.choice.start();
-            },
-            BarItem.setups => () => unawaited(
-              showLayoutSetups(context, controller),
-            ),
-            BarItem.connections => go(MixerDestination.connect),
-            BarItem.layout => actions.onEditLayout,
-          };
+        : barAction(context, item, controller, actions);
     final name = solo && controller.store.exclusiveSoloEnabled
         ? 'Release solo'
         : item.label;
@@ -285,14 +289,6 @@ class BarKey extends StatelessWidget {
       reason: solo ? null : reason,
       builder: (context, say) {
         final tap = reason == null ? action : say;
-        if (tile) {
-          return ConsoleTile(
-            label: name,
-            reason: reason,
-            icon: BarItemIcon(item, on: on, color: on ? p.accent : null),
-            onTap: tap,
-          );
-        }
         if (wide) {
           return ConsoleKey(
             label: name,
