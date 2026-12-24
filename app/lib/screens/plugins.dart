@@ -32,6 +32,9 @@ class PluginsView extends StatefulWidget {
 
 class _PluginsViewState extends State<PluginsView> {
   final _scroll = ScrollController();
+
+  /// The height of the list, to see when it gets smaller.
+  double _area = 0;
   PluginStore get store => widget.store;
   PluginPlace get place => widget.place;
 
@@ -268,37 +271,50 @@ class _PluginsViewState extends State<PluginsView> {
     if (!_scroll.hasClients) _showLater();
     return ConsoleMoreBelow(
       surface: ConsolePalette.of(context).well,
-      child: ListView.builder(
-        controller: _scroll,
-        itemExtent: PluginRow.heightOf(context) + 1,
-        itemCount: rows.length,
-        itemBuilder: (context, index) {
-          final channel = rows[index];
-          return Column(
-            key: ValueKey(channel),
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(
-                child: _ChannelRow(
-                  target: widget.target,
-                  channel: channel,
-                  chain: store.rack.chainOn(channel),
-                  inserts: widget.target.scope.take == null
-                      ? store.inserts.state
-                      : null,
-                  selected: channel == shown,
-                  onTap: () => place.open(channel),
-                  menu: () =>
-                      chainActions(this.context, store, widget.target, channel),
-                ),
-              ),
-              const ConsoleSectionLine(),
-            ],
-          );
+      child: LayoutBuilder(
+        builder: (context, box) {
+          if (box.maxHeight < _area) _showLater();
+          _area = box.maxHeight;
+          return _list(rows, shown);
         },
       ),
     );
   }
+
+  Widget _list(List<int> rows, int? shown) => ListView.builder(
+    controller: _scroll,
+    itemExtent: PluginRow.heightOf(context) + 1,
+    itemCount: rows.length,
+    itemBuilder: (context, index) {
+      final channel = rows[index];
+      return Column(
+        key: ValueKey(channel),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            child: _ChannelRow(
+              target: widget.target,
+              channel: channel,
+              chain: store.rack.chainOn(channel),
+              inserts: widget.target.scope.take == null
+                  ? store.inserts.state
+                  : null,
+              selected: channel == shown,
+              onTap: () => place.open(channel),
+              menu: () => chainActions(
+                this.context,
+                store,
+                widget.target,
+                channel,
+                withSwitch: true,
+              ),
+            ),
+          ),
+          const ConsoleSectionLine(),
+        ],
+      );
+    },
+  );
 }
 
 /// A channel on one line: its name, and what is on it.
@@ -399,7 +415,6 @@ class _ChannelRow extends StatelessWidget {
                   constraints: BoxConstraints(maxWidth: box.maxWidth * .45),
                   child: ConsoleText(
                     value,
-                    role: ConsoleTextRole.smallLabel,
                     tone: mark != null
                         ? ConsoleTextTone.warning
                         : outputs.isNotEmpty

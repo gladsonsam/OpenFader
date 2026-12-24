@@ -54,19 +54,21 @@ String _placeOf(PluginStore store, PluginTarget target, int channel) => [
     target.nameOf(one),
 ].join(' and ');
 
-/// What can be done with all plugins of one channel.
+/// What can be done with all plugins of one channel. [withSwitch] is for a
+/// place that has no switch for them.
 List<ConsoleMoreAction> chainActions(
   BuildContext context,
   PluginStore store,
   PluginTarget target,
-  int channel,
-) {
+  int channel, {
+  bool withSwitch = false,
+}) {
   final chain = store.rack.chainOn(channel);
   final filled = chain != null && chain.slots.isNotEmpty;
   final first = chain?.channels.first ?? channel;
   final paired = chain?.paired == true;
   return [
-    if (filled)
+    if (filled && withSwitch)
       ConsoleMoreAction(
         'Use plugins',
         Icons.power_settings_new,
@@ -233,7 +235,11 @@ class _PluginChainEditorState extends State<PluginChainEditor> {
     if (mounted) setState(() => _order = null);
   }
 
-  List<ConsoleMoreAction> _slotActions(List<PluginSlot> slots, int index) {
+  List<ConsoleMoreAction> _slotActions(
+    PluginChain chain,
+    List<PluginSlot> slots,
+    int index,
+  ) {
     final slot = slots[index];
     return [
       if (slot.missing)
@@ -248,11 +254,12 @@ class _PluginChainEditorState extends State<PluginChainEditor> {
           Icons.bookmark_border,
           (_) => showPluginPresets(context, store, slot),
         ),
-        ConsoleMoreAction(
-          'Restart',
-          Icons.refresh,
-          (_) => _change(() => store.restart(slot.id)),
-        ),
+        if (chain.hangs(slot))
+          ConsoleMoreAction(
+            'Restart',
+            Icons.refresh,
+            (_) => _change(() => store.restart(slot.id)),
+          ),
       ],
       if (index > 0)
         ConsoleMoreAction(
@@ -305,7 +312,7 @@ class _PluginChainEditorState extends State<PluginChainEditor> {
       // Where all of it does not fit, the page scrolls as a whole.
       final least =
           AppDesign.touchTarget * 4 +
-          (_live ? LiveInsertLine.heightOf(context, inputs.length) : 0);
+          (_live ? LiveInsertLine.heightOf(context) : 0);
       return LayoutBuilder(
         builder: (context, box) => box.maxHeight >= least
             ? page
@@ -368,12 +375,14 @@ class _PluginChainEditorState extends State<PluginChainEditor> {
               onPressed: () => _change(() => store.restart(slot.id)),
             ),
           ],
-          if (chain != null && chain.slots.isNotEmpty)
+          if (chain != null && chain.slots.isNotEmpty) ...[
+            const SizedBox(width: AppDesign.spaceSm),
             ConsoleSwitch(
               label: 'Use all plugins on $_place',
               value: chain.on,
               onChanged: (on) => _change(() => store.setChainOn(chain.id, on)),
             ),
+          ],
           ConsoleMoreKey(
             label: 'More for $_place',
             actions: chainActions(
@@ -409,14 +418,13 @@ class _PluginChainEditorState extends State<PluginChainEditor> {
     final slot = slots[index];
     final name = slot.plugin.name;
     final trouble = slot.missing || slot.error != null;
+    void parameters() => showPluginParameters(context, store, slot, _place);
     return SizedBox(
       height: ConsoleSectionRow.twoLinesOf(context),
       child: PluginRow(
         padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceXs),
-        onTap: slot.missing
-            ? null
-            : () => showPluginParameters(context, store, slot, _place),
-        menu: () => _slotActions(slots, index),
+        onTap: slot.missing ? null : parameters,
+        menu: () => _slotActions(chain, slots, index),
         child: Row(
           children: [
             // The place is kept, so a second plugin moves nothing.
@@ -447,6 +455,7 @@ class _PluginChainEditorState extends State<PluginChainEditor> {
             const SizedBox(width: AppDesign.spaceSm),
             Expanded(
               child: PluginTitle(
+                fixed: true,
                 title: name,
                 role: ConsoleTextRole.controlLabel,
                 detail: _facts(chain, slot),
@@ -462,11 +471,19 @@ class _PluginChainEditorState extends State<PluginChainEditor> {
                 onPressed: () =>
                     _change(() => store.setWindow(slot.id, !slot.windowOpen)),
                 child: const Icon(Icons.open_in_new),
+              )
+            else if (slot.missing)
+              const SizedBox(width: AppDesign.touchTarget)
+            else
+              ConsoleIconButton(
+                label: 'Open the parameters of $name',
+                onPressed: parameters,
+                child: const Icon(Icons.tune),
               ),
             Builder(
               builder: (anchor) => ConsoleMoreKey(
                 label: 'More for $name',
-                actions: _slotActions(slots, index),
+                actions: _slotActions(chain, slots, index),
               ),
             ),
           ],

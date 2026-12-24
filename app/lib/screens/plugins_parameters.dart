@@ -113,11 +113,14 @@ class _PluginParametersState extends State<PluginParameters> {
                     Icons.redo,
                     (_) => changePlugins(context, store.redo),
                   ),
-                ConsoleMoreAction(
-                  'Restart',
-                  Icons.refresh,
-                  (_) => changePlugins(context, () => store.restart(slot.id)),
-                ),
+                if (store.rack.chains.any(
+                  (chain) => chain.slots.contains(slot) && chain.hangs(slot),
+                ))
+                  ConsoleMoreAction(
+                    'Restart',
+                    Icons.refresh,
+                    (_) => changePlugins(context, () => store.restart(slot.id)),
+                  ),
                 ConsoleMoreAction(
                   'Remove',
                   Icons.delete_outline,

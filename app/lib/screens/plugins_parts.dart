@@ -119,23 +119,25 @@ class PluginDialog extends StatelessWidget {
 }
 
 /// A name with a line of facts under it. Large text takes a second line before
-/// it is cut off.
+/// it is cut off, but not in a row of a [fixed] height.
 class PluginTitle extends StatelessWidget {
   final String title;
   final String? detail;
   final ConsoleTextRole role;
   final ConsoleTextTone tone;
+  final bool fixed;
   const PluginTitle({
     super.key,
     required this.title,
     this.detail,
     this.role = ConsoleTextRole.sectionTitle,
     this.tone = ConsoleTextTone.muted,
+    this.fixed = false,
   });
 
   @override
   Widget build(BuildContext context) {
-    final lines = consoleLargeText(context) ? 2 : 1;
+    final lines = !fixed && consoleLargeText(context) ? 2 : 1;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
