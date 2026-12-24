@@ -17,10 +17,8 @@ impl WingDriver {
             .unwrap_or_default()
     }
     pub fn discovered_name(device: &DiscoveredDevice) -> String {
-        device
-            .raw
-            .split(',')
-            .nth(2)
+        openfader_transport::discovery::wing_reply(&device.raw)
+            .map(|reply| reply.name)
             .filter(|s| !s.is_empty())
             .unwrap_or("Behringer WING")
             .to_string()

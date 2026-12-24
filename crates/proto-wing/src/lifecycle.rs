@@ -3,7 +3,7 @@ use crate::{mapping::Mapping, models, WingDriver};
 use anyhow::{ensure, Context};
 use openfader_core::{MixerInfo, ParamUpdate, ParamValue};
 use openfader_transport::{
-    discovery::parse_info_reply,
+    discovery::wing_reply,
     read_only::{Access, Traffic},
     OscSession,
 };
@@ -125,10 +125,10 @@ impl WingDriver {
         let [OscType::String(raw)] = reply.args.as_slice() else {
             anyhow::bail!("WING: invalid identity response")
         };
-        let (model, _) = parse_info_reply(raw.as_bytes(), "WING").context("WING: invalid identity")?;
+        let told = wing_reply(raw).context("WING: invalid identity")?;
         Ok(openfader_core::MixerIdentity {
-            model,
-            firmware: raw.split(',').nth(5).unwrap_or_default().into(),
+            model: told.model.into(),
+            firmware: told.firmware.into(),
         })
     }
 
@@ -173,19 +173,17 @@ impl WingDriver {
         let [OscType::String(raw)] = response.args.as_slice() else {
             anyhow::bail!("WING: invalid identity response")
         };
-        let (model, _) =
-            parse_info_reply(raw.as_bytes(), "WING").context("WING: invalid identity")?;
-        let facts = models::facts(&model)
-            .with_context(|| openfader_core::unsupported_model("WING", &model))?;
+        let told = wing_reply(raw).context("WING: invalid identity")?;
+        let facts = models::facts(told.model)
+            .with_context(|| openfader_core::unsupported_model("WING", told.model))?;
         // A refused mixer must not end the session that is in use.
         self.rta.stop().await;
         self.stop_signals().await;
         self.drop_link();
-        let fields: Vec<_> = raw.split(',').collect();
         let info = MixerInfo {
-            name: fields[2].into(),
-            model,
-            firmware: fields[5].into(),
+            name: told.name.into(),
+            model: told.model.into(),
+            firmware: told.firmware.into(),
             addr: peer.to_string(),
         };
         let mut received = session.subscribe_received_updates();
