@@ -196,6 +196,30 @@ impl X32Driver {
         Ok(values)
     }
 
+    /// The preamp of an input with its gain, and the trim behind it. It is the
+    /// same text on every connection while none of them changes.
+    pub async fn source_level(&self, strip: StripId) -> anyhow::Result<String> {
+        let trim = crate::mapping::mapping(strip, "trim")?;
+        let (preamp, trim) =
+            futures::future::try_join(self.read_preamp(strip), self.read(&trim)).await?;
+        let find = |id: &str| preamp.iter().find(|row| row.1 == id).map(|row| &row.2);
+        let bits = |value: &ParamValue| match value {
+            ParamValue::Float(value) => Ok(format!("{:08x}", value.to_bits())),
+            _ => anyhow::bail!("x32: invalid gain"),
+        };
+        let Some(ParamValue::Text(state)) = find("x32:preamp_state") else {
+            anyhow::bail!("x32: no preamp state");
+        };
+        let state: serde_json::Value = serde_json::from_str(state)?;
+        let gain = find("gain").map(bits).transpose()?;
+        Ok(format!(
+            "v1:{}:{}:{}",
+            state["headamp"],
+            gain.as_deref().unwrap_or("none"),
+            bits(&trim)?
+        ))
+    }
+
     /// Display read: resolved headamp value, or an error when no
     /// headamp is routed (the engine omits the value, never invents one).
     pub async fn preamp_display(&self, strip: StripId, param: &str) -> anyhow::Result<ParamValue> {

@@ -38,7 +38,7 @@ pub(in crate::drivers) fn levels<D: GroupedInputs>(drv: &D, strip: StripId) -> V
 }
 
 /// The level as the mixer means it, without the tiny error of its number.
-fn clean_level<D: GroupedInputs>(drv: &D, value: f32) -> Result<Number> {
+pub(super) fn clean_level<D: GroupedInputs>(drv: &D, value: f32) -> Result<Number> {
     let value = match drv.level_steps().map(f32::from) {
         Some(steps) => (value * steps).round() / steps,
         None => drv.level_position((drv.level_db(value)? * 100.).round() / 100.)?,

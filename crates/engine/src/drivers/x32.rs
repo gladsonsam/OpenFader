@@ -25,6 +25,7 @@ impl input_groups::GroupedInputs for openfader_proto_x32::X32Driver {
     fn level_db(&self, position: f32) -> anyhow::Result<f32> { openfader_proto_x32::fader_db(position) }
     fn level_position(&self, db: f32) -> anyhow::Result<f32> { openfader_proto_x32::fader_position(db) }
     async fn grouped(&self, strip: StripId) -> anyhow::Result<bool> { self.in_any_group(strip).await }
+    async fn source_witness(&self, strip: StripId) -> anyhow::Result<String> { self.source_level(strip).await }
     fn block_unchanged(&self, reviewed: &serde_json::Value) -> anyhow::Result<()> { self.processor_unchanged(reviewed) }
     async fn change_block(
         &self,
@@ -274,6 +275,30 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
     async fn local_group_targets(&self, strips: &[StripId]) -> anyhow::Result<Vec<StripId>> { input_groups::targets(self, strips).await }
     async fn prepare_local_group(self: Arc<Self>, strips: &[StripId], check: openfader_core::mix_copy::Check<'_>) -> anyhow::Result<Box<dyn PreparedLocalGroup>> {
         Ok(Box::new(input_groups::review_levels(self, strips, check).await?))
+    }
+    /// The driver sends whole steps only, so the mixer never has to round.
+    fn fader_grid(&self) -> Option<openfader_core::FaderGrid> {
+        Some(openfader_core::FaderGrid {
+            intervals: openfader_proto_x32::FADER_STEPS,
+            rounding: openfader_core::FaderRounding::Nearest,
+        })
+    }
+    fn mix_draft_connection(&self) -> Option<u64> {
+        openfader_core::mixer_name::NamedMixer::connected(self).map(|(generation, _)| generation)
+    }
+    /// Nothing counts the changes of a source. It is read again instead,
+    /// before and after every change.
+    fn mix_draft_revision(&self, strip: StripId) -> Option<u64> {
+        input_groups::steps::is_input(self, strip).then_some(0)
+    }
+    async fn mix_draft_input(&self, strip: StripId, check: openfader_core::mix_copy::Check<'_>) -> Result<openfader_core::layer_action::DraftInput, &'static str> {
+        check().map_err(|_| "Input changed")?;
+        let input = input_groups::draft::input(self, strip).await?;
+        check().map_err(|_| "Input changed")?;
+        Ok(input)
+    }
+    async fn prepare_mix_draft(self: Arc<Self>, rows: &[(StripId, openfader_core::layer_action::DraftInput)], check: openfader_core::mix_copy::Check<'_>) -> anyhow::Result<Box<dyn PreparedMixDraft>> {
+        Ok(Box::new(input_groups::draft::review(self, rows, check).await?))
     }
     fn layer_actions_available(&self) -> bool { true }
     fn layer_action_target(&self, strip: StripId) -> bool { input_groups::steps::is_input(self, strip) }
