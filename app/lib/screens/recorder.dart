@@ -2251,6 +2251,10 @@ class _RecorderPageState extends State<RecorderPage> {
     required bool canExport,
     required int dropouts,
 
+    /// Set where the page has no room for its key.
+    required VoidCallback? onSoundcheck,
+    required String? soundcheckReason,
+
     /// Set where the page has no room for their rows.
     required VoidCallback? onDevice,
     required VoidCallback? onMonitor,
@@ -2333,6 +2337,14 @@ class _RecorderPageState extends State<RecorderPage> {
           enabled: _canPrepare,
           reason: _liveFirst,
         ),
+      if (onSoundcheck != null)
+        _menuItem(
+          'soundcheck',
+          'Start soundcheck',
+          icon: Icons.graphic_eq,
+          enabled: soundcheckReason == null,
+          reason: soundcheckReason,
+        ),
       if (store.canShareMixer)
         _menuItem('web_access', 'Web access', icon: Icons.phonelink_outlined),
       if (onDevice != null)
@@ -2382,6 +2394,8 @@ class _RecorderPageState extends State<RecorderPage> {
             ),
           ),
         );
+      case 'soundcheck':
+        onSoundcheck?.call();
       case 'device':
         onDevice?.call();
       case 'monitor':
@@ -2692,6 +2706,14 @@ class _RecorderPageState extends State<RecorderPage> {
                 ),
               ],
             );
+      // Next to a name that would be cut off it starts from More.
+      final barSoundcheck =
+          roomy &&
+          playbackView &&
+          offersSoundcheck &&
+          (soundcheck ||
+              !oneBar ||
+              size.width >= AppDesign.settingsSidebarBreakpoint);
       final more = Builder(
         builder: (anchor) => ConsoleIconButton(
           label: 'More recorder actions',
@@ -2706,6 +2728,11 @@ class _RecorderPageState extends State<RecorderPage> {
             loops: loops,
             canExport: canExport,
             dropouts: dropouts,
+            soundcheckReason: playReason,
+            onSoundcheck:
+                roomy && playbackView && offersSoundcheck && !barSoundcheck
+                ? () => _playSelected(previewId, anchor, throughMixer: true)
+                : null,
             onDevice: roomy ? openDevice : null,
             onMonitor: roomy && monitorState != null ? openMonitor : null,
           ),
@@ -2720,7 +2747,7 @@ class _RecorderPageState extends State<RecorderPage> {
       // recording to playback.
       Widget desk(Widget title, Widget clock, Widget transport) {
         final keys = [
-          if (roomy && playbackView && offersSoundcheck) soundcheckKey,
+          if (barSoundcheck) soundcheckKey,
           SizedBox(width: _transportWidth, child: transport),
         ];
         return RecorderHeader(
@@ -2901,17 +2928,11 @@ class _RecorderPageState extends State<RecorderPage> {
             : soundcheck
             ? 'The mixer hears the take'
             : null;
-        final title = ConsoleKey(
-          label: takeName,
-          semanticLabel: take == null
-              ? 'Choose take'
-              : 'Choose take, $takeName',
-          section: true,
-          horizontalPadding: AppDesign.spaceMd,
-          height: RecorderHeader.fieldHeight,
+        final title = RecorderFieldKey(
+          label: take == null ? 'Choose take' : 'Choose take, $takeName',
           onPressed: store.pending ? null : () => _openTakes(previewId),
           unavailableReason: recorderWaits,
-          glyph: Row(
+          child: Row(
             spacing: AppDesign.spaceSm,
             children: [
               Flexible(

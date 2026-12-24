@@ -1869,6 +1869,7 @@ class _LaneHeader extends StatelessWidget {
       toggle: true,
       on: on,
       tone: tone,
+      size: ConsoleKeySize.compact,
       width: AppDesign.touchTarget,
       horizontalPadding: 0,
       onPressed: press,

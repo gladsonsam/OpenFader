@@ -188,6 +188,44 @@ class RecorderModes extends StatelessWidget {
   }
 }
 
+/// The take in the bar, where a tap chooses another one.
+class RecorderFieldKey extends StatelessWidget {
+  const RecorderFieldKey({
+    super.key,
+    required this.label,
+    required this.onPressed,
+    this.unavailableReason,
+    required this.child,
+  });
+  final String label;
+  final VoidCallback? onPressed;
+  final String? unavailableReason;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ConsoleReason(
+    reason: onPressed == null ? unavailableReason : null,
+    builder: (context, say) {
+      final tap = onPressed ?? say;
+      return Semantics(
+        button: true,
+        enabled: onPressed != null,
+        label: label,
+        excludeSemantics: true,
+        onTap: tap,
+        child: ConsoleFocus(
+          onTap: tap,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: tap,
+            child: SizedBox(height: RecorderHeader.fieldHeight, child: child),
+          ),
+        ),
+      );
+    },
+  );
+}
+
 class RecorderMode extends StatelessWidget {
   const RecorderMode({
     super.key,
@@ -202,21 +240,25 @@ class RecorderMode extends StatelessWidget {
   final String? unavailableReason;
 
   @override
-  Widget build(BuildContext context) => MergeSemantics(
-    child: Semantics(
-      selected: selected,
-      child: ConsoleKey(
-        label: label,
-        section: true,
-        on: selected,
-        outlined: true,
-        height: AppDesign.touchTarget,
-        horizontalPadding: AppDesign.spaceXs,
-        onPressed: onPressed,
-        unavailableReason: unavailableReason,
+  Widget build(BuildContext context) {
+    final p = ConsolePalette.of(context);
+    return MergeSemantics(
+      child: Semantics(
+        selected: selected,
+        child: ConsoleKey(
+          label: label,
+          section: true,
+          on: selected,
+          outlined: true,
+          foreground: selected ? p.text : p.mutedText,
+          height: AppDesign.touchTarget,
+          horizontalPadding: AppDesign.spaceXs,
+          onPressed: onPressed,
+          unavailableReason: unavailableReason,
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 /// The bar of the page: as on every page the logo, a field and keys. In the
