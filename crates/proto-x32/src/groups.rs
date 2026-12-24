@@ -100,6 +100,13 @@ impl X32Driver {
         Ok((path, value))
     }
 
+    /// Whether a DCA or mute group also acts on this strip.
+    pub async fn in_any_group(&self, strip: StripId) -> anyhow::Result<bool> {
+        let (_, dca) = self.group_mask(strip, "grp/dca").await?;
+        let (_, mute) = self.group_mask(strip, "grp/mute").await?;
+        Ok(dca != 0 || mute != 0)
+    }
+
     pub async fn group_member(&self, strip: StripId, param: &str) -> anyhow::Result<bool> {
         if param.starts_with("dca") {
             let group = dca_group(param)?;

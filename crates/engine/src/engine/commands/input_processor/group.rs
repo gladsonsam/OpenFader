@@ -160,9 +160,9 @@ impl Client<'_> {
                 .prepare_processor_input(strip, field.id, &check)
                 .await
                 .map_err(|e| anyhow::anyhow!("{key}: {e}"))?;
-            let position = field.position(self.e, review.current()?)?;
-            members.push(json!({"key":key,"before_db":field.db(position)}));
-            inputs.push(Input { review, position });
+            let before = field.reading(self.e, review.current()?)?;
+            members.push(json!({"key":key,"before_db":before}));
+            inputs.push(Input { review, before });
         }
         for input in &inputs {
             input.review.current()?;
@@ -252,11 +252,11 @@ impl Client<'_> {
                 attempted.store(true, Ordering::Release);
                 Ok(())
             };
-            let desired = input.position + delta;
+            let desired = input.before + field.offset(delta);
             let started = Instant::now();
             let result = input
                 .review
-                .move_to(field.db(desired) as f32, &check, &before_dispatch)
+                .move_to(desired as f32, &check, &before_dispatch)
                 .await;
             if attempted.load(Ordering::Acquire) {
                 progress.pending = Some(key.clone());
@@ -267,7 +267,7 @@ impl Client<'_> {
             ensure!(
                 progress.pending.is_some()
                     && observed >= started
-                    && field.position(self.e, actual)? == desired,
+                    && field.confirms(self.e, actual, desired)?,
                 "Unconfirmed input {key}"
             );
             self.e.publish_processor_values(
@@ -275,7 +275,7 @@ impl Client<'_> {
                 &[(strip.0, &ParamValue::Float(actual), observed)],
             )?;
             progress.receipts.push(json!({"key":key,"field":field.id,
-                "before_db":field.db(input.position),"after_db":field.db(desired)}));
+                "before_db":input.before,"after_db":desired}));
             progress.pending = None;
         }
         self.check(&scope)?;

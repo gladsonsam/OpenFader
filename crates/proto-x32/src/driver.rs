@@ -231,7 +231,7 @@ impl MixerDriver for X32Driver {
         expected: Option<&serde_json::Value>,
         check: openfader_core::input_processors::RecallCheck<'_>,
     ) -> anyhow::Result<serde_json::Value> {
-        self.guarded_input_processor(strip, processor, write, expected, check)
+        self.guarded_input_processor(strip, processor, write, expected, check, &|| Ok(()))
             .await
     }
     fn console_controls_capability(

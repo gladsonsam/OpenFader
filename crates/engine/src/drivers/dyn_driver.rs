@@ -650,8 +650,11 @@ pub trait DynDriver: Send + Sync {
     }
 
     // ---- Channel processing ----
-    /// Explicit opt-in, limited to linear dB fields with an exact native grid.
+    /// Explicit opt-in, limited to linear dB fields with an exact native grid
+    /// or a step of its own for groups.
     fn processor_group_fields(&self) -> &'static [&'static str] { &[] }
+    /// The step of a common change, in dB, for a field that takes any value.
+    fn processor_group_step(&self, _field: &str) -> Option<f32> { None }
     async fn prepare_processor_input(
         self: Arc<Self>,
         _strip: StripId,
