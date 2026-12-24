@@ -163,6 +163,9 @@ class CustomButton {
   const CustomButton(this.id, this.actions, {this.hold = false, this.name});
 
   static const mostSteps = 12;
+
+  /// Kinds that came after the first version with buttons.
+  static const _later = {ButtonKind.level, ButtonKind.recorder};
   bool get many => actions.length > 1;
 
   ButtonAction get action => actions.first;
@@ -216,7 +219,14 @@ class CustomButton {
 
   Map<String, Object> toJson() => {
     'id': id,
-    'actions': [for (final action in actions) action.toJson()],
+    // A version that does not know one of the steps would do the others, and a
+    // step that is left alone goes to and fro. Under this name it leaves out
+    // the whole button.
+    actions.any((action) => _later.contains(action.kind))
+            ? 'steps'
+            : 'actions': [
+      for (final action in actions) action.toJson(),
+    ],
     // Without this an "on" comes from before there was a choice.
     if (many && actions.any((action) => action.to != null)) 'chosen': true,
     if (hold) 'hold': true,
@@ -229,9 +239,13 @@ class CustomButton {
     return List.unmodifiable([
       if (data is List)
         for (final entry in data.whereType<Map>())
-          if (entry case {'id': final String id, 'actions': final List list})
+          if ((entry['id'], entry['steps'] ?? entry['actions'])
+              case (final String id, final List list))
             if ([for (final action in list) ?ButtonAction.decode(action)]
-                case final actions when actions.isNotEmpty && seen.add(id))
+                case final actions
+                when actions.isNotEmpty &&
+                    (entry['steps'] == null || actions.length == list.length) &&
+                    seen.add(id))
               CustomButton(
                 id,
                 actions.length == 1
