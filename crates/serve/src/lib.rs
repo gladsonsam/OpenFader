@@ -165,12 +165,38 @@ pub(crate) fn configure_accepted(stream: &tokio::net::TcpStream) -> std::io::Res
     Ok(())
 }
 
+/// Whether a page of another website asks. A program that is no browser does not
+/// say where it comes from.
+fn from_elsewhere(headers: &axum::http::HeaderMap) -> bool {
+    let Some(origin) = headers.get(header::ORIGIN) else {
+        return false;
+    };
+    let host = headers.get(header::HOST).and_then(|h| h.to_str().ok());
+    let page = origin.to_str().ok().and_then(|v| v.parse::<axum::http::Uri>().ok());
+    let page = page.as_ref().and_then(|page| page.authority());
+    !matches!((page, host), (Some(page), Some(host)) if page.as_str().eq_ignore_ascii_case(host))
+}
+
 async fn ws_handler(
     ws: WebSocketUpgrade,
     Query(params): Query<std::collections::HashMap<String, String>>,
     AxumState(app): AxumState<AppState>,
     headers: axum::http::HeaderMap,
 ) -> axum::response::Response {
+    if !app.remote_audience && from_elsewhere(&headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    // Only full access sends libraries. A device that got it since it connected
+    // may have to connect again before a large one.
+    let largest = if app.remote_audience
+        && remote_token(&app, &headers)
+            .and_then(|token| app.remote.access.recorder_permit(token))
+            .is_none()
+    {
+        4 * 1024 * 1024
+    } else {
+        160 * 1024 * 1024
+    };
     let page = params.get("page").filter(|page| page.len() <= 64).cloned();
     let active = if app.remote_audience {
         remote_token(&app, &headers)
@@ -192,8 +218,8 @@ async fn ws_handler(
         return StatusCode::UNAUTHORIZED.into_response();
     }
     let name = params.get("name").cloned();
-    ws.max_message_size(160 * 1024 * 1024)
-        .max_frame_size(160 * 1024 * 1024)
+    ws.max_message_size(largest)
+        .max_frame_size(largest)
         .on_upgrade(move |socket| handle_socket(socket, app.engine, name, app.sim_only, active))
         .into_response()
 }
@@ -930,7 +956,9 @@ async fn recorder_request(
     }
     // Whoever sees the recorder may see the markers of its takes.
     let looks = request["command"]["action"] == "list_markers";
-    let automatic_permit = if app.remote_audience && request["op"] == "command" && !looks {
+    // A scan opens the audio interfaces of the computer.
+    let acts = matches!(request["op"].as_str(), Some("command" | "refresh_devices")) && !looks;
+    let automatic_permit = if app.remote_audience && acts {
         let Some(permit) =
             remote_token(&app, &headers).and_then(|value| app.remote.access.recorder_permit(value))
         else {
