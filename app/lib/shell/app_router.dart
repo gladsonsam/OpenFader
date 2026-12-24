@@ -1056,7 +1056,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   /// In the bar over a page that stays while the mixer is away. A page with
   /// nothing to show says it itself.
-  Widget? _linkLost() {
+  LinkLostBar? _linkLost() {
     final engine = widget.store.engine;
     if (_signedOut) {
       return _atConnections ||
@@ -1087,6 +1087,14 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       onReconnect: widget.api is RemoteHost ? null : _retryView,
       onConnections: () => _go(AppTab.connect),
     );
+  }
+
+  /// The same in a few words, for a page whose bar has no place for it. Null
+  /// while the mixer answers.
+  String? get _linkTrouble {
+    final engine = widget.store.engine;
+    return _linkLost()?.text ??
+        (engine.connected && engine.mixerSilent ? MixerSilentLane.text : null);
   }
 
   /// The computer has ended the sign-in of this browser, so the page cannot
@@ -3808,6 +3816,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         nativeStore: _scenes,
         onMixer: () => _go(AppTab.mixer),
         mixerName: _mixer.noMixer ? '' : _mixer.connectionDisplayName,
+        mixerTrouble: _linkTrouble,
       ),
       AppTab.meters => U4MetersPage(
         store: store,
