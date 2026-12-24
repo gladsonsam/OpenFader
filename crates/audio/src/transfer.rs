@@ -421,7 +421,7 @@ fn parse(f: &mut File) -> io::Result<Wav> {
                 ChannelLayout::new(channels)?;
                 if !pcm
                     || ![16, 24, 32].contains(&bits)
-                    || rate == 0
+                    || !RATES.contains(&rate)
                     || align != channels * (bits / 8)
                     || rate.checked_mul(u32::from(align)) != Some(u32le(&b[8..]))
                 {
@@ -893,6 +893,9 @@ pub fn export_wav(source: &Path, destination: &Path) -> io::Result<TakeManifest>
     Ok(m)
 }
 
+/// The sample rates that a file can have. Buffers are as long as a part of a
+/// second, so a number from a damaged file must not set their size.
+const RATES: std::ops::RangeInclusive<u32> = 1_000..=1_000_000;
 const BLOCK_FRAMES: usize = 8192;
 
 /// The frames of `range`, or all of them.
