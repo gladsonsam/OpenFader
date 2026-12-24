@@ -10,6 +10,16 @@ const LOWEST_DB: f32 = -90.;
 /// Changes of a mixer that takes any level, in halves of a dB.
 const HALVES: f32 = 2.;
 
+/// Finds the changes that are offered for the sends that were read.
+pub(super) type Moves<D: ?Sized> = fn(&D, &Sends, &[Member]) -> Result<Vec<Move>>;
+
+/// What a change was chosen from.
+pub(super) struct Reviewed<'a, D: ?Sized> {
+    pub selection: &'a Selection,
+    pub capture: &'a Capture,
+    pub moves: Moves<D>,
+}
+
 pub(in crate::drivers) fn group_capabilities<D: DynDriver + ?Sized>(
     drv: &D,
     sends: Sends,
@@ -127,6 +137,16 @@ pub(in crate::drivers) async fn group_capture<D: DynDriver + ?Sized>(
     selection: &Selection,
     check: Check<'_>,
 ) -> Result<Capture> {
+    read(drv, sends, selection, moves::<D>, check).await
+}
+
+pub(super) async fn read<D: DynDriver + ?Sized>(
+    drv: &D,
+    sends: &Sends,
+    selection: &Selection,
+    moves: Moves<D>,
+    check: Check<'_>,
+) -> Result<Capture> {
     check()?;
     let destination = endpoint(drv, sends, &selection.destination).await?;
     let mut members: Vec<Member> = Vec::with_capacity(selection.strips.len());
@@ -156,9 +176,30 @@ pub(in crate::drivers) async fn group_move<D: DynDriver + ?Sized>(
     check: Check<'_>,
     progress: &mut Progress,
 ) -> Result<()> {
+    let reviewed = Reviewed {
+        selection,
+        capture,
+        moves: moves::<D>,
+    };
+    apply(drv, sends, reviewed, chosen, check, progress).await
+}
+
+pub(super) async fn apply<D: DynDriver + ?Sized>(
+    drv: &D,
+    sends: &Sends,
+    reviewed: Reviewed<'_, D>,
+    chosen: &Move,
+    check: Check<'_>,
+    progress: &mut Progress,
+) -> Result<()> {
+    let Reviewed {
+        selection,
+        capture,
+        moves,
+    } = reviewed;
     ensure!(
         capture.steps.contains(chosen)
-            && group_capture(drv, sends, selection, check).await? == *capture,
+            && read(drv, sends, selection, moves, check).await? == *capture,
         "The mix changed since the review. Nothing was changed."
     );
     let outputs = &capture.destination.members;
@@ -171,7 +212,7 @@ pub(in crate::drivers) async fn group_move<D: DynDriver + ?Sized>(
         }
     }
     for (member, target) in capture.members.iter().zip(&chosen.targets) {
-        let (Some(target), Some(before)) = (target, member.before.level_db) else {
+        let Some(target) = target else {
             continue;
         };
         if !member.controls_level() {
@@ -187,13 +228,13 @@ pub(in crate::drivers) async fn group_move<D: DynDriver + ?Sized>(
         let step = Step {
             owner: (member.key.clone(), lead.level.clone()),
             targets,
-            before: ParamValue::Float(before),
+            before: ParamValue::Float(member.before.level_db.unwrap_or(sends.level[0])),
             after: ParamValue::Float(target.db),
             shown: target.db,
         };
         run(drv, step, check, progress).await?;
     }
-    let now = group_capture(drv, sends, selection, check).await;
+    let now = read(drv, sends, selection, moves, check).await;
     let done = now.is_ok_and(|now| {
         now.destination == capture.destination
             && now.members.len() == expected.len()

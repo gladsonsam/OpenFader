@@ -278,6 +278,7 @@ impl Engine {
             ),
             ("send_taps", drv.send_tap_batch_capabilities().is_some()),
             ("monitor_groups", drv.monitor_group_capabilities().is_some()),
+            ("fixed_mix_levels", drv.target_mix_capabilities().is_some()),
             ("local_groups", drv.local_group_profile().is_some()),
             ("mix_draft", drv.mix_draft_connection().is_some()),
             ("layer_actions", drv.layer_actions_available()),

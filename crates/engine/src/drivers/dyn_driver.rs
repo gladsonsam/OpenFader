@@ -840,6 +840,10 @@ pub trait DynDriver: Send + Sync {
     fn target_mix_grid(&self) -> anyhow::Result<Vec<openfader_core::monitor_group::Target>> {
         anyhow::bail!("Send positions unavailable for this provider")
     }
+    /// Whether the mixer also takes and shows levels between those.
+    fn target_mix_any_level(&self) -> bool {
+        false
+    }
     async fn prepare_target_mix(
         self: Arc<Self>,
         _selection: &openfader_core::monitor_group::Selection,

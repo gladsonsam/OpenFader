@@ -180,6 +180,16 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
     async fn send_tap_batch_apply(&self, selection: &openfader_core::send_tap_batch::Selection, review: &openfader_core::send_tap_batch::Review, _mute_destination: bool, check: openfader_core::mix_copy::Check<'_>, progress: &mut openfader_core::mix_copy::CopyProgress) -> anyhow::Result<()> {
         send_mix::tap_apply(self, &mix_sends(), selection, &review.plan, check, progress).await
     }
+    fn target_mix_capabilities(&self) -> Option<(openfader_core::monitor_group::Capabilities, f32)> {
+        Some(send_mix::target_capabilities(self, mix_sends()))
+    }
+    fn target_mix_grid(&self) -> anyhow::Result<Vec<openfader_core::monitor_group::Target>> {
+        send_mix::target_grid(self, &mix_sends())
+    }
+    fn target_mix_any_level(&self) -> bool { true }
+    async fn prepare_target_mix(self: Arc<Self>, selection: &openfader_core::monitor_group::Selection, check: openfader_core::mix_copy::Check<'_>, _deadline: std::time::Instant) -> anyhow::Result<Box<dyn PreparedTargetMix>> {
+        Ok(Box::new(send_mix::review_target(self, mix_sends(), selection, check).await?))
+    }
     fn monitor_group_capabilities(&self) -> Option<openfader_core::monitor_group::Capabilities> {
         Some(send_mix::group_capabilities(self, mix_sends()))
     }

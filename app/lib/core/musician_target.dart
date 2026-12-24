@@ -37,6 +37,10 @@ final class MusicianTargetProfile {
   final FaderLaw law;
   final List<MusicianDetent> levels;
   final Map<double, int> _byDb;
+
+  /// Whether the mixer also has levels between [levels]. Those are shown as
+  /// they are, and a move ends on one of [levels].
+  final bool anyLevel;
   const MusicianTargetProfile._(
     this.destinations,
     this.sources,
@@ -46,9 +50,10 @@ final class MusicianTargetProfile {
     this.shared,
     this.law,
     this.levels,
-    this._byDb, [
-    this._grid,
-  ]);
+    this._byDb, {
+    this.anyLevel = false,
+    FaderQuantization? grid,
+  }) : _grid = grid;
 
   static Set<String>? _keys(Object? raw) {
     if (raw is! List ||
@@ -117,7 +122,7 @@ final class MusicianTargetProfile {
       law,
       List.unmodifiable(levels),
       Map.unmodifiable(byDb),
-      grid,
+      grid: grid,
     );
   }
 
@@ -192,20 +197,51 @@ final class MusicianTargetProfile {
       law,
       List.unmodifiable(levels),
       Map.unmodifiable(byDb),
+      anyLevel: result['any_level'] == true,
     );
   }
 
-  bool contains(double db) => _byDb.containsKey(db);
+  /// Nearer levels are the same one. A mixer can tell a step with a tiny error.
+  static const _near = .01;
+
+  bool same(double a, double b) => a == b || !isMain && (a - b).abs() < _near;
+
+  /// The level for a value from the mixer. Null where it has no such level.
+  double? reading(double db) {
+    if (isMain || _byDb.containsKey(db)) {
+      return _byDb.containsKey(db) ? db : null;
+    }
+    if (db < offDb || db > maxDb) return null;
+    final step = nearest(law.fromDb(db)).db;
+    return same(step, db)
+        ? step
+        : anyLevel
+        ? db
+        : null;
+  }
 
   MusicianDetent? at(double db, {int delta = 0}) {
+    if (anyLevel && delta == 0 && !_byDb.containsKey(db)) {
+      final position = SendReceipt.number(law.fromDb(db));
+      return position == null ? null : (position: position, db: db);
+    }
     final i = _byDb[db];
     if (i == null || i + delta < 0 || i + delta >= levels.length) return null;
     return levels[i + delta];
   }
 
   MusicianDetent? adjacent(double db, bool increase, double ceiling) {
-    final index = _byDb[db];
-    if (index == null) return null;
+    var index = _byDb[db];
+    if (index == null) {
+      if (!anyLevel) return null;
+      // Between two of the offered levels.
+      final above = levels.indexWhere((level) => level.db > db);
+      if (above < 0) return null;
+      if (increase) {
+        return levels[above].position <= ceiling ? levels[above] : null;
+      }
+      index = above;
+    }
     if (increase) {
       final next = at(db, delta: 1);
       return next != null && next.position <= ceiling ? next : null;
@@ -232,7 +268,13 @@ final class MusicianTargetProfile {
   }
 }
 
-typedef MusicianTargetPoint = ({double position, double db, double offset});
+/// [db] is the offered level, [native] the one that the mixer reports for it.
+typedef MusicianTargetPoint = ({
+  double position,
+  double db,
+  double native,
+  double offset,
+});
 
 /// Keep the driver's exact offsets. A target capture can start at Off, unlike
 /// a relative group move, and has a single physical adjustment even on pairs.
@@ -283,7 +325,7 @@ final class MusicianTargetCapture {
           !before.containsKey('level_db') ||
           (before['level_db'] == null
               ? db != profile.offDb
-              : SendReceipt.number(before['level_db']) != db)) {
+              : !_same(profile, before['level_db'], db))) {
         return null;
       }
     }
@@ -291,23 +333,35 @@ final class MusicianTargetCapture {
     MusicianTargetPoint? point(Object? raw, {required bool start}) {
       if (raw is! Map) return null;
       final position = SendReceipt.number(raw['position']);
-      final value = SendReceipt.number(raw['db']);
+      final native = SendReceipt.number(raw['db']);
+      final value = native == null ? null : profile.reading(native);
+      final level = value == null ? null : profile.at(value);
       final offset = start ? 0.0 : SendReceipt.number(raw['offset_db']);
-      if (value == null ||
-          !profile.contains(value) ||
+      if (native == null ||
+          value == null ||
+          level == null ||
+          !start && !profile._byDb.containsKey(value) ||
           position == null ||
           position < 0 ||
           position > 1 ||
-          position != profile.at(value)?.position ||
-          position != SendReceipt.number(law.fromDb(value)) ||
+          // Between the steps both sides round for themselves.
+          (profile.anyLevel
+              ? (position - level.position).abs() > 1e-5
+              : position != level.position) ||
+          level.position != SendReceipt.number(law.fromDb(value)) ||
           raw['silent'] != (value == profile.offDb) ||
           (value == profile.offDb) != (position == 0) ||
           offset == null ||
-          SendReceipt.number(db + offset) != value ||
+          !_same(profile, db + offset, value) ||
           !start && (offset == 0 || value == db || !allowed(position))) {
         return null;
       }
-      return (position: position, db: value, offset: offset);
+      return (
+        position: level.position,
+        db: value,
+        native: native,
+        offset: offset,
+      );
     }
 
     final start = point(target['before'], start: true);
@@ -340,6 +394,11 @@ final class MusicianTargetCapture {
       if (SendReceipt.number(offsets[i]) != p.offset) return null;
     }
     return MusicianTargetCapture._(List.unmodifiable(points));
+  }
+
+  static bool _same(MusicianTargetProfile profile, Object? a, double b) {
+    final value = SendReceipt.number(a);
+    return value != null && profile.same(value, b);
   }
 
   MusicianTargetPoint? at(double position) =>
