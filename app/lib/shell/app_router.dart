@@ -1543,7 +1543,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       _restWhenAway();
       unawaited(_tellQuiet());
       await widget.store.pollMeters();
-      _followLevels();
       _settings.pollTalkback();
       _monitor.poll();
       _fx.syncMeters();
@@ -1580,6 +1579,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       if (mounted && _tab == AppTab.consoleControls) _consoleControls.poll();
     } catch (_) {
       // A transport hiccup must not crash the shell loop.
+    } finally {
+      // Also after a failed poll, or the page would take no touch for longer.
+      if (mounted) _followLevels();
     }
   }
 
