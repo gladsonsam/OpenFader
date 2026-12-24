@@ -121,12 +121,15 @@ class LocalRecallTarget {
           : show != null && scene['show'] == show);
 }
 
+/// A setting that is not as saved. One without a strip belongs to the mixer.
+typedef SettingLeft = ({int? strip, String field});
+
 enum LocalRecallStatus { success, partial, refused, unconfirmed }
 
 class LocalRecallResult {
   const LocalRecallResult._(this.status, this.overrides, this.message,
       [this.skipped = const [], this.kept = 0, this.missed = const [],
-      this.unchecked = false]);
+      this.unchecked = false, this.wrong = const []]);
   const LocalRecallResult.refused(String reason)
       : this._(LocalRecallStatus.refused, 0, reason);
   const LocalRecallResult.unconfirmed()
@@ -147,6 +150,9 @@ class LocalRecallResult {
 
   /// The mixer did not answer when they were read back.
   final bool unchecked;
+
+  /// Other settings that are not as saved after the recall.
+  final List<SettingLeft> wrong;
   final String? message;
 
   /// Only an exact terminal engine receipt can release a dispatched recall.
@@ -159,6 +165,7 @@ class LocalRecallResult {
     final skipped = frame['skipped'] ?? const [];
     final kept = frame['kept_levels'] ?? 0;
     final missed = frame['missed'] ?? const [];
+    final wrong = frame['wrong'] ?? const [];
     if (frame['type'] != 'local_library_recall_result' ||
         frame['request_id'] != requestId ||
         frame['driver'] != driver ||
@@ -169,6 +176,9 @@ class LocalRecallResult {
         !_unsigned(kept) ||
         missed is! List ||
         missed.any((n) => n is! int || n < 0) ||
+        wrong is! List ||
+        wrong.any((s) => s is! Map || s['field'] is! String ||
+            s['ch'] != null && !_unsigned(s['ch'])) ||
         skipped is! List ||
         skipped.any((s) => s is! String || s.trim().isEmpty) ||
         locks is! List ||
@@ -180,7 +190,10 @@ class LocalRecallResult {
         revision == target.revision) {
       return LocalRecallResult._(LocalRecallStatus.success, locks.length, null,
           skipped.cast<String>(), kept as int, missed.cast<int>(),
-          frame['unchecked'] == true);
+          frame['unchecked'] == true, [
+            for (final s in wrong.cast<Map>())
+              (strip: s['ch'] as int?, field: s['field'] as String),
+          ]);
     }
     if (message is! String || message.trim().isEmpty || locks.isNotEmpty) {
       return null;

@@ -1676,6 +1676,15 @@ pub struct OfflineChange {
     pub to: serde_json::Value,
 }
 
+/// A setting that a recall could not bring to its saved value. One without a
+/// strip belongs to the whole mixer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SettingLeft {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ch: Option<u16>,
+    pub field: String,
+}
+
 /// Engine -> client event.
 ///
 /// Field declaration order matches the historical `serde_json::json!`
@@ -2213,6 +2222,9 @@ pub enum Event {
         /// The mixer did not answer when the levels were read back.
         #[serde(default, skip_serializing_if = "is_false")]
         unchecked: bool,
+        /// Other settings that are not as saved after the recall.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        wrong: Vec<SettingLeft>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         message: Option<String>,
     },

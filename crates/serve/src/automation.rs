@@ -706,7 +706,7 @@ async fn recall_scene(
         id,
         status,
         json!({"recall":result,"frames":frames,"hardware_verified":false,"fade_supported":fades,
-            "note":"The levels were read back, other settings were not. Without fade_supported the usual time was used."}),
+            "note":"The levels were read back. Settings in recall.wrong are not as saved. Others may not have been checked. Without fade_supported the usual time was used."}),
         result["message"].as_str().map(str::to_owned),
     ))
 }

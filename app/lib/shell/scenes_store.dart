@@ -315,16 +315,20 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
             : off.isEmpty
             ? ' · Levels could not be checked'
             : '$off · Others could not be checked';
+        final wrong = result.wrong.isEmpty
+            ? ''
+            : ' · Not as saved: ${_settings(result.wrong)}';
         _finish(switch (result.status) {
           LocalRecallStatus.success =>
-            '$target · Recall sent$missed$kept$locks$skipped',
+            '$target · Recall sent$missed$wrong$kept$locks$skipped',
           LocalRecallStatus.refused => 'Not recalled · ${result.message}',
           LocalRecallStatus.partial =>
             'Partial recall${_muted(result.missed)} · Check levels and routing.',
           LocalRecallStatus.unconfirmed => 'Recall unconfirmed · Check the mixer.',
         }, warning: result.status != LocalRecallStatus.success ||
             result.overrides > 0 || result.skipped.isNotEmpty ||
-            result.missed.isNotEmpty || result.unchecked);
+            result.missed.isNotEmpty || result.unchecked ||
+            result.wrong.isNotEmpty);
         if (result.status == LocalRecallStatus.success) {
           if (show != null) {
             _reachedOn = (driver: engine.driver, address: engine.linkIp);
@@ -343,6 +347,23 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
       }
     }
     return 'The recall is not complete';
+  }
+
+  /// The first few of these settings with their strips.
+  String _settings(List<SettingLeft> settings) {
+    const most = 3;
+    final names = settings.take(most).map((setting) {
+      final strip = engine.strips
+          .where((s) => s.ch == setting.strip)
+          .firstOrNull;
+      final name = app.settingName(setting.field);
+      return strip == null
+          ? name
+          : '${app.stripTitle(strip)}: $name';
+    }).join(', ');
+    return settings.length <= most
+        ? names
+        : '$names and ${settings.length - most} more';
   }
 
   /// The first few of these strips by name.
