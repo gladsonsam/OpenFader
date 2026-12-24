@@ -108,9 +108,8 @@ class MixerList extends StatelessWidget {
   );
 }
 
-/// What to say where no mixer was found. [others] is for a list beside the
-/// mixers that are known already.
-(String, String) noMixers(ConnectionStore store, {bool others = false}) {
+/// What to say where no mixer was found.
+(String, String) noMixers(ConnectionStore store) {
   if (store.scanning) return ('Searching', 'For mixers on this network');
   if (store.searchRefused) {
     return ('Searching is not allowed yet', 'Tap Search, then choose Allow');
@@ -129,7 +128,6 @@ class MixerList extends StatelessWidget {
   if (store.lastScan == 'never') {
     return ('Not searched yet', 'Join the Wi-Fi of the mixer, then search');
   }
-  if (others) return ('No others found', '');
   return (
     'No mixer found',
     // The system does not tell the app that this was refused.
