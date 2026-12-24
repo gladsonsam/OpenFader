@@ -9,7 +9,14 @@ class LayoutSetup {
 
   /// The layout when it was last in use. Null for one never left so far.
   final LayoutFile? file;
-  const LayoutSetup(this.id, this.name, [this.file]);
+
+  /// A stored layout that this version cannot read. It is written back as it
+  /// was.
+  final Object? _unread;
+  const LayoutSetup(this.id, this.name, [this.file]) : _unread = null;
+  const LayoutSetup._(this.id, this.name, this.file, this._unread);
+
+  LayoutSetup renamed(String name) => LayoutSetup._(id, name, file, _unread);
 
   static const firstId = 'first';
   static const firstName = 'My setup';
@@ -17,13 +24,18 @@ class LayoutSetup {
   Map<String, Object?> toJson() => {
     'id': id,
     'name': name,
-    'layout': ?_encoded(file),
+    'layout': ?(_encoded(file) ?? _unread),
   };
+
+  static LayoutSetup _read(String id, String name, Object? layout) {
+    final file = _file(layout);
+    return LayoutSetup._(id, name, file, file == null ? layout : null);
+  }
 
   static List<LayoutSetup> decodeAll(Object? raw) => [
     for (final row in _rows(raw))
       if ((row['id'], row['name']) case (final String id, final String name))
-        LayoutSetup(id, name, _file(row['layout'])),
+        _read(id, name, row['layout']),
   ];
 }
 

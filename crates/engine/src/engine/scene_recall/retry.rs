@@ -51,7 +51,9 @@ impl Engine {
             Ok::<_, anyhow::Error>(())
         };
         check()?;
-        self.end_glide().await;
+        // Levels that still move from another recall go on when this one is
+        // refused, and end when it begins to write.
+        let _still = self.pause_glide().await;
         let drv = self.drv(&access.driver);
         // A long fade needs somebody to follow it, and a mixer that tells when
         // a hand takes a fader.
@@ -160,56 +162,6 @@ impl Engine {
                 presses.group_starts(group as u16, muted);
             }
         }
-    }
-
-    /// Settings that already hold the saved value. A preamp or a send would
-    /// take many reads to review, one after the other.
-    pub(super) async fn scene_params_in_place(
-        &self,
-        drv: &dyn DynDriver,
-        strips: &[(&StoredStrip, u16)],
-        scope: Option<&RecallScope>,
-        skip: &(dyn Fn(u16, &str) -> bool + Send + Sync),
-        check: &(dyn Fn() -> anyhow::Result<()> + Send + Sync),
-    ) -> anyhow::Result<HashSet<(u16, String)>> {
-        check()?;
-        let mut reads = Vec::new();
-        for (saved, strip) in strips {
-            for (id, value) in &saved.params {
-                let reviewed = (drv.scene_reads_first() && !drv.param_read_only(id))
-                    || matches!(id.as_str(), "gain" | "phantom")
-                    || drv.send_edit_fields(id).is_some();
-                if !reviewed || skip(*strip, id) || scope.is_some_and(|s| !s.allows_param_for(drv, id)) {
-                    continue;
-                }
-                let Ok(wanted) = json_to_param_value(value) else {
-                    continue;
-                };
-                reads.push(async move {
-                    // An unreadable one takes the full review instead.
-                    let now = drv.get_param(StripId(*strip), id).await.ok()?;
-                    Some(((*strip, id.clone()), now == wanted))
-                });
-            }
-        }
-        let read: HashMap<_, _> = futures::future::join_all(reads)
-            .await
-            .into_iter()
-            .flatten()
-            .collect();
-        check()?;
-        // A gain that is right on the preamp in use says nothing about the
-        // one that this recall selects.
-        let moves = |strip: u16, id: &str| {
-            drv.param_write_context(id)
-                .iter()
-                .any(|field| read.get(&(strip, (*field).to_string())) == Some(&false))
-        };
-        Ok(read
-            .iter()
-            .filter(|((strip, id), right)| **right && !moves(*strip, id))
-            .map(|(key, _)| key.clone())
-            .collect())
     }
 
     async fn scene_levels(

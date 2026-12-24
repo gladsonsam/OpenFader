@@ -144,6 +144,18 @@ class SettingsFile extends SettingsValues {
   @override
   Future<Map<String, Object>> read() async {
     await _open();
+    try {
+      if (!_same(await _file.stat())) {
+        await (_turn = _turn.then((_) => _present()).then(
+          (_) {},
+          onError: (Object error) {
+            debugPrint('The settings could not be read again: $error');
+          },
+        ));
+      }
+    } on FileSystemException catch (error) {
+      debugPrint('The settings could not be read again: $error');
+    }
     return values;
   }
 
@@ -191,16 +203,25 @@ class SettingsFile extends SettingsValues {
     }
   }
 
-  /// What is in the file, which the app may have changed in a second instance.
-  Future<Map<String, Object>> _present() async {
-    final found = await _file.stat(), seen = _seen;
-    if (found.type == FileSystemEntityType.notFound ||
+  /// Whether the file is the one that was last read or written here.
+  bool _same(FileStat found) {
+    final seen = _seen;
+    return found.type == FileSystemEntityType.notFound ||
         seen != null &&
             found.size == seen.size &&
-            found.modified == seen.modified) {
-      return _saved;
+            found.modified == seen.modified;
+  }
+
+  /// What is in the file, which the app may have changed in a second instance.
+  Future<Map<String, Object>> _present() async {
+    final found = await _file.stat();
+    if (_same(found)) return _saved;
+    final now = _decode(await _file.readAsBytes());
+    if (now != null) {
+      _saved = now;
+      _seen = found;
     }
-    return _decode(await _file.readAsBytes()) ?? _saved;
+    return _saved;
   }
 
   Future<void> _replace(Map<String, Object> values) async {

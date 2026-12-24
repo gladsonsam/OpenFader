@@ -122,6 +122,32 @@ pub(in crate::engine) struct Glide {
     began: Instant,
     /// Another recall started.
     replaced: AtomicBool,
+    pause: std::sync::Mutex<Pause>,
+    goes_on: Notify,
+}
+
+/// The time that the levels stood still for another recall.
+#[derive(Default)]
+struct Pause {
+    since: Option<Instant>,
+    total: Duration,
+}
+
+/// The levels stand still as long as this is held.
+pub(super) struct Standstill(Option<Arc<Glide>>);
+
+impl Drop for Standstill {
+    fn drop(&mut self) {
+        if let Some(glide) = &self.0 {
+            {
+                let mut pause = glide.pause.lock().unwrap();
+                if let Some(since) = pause.since.take() {
+                    pause.total += since.elapsed();
+                }
+            }
+            glide.goes_on.notify_waiters();
+        }
+    }
 }
 
 impl Glide {
@@ -136,7 +162,35 @@ impl Glide {
             rows,
             began: Instant::now(),
             replaced: AtomicBool::new(false),
+            pause: Default::default(),
+            goes_on: Notify::new(),
         })
+    }
+
+    fn stands_still(&self) -> bool {
+        self.pause.lock().unwrap().since.is_some() && !self.replaced()
+    }
+
+    /// How long the levels have been on their way.
+    fn elapsed(&self, since: Instant) -> Duration {
+        let pause = self.pause.lock().unwrap();
+        let still = pause.since.map_or(Duration::ZERO, |since| since.elapsed());
+        since.elapsed().saturating_sub(pause.total + still)
+    }
+
+    /// Permission to write this level, as soon as the levels move.
+    async fn turn<'a>(&self, row: &'a Row) -> tokio::sync::MutexGuard<'a, ()> {
+        loop {
+            let goes_on = self.goes_on.notified();
+            if self.stands_still() {
+                goes_on.await;
+                continue;
+            }
+            let writing = row.writing.lock().await;
+            if !self.stands_still() {
+                return writing;
+            }
+        }
     }
 
     pub(in crate::engine) fn replaced(&self) -> bool {
@@ -176,26 +230,27 @@ impl Glide {
             .collect()
     }
 
-    /// The mixer reports this level of a strip.
-    fn reported(&self, strip: u16, value: f32) {
+    /// The mixer reports this level of a strip. True for an own step.
+    fn reported(&self, strip: u16, value: f32) -> bool {
         let rows: Vec<&Row> = self
             .rows
             .values()
             .filter(|row| !row.follows && row.members.contains(&strip))
             .collect();
         if rows.iter().any(|row| row.sent(value)) {
-            return;
+            return true;
         }
         for row in rows {
             row.moved(value);
         }
+        false
     }
 }
 
 /// Which levels can go their way after the rest of the recall: those of strips
 /// that are open in the end. A muted one that would open louder than it was
-/// saved goes to its level first, and so does one that goes down while its input
-/// gets louder. Linked strips move together or not at all.
+/// saved goes to its level first, and so does one that goes down while its gain
+/// or a send gets louder. Linked strips move together or not at all.
 pub(super) fn choose(rows: &BTreeMap<u16, Candidate<'_>>) -> BTreeSet<u16> {
     let mut chosen: BTreeSet<u16> = rows
         .iter()
@@ -235,81 +290,21 @@ pub(super) struct Candidate<'a> {
     pub(super) target: f32,
     pub(super) muted: bool,
     pub(super) target_mute: bool,
-    /// The recall raises the gain of its input, or changes the input.
+    /// The recall raises its gain or a send, or changes its input.
     pub(super) louder: bool,
     pub(super) members: &'a [StripId],
 }
 
 impl ScopedSceneFade<'_> {
-    /// Which of these strips get a higher gain, or another input. Both are set
-    /// before the levels that take their time.
-    pub(super) async fn louder_inputs(
-        &self,
-        strips: &[(&StoredStrip, u16)],
-        scope: Option<&RecallScope>,
-    ) -> anyhow::Result<BTreeSet<u16>> {
-        /// Smaller steps are only a matter of rounding.
-        const DB: f32 = 0.1;
-        (self.check)()?;
-        let driver = self.driver.as_ref();
-        let sets = |saved: &StoredStrip, id: &str| {
-            !driver.param_read_only(id)
-                && !driver.scene_param_inert(&saved.params, id)
-                && scope.is_none_or(|scope| scope.allows_param_for(driver, id))
-        };
-        let mut looks = Vec::new();
-        for &(saved, index) in strips {
-            for (id, value) in &saved.params {
-                if !(id == "gain" || id.ends_with("trim")) || !sets(saved, id) {
-                    continue;
-                }
-                let inputs: Vec<(&str, &Value)> = driver
-                    .param_write_context(id)
-                    .iter()
-                    .filter(|field| sets(saved, field))
-                    .filter_map(|field| Some((*field, saved.params.get(*field)?)))
-                    .collect();
-                looks.push(async move {
-                    let strip = StripId(index);
-                    for (field, wanted) in inputs {
-                        let now = driver.get_param(strip, field).await.ok();
-                        if now.is_none() || now != json_to_param_value(wanted).ok() {
-                            return Some(index);
-                        }
-                    }
-                    let now = driver.get_param(strip, id).await;
-                    match (now, json_to_param_value(value)) {
-                        (Ok(ParamValue::Float(now)), Ok(ParamValue::Float(wanted)))
-                            if wanted <= now + DB =>
-                        {
-                            None
-                        }
-                        _ => Some(index),
-                    }
-                });
-            }
-        }
-        let louder = futures::future::join_all(looks).await;
-        (self.check)()?;
-        Ok(louder.into_iter().flatten().collect())
-    }
-
     /// Choose the levels that move later, on a mixer whose strips are not
     /// checked one by one before the recall.
     pub(super) async fn choose_glides(
         &mut self,
         strips: &[(&StoredStrip, u16)],
         want_mute: bool,
-        scope: Option<&RecallScope>,
     ) -> anyhow::Result<()> {
         (self.check)()?;
         let now = self.read_before(strips).await?;
-        let lowered: Vec<_> = strips
-            .iter()
-            .copied()
-            .filter(|(saved, strip)| now[strip].0 > saved.fader)
-            .collect();
-        let louder = self.louder_inputs(&lowered, scope).await?;
         let groups = strips
             .iter()
             .map(|(_, strip)| self.driver.control_members(StripId(*strip), "fader"));
@@ -331,7 +326,7 @@ impl ScopedSceneFade<'_> {
                     target: if group.is_some() { saved.fader } else { start },
                     muted,
                     target_mute: if want_mute { saved.mute } else { muted },
-                    louder: louder.contains(strip),
+                    louder: self.louder.contains(strip),
                     members: group.unwrap_or_default(),
                 };
                 (*strip, row)
@@ -408,10 +403,8 @@ impl Engine {
         let Some(strip) = self.master_strip(ch, param) else {
             return;
         };
-        if let Some(glide) = glide {
-            glide.reported(strip, *value);
-        }
-        if recall {
+        let own = glide.is_some_and(|glide| glide.reported(strip, *value));
+        if recall && !own {
             self.note_hand((ch, param), strip, *value, received);
         }
     }
@@ -469,12 +462,28 @@ impl Engine {
         Ok(())
     }
 
+    /// Another recall is reviewed. The levels on their way stand still, and go
+    /// on when it is refused.
+    pub(super) async fn pause_glide(&self) -> Standstill {
+        let glide = self.glide.lock().unwrap().clone();
+        let Some(glide) = glide else {
+            return Standstill(None);
+        };
+        glide.pause.lock().unwrap().since = Some(Instant::now());
+        let still = Standstill(Some(glide.clone()));
+        for row in glide.rows.values() {
+            drop(row.writing.lock().await);
+        }
+        still
+    }
+
     /// Another recall starts. The levels on their way stop where they are.
     pub(in crate::engine) async fn end_glide(&self) {
         let Some(glide) = self.glide.lock().unwrap().take() else {
             return;
         };
         glide.replaced.store(true, Ordering::Release);
+        glide.goes_on.notify_waiters();
         for row in glide.rows.values() {
             drop(row.writing.lock().await);
         }
@@ -493,13 +502,13 @@ impl Engine {
         let began = Instant::now();
         loop {
             check()?;
-            let way = (began.elapsed().as_secs_f32() / fade.as_secs_f32()).min(1.0);
+            let way = (glide.elapsed(began).as_secs_f32() / fade.as_secs_f32()).min(1.0);
             self.glide_step(glide, way, drv.as_ref(), check).await?;
             self.leave_to_hands(glide, drv.as_ref(), check).await?;
             if way >= 1.0 {
                 break;
             }
-            tokio::time::sleep(STEP.min(fade.saturating_sub(began.elapsed()))).await;
+            tokio::time::sleep(STEP.min(fade.saturating_sub(glide.elapsed(began)))).await;
         }
         self.confirm_glide(glide, drv.as_ref(), check).await?;
         // The last hand may have come just now.
@@ -522,7 +531,7 @@ impl Engine {
                 } else {
                     openfader_core::clamp_fader(row.start + (row.target - row.start) * way)
                 };
-                writes.push(self.glide_write(row, value, drv, check));
+                writes.push(self.glide_write(glide, row, value, drv, check));
             }
             futures::future::try_join_all(writes).await?;
         }
@@ -533,12 +542,13 @@ impl Engine {
     /// absolute, and the last one is read back.
     async fn glide_write(
         &self,
+        glide: &Glide,
         row: &Row,
         value: f32,
         drv: &dyn DynDriver,
         check: &(dyn Fn() -> anyhow::Result<()> + Send + Sync),
     ) -> anyhow::Result<()> {
-        let _writing = row.writing.lock().await;
+        let _writing = glide.turn(row).await;
         check()?;
         if !row.sends(value) {
             return Ok(());
@@ -603,7 +613,7 @@ impl Engine {
             let moves = row.moves();
             let Some(seen) = row.rests() else { continue };
             // A command of this app waits for this, and has the last word.
-            let _writing = row.writing.lock().await;
+            let _writing = glide.turn(row).await;
             let strip = StripId(row.strip);
             let Ok(now) = drv.get_fader(strip).await else {
                 continue;
@@ -688,7 +698,7 @@ impl Engine {
             // The first look can be too early for a mixer that is still busy.
             if round > 0 {
                 for row in short {
-                    self.glide_write(row, row.target, drv, check).await?;
+                    self.glide_write(glide, row, row.target, drv, check).await?;
                 }
             }
         }

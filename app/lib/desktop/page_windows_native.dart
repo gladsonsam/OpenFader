@@ -179,6 +179,8 @@ class PageWindows {
     final prefs = _prefs!;
     final changed = <String>{};
     final saving = <Future<bool>>[];
+    final seen = message['seen'];
+    bool crossed(String key) => window.crossed(key, seen is int ? seen : 0);
     for (final MapEntry(:key, :value) in _values(message['set']).entries) {
       if (!_writable(key)) continue;
       final save = switch (value) {
@@ -196,7 +198,7 @@ class PageWindows {
       };
       if (save == null) continue;
       saving.add(save);
-      window.sent[key] = value;
+      if (!crossed(key)) window.sent[key] = value;
       changed.add(key);
     }
     for (final key in _keys(message['gone'])) {
@@ -206,27 +208,43 @@ class PageWindows {
             ? SettingsFile.instance.change({key.substring(_plain.length): null})
             : prefs.remove(key),
       );
-      window.sent.remove(key);
+      if (!crossed(key)) window.sent.remove(key);
       changed.add(key);
     }
+    if (message['id'] case final int id) {
+      unawaited(_saved(window, id, saving));
+    }
     if (changed.isNotEmpty) {
-      unawaited(_saved(saving));
       // Tells the other windows too.
       PrefsService.instance.changedOutside(changed);
     }
     if (PageWindowAsk.read(message['show']) case final ask?) onAsked(ask);
   }
 
-  /// A change that could not be saved is taken back in every window.
-  Future<void> _saved(List<Future<bool>> saving) async {
+  /// A change that could not be saved is taken back in every window. The one
+  /// that made it is told after that.
+  Future<void> _saved(
+    _PageWindow window,
+    int id,
+    List<Future<bool>> saving,
+  ) async {
+    var saved = false;
     try {
-      if (!(await Future.wait(saving)).contains(false)) return;
+      saved = !(await Future.wait(saving)).contains(false);
     } catch (error) {
       debugPrint('Could not save a change of a page window: $error');
     }
-    final prefs = _prefs!;
-    await prefs.reload();
-    PrefsService.instance.changedOutside(prefs.getKeys());
+    try {
+      if (!saved) {
+        final prefs = _prefs!;
+        await prefs.reload();
+        PrefsService.instance.changedOutside(prefs.getKeys());
+      }
+    } finally {
+      if (_windows.contains(window)) {
+        window.send({'answers': id, 'saved': saved});
+      }
+    }
   }
 
   void closeAll() {
@@ -260,6 +278,15 @@ class _PageWindow {
   final Map<String, Object> sent;
   _PageWindow(this.socket, Map<String, Object> settings) : sent = {...settings};
 
+  int _updates = 0;
+
+  /// The last update that each setting was in.
+  final _updated = <String, int>{};
+
+  /// Whether this window changed [key] before it had the last update of it. It
+  /// then has that older value, and needs the one that counts once more.
+  bool crossed(String key, int seen) => (_updated[key] ?? 0) > seen;
+
   void send(Map<String, Object?> message) =>
       socket.write('${jsonEncode(message)}\n');
 
@@ -275,6 +302,10 @@ class _PageWindow {
     if (set.isEmpty && gone.isEmpty) return;
     sent.addAll(set);
     gone.forEach(sent.remove);
+    _updates++;
+    for (final key in [...set.keys, ...gone]) {
+      _updated[key] = _updates;
+    }
     send({'set': set, 'gone': gone});
   }
 }
@@ -361,6 +392,10 @@ class PageWindowLink {
       _socket.write('${jsonEncode(message)}\n');
 
   Future<void> _changed(Map<String, Object?> message) async {
+    if (message['answers'] case final int id) {
+      _store.answered(id, message['saved'] == true);
+      return;
+    }
     final set = _values(message['set']);
     final gone = {..._keys(message['gone'])};
     _store.take(set, gone);
@@ -392,7 +427,14 @@ class _SettingsFromMain extends SettingsValues {
   final Map<String, Object> _values;
   final void Function(Map<String, Object?> message) _write;
 
+  /// Changes that the main window has not saved yet.
+  final _saving = <int, Completer<bool>>{};
+  int _changes = 0, _updates = 0;
+
+  void answered(int id, bool saved) => _saving.remove(id)?.complete(saved);
+
   void take(Map<String, Object> set, Set<String> gone) {
+    _updates++;
     for (final MapEntry(:key, :value) in set.entries) {
       _values[_stored(key)] = value;
     }
@@ -422,10 +464,13 @@ class _SettingsFromMain extends SettingsValues {
       if (!_writable(name)) return false;
       value == null ? gone.add(name) : set[name] = value;
     }
-    if (set.isNotEmpty || gone.isNotEmpty) _write({'set': set, 'gone': gone});
     for (final MapEntry(:key, :value) in changes.entries) {
       value == null ? _values.remove(key) : _values[key] = value;
     }
-    return true;
+    if (set.isEmpty && gone.isEmpty) return true;
+    final id = ++_changes;
+    final saving = _saving[id] = Completer<bool>();
+    _write({'id': id, 'seen': _updates, 'set': set, 'gone': gone});
+    return saving.future;
   }
 }

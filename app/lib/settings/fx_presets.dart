@@ -61,6 +61,8 @@ class FxPresetLibrary {
     bool check = false,
   }) {
     final next = _tail.then((_) async {
+      // The app may be open in a second window.
+      await (await SharedPreferences.getInstance()).reload();
       final (items: rows, :unread) = await loadStored();
       change(rows);
       for (final row in rows) {
@@ -80,6 +82,8 @@ class FxPresetLibrary {
       if (check) return;
       final prefs = await SharedPreferences.getInstance();
       if (!await prefs.setString(_key, encoded)) {
+        // The list goes back to what is really stored.
+        await prefs.reload();
         throw StateError('Could not save the FX preset library.');
       }
     });
