@@ -1584,8 +1584,14 @@ class _InputPreampControl extends StatelessWidget {
         : readout(value);
     // A guarded edit waits for its readback, so it commits once on release.
     final release = scope != null || stage != null;
+    bool same() =>
+        stage == store.inputStageContext(leaf) &&
+        (scope == null ||
+            scope.context == store.preampScope?.context &&
+                scope.gain == store.preampScope?.gain);
     void focusPreamp([double? dragged]) {
       if (!enabled) return;
+      var held = dragged;
       onFocus(
         _parameterFocus(
           store,
@@ -1593,7 +1599,9 @@ class _InputPreampControl extends StatelessWidget {
           section,
           fullLabel ?? label,
           () {
-            if (dragged != null) return readout(dragged);
+            // A drag that lost its input or its place was never sent.
+            if (!same() || !store.supports(leaf)) held = null;
+            if (held case final value?) return readout(value);
             final live = store.sentParam(leaf)?.value ?? store.paramNum(leaf);
             return live == null ? '–' : readout(live);
           },
@@ -1604,12 +1612,7 @@ class _InputPreampControl extends StatelessWidget {
     }
 
     void commit(double v) {
-      if (stage != store.inputStageContext(leaf)) return;
-      if (scope != null &&
-          (scope.context != store.preampScope?.context ||
-              scope.gain != store.preampScope?.gain)) {
-        return;
-      }
+      if (!same()) return;
       store.setPreamp(leaf, increment?.snap(v) ?? v);
       // The value in the bar follows by itself, but not one that was dragged.
       if (release) focusPreamp();
