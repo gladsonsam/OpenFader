@@ -52,7 +52,7 @@ Open **Local snapshots** in the menu. Tap **Save snapshot** to save the mix in t
 
 ## Fade
 
-**Fade**, in the menu of the page, sets how long the faders take to reach their new places when you recall a whole scene or snapshot, from **At once** to **10 s**. It applies to shows and local snapshots recalled from this device, and is shown only where the mixer supports it. Mutes, sends and everything else change at once. A fader that somebody moves meanwhile, in OpenFader or on the mixer, leaves the fade and stays where it was put. **Stop recall** ends it where it is.
+**Fade**, in the menu of the page, sets how long the faders take to reach their new places when you recall a whole scene or snapshot, from **At once** to **10 s**. It applies to shows and local snapshots recalled from this device, and is shown only where the mixer supports it. Mutes, sends and everything else change at once. So does a fader that goes down on a channel whose gain goes up or whose input changes. A fader that somebody moves meanwhile, in OpenFader or on the mixer, leaves the fade and stays where it was put. **Stop recall** ends it where it is.
 
 ## Mixer snapshots
 

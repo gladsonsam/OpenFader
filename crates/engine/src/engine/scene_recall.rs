@@ -1098,7 +1098,7 @@ impl Engine {
             .await
             .map_err(surface::incomplete)?;
         if attempt.glide && want_fader && fade.positions.is_empty() {
-            fade.choose_glides(&strips, want_mute)
+            fade.choose_glides(&strips, want_mute, scope)
                 .await
                 .map_err(surface::incomplete)?;
         }
