@@ -302,7 +302,13 @@ impl X32Driver {
     ) -> anyhow::Result<Value> {
         let session = self.session()?;
         let generation = crate::routing::generation_for_session(&session)?;
-        let _lane = self.writes.write().await;
+        // A capture alone takes no turn, so that no fader waits for its many
+        // answers. A change meanwhile shows in it.
+        let _lane = if write.is_some() {
+            Some(self.writes.write().await)
+        } else {
+            None
+        };
         self.ensure_current(&session)?;
         check()?;
         let before = self
