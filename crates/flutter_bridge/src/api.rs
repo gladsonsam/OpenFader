@@ -19,8 +19,8 @@ fn boot_state() -> &'static tokio::sync::Mutex<BootState> {
 }
 
 /// Boot the device-local engine on `sim`, with durable libraries under
-/// the application-support directory supplied by Dart. Storage failures
-/// propagate before the engine is published. Repeated calls reuse the app
+/// the application-support directory supplied by Dart. A directory that cannot
+/// be used fails before the engine is published. Repeated calls reuse the app
 /// client and replay state; they never attach another client or change the
 /// singleton's directory. No mixer connection is made here.
 #[flutter_rust_bridge::frb]
@@ -74,16 +74,9 @@ async fn boot_inner(data_dir: String) -> anyhow::Result<String> {
                 preset: Some(openfader_sim::SimPreset::Demo),
                 ..EngineConfig::default()
             });
-            // The strict library loader retains an actionable error rather
-            // than replacing unreadable data with an empty library. Keep
-            // this check before both connect and singleton publication.
-            let library = e.local_library_status();
-            if library.status != "ready" {
-                anyhow::bail!(
-                    "Cannot load device-local scene library: {}",
-                    library.error.as_deref().unwrap_or(&library.status)
-                );
-            }
+            // Shows that cannot be read must not keep anybody from mixing.
+            // Their file stays as it is, nothing is saved over it, and the
+            // library status tells the app why.
             e.connect("sim", None).await?;
             set_engine(e.clone());
             e

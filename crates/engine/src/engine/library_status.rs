@@ -24,9 +24,7 @@ impl Engine {
 
     /// Synchronous read-only view of the local-library durability state
     /// (mode, status, monotonic revision, latch error, owned file bytes).
-    /// Later FRB boot calls this before publishing the singleton and
-    /// rejects on `error`/`uncertain` instead of serving a silently empty
-    /// library.
+    /// `error` holds the words for the operator.
     pub fn local_library_status(&self) -> local_library::LibraryStatusView {
         let h = self.lib_health.read().unwrap().clone();
         let bytes =
@@ -98,6 +96,9 @@ impl Engine {
             return Ok(());
         }
         let h = self.lib_health.read().unwrap();
+        if let (LibraryStatus::Error, Some(error)) = (h.state, &h.error) {
+            anyhow::bail!("{error}");
+        }
         if h.state != LibraryStatus::Ready {
             anyhow::bail!(
                 "local library {}: {}; writes blocked until reset or restart",
@@ -267,6 +268,9 @@ pub(super) fn clean_name(raw: &str, key: &str) -> anyhow::Result<String> {
     let clean = raw.trim().to_string();
     if clean.is_empty() {
         anyhow::bail!("scene command needs non-empty \"{key}\"");
+    }
+    if clean.len() > local_library::MAX_NAME_LEN {
+        anyhow::bail!("This name is too long");
     }
     Ok(clean)
 }
