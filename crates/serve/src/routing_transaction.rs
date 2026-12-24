@@ -342,17 +342,11 @@ impl RoutingTransaction {
             .parent()
             .ok_or_else(|| anyhow::anyhow!("journal has no parent"))?;
         fs::create_dir_all(parent)?;
-        // create_new prevents replacing an unresolved recovery journal.
-        let mut f = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&self.path)?;
-        let value = json!({"version": 3, "identity": identity, "changes": changes.iter().map(|c| json!({"key": c.key, "before": c.before, "after": c.after, "attempted": c.attempted, "skipped": c.skipped})).collect::<Vec<_>>()});
-        serde_json::to_writer(&mut f, &value)?;
-        f.write_all(b"\n")?;
-        f.sync_all()?;
-        sync_parent(&self.path)?;
-        Ok(())
+        // Never replace an unresolved recovery journal.
+        anyhow::ensure!(!self.pending(), "routing recovery is required");
+        // Whole or not at all: a half journal, for example on a full disk,
+        // could never be restored and would block the recorder for good.
+        self.replace(identity, changes)
     }
     fn replace(&self, identity: &str, changes: &[Change]) -> anyhow::Result<()> {
         let temp = self.path.with_extension("routing-tmp");
