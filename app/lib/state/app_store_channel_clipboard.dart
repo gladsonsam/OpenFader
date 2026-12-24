@@ -230,7 +230,7 @@ extension _ChannelClipboard on _AppStorePresets {
       );
       return null;
     } catch (error) {
-      return 'Channel processing was not copied: $error';
+      return 'Channel processing was not copied. ${plainError(error)}';
     } finally {
       if (recall != null) _endChannelProcessing(recall);
     }
