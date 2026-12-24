@@ -64,7 +64,14 @@ pub(super) struct ChangeWatch {
 
 impl ChangeWatch {
     fn wants(&mut self, leaf: Leaf) {
-        if !self.waiting.contains(&leaf) {
+        if self.waiting.contains(&leaf) {
+            return;
+        }
+        // A scene can change thousands of settings. What every strip shows
+        // comes first.
+        if initial_load_priority(leaf.1) <= 2 {
+            self.waiting.push_front(leaf);
+        } else {
             self.waiting.push_back(leaf);
         }
     }
@@ -130,7 +137,12 @@ impl Engine {
                         }
                     }
                 }
-                Found::Unanswered(leaf) => state.wants(leaf),
+                // Behind the others, so that it does not hold them up.
+                Found::Unanswered(leaf) => {
+                    if !state.waiting.contains(&leaf) {
+                        state.waiting.push_back(leaf);
+                    }
+                }
                 Found::Unseen(part) => {
                     state.unseen(part);
                     // When nothing is answered, it says nothing about looks.
