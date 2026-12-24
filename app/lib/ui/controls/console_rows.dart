@@ -144,7 +144,7 @@ class ConsoleReadoutRow extends StatelessWidget {
         spacing: AppDesign.spaceSm,
         children: [
           Expanded(child: ConsoleRowName(label)),
-          Flexible(
+          Expanded(
             child: ConsoleText(
               value,
               role: ConsoleTextRole.controlLabel,

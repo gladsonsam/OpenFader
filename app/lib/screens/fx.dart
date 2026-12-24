@@ -341,16 +341,19 @@ class _U4FxPageState extends State<U4FxPage> {
                             ],
                           )
                         else
-                          SizedBox(
-                            height: cardHeight,
-                            child: ListView.separated(
-                              scrollDirection: Axis.horizontal,
-                              itemCount: targets.length,
-                              separatorBuilder: (context, index) =>
-                                  const SizedBox(width: gap),
-                              itemBuilder: (context, index) => SizedBox(
-                                width: minWidth,
-                                child: card(targets[index]),
+                          SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: SizedBox(
+                              width:
+                                  (targets.length / 2).ceil() *
+                                      (minWidth + gap) -
+                                  gap,
+                              child: _FxCards(
+                                columns: (targets.length / 2).ceil(),
+                                height: cardHeight,
+                                children: [
+                                  for (final target in targets) card(target),
+                                ],
                               ),
                             ),
                           ),

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../../design.dart';
+import '../text/console_fit_text.dart';
 import '../text/console_shrink.dart';
 import '../../palette.dart';
 import '../layout/console_sections.dart';
@@ -230,6 +231,9 @@ class ConsoleKey extends StatelessWidget {
   /// Painted in place of the text label. [label] stays the spoken name.
   final Widget? glyph;
 
+  /// One text size for this and its neighbours.
+  final ConsoleSharedFit? fit;
+
   /// Stretches the painted body to the width its parent allows instead of
   /// wrapping its label.
   final bool expand;
@@ -263,6 +267,7 @@ class ConsoleKey extends StatelessWidget {
     this.onColor,
     this.outlined = false,
     this.glyph,
+    this.fit,
     this.expand = false,
     this.width,
     this.foreground,
@@ -388,11 +393,17 @@ class ConsoleKey extends StatelessWidget {
                               Flexible(
                                 child:
                                     glyph ??
-                                    ConsoleShrink(child: Text(
+                                    switch (fit) {
+                                      final fit? => ConsoleSharedText(
+                                        label,
+                                        fit,
+                                      ),
+                                      null => ConsoleShrink(child: Text(
                                       label,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                     )),
+                                    },
                               ),
                             ],
                           ),

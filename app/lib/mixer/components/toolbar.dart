@@ -29,7 +29,10 @@ class MixerToolbar extends StatelessWidget {
   final VoidCallback? onHome;
   final String homeLabel;
   final Widget? readoutContent;
-  final Widget? pendingAction;
+
+  /// Keys that are there while something runs or waits. They stand beside the
+  /// readout and never over it.
+  final Widget? signs;
   final bool compact;
 
   /// Stacked for the sidebar in place of a bar over the strips.
@@ -50,7 +53,7 @@ class MixerToolbar extends StatelessWidget {
     this.onHome,
     this.homeLabel = 'Mixer',
     this.readoutContent,
-    this.pendingAction,
+    this.signs,
     required this.compact,
   });
 
@@ -115,12 +118,30 @@ class MixerToolbar extends StatelessWidget {
     final page = switch (away ? null : _page(named: true)) {
       final page? => SizedBox(
         height: AppDesign.touchTarget,
-        child: leave == null
-            ? page
-            : Row(children: [Expanded(child: page), leave]),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(child: page),
+            // One place for both. It is rare that they come together.
+            ConstrainedBox(
+              constraints: const BoxConstraints(
+                maxWidth: AppDesign.touchTarget,
+              ),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [?leave, if (status == null) ?signs],
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
       null => null,
     };
+    final under =
+        status == null && page == null && readoutContent == null;
     return MixerSideFrame(
       onHome: status == null ? onHome : status.onLeave,
       homeLabel: status == null ? homeLabel : 'Connections',
@@ -136,7 +157,11 @@ class MixerToolbar extends StatelessWidget {
           ? const PreparedShowMark(wide: true)
           : null,
       page: page == null ? null : still(page),
-      readout: _besideKeys(context, page == null ? leave : null, Stack(
+      // Without a page to choose it is two keys high. The signs take the lower
+      // one, or stand beside a name over a value, which needs both.
+      readout: _overSigns(under ? signs : null,
+          _besideKeys(context, page == null ? leave : null,
+              under || page != null || status != null ? null : signs, Stack(
                   fit: StackFit.expand,
                   children: [
                     if (status != null)
@@ -166,22 +191,37 @@ class MixerToolbar extends StatelessWidget {
                         compact: true,
                         onTap: () => onNavigate(MixerDestination.connect),
                       ),
-                    if (pendingAction case final action?)
-                      Align(alignment: Alignment.centerRight, child: action),
                   ],
-                )),
+                ))),
     );
   }
 
+  static Widget _overSigns(Widget? signs, Widget readout) => signs == null
+      ? readout
+      : Column(
+          children: [
+            Expanded(child: readout),
+            FittedBox(fit: BoxFit.scaleDown, child: signs),
+          ],
+        );
+
   /// The keys stand in the readout, so that nothing below it moves.
-  Widget _besideKeys(BuildContext context, Widget? leave, Widget readout) {
-    final keys = [if (_soloShows(context)) _key(BarItem.solo), ?leave];
+  Widget _besideKeys(
+    BuildContext context,
+    Widget? leave,
+    Widget? signs,
+    Widget readout,
+  ) {
+    final keys = [if (_soloShows(context)) _key(BarItem.solo), ?leave, ?signs];
     return keys.isEmpty
         ? readout
         : Row(
             children: [
               Expanded(child: readout),
-              Column(mainAxisAlignment: MainAxisAlignment.center, children: keys),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Column(mainAxisSize: MainAxisSize.min, children: keys),
+              ),
             ],
           );
   }
@@ -491,10 +531,9 @@ class MixerToolbar extends StatelessWidget {
               compact: compact,
               onTap: () => onNavigate(MixerDestination.connect),
             ),
-          if (pendingAction case final action?)
-            Align(alignment: Alignment.centerRight, child: action),
         ],
       ),
+      signs: signs,
       actions: [
         // First, so that the others stay where they are.
         if (_soloShows(context)) _key(BarItem.solo),
@@ -1029,6 +1068,7 @@ class MixerBarFrame extends StatelessWidget {
     required this.actions,
     this.startsWithKey = false,
     this.endKey,
+    this.signs,
     this.mark,
     this.homeStays = false,
     this.homeIcon,
@@ -1046,6 +1086,10 @@ class MixerBarFrame extends StatelessWidget {
 
   /// The readout begins with a key, which has its own space around the icon.
   final bool startsWithKey;
+
+  /// Between the readout and [actions], each with its own gap. A notice leaves
+  /// them free.
+  final Widget? signs;
 
   /// At the right of the readout, in its frame.
   final Widget? endKey;
@@ -1115,6 +1159,7 @@ class MixerBarFrame extends StatelessWidget {
                 ),
               ),
             ),
+            ?signs,
             for (final action in actions) ...[gap, action],
           ],
         ),

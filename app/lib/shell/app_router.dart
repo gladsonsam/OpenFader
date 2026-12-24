@@ -3121,16 +3121,24 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                 ),
         );
       }
+      // Each is there only while it has something to say, with its own gap.
+      final margin = EdgeInsets.only(
+        left: side
+            ? 0
+            : compact
+            ? AppDesign.spaceXs
+            : AppDesign.spaceSm,
+      );
       return MixerToolbar(
         controller: _mixer,
         side: side,
         below: below,
-        pendingAction: Row(
+        signs: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            PendingFeedbackEqButton(store: store.feedbackEq),
-            MidiStatusButton(_mixer),
-            if (_monitor.offered) OscillatorStopKey(_monitor),
+            PendingFeedbackEqButton(store: store.feedbackEq, margin: margin),
+            MidiStatusButton(_mixer, margin: margin),
+            if (_monitor.offered) OscillatorStopKey(_monitor, margin: margin),
           ],
         ),
         compact: compact,

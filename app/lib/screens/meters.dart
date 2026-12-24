@@ -129,6 +129,7 @@ class _U4MetersPageState extends State<U4MetersPage> {
                       _Bank(
                         '${group.title}$offline',
                         group.ladders.length,
+                        strips: true,
                         (height) => _LadderGroup(
                           group: group,
                           tapOf: store.tapOf,
@@ -194,8 +195,11 @@ class _Bank {
 
   /// Lanes, not ports: a stereo port takes two.
   final int lanes;
+
+  /// Of the mixer strips, not of the sockets.
+  final bool strips;
   final Widget Function(double height) build;
-  const _Bank(this.title, this.lanes, this.build);
+  const _Bank(this.title, this.lanes, this.build, {this.strips = false});
 
   static const _gutter = 2 * AppDesign.spaceMd + _MeterRow.scaleWidth;
 
@@ -210,8 +214,29 @@ int _lanesOf(BridgeOutputGroup group) => group.meters.fold<int>(
   (total, meter) => total + (meter.stereo == false ? 1 : 2),
 );
 
-/// Short banks that follow each other share a row where they both fit.
-List<List<_Bank>> _packBanks(List<_Bank> banks, double available) {
+/// Short banks that follow each other share a row where they both fit. Where
+/// the first one would stand alone in a mostly empty row, the shortest of the
+/// others comes up beside it.
+List<List<_Bank>> _packBanks(List<_Bank> all, double available) {
+  final banks = [...all];
+  if (banks.length > 2) {
+    final room = available - banks.first.width - AppDesign.spaceMd;
+    if (banks.first.width < available / 2 && banks[1].width > room) {
+      _Bank? shortest;
+      for (final bank in banks.skip(2)) {
+        if (bank.strips &&
+            bank.width <= room &&
+            bank.width <= (shortest?.width ?? bank.width)) {
+          shortest = bank;
+        }
+      }
+      if (shortest != null) {
+        banks
+          ..remove(shortest)
+          ..insert(1, shortest);
+      }
+    }
+  }
   final rows = <List<_Bank>>[];
   var used = 0.0;
   for (final bank in banks) {

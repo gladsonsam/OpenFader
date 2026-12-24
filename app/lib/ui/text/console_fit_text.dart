@@ -147,6 +147,28 @@ class ConsoleSharedFit {
   }
 }
 
+/// One line in the size that it shares with its neighbours.
+class ConsoleSharedText extends StatelessWidget {
+  final String text;
+  final ConsoleSharedFit fit;
+  const ConsoleSharedText(this.text, this.fit, {super.key});
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, room) {
+      final style = DefaultTextStyle.of(context).style;
+      return Text(
+        text,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: style.copyWith(
+          fontSize: fit.size(context, style, room.maxWidth),
+        ),
+      );
+    },
+  );
+}
+
 /// A label for a narrow place. It takes the first of [forms] that fits, each a
 /// little smaller where that is enough. Only the last one is ever cut off.
 class ConsoleFitText extends StatelessWidget {

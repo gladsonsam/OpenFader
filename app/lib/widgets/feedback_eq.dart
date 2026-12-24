@@ -7,7 +7,12 @@ import '../engine.dart' show AudioSpectrumFrame;
 /// Existing workspace toolbar, with no reserved space when nothing is pending.
 class PendingFeedbackEqButton extends StatelessWidget {
   final FeedbackEqStore store;
-  const PendingFeedbackEqButton({super.key, required this.store});
+  final EdgeInsetsGeometry margin;
+  const PendingFeedbackEqButton({
+    super.key,
+    required this.store,
+    this.margin = EdgeInsets.zero,
+  });
 
   @override
   Widget build(BuildContext context) => ValueListenableBuilder(
@@ -16,7 +21,7 @@ class PendingFeedbackEqButton extends StatelessWidget {
       if (view == null || !view.pending) return const SizedBox.shrink();
       final applied = view.phase == FeedbackEqPhase.applied;
       return Padding(
-        padding: const EdgeInsets.only(left: AppDesign.spaceSm),
+        padding: margin,
         child: ConsoleIconButton(
           label: 'Review EQ cut · ${view.strip}',
           filled: true,
