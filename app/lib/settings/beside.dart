@@ -1,6 +1,41 @@
 import 'dart:convert';
 import 'dart:math';
 
+/// The presets of a library. One that this version cannot read is in [unread]
+/// as it was stored. It is written back with the others, so that nothing of it
+/// is lost and the others can still be used.
+typedef StoredPresets<T> = ({List<T> items, List<Object?> unread});
+
+/// Reads [rows] one by one. Those that do not [fit] together with the ones
+/// before them, such as a second one with the same ID, count as unread.
+StoredPresets<T> readStored<T>(
+  List<Object?> rows,
+  T Function(Object?) read,
+  bool Function(List<T>) fit,
+) {
+  final items = <T>[], unread = <Object?>[];
+  for (final row in rows) {
+    try {
+      items.add(read(row));
+    } catch (_) {
+      unread.add(row);
+    }
+  }
+  if (fit(items)) return (items: items, unread: unread);
+  final fitting = <T>[];
+  unread.clear();
+  for (final row in rows) {
+    try {
+      final item = read(row);
+      if (!fit([...fitting, item])) throw const FormatException();
+      fitting.add(item);
+    } catch (_) {
+      unread.add(row);
+    }
+  }
+  return (items: fitting, unread: unread);
+}
+
 /// [name], or with the first number behind it that is not [taken].
 String freeName(String name, bool Function(String) taken, {int max = 64}) {
   if (!taken(name)) return name;

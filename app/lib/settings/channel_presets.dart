@@ -49,13 +49,18 @@ final class ChannelPresetLibrary {
     );
   }
 
-  Future<List<SavedChannelPreset>> load() => _ordered(_read);
+  Future<List<SavedChannelPreset>> load() async =>
+      List.unmodifiable((await loadStored()).items);
 
-  Future<List<SavedChannelPreset>> _read(SharedPreferencesAsync prefs) async {
+  Future<StoredPresets<SavedChannelPreset>> loadStored() => _ordered(_read);
+
+  Future<StoredPresets<SavedChannelPreset>> _read(
+    SharedPreferencesAsync prefs,
+  ) async {
     final raw = await prefs.getString(kChannelPresetStorageKey);
     if (raw == null) {
       if (await prefs.containsKey(kChannelPresetStorageKey)) throw _corrupt;
-      return const [];
+      return (items: <SavedChannelPreset>[], unread: const []);
     }
     if (raw.length > _maxBytes || utf8.encode(raw).length > _maxBytes) {
       throw _corrupt;
@@ -69,11 +74,11 @@ final class ChannelPresetLibrary {
         (doc['items'] as List).length > _maxCount) {
       throw _corrupt;
     }
-    final items = List<SavedChannelPreset>.unmodifiable(
-      (doc['items'] as List).map(SavedChannelPreset.fromJson),
+    return readStored(
+      doc['items'] as List,
+      SavedChannelPreset.fromJson,
+      _unique,
     );
-    if (!_unique(items)) throw _corrupt;
-    return items;
   }
 
   Future<void> _change(
@@ -81,7 +86,7 @@ final class ChannelPresetLibrary {
     SavedChannelPreset? after,
     void Function() check,
   ) => _ordered((prefs) async {
-    final items = (await _read(prefs)).toList();
+    final (:items, :unread) = await _read(prefs);
     if (before == null) {
       items.add(after!);
     } else {
@@ -93,19 +98,20 @@ final class ChannelPresetLibrary {
         items[index] = after;
       }
     }
-    final data = _document(items);
+    final data = _document(items, unread);
     check();
     await _write(prefs, data);
     check();
   });
 
-  String _document(List<SavedChannelPreset> items) {
+  String _document(List<SavedChannelPreset> items, List<Object?> unread) {
     if (!_unique(items)) throw StateError('Name already used.');
     final data = jsonEncode({
       'version': 1,
-      'items': [for (final item in items) item.toJson()],
+      'items': [for (final item in items) item.toJson(), ...unread],
     });
-    if (items.length > _maxCount || utf8.encode(data).length > _maxBytes) {
+    if (items.length + unread.length > _maxCount ||
+        utf8.encode(data).length > _maxBytes) {
       throw StateError('Channel preset library full.');
     }
     return data;
@@ -123,14 +129,16 @@ final class ChannelPresetLibrary {
   /// written.
   Future<void> addAll(List<SavedChannelPreset> added, {bool check = false}) =>
       _ordered((prefs) async {
+        final (:items, :unread) = await _read(prefs);
         final data = _document(
           besideOwn(
-            await _read(prefs),
+            items,
             added,
             toJson: (preset) => {...preset.toJson()},
             fromJson: SavedChannelPreset.fromJson,
             scope: (preset) => (preset.driver, preset.family, preset.domain),
           ),
+          unread,
         );
         if (!check) await _write(prefs, data);
       });

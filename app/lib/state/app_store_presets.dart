@@ -718,7 +718,9 @@ mixin _AppStorePresets on _AppStoreContext {
     if (!_presetDisposed) notifyListeners();
   }
 
-  Future<BackupPresets> readPresets() => BackupPresets.read(_processorPresets);
+  /// Everything that can be read, and in words what cannot.
+  Future<({BackupPresets presets, List<String> damaged})> readPresets() =>
+      BackupPresets.read(_processorPresets);
 
   /// Adds presets of a backup beside the present ones. With [check] it only
   /// finds out whether there is room.

@@ -3,7 +3,8 @@
 //
 // - Empty until the user saves; no factory presets are invented.
 // - Reads and writes throw on persistence or corruption errors; corruption
-//   is never silently emptied or overwritten.
+//   is never silently emptied or overwritten. A single preset that cannot be
+//   read is left out, and written back as it is with every change.
 // - `save` upserts by id and rejects duplicate names in the same scope
 //   (trimmed, case-insensitive).
 // - Concurrent mutations are serialized; every write awaits `setString`.
@@ -38,10 +39,17 @@ class ProcessorPresetLibrary {
   /// Loads every stored preset. Throws on persistence or corruption
   /// errors; returns `[]` only when nothing was ever stored.
   Future<List<ProcessorPreset>> load() async =>
+      List.unmodifiable((await loadStored()).items);
+
+  Future<StoredPresets<ProcessorPreset>> loadStored() async =>
       _read(await SharedPreferences.getInstance());
 
-  static List<ProcessorPreset> _read(SharedPreferences prefs) =>
-      decodeProcessorPresets(prefs.getString(kProcessorPresetStorageKey));
+  static StoredPresets<ProcessorPreset> _read(SharedPreferences prefs) =>
+      readStored(
+        decodeProcessorPresetRows(prefs.getString(kProcessorPresetStorageKey)),
+        (row) => ProcessorPreset.fromJson(row as Map<String, dynamic>),
+        (items) => {for (final item in items) item.id}.length == items.length,
+      );
 
   /// Insert or replace [preset] by id. Rejects duplicate display names in
   /// the same scope with [StateError].
@@ -56,7 +64,7 @@ class ProcessorPresetLibrary {
       // never persist unknown fields or bad primitives.
       final canonical = ProcessorPreset.fromJson(preset.toJson()).copyWith();
       final prefs = await SharedPreferences.getInstance();
-      final current = _read(prefs);
+      final (items: current, :unread) = _read(prefs);
       final scope = _scopeKey(canonical);
       for (final other in current) {
         if (other.id != canonical.id &&
@@ -70,7 +78,7 @@ class ProcessorPresetLibrary {
           if (other.id != canonical.id) other,
         canonical,
       ];
-      await _persist(prefs, next);
+      await _persist(prefs, next, unread);
     });
   }
 
@@ -79,14 +87,17 @@ class ProcessorPresetLibrary {
   Future<void> addAll(List<ProcessorPreset> added, {bool check = false}) {
     return _serialized(() async {
       final prefs = await SharedPreferences.getInstance();
+      final (:items, :unread) = _read(prefs);
       final next = besideOwn(
-        _read(prefs),
+        items,
         added,
         toJson: (preset) => preset.toJson(),
         fromJson: ProcessorPreset.fromJson,
         scope: _scopeKey,
       );
-      check ? encodeProcessorPresets(next) : await _persist(prefs, next);
+      check
+          ? encodeProcessorPresets(next, unread)
+          : await _persist(prefs, next, unread);
     });
   }
 
@@ -98,7 +109,7 @@ class ProcessorPresetLibrary {
       if (nameError != null) throw StateError(nameError);
       final trimmed = name.trim();
       final prefs = await SharedPreferences.getInstance();
-      final current = _read(prefs);
+      final (items: current, :unread) = _read(prefs);
       final target = current.where((preset) => preset.id == id).firstOrNull;
       if (target == null) throw StateError('Preset not found.');
       final scope = _scopeKey(target);
@@ -116,7 +127,7 @@ class ProcessorPresetLibrary {
           else
             preset,
       ];
-      await _persist(prefs, next);
+      await _persist(prefs, next, unread);
     });
   }
 
@@ -124,7 +135,7 @@ class ProcessorPresetLibrary {
   Future<void> delete(String id) {
     return _serialized(() async {
       final prefs = await SharedPreferences.getInstance();
-      final current = _read(prefs);
+      final (items: current, :unread) = _read(prefs);
       if (!current.any((preset) => preset.id == id)) return;
       await _persist(
         prefs,
@@ -132,6 +143,7 @@ class ProcessorPresetLibrary {
           for (final preset in current)
             if (preset.id != id) preset
         ],
+        unread,
       );
     });
   }
@@ -150,8 +162,9 @@ class ProcessorPresetLibrary {
   Future<void> _persist(
     SharedPreferences prefs,
     List<ProcessorPreset> presets,
+    List<Object?> unread,
   ) async {
-    final raw = encodeProcessorPresets(presets);
+    final raw = encodeProcessorPresets(presets, unread);
     if (!await prefs.setString(kProcessorPresetStorageKey, raw)) {
       await prefs.reload();
       throw StateError('Processor presets could not be saved.');

@@ -11,10 +11,12 @@ import 'beside.dart';
 class FxPresetLibrary {
   static const _key = 'openfader.fx-presets.v1';
   static Future<void> _tail = Future.value();
-  Future<List<FxPreset>> load() async {
+  Future<List<FxPreset>> load() async => (await loadStored()).items;
+
+  Future<StoredPresets<FxPreset>> loadStored() async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_key);
-    if (raw == null) return [];
+    if (raw == null) return (items: <FxPreset>[], unread: const []);
     if (raw.length > 2000000) {
       throw const FormatException('FX library too large.');
     }
@@ -22,16 +24,11 @@ class FxPresetLibrary {
     if (json is! Map || json['version'] != 1 || json['presets'] is! List) {
       throw const FormatException('Invalid FX preset library.');
     }
-    final rows = (json['presets'] as List).map((row) {
-      if (row is! Map<String, dynamic>) {
-        throw const FormatException('Invalid FX preset library entry.');
-      }
-      return FxPreset.fromJson(row);
-    }).toList();
-    if (_overfull(rows)) {
-      throw const FormatException('Duplicate or excessive FX presets.');
-    }
-    return rows;
+    return readStored(
+      json['presets'] as List,
+      (row) => FxPreset.fromJson(row as Map<String, dynamic>),
+      (rows) => !_overfull(rows),
+    );
   }
 
   static bool _overfull(List<FxPreset> rows) =>
@@ -64,12 +61,12 @@ class FxPresetLibrary {
     bool check = false,
   }) {
     final next = _tail.then((_) async {
-      final rows = await load();
+      final (items: rows, :unread) = await loadStored();
       change(rows);
       for (final row in rows) {
         FxPreset.fromJson(row.toJson());
       }
-      if (_overfull(rows)) {
+      if (_overfull(rows) || rows.length + unread.length > 1000) {
         throw StateError(
 
           'A preset with this name already exists or the library is full.',
@@ -77,7 +74,7 @@ class FxPresetLibrary {
       }
       final encoded = jsonEncode({
         'version': 1,
-        'presets': rows.map((row) => row.toJson()).toList(),
+        'presets': [for (final row in rows) row.toJson(), ...unread],
       });
       if (encoded.length > 2000000) throw StateError('FX library is full.');
       if (check) return;

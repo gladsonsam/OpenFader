@@ -52,20 +52,25 @@ final class MonitorPresetLibrary {
     SavedMonitorPreset item,
     Future<T> Function() action,
   ) => _queue(() async {
-    final all = await _preferences(_read);
+    final all = (await _preferences(_read)).items;
     if (!item.matches(all.where((entry) => entry.id == item.id).singleOrNull)) {
       throw _changed;
     }
     return action();
   });
 
-  Future<List<SavedMonitorPreset>> load() => _ordered(_read);
+  Future<List<SavedMonitorPreset>> load() async =>
+      List.unmodifiable((await loadStored()).items);
 
-  Future<List<SavedMonitorPreset>> _read(SharedPreferencesAsync prefs) async {
+  Future<StoredPresets<SavedMonitorPreset>> loadStored() => _ordered(_read);
+
+  Future<StoredPresets<SavedMonitorPreset>> _read(
+    SharedPreferencesAsync prefs,
+  ) async {
     final raw = await prefs.getString(kMonitorPresetStorageKey);
     if (raw == null) {
       if (await prefs.containsKey(kMonitorPresetStorageKey)) throw _corrupt;
-      return const [];
+      return (items: <SavedMonitorPreset>[], unread: const []);
     }
     if (raw.length > _maxBytes || utf8.encode(raw).length > _maxBytes) {
       throw _corrupt;
@@ -80,11 +85,7 @@ final class MonitorPresetLibrary {
     }
     final items = doc['items'] as List;
     if (items.length > _maxCount) throw _corrupt;
-    final records = List<SavedMonitorPreset>.unmodifiable(
-      items.map(SavedMonitorPreset.fromJson),
-    );
-    if (!_unique(records)) throw _corrupt;
-    return records;
+    return readStored(items, SavedMonitorPreset.fromJson, _unique);
   }
 
   (String, bool, int) _scope(SavedMonitorPreset item) =>
@@ -106,7 +107,7 @@ final class MonitorPresetLibrary {
     MonitorPresetListCheck? check,
   }) => _ordered((prefs) async {
     // A malformed or newer document blocks every routine mutation.
-    final items = (await _read(prefs)).toList();
+    final (:items, :unread) = await _read(prefs);
     if (check != null && !check(items)) throw _changed;
     final index = items.indexWhere((item) => item.id == id);
     final current = index < 0 ? null : items[index];
@@ -122,16 +123,17 @@ final class MonitorPresetLibrary {
     } else {
       items.add(next);
     }
-    await _write(prefs, _document(items));
+    await _write(prefs, _document(items, unread));
   });
 
-  String _document(List<SavedMonitorPreset> items) {
+  String _document(List<SavedMonitorPreset> items, List<Object?> unread) {
     if (!_unique(items)) throw StateError('Name already used.');
     final data = jsonEncode({
       'version': 1,
-      'items': [for (final item in items) item.toJson()],
+      'items': [for (final item in items) item.toJson(), ...unread],
     });
-    if (items.length > _maxCount || utf8.encode(data).length > _maxBytes) {
+    if (items.length + unread.length > _maxCount ||
+        utf8.encode(data).length > _maxBytes) {
       throw StateError('Monitor preset library full.');
     }
     return data;
@@ -148,14 +150,16 @@ final class MonitorPresetLibrary {
   /// written.
   Future<void> addAll(List<SavedMonitorPreset> added, {bool check = false}) =>
       _ordered((prefs) async {
+        final (:items, :unread) = await _read(prefs);
         final data = _document(
           besideOwn(
-            await _read(prefs),
+            items,
             added,
             toJson: (preset) => preset.toJson(),
             fromJson: SavedMonitorPreset.fromJson,
             scope: _scope,
           ),
+          unread,
         );
         if (!check) await _write(prefs, data);
       });
@@ -219,7 +223,7 @@ final class MonitorPresetLibrary {
     SavedMonitorPreset item,
     MonitorPresetListCheck current,
   ) => _ordered((prefs) async {
-    final all = await _read(prefs);
+    final all = (await _read(prefs)).items;
     if (!current(all) ||
         !item.matches(all.where((entry) => entry.id == item.id).singleOrNull)) {
       throw _changed;
