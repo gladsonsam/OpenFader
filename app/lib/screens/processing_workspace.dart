@@ -100,16 +100,19 @@ class _ValueRow extends StatelessWidget {
 class _ValueKey extends StatelessWidget {
   final String label, value;
   final bool linked;
+  final double? height;
   final VoidCallback? onTap;
   const _ValueKey(
       {required this.label,
       required this.value,
       required this.onTap,
+      this.height,
       this.linked = false});
 
   @override
   Widget build(BuildContext context) => ConsoleKey(
       expand: true,
+      height: height,
       label: value,
       semanticLabel: '$label, $value',
       glyph: ConsoleSelectFace(value,

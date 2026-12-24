@@ -384,6 +384,14 @@ class _InputTab extends StatelessWidget {
   );
 
   Widget _page(BuildContext context, {required bool wide}) {
+    // Of the bars and keys of the page.
+    final large = height >= AppDesign.tallHeight;
+    final rowHeight = large
+        ? AppDesign.controlHeight * 1.5
+        : height >= AppDesign.shortHeight
+        ? AppDesign.controlHeight + AppDesign.spaceSm
+        : AppDesign.controlHeight;
+    final barHeight = ConsoleSlider.barHeight(rowHeight);
     final src = store.source;
     final sameSourceStrip = _sameStrip(store);
     Widget sourceKeyControl(int index, String label) => SizedBox(
@@ -395,6 +403,7 @@ class _InputTab extends StatelessWidget {
         on: src.selected == index,
         outlined: true,
         expand: true,
+        height: part == null ? barHeight : null,
         unavailableReason: 'Source selection is unavailable on this device.',
         onPressed: store.supports('source_select') && src.selected != null
             ? () {
@@ -622,14 +631,6 @@ class _InputTab extends StatelessWidget {
       ],
     );
 
-    // Of the bars and keys of the page.
-    final large = height >= AppDesign.tallHeight;
-    final rowHeight = large
-        ? AppDesign.controlHeight * 1.5
-        : height >= AppDesign.shortHeight
-        ? AppDesign.controlHeight + AppDesign.spaceSm
-        : AppDesign.controlHeight;
-    final barHeight = ConsoleSlider.barHeight(rowHeight);
     Widget phantomKey(BuildContext context) => Semantics(
         hint:
             phantomReason ??
@@ -781,6 +782,7 @@ class _InputTab extends StatelessWidget {
                         builder: (anchor) => _ValueKey(
                           label: 'Source',
                           value: src.srcName,
+                          height: barHeight,
                           onTap: () => openSource(anchor),
                         ),
                       ),
