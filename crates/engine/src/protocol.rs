@@ -2084,6 +2084,8 @@ pub enum Event {
     /// `silent` is only there, and true, while a connected mixer has not
     /// answered for [`SILENT_AFTER`](crate::engine::SILENT_AFTER). The session
     /// goes on: it ends with the next packet, or the link is lost.
+    /// `unread` is only there, and true, after the device of the engine slept,
+    /// until the levels and mutes have been read again.
     Link {
         state: String,
         name: String,
@@ -2092,6 +2094,8 @@ pub enum Event {
         latency_ms: f32,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         silent: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        unread: bool,
         /// A model that is prepared without a connection, by its name.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         offline: bool,

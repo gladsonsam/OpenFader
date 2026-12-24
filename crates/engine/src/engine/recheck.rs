@@ -155,6 +155,43 @@ impl Engine {
         }
     }
 
+    /// Read every level and mute, and what the open page shows first, until all
+    /// have answered.
+    pub(super) async fn reread_levels(self: &Arc<Self>) {
+        let driver = self.active_driver();
+        let generation = self.connection_gen.load(Ordering::Acquire);
+        let first = self.read_first.read().unwrap().clone();
+        let mut list = self.static_poll_list(&driver);
+        list.retain(|(_, id)| {
+            matches!(*id, "fader" | "mute") || first.iter().any(|field| field == id)
+        });
+        let mut waiting = VecDeque::from(self.load_reads(&driver, &list, |_, _| false));
+        let most = self.load_inflight(&driver);
+        let mut running = tokio::task::JoinSet::new();
+        loop {
+            while running.len() < most {
+                let Some(read) = waiting.pop_front() else {
+                    break;
+                };
+                let engine = Arc::clone(self);
+                let driver = driver.clone();
+                running.spawn(async move {
+                    let again = read.clone();
+                    if engine.recheck(&driver, generation, read).await {
+                        return None;
+                    }
+                    tokio::time::sleep(RECHECK_TICK).await;
+                    Some(again)
+                });
+            }
+            match running.join_next().await {
+                Some(Ok(Some(read))) => waiting.push_back(read),
+                Some(_) => {}
+                None => return,
+            }
+        }
+    }
+
     /// Read again and take over what differs. False when no reply came.
     pub(super) async fn recheck(&self, driver: &str, generation: u64, read: LoadRead) -> bool {
         let begun = self.writes_begun.load(Ordering::SeqCst);

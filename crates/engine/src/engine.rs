@@ -98,7 +98,7 @@ pub use models::{
 };
 use models::{
     bus_event_key, mute_group_event_key, pv_bool, strip_is_kind, subgroup_event_key,
-    CommitDisposition, FxSlotRt, ReadFailures, SyncState, DIRECT_IDENTIFY_TIMEOUT,
+    CommitDisposition, FxSlotRt, ReadFailures, SyncState, DIRECT_IDENTIFY_TIMEOUT, LEVELS_AGAIN,
     LINK_CHECK_PAUSE, LINK_CHECK_TIMEOUT, SCAN_VERIFY_TIMEOUT, SLEPT_AFTER,
 };
 use models::{StoredNamedScene as Scene, StoredShow as Show};
@@ -360,6 +360,8 @@ pub struct Engine {
     /// When the clock was last looked at. Only this clock goes on while the
     /// device sleeps.
     awake_at: std::sync::Mutex<std::time::SystemTime>,
+    /// The run that reads the levels again after a sleep, or 0.
+    unread: AtomicU64,
     /// Wakes the link ticker for a check ahead of its next turn.
     link_check: Arc<Notify>,
     /// Such a check is under way.
@@ -610,6 +612,7 @@ impl Engine {
             health_strikes: AtomicU8::new(0),
             silent: AtomicBool::new(false),
             awake_at: std::sync::Mutex::new(std::time::SystemTime::now()),
+            unread: AtomicU64::new(0),
             link_check: Arc::new(Notify::new()),
             checking_link: AtomicBool::new(false),
             control_recoveries: Arc::default(),

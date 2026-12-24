@@ -131,7 +131,7 @@ class LastViewRecorder {
         });
       }
     } else if (_once.contains(type) || _rights.contains(type)) {
-      _frames[type] = type == 'link' ? (Map.of(e)..remove('silent')) : e;
+      _frames[type] = type == 'link' ? (Map.of(e)..remove('silent')..remove('unread')) : e;
     } else if (_numbered.contains(type)) {
       final number = e['bus'] ?? e['group'] ?? e['index'] ?? e['id'] ?? e['key'];
       _frames['$type $number'] = e;
