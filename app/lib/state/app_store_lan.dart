@@ -25,7 +25,7 @@ class _LanRequest {
   LanException get interrupted => LanException(
     write
         ? 'The mixer did not confirm that change. Check the mixer.'
-        : 'Could not read stored LAN settings.',
+        : 'Could not read network settings.',
   );
 }
 
@@ -79,7 +79,7 @@ mixin _AppStoreLan on _AppStoreContext {
     final scope = _lanScope;
     if (scope == null) throw LanException(lanUnavailable!);
     if (_lanRequest != null) {
-      throw const LanException('LAN request in progress.');
+      throw const LanException('Network request in progress.');
     }
     _lanSnapshot = null;
     _lanOwner = null;
@@ -87,8 +87,8 @@ mixin _AppStoreLan on _AppStoreContext {
     if (_lanScope != scope || result['status'] != 'read') {
       throw LanException(
         result['status'] == 'unsupported'
-            ? 'Stored LAN settings are unavailable on this mixer.'
-            : 'Could not read LAN settings. Check access and connection.',
+            ? 'Network settings are unavailable on this mixer.'
+            : 'Could not read network settings. Check access and connection.',
       );
     }
     final snapshot = StoredLan.parse(result, engine.linkIp);
@@ -107,7 +107,7 @@ mixin _AppStoreLan on _AppStoreContext {
         !snapshot.modes.contains(desired.mode) ||
         (apply && !snapshot.canApply) ||
         (!apply && desired == snapshot.stored)) {
-      throw const LanException('LAN settings changed. Read again.');
+      throw const LanException('Network settings changed. Read again.');
     }
     final error = desired.validate(snapshot.stored);
     if (error != null) throw LanException(error);
@@ -129,7 +129,7 @@ mixin _AppStoreLan on _AppStoreContext {
     if (_lanScope != scope) throw uncertain;
     if (result['status'] == 'rejected' || result['status'] == 'unsupported') {
       throw const LanException(
-        'LAN change rejected. Check access and read again.',
+        'Network change rejected. Check access and read again.',
       );
     }
     if (result['status'] == 'failed') {

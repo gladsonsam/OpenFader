@@ -37,7 +37,7 @@ const _settingsRows = <(SettingsSection, List<(String, String)>)>[
     SettingsSection.mixer,
     [
       ('Name', 'rename mixer'),
-      ('Stored LAN settings', 'network ip address'),
+      ('Network settings', 'lan ip address'),
     ],
   ),
   (
@@ -193,7 +193,7 @@ List<_Found> _findSettings(
             (row != 'Go back to previous layout' ||
                 store.layouts.hasPrevious) &&
             (row != 'Earlier layouts' || store.layouts.backups.isNotEmpty) &&
-            (row != 'Stored LAN settings' || store.storedLan.lanOffered) &&
+            (row != 'Network settings' || store.storedLan.lanOffered) &&
             (row != 'Forget saved mixers' ||
                 store.recents.items.isNotEmpty) &&
             (row != 'Exclusive solo' || store.exclusiveSoloScope != null))
