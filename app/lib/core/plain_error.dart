@@ -12,9 +12,12 @@ String plainError(Object? error, {String fallback = 'That did not work.'}) {
     _ => '$error',
   }.trim();
   text = text.replaceFirst(
-    RegExp(r'^(Exception|Bad state|StateError|Error|Invalid argument\(s\)|Unsupported operation): '),
+    RegExp(
+      r'^(Exception|Bad state|StateError|Error|Invalid argument\(s\)|Unsupported operation): ',
+    ),
     '',
   );
+  text = withoutDriver(text);
   // Holds the name that the mixer sent, whatever that is.
   if (_unsupported.hasMatch(text)) return text;
   final low = text.toLowerCase();
@@ -70,7 +73,14 @@ String plainError(Object? error, {String fallback = 'That did not work.'}) {
   }
   if (hasInnerWords(text)) return withoutInnerWords(text) ?? fallback;
   text = plainKeys(text);
-  return _readable(text) ? text : fallback;
+  return _readable(text) ? text : engineWarning(text) ?? fallback;
+}
+
+/// [what] failed, with the reason when it says something to a person. [what]
+/// is a sentence of its own.
+String failed(String what, Object? error) {
+  final reason = plainError(error, fallback: '');
+  return reason.isEmpty ? '$what Try again.' : '$what $reason';
 }
 
 /// The other computer takes no devices.
@@ -109,6 +119,13 @@ final _raw = RegExp(
   r'|^[a-z0-9]+_\w+ (is not available offline|cannot be changed|is not a )',
 );
 
+/// The engine starts its own notes like this, and never one with a name.
+final _note = RegExp(
+  r'^(snapshot|scene (capture|value)|link settings?|fx (slot|param)|library'
+  r'|unknown|invalid|param|routing|input (route|links)|output EQ|desk'
+  r'|monitor|mute-group|stereo (link|return)|setting) ',
+);
+
 /// Keeps what the app wrote about a failure and replaces raw error text
 /// after it. [engine] is false for a sentence of the app, which may hold a name
 /// that somebody typed.
@@ -116,8 +133,11 @@ String plainMessage(String message, {bool engine = true}) {
   if (_unconfirmed(message.toLowerCase())) return notConfirmed;
   final raw = _raw.firstMatch(message);
   if (raw == null) {
-    if (engine && hasInnerWords(message)) {
-      return withoutInnerWords(message) ?? 'That did not work. Try again.';
+    if (engine) {
+      message = withoutDriver(message);
+      if (hasInnerWords(message) || _note.hasMatch(message)) {
+        return withoutInnerWords(message) ?? 'That did not work. Try again.';
+      }
     }
     return plainKeys(message);
   }
