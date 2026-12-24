@@ -88,6 +88,8 @@ Markers show where a song starts. When a mixer snapshot or scene is loaded while
 - Hold it, or right-click it, for **Loop**, **Rename** and **Delete**. **Loop** repeats the part up to the next marker.
 - With a mouse, drag it to another place.
 
+If the file with the markers is damaged, OpenFader says so once, keeps that file and goes on with the markers it can read.
+
 ### Mouse
 
 | Mouse | Does |

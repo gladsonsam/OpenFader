@@ -32,11 +32,21 @@ impl Engine {
         Ok(())
     }
 
-    fn guarded_input_control(&self, driver: &str, ch: u16, field: &str) -> bool {
+    pub(super) fn guarded_input_control(&self, driver: &str, ch: u16, field: &str) -> bool {
         let drv = self.drv(driver);
         matches!(field, "fader" | "mute")
             && drv.linked_control(field).is_some()
             && drv.stereo_pairs().iter().any(|pair| pair.contains(&ch))
+    }
+
+    /// A mix master whose links the mixer driver checks before each write.
+    pub(super) fn guarded_bus_master(&self, driver: &str, ch: u16) -> bool {
+        self.drv(driver).guarded_bus_writes()
+            && strip_is_kind(
+                &self.driver_topology(driver),
+                StripKind::Bus,
+                usize::from(ch),
+            )
     }
 
     async fn checked_strip_write(
@@ -53,14 +63,7 @@ impl Engine {
             "Reopen the mix and use a reviewed Send master edit."
         );
         let input = self.guarded_input_control(driver, ch, field);
-        if !input
-            && (!self.drv(driver).guarded_bus_writes()
-                || !strip_is_kind(
-                    &self.driver_topology(driver),
-                    StripKind::Bus,
-                    usize::from(ch),
-                ))
-        {
+        if !input && !self.guarded_bus_master(driver, ch) {
             self.check_input_grant(writer, revision)?;
             return Ok(false);
         }
@@ -95,7 +98,7 @@ impl Engine {
 
     /// Query only the provider's coupled leaves, concurrently with the
     /// addressed control. An unobserved peer receives no synthetic echo.
-    async fn refresh_input_control(
+    pub(super) async fn refresh_input_control(
         &self,
         session: (&str, u64),
         ch: u16,

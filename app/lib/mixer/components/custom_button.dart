@@ -173,6 +173,10 @@ class _ButtonNow {
               : 'Level locked',
           gone: !ready && !open && known,
           act: () {
+            final seconds = action.fade;
+            if (seconds != null && level.fades) {
+              return level.fadeTo(action.level!, seconds, owner: action);
+            }
             level.setDb(action.level!);
             return null;
           },
@@ -781,19 +785,39 @@ class _CustomButtonKeyState extends State<CustomButtonKey>
   /// The step that is running.
   int? _step;
 
-  Future<void> _run() => widget.controller.store.asOneChange(this, _go);
+  Future<void> _run() async {
+    final store = widget.controller.store;
+    // Pressed again, a level on its way stays where it is.
+    var stopped = false;
+    for (final step in widget.button.actions) {
+      if (step.fade != null && store.stopLevelFade(step)) stopped = true;
+    }
+    if (!stopped) await store.asOneChange(this, _go);
+  }
 
   Future<void> _go() async {
     if (widget.button.many) return _runSteps();
     final now = _now;
     if (now.reason case final reason?) return _say(reason);
+    // A fade goes on when the page of this button closes.
+    final screen = _action.fade == null
+        ? context
+        : ModalRoute.of(context)?.subtreeContext ?? context;
     if (now.review case final review?) {
       if (!await _confirm(context, _action, review)) return;
       // What a recall did is told where the scenes are.
       if (_action.kind != ButtonKind.recorder) return;
     }
     final error = await (now.review != null ? now.result : now.act)?.call();
-    if (error != null && mounted) _say(error);
+    if (error == null || error == levelFadeStopped || error == levelFadeMoved) {
+      return;
+    }
+    if (screen.mounted) {
+      showConsoleNotice(
+        screen,
+        ConsoleNotice(error, icon: Icons.block, problem: true),
+      );
+    }
   }
 
   /// Every step waits for the one before. The first that cannot be done ends
@@ -885,6 +909,7 @@ class _CustomButtonKeyState extends State<CustomButtonKey>
           ? 'Mixer or layout changed'
           : await _doStep(controller, step, screen);
       if (problem == null) continue;
+      if (problem == levelFadeStopped) break;
       final message =
           'Stopped at step ${at + 1} of ${steps.length}, '
           '${buttonActionLabel(step)}. $problem';
@@ -1700,6 +1725,22 @@ Future<void> showButtonOptions(
         ),
         on: button.hold,
       ),
+    if (!button.many && _offersFade(controller, button, button.action))
+      item(
+        _fadeLabel(button.action),
+        () => unawaited(
+          _chooseFade(
+            anchor,
+            controller,
+            button.action,
+            (action) => edit.changeButton(
+              place,
+              button.id,
+              (other) => other.copyWith(actions: [action]),
+            ),
+          ),
+        ),
+      ),
     if (!button.many && button.action.kind.recalls)
       item(
         'Ask first',
@@ -1725,6 +1766,41 @@ Future<void> showButtonOptions(
     item('Remove', () => edit.removeButton(place, button)),
   ]);
   if (edit.active) action?.call();
+}
+
+bool _offersFade(
+  MixerController controller,
+  CustomButton button,
+  ButtonAction action,
+) =>
+    action.kind == ButtonKind.level &&
+    !button.hold &&
+    controller.buttonLevel(action).$1?.fades == true;
+
+String _fadeLabel(ButtonAction action) =>
+    ['Fade', if (action.fade case final fade?) '$fade s'].join(' ');
+
+/// How long the level of [action] takes.
+Future<void> _chooseFade(
+  BuildContext anchor,
+  MixerController controller,
+  ButtonAction action,
+  ValueChanged<ButtonAction> put,
+) async {
+  final chosen = await showAnchoredMenu<int>(anchor, [
+    for (final seconds in const [0, ...ButtonAction.fades])
+      PopupMenuItem(
+        value: seconds,
+        child: Row(
+          children: [
+            Expanded(child: Text(seconds == 0 ? 'Off' : '$seconds s')),
+            if (seconds == (action.fade ?? 0)) const Icon(Icons.check),
+          ],
+        ),
+      ),
+  ]);
+  if (chosen == null || !controller.edit.active) return;
+  put(action.withFade(chosen == 0 ? null : chosen));
 }
 
 Future<void> _nameButton(
@@ -1842,6 +1918,23 @@ Future<void> showButtonSteps(
                       width: AppDesign.touchTarget + AppDesign.spaceSm,
                       horizontalPadding: 0,
                       onPressed: () => put([...steps]..[i] = step.withTo(!to)),
+                    ),
+                  if (_offersFade(controller, button, step))
+                    Builder(
+                      builder: (anchor) => ConsoleKey(
+                        label: _fadeLabel(step),
+                        semanticLabel: '${_fadeLabel(step)}, ${step.name}',
+                        on: step.fade != null,
+                        horizontalPadding: AppDesign.spaceSm,
+                        onPressed: () => unawaited(
+                          _chooseFade(
+                            anchor,
+                            controller,
+                            step,
+                            (action) => put([...steps]..[i] = action),
+                          ),
+                        ),
+                      ),
                     ),
                   if (step.kind.recalls)
                     ConsoleKey(

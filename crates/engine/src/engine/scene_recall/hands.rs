@@ -98,6 +98,11 @@ impl Hand {
         taken.seen
     }
 
+    /// Taken, and at rest where the hand left it.
+    pub(super) fn settled(&self) -> bool {
+        self.taken.is_some_and(|taken| taken.settled)
+    }
+
     /// Whether the mixer last reported a hand here, and no command of this app
     /// came after it.
     fn left_at(&self, seen: f32) -> bool {

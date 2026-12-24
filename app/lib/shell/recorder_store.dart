@@ -913,6 +913,17 @@ class ShellRecorderStore extends RecorderStore {
   final _readingMarkers = <String, Future<void>>{};
   final _changedMarkers = <String>{};
 
+  /// Each damage of the marker files that was told, and one that was not yet.
+  final _damageSeen = <String>{};
+  bool _tellDamage = false;
+
+  @override
+  String? takeMarkerNotice() {
+    if (!_tellDamage) return null;
+    _tellDamage = false;
+    return 'Some markers could not be read. New markers work.';
+  }
+
   @override
   List<RecorderMarker> markersOf(String? takeId) =>
       hasMarkers ? _markers[takeId]?.list ?? const [] : const [];
@@ -956,6 +967,11 @@ class ShellRecorderStore extends RecorderStore {
         if (_disposed) return;
         if (result['ok'] != true || result['markers'] is! List) {
           throw StateError('${result['error']}');
+        }
+        if (result['damage'] case final List damage) {
+          for (final name in damage.whereType<String>()) {
+            if (_damageSeen.add(name)) _tellDamage = true;
+          }
         }
         _markers[takeId] = (
           list: [

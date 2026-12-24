@@ -391,6 +391,7 @@ class _Fitter {
                 ask: step.ask,
                 level: step.level,
                 mix: mix,
+                fade: step.fade,
               );
       case ButtonKind.muteGroup:
         final group = int.tryParse(step.target) ?? -1;

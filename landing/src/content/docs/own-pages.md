@@ -64,6 +64,8 @@ To change a button, hold it on the mixer, or tap it in **Buttons**, under **More
 
 Tap a fader to add its level as it is now, for example for speech. While the faders show a mix, it is the send to that mix. The button sets that level again, or with **Only while held** goes back to the level before when you let go, unless somebody moved the fader meanwhile. If the connection is lost while you hold a button, OpenFader tells you to check the level, mute or solo once the mixer is back, if it is still as you held it.
 
+With **Fade** the button takes 1 to 10 seconds to move the fader of a channel or mix to its level, on mixers that can also fade a scene; tap it again, or move the fader, to stop it where it is.
+
 **Recorder** in the list records, plays and stops, adds a marker and goes to the next or previous one. It asks before it stops a recording. **Play**, **Stop playback** and the markers of a take work once you have started that take in the recorder.
 
 ## Group faders

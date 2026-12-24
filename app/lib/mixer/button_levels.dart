@@ -69,6 +69,32 @@ class ButtonLevel {
     if (position != null) move(position);
   }
 
+  int? get _fadeAt => mix != null ? null : _at ?? _store.masterFaderStrip;
+
+  /// Whether it can take its time to a level on this mixer.
+  bool get fades => switch (_fadeAt) {
+    final at? => _store.levelFades(at),
+    null => false,
+  };
+
+  /// Moves it to [db] in [seconds]. Returns why it did not arrive.
+  Future<String?> fadeTo(
+    double db,
+    int seconds, {
+    required Object owner,
+  }) async {
+    final at = _fadeAt;
+    if (at == null) return 'Level unavailable';
+    final position = switch (_at) {
+      final at? => _store.stripLevelPosition(at, null, db),
+      null => _store.mixerEntryPosition(null, db),
+    };
+    // Null when it is there already.
+    return position == null
+        ? null
+        : _store.fadeStrip(at, position, seconds, owner: owner);
+  }
+
   void move(double position) {
     if (!position.isFinite || !ready) return;
     final store = _store, at = _at;

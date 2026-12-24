@@ -160,6 +160,10 @@ abstract class RecorderStore extends ChangeNotifier {
   /// Reads them if the recorder tells of a change.
   Future<void> readMarkers(String takeId);
 
+  /// What to say once about markers that could not be read. Null when there is
+  /// nothing, or it was said before.
+  String? takeMarkerNotice() => null;
+
   /// Adds, renames, moves or deletes one, beside whatever else the recorder
   /// does. Null when it is done, and why not otherwise. It is kept in [undo]
   /// unless it [undoes] something itself, which it only does while the marker is
@@ -1025,6 +1029,10 @@ class _RecorderPageState extends State<RecorderPage> {
   }
 
   void _observeCapture() {
+    if (!mounted) return;
+    if (store.takeMarkerNotice() case final notice?) {
+      showConsoleNotice(context, ConsoleNotice(notice, problem: true));
+    }
     final id = _draftId;
     if (!mounted || id == null) return;
     if (store.state['selected_take_id'] == id || _takeAvailable(id)) {

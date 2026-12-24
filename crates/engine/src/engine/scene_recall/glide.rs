@@ -101,6 +101,10 @@ impl Row {
         self.state.lock().unwrap().hand.rests()
     }
 
+    fn settled(&self) -> bool {
+        self.state.lock().unwrap().hand.settled()
+    }
+
     fn last_sent(&self) -> Option<f32> {
         self.state.lock().unwrap().hand.last_sent()
     }
@@ -134,11 +138,11 @@ struct Pause {
 }
 
 /// The levels stand still as long as this is held.
-pub(super) struct Standstill(Option<Arc<Glide>>);
+pub(super) struct Standstill(Vec<Arc<Glide>>);
 
 impl Drop for Standstill {
     fn drop(&mut self) {
-        if let Some(glide) = &self.0 {
+        for glide in &self.0 {
             {
                 let mut pause = glide.pause.lock().unwrap();
                 if let Some(since) = pause.since.take() {
@@ -230,21 +234,29 @@ impl Glide {
             .collect()
     }
 
-    /// The mixer reports this level of a strip. True for an own step.
-    fn reported(&self, strip: u16, value: f32) -> bool {
-        let rows: Vec<&Row> = self
-            .rows
+    /// The levels that move this strip.
+    fn moving_strip(&self, strip: u16) -> impl Iterator<Item = &Row> {
+        self.rows
             .values()
-            .filter(|row| !row.follows && row.members.contains(&strip))
-            .collect();
-        if rows.iter().any(|row| row.sent(value)) {
-            return true;
-        }
-        for row in rows {
-            row.moved(value);
-        }
-        false
+            .filter(move |row| !row.follows && row.members.contains(&strip))
     }
+
+    /// Whether a hand has every level and none has to be put back.
+    fn left(&self) -> bool {
+        self.rows.values().all(|row| row.follows || row.settled())
+    }
+}
+
+/// The mixer reports this level of a strip. True for an own step.
+fn reported(glides: &[Arc<Glide>], strip: u16, value: f32) -> bool {
+    let rows = || glides.iter().flat_map(|glide| glide.moving_strip(strip));
+    if rows().any(|row| row.sent(value)) {
+        return true;
+    }
+    for row in rows() {
+        row.moved(value);
+    }
+    false
 }
 
 /// Which levels can go their way after the rest of the recall: those of strips
@@ -394,16 +406,16 @@ impl Engine {
         let ParamValue::Float(value) = value else {
             return;
         };
-        let glide = self.glide.lock().unwrap().clone();
-        let glide = glide.filter(|glide| asked.is_none_or(|at| at >= glide.began));
+        let mut glides = self.glides.lock().unwrap().clone();
+        glides.retain(|glide| asked.is_none_or(|at| at >= glide.began));
         let recall = asked.is_none() && self.pressed_during_recall().is_some();
-        if glide.is_none() && !recall {
+        if glides.is_empty() && !recall {
             return;
         }
         let Some(strip) = self.master_strip(ch, param) else {
             return;
         };
-        let own = glide.is_some_and(|glide| glide.reported(strip, *value));
+        let own = reported(&glides, strip, *value);
         if recall && !own {
             self.note_hand((ch, param), strip, *value, received);
         }
@@ -413,12 +425,32 @@ impl Engine {
     /// leaves it, and one that somebody took during the recall stays.
     pub(in crate::engine) fn begin_glide(&self, rows: BTreeMap<u16, Row>) -> Arc<Glide> {
         let presses = self.recall_presses();
-        let mut running = self.glide.lock().unwrap();
+        let mut running = self.glides.lock().unwrap();
         let glide = Glide::begin(rows, &presses.levels);
         // The glide looks after the hands from here.
         presses.levels.follow(false);
-        *running = Some(glide.clone());
+        running.push(glide.clone());
         glide
+    }
+
+    /// One level starts on its way, on its own.
+    pub(in crate::engine) fn begin_fade(
+        &self,
+        strip: u16,
+        levels: (f32, f32),
+        members: &[StripId],
+        guarded: bool,
+    ) -> Arc<Glide> {
+        let row = Row::new(strip, levels, members, guarded, None, false);
+        let glide = Glide::begin([(strip, row)].into(), &Levels::default());
+        self.glides.lock().unwrap().push(glide.clone());
+        glide
+    }
+
+    /// The levels are there, or do not go on.
+    pub(in crate::engine) fn finish_glide(&self, glide: &Arc<Glide>) {
+        let mut running = self.glides.lock().unwrap();
+        running.retain(|other| !Arc::ptr_eq(other, glide));
     }
 
     /// Somebody moves these faders now. The fade lets them go, and no step of
@@ -427,13 +459,13 @@ impl Engine {
         if let Some(presses) = self.pressed_during_recall() {
             presses.levels.take(strips).await;
         }
-        let Some(glide) = self.glide.lock().unwrap().clone() else {
-            return;
-        };
-        for row in glide.rows.values() {
-            if strips.iter().any(|strip| row.members.contains(&strip.0)) {
-                row.take(None);
-                drop(row.writing.lock().await);
+        let glides = self.glides.lock().unwrap().clone();
+        for glide in &glides {
+            for row in glide.rows.values() {
+                if strips.iter().any(|strip| row.members.contains(&strip.0)) {
+                    row.take(None);
+                    drop(row.writing.lock().await);
+                }
             }
         }
     }
@@ -448,8 +480,8 @@ impl Engine {
     /// For a change that is reviewed first. The next step of the fade would
     /// undo it.
     pub(in crate::engine) fn levels_rest(&self, strips: &[StripId]) -> anyhow::Result<()> {
-        let glide = self.glide.lock().unwrap().clone();
-        let moving = glide.is_some_and(|glide| {
+        let glides = self.glides.lock().unwrap().clone();
+        let moving = glides.iter().any(|glide| {
             glide
                 .moving()
                 .iter()
@@ -457,7 +489,7 @@ impl Engine {
         });
         anyhow::ensure!(
             !moving,
-            "The levels are still moving. Try again when the recall is complete"
+            "The levels are still moving. Try again in a moment"
         );
         Ok(())
     }
@@ -465,27 +497,30 @@ impl Engine {
     /// Another recall is reviewed. The levels on their way stand still, and go
     /// on when it is refused.
     pub(super) async fn pause_glide(&self) -> Standstill {
-        let glide = self.glide.lock().unwrap().clone();
-        let Some(glide) = glide else {
-            return Standstill(None);
-        };
-        glide.pause.lock().unwrap().since = Some(Instant::now());
-        let still = Standstill(Some(glide.clone()));
-        for row in glide.rows.values() {
-            drop(row.writing.lock().await);
+        let glides = self.glides.lock().unwrap().clone();
+        for glide in &glides {
+            glide.pause.lock().unwrap().since = Some(Instant::now());
+        }
+        let still = Standstill(glides);
+        for glide in &still.0 {
+            for row in glide.rows.values() {
+                drop(row.writing.lock().await);
+            }
         }
         still
     }
 
     /// Another recall starts. The levels on their way stop where they are.
     pub(in crate::engine) async fn end_glide(&self) {
-        let Some(glide) = self.glide.lock().unwrap().take() else {
-            return;
-        };
-        glide.replaced.store(true, Ordering::Release);
-        glide.goes_on.notify_waiters();
-        for row in glide.rows.values() {
-            drop(row.writing.lock().await);
+        let glides = std::mem::take(&mut *self.glides.lock().unwrap());
+        for glide in &glides {
+            glide.replaced.store(true, Ordering::Release);
+            glide.goes_on.notify_waiters();
+        }
+        for glide in &glides {
+            for row in glide.rows.values() {
+                drop(row.writing.lock().await);
+            }
         }
     }
 
@@ -506,6 +541,9 @@ impl Engine {
             let way = (glide.elapsed(began).as_secs_f32() / fade.as_secs_f32()).min(1.0);
             self.glide_step(glide, way, drv.as_ref(), check).await?;
             self.leave_to_hands(glide, drv.as_ref(), check).await?;
+            if glide.left() {
+                return Ok(());
+            }
             if way >= 1.0 {
                 break;
             }

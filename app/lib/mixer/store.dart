@@ -95,6 +95,11 @@ class MixerBusRow {
   });
 }
 
+/// How a fade ends that its own button stopped, or that somebody took over by
+/// moving the fader.
+const levelFadeStopped = 'The fade was stopped',
+    levelFadeMoved = 'The fader was moved';
+
 /// Minimal store contract the mixer screen renders. Implemented by the
 /// shell/owner over the live engine or a fixture sim. Meters arrive via
 /// stable [ValueNotifier]s updated in place by [pollMeters] so the 80 ms

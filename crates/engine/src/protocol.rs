@@ -386,6 +386,34 @@ pub struct LocalRecallCommand {
     pub fade_ms: Option<u64>,
 }
 
+/// Move the fader of one strip to a level in the given time. A hand, another
+/// change of the fader or a recall ends it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LevelFadeCommand {
+    pub request_id: String,
+    pub driver: String,
+    pub epoch: u64,
+    /// The stable key of the strip.
+    pub key: String,
+    /// Without a level, a fade of this fader ends where it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<f32>,
+    #[serde(default)]
+    pub fade_ms: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LevelFadeStatus {
+    Arrived,
+    /// Somebody moved the fader or ended the fade.
+    Taken,
+    /// The fade could not go on. The level is somewhere on its way.
+    Stopped,
+    Refused,
+}
+
 /// Success means the engine finished its plan. A hardware write may carry
 /// only provider acceptance. Partial means writes may already have occurred.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -706,6 +734,7 @@ pub enum Cmd {
         request_id: String,
     },
     LocalLibraryRecall(LocalRecallCommand),
+    LevelFade(LevelFadeCommand),
     /// Offline document operation. Does not select or access a mixer.
     SceneFile {
         request_id: String,
@@ -1080,6 +1109,7 @@ impl Cmd {
             "local_library_status",
             "local_library_document",
             "local_library_recall",
+            "level_fade",
             "local_library_mutate",
             "scene_file",
             "local_group",
@@ -2315,6 +2345,15 @@ pub enum Event {
         revision: Option<u64>,
         message: Option<String>,
     },
+    /// Direct reply when a fade of one fader ends or is refused.
+    LevelFadeResult {
+        request_id: String,
+        driver: String,
+        epoch: u64,
+        key: String,
+        status: LevelFadeStatus,
+        message: Option<String>,
+    },
     /// Direct reply to the author of one mapping step, before the routing broadcast.
     RouteStepResult {
         request_id: String,
@@ -2692,6 +2731,7 @@ impl Event {
             Event::FxTypeResult { .. } => "fx_type_result",
             Event::Routing { .. } => "routing",
             Event::RouteStepResult { .. } => "route_step_result",
+            Event::LevelFadeResult { .. } => "level_fade_result",
             Event::OfflineDiff { .. } => "offline_diff",
             Event::Taps { .. } => "taps",
             Event::Bus { .. } => "bus",
@@ -2963,6 +3003,9 @@ pub(crate) fn parse_session_cmd(text: &str) -> Result<(Cmd, Option<u64>), String
         }
         if tag == "setup_action" && text.len() > 4096 {
             return Err("setup action command too large".into());
+        }
+        if tag == "level_fade" && text.len() > 2048 {
+            return Err("level fade command too large".into());
         }
         if tag == "route_step" && text.len() > 128 * 1024 {
             return Err("routing review too large".into());

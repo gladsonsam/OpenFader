@@ -295,8 +295,8 @@ pub struct Engine {
     routing_mutation: Arc<Mutex<()>>,
     lib_lock: Mutex<()>,
     native_lane: Mutex<()>,
-    /// The levels of a recall that are still on their way.
-    glide: std::sync::Mutex<Option<Arc<scene_recall::Glide>>>,
+    /// The levels that are still on their way.
+    glides: std::sync::Mutex<Vec<Arc<scene_recall::Glide>>>,
     /// The mutes that somebody pressed since the last recall began.
     presses: std::sync::Mutex<Option<Arc<scene_recall::Presses>>>,
     recall_orders: Arc<scene_recall::RecallOrders>,
@@ -594,7 +594,7 @@ impl Engine {
             routing_mutation: Arc::new(Mutex::new(())),
             lib_lock: Mutex::new(()),
             native_lane: Mutex::new(()),
-            glide: Default::default(),
+            glides: Default::default(),
             presses: Default::default(),
             recall_orders: Default::default(),
             fx_preset_stops: Default::default(),

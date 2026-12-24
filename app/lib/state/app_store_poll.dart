@@ -319,6 +319,7 @@ mixin _AppStorePoll on _AppStoreContext {
     _pollLibrary(now);
     _pollNativeLibrary(now);
     _pollRouteStep(now);
+    _pollLevelFades(now);
     _pollInputLink(now);
     _pollMixDraft();
     _pollMixCopy(now);
@@ -481,6 +482,10 @@ mixin _AppStorePoll on _AppStoreContext {
         }
         if (e['type'] == 'route_step_result') {
           _receiveRouteStep(e);
+          continue;
+        }
+        if (e['type'] == 'level_fade_result') {
+          _receiveLevelFade(e);
           continue;
         }
         if (e['type'] == 'input_link_result') {

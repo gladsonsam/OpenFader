@@ -157,14 +157,39 @@ const JOURNAL: &str = "annotations-service.jsonl";
 /// How often the markers of each take have changed. It has a lock of its own, so
 /// that reading it waits for no disk.
 #[derive(Clone, Default)]
-struct Marks(Arc<Mutex<BTreeMap<String, u64>>>);
+struct Marks {
+    known: Arc<Mutex<BTreeMap<String, u64>>>,
+    /// What a take counts for lines that could not be read, and a name for the
+    /// last time that this happened. Under no name for the service journal.
+    lost: Arc<Mutex<BTreeMap<String, (u64, String)>>>,
+}
 impl Marks {
+    /// Let markers be added again to a take whose journal has damaged lines.
+    fn mend(&self, take: &str, dir: &Path) -> io::Result<()> {
+        if !Journal::read(dir)?.damaged {
+            return Ok(());
+        }
+        let lines = annotations::set_damage_aside(dir)? as u64;
+        let mut lost = self.lost.lock().unwrap();
+        let row = lost.entry(take.into()).or_default();
+        *row = (row.0 + 2 * lines + 1, unique()?);
+        Ok(())
+    }
+    /// The names of the damage that somebody who looks at this take should hear
+    /// of. The app says each once.
+    fn damage(&self, take: &str) -> Vec<String> {
+        let lost = self.lost.lock().unwrap();
+        let rows = ["", take].into_iter().filter_map(|key| lost.get(key));
+        rows.map(|(_, name)| name.clone()).collect()
+    }
     /// The revision never falls.
     fn raise(&self, take: &str, revision: u64) -> u64 {
+        let lost = self.lost.lock().unwrap().get(take).map_or(0, |row| row.0);
+        let revision = revision + lost;
         if revision == 0 {
             return 0;
         }
-        let mut marks = self.0.lock().unwrap();
+        let mut marks = self.known.lock().unwrap();
         let known = marks.entry(take.into()).or_default();
         *known = revision.max(*known);
         *known
@@ -235,6 +260,13 @@ fn text<'a>(row: &'a Value, key: &str) -> io::Result<&'a str> {
     row[key]
         .as_str()
         .ok_or_else(|| invalid(format!("Annotation journal row without {key}")))
+}
+fn journal_row(line: &[u8]) -> io::Result<Value> {
+    let mut row: Value = serde_json::from_slice(line)?;
+    if row["checksum"].as_str() != Some(digest(&row["record"])?.as_str()) {
+        return Err(invalid("Annotation source journal checksum mismatch"));
+    }
+    Ok(row["record"].take())
 }
 fn journal_line(record: &Value) -> io::Result<Vec<u8>> {
     let mut line = serde_json::to_vec(&json!({"checksum":digest(record)?,"record":record}))?;
@@ -358,19 +390,38 @@ impl Store {
             Err(e) => return Err(e),
         }
         let valid = bytes.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
+        let mut readable = Vec::with_capacity(valid);
+        let mut damaged = false;
         for line in bytes[..valid]
             .split(|b| *b == b'\n')
             .filter(|l| !l.is_empty())
         {
-            let row: Value = serde_json::from_slice(line)?;
-            if row["checksum"].as_str() != Some(digest(&row["record"])?.as_str()) {
-                return Err(invalid(
-                    "Annotation source journal checksum mismatch; original journal preserved",
-                ));
+            if let Err(e) = journal_row(line).and_then(|record| self.apply(&record)) {
+                eprintln!("openfader-serve: a line about markers could not be read: {e}");
+                damaged = true;
+                continue;
             }
-            self.apply(&row["record"])?;
+            readable.extend_from_slice(line);
+            readable.push(b'\n');
         }
-        if valid < bytes.len() {
+        let mut valid = valid;
+        if damaged {
+            // New markers of a recording matter more than one old line. The
+            // whole file is kept, and the other lines go on in a new one.
+            let name = unique()?;
+            let aside = format!("annotations-service.damaged-{name}.jsonl");
+            let mut f = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(self.root.join(aside))?;
+            f.write_all(&bytes)?;
+            f.sync_all()?;
+            self.replace_journal(&readable)?;
+            sync_dir(&self.root)?;
+            valid = readable.len();
+            let mut lost = self.marks.lost.lock().unwrap();
+            lost.insert(String::new(), (0, name));
+        } else if valid < bytes.len() {
             // Preserve all torn bytes durably before trimming the uncommitted tail.
             let backup = self
                 .root
@@ -862,6 +913,7 @@ impl Store {
             return Ok(());
         }
         let frames = take.clock.committed_frames;
+        self.marks.mend(&take.id, &take.dir)?;
         annotations::append_annotation(&take.dir, annotation, frames, &[], is_live)?;
         self.finish(event_id, json!({}))?;
         self.mark(&take.id);
@@ -934,6 +986,7 @@ impl Store {
                 self.gap(id,json!({"reason":"Capture clock reports failed recording; alignment completeness unavailable","event_id":event_id}))?;
             }
             let frames = clock.committed_frames;
+            self.marks.mend(id, dir)?;
             annotations::append_annotation(dir, annotation, frames, &[], !manifest.complete)?;
             self.mark(id);
             placed = true;
@@ -988,6 +1041,15 @@ impl Store {
             // Also after trouble, so that this is not repeated all the time.
             self.compacted = self.size;
         }
+    }
+    fn replace_journal(&self, bytes: &[u8]) -> io::Result<()> {
+        let staged = self.root.join("annotations-service.tmp");
+        reject_link(&staged)?;
+        let mut f = File::create(&staged)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        drop(f);
+        openfader_audio::replace_file(&staged, &self.root.join(JOURNAL))
     }
     /// Write the service journal anew with only what is still needed. The takes
     /// hold their markers themselves.
@@ -1044,13 +1106,7 @@ impl Store {
         for row in &rows {
             bytes.extend(journal_line(row)?);
         }
-        let staged = self.root.join("annotations-service.tmp");
-        reject_link(&staged)?;
-        let mut f = File::create(&staged)?;
-        f.write_all(&bytes)?;
-        f.sync_all()?;
-        drop(f);
-        openfader_audio::replace_file(&staged, &self.root.join(JOURNAL))?;
+        self.replace_journal(&bytes)?;
         self.size = bytes.len() as u64;
         self.manual.retain(|id, _| kept.contains(id));
         self.manual_order.retain(|id| kept.contains(id));
@@ -1140,6 +1196,7 @@ impl Inner {
         if annotation.frame >= manifest.frames {
             return Err(invalid("The marker lies after the end of the take"));
         }
+        self.marks.mend(take, &dir)?;
         annotation.take_id = annotations::take_identity(&dir)?;
         let event_id = annotation.event_id.clone();
         // It has the lock of the journal only for a moment.
@@ -1162,6 +1219,10 @@ impl Inner {
     fn read_markers(&self, take: &str) -> io::Result<(PathBuf, Journal, Vec<Annotation>, u64)> {
         let dir = take_dir(&self.root, take)?;
         let waiting = self.store.lock().unwrap().waiting(take);
+        if let Err(e) = self.marks.mend(take, &dir) {
+            // Those that can be read are still of use.
+            eprintln!("openfader-serve: damaged markers of a take stay in place: {e}");
+        }
         let journal = Journal::read(&dir)?;
         let (markers, revision) = all_markers(&journal, waiting);
         Ok((dir, journal, markers, revision))
@@ -1182,7 +1243,9 @@ impl Inner {
                 json!({"id":marker.event_id,"frame":marker.frame,"label":marker.label,"kind":kind,"slot":marker.snapshot_slot})
             })
             .collect();
-        Ok(json!({"ok":true,"error":null,"take_id":take,"revision":revision,"markers":markers}))
+        Ok(
+            json!({"ok":true,"error":null,"take_id":take,"revision":revision,"markers":markers,"damage":self.marks.damage(take)}),
+        )
     }
     fn change_marker(
         &self,
@@ -1399,7 +1462,7 @@ impl AnnotationService {
             if !folders.complete() {
                 return;
             }
-            let mut marks = inner.marks.0.lock().unwrap();
+            let mut marks = inner.marks.known.lock().unwrap();
             marks.retain(|id, _| there.contains(id) || folders.of(id).join(id).exists());
         })
         .await;
@@ -1407,7 +1470,7 @@ impl AnnotationService {
     /// How often the markers of each take have changed, for takes that have or
     /// had any. This reads no file.
     pub fn markers(&self) -> Value {
-        json!(*self.inner.marks.0.lock().unwrap())
+        json!(*self.inner.marks.known.lock().unwrap())
     }
     /// A recording has started or ended. Nobody waits for what follows.
     pub fn wake(&self) {
@@ -1845,7 +1908,7 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
-    fn torn_wal_is_preserved_and_checksum_corruption_stays_blocked() {
+    fn torn_wal_and_damaged_lines_are_preserved_and_the_rest_goes_on() {
         let root = fixture();
         {
             let mut store = Store::open(root.clone());
@@ -1879,9 +1942,20 @@ mod tests {
         let prior = std::fs::read(&path).unwrap();
         {
             let store = Store::open(root.clone());
-            assert!(store.fatal.is_some());
+            assert!(store.fatal.is_none());
+            assert!(store.takes.contains("take"));
         }
-        assert_eq!(std::fs::read(path).unwrap(), prior);
+        assert!(std::fs::read(path).unwrap().len() < prior.len());
+        let aside = std::fs::read_dir(&root)
+            .unwrap()
+            .filter_map(Result::ok)
+            .find(|e| {
+                let name = e.file_name();
+                name.to_string_lossy()
+                    .starts_with("annotations-service.damaged-")
+            })
+            .unwrap();
+        assert_eq!(std::fs::read(aside.path()).unwrap(), prior);
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]

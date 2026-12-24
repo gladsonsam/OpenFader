@@ -1105,6 +1105,10 @@ mixin _AppStoreAccess on _AppStoreContext {
     _interruptLocalGroups();
     _interruptMonitorGroup();
     _interruptSendTaps();
+    _interruptLevelFades(
+      'Access limits changed. Check the level',
+      stop: true,
+    );
     closeMixerName();
     closeStoredLan();
     closeSetup();
@@ -1228,6 +1232,7 @@ mixin _AppStoreAccess on _AppStoreContext {
     if (cmd == 'monitor_group') return _monitorCommandAllowed(command);
     if (cmd == 'send_tap_batch') return _sendTapCommandAllowed(command);
     if (cmd == 'input_link') return _ownsInputLink(command);
+    if (cmd == 'level_fade') return _levelFadeAllowed(command);
     if (cmd == 'setup_action') return _ownsSetup(command);
     if (cmd == 'route_step') {
       if (!_ownsRouteStep(command)) return false;

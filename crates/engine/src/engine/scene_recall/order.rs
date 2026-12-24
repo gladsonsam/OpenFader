@@ -91,7 +91,7 @@ impl Engine {
     }
 
     /// The revision of the rights that a recall of this client runs with.
-    pub(super) fn recall_revision(&self, writer: &str) -> Option<u64> {
+    pub(in crate::engine) fn recall_revision(&self, writer: &str) -> Option<u64> {
         if self.recall_orders.stopped(writer) {
             return None;
         }
