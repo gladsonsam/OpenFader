@@ -27,8 +27,8 @@ A fader showing `-` is still waiting for the mixer.
 - **Drag the fader cap** up or down. Only the cap moves the fader, so you can still scroll the strips sideways without bumping a level.
 - **Tap the cap**, or beside it, to select the channel. Its level shows in the top bar.
 - **Hold the cap, then drag** to move it in fine steps.
-- **Double-tap the cap** to set it to unity (0 dB). This works when the level is already within 12 dB of it.
-- **Tap the level in the top bar** to type an exact value, from -60 to +10 dB.
+- **Double-tap the cap** to set it to unity (0 dB). This works only when the level is already within 12 dB of it, and not while the channel is muted.
+- **Tap the level in the top bar** to type an exact value. The range is that of your mixer's fader.
 
 The meter is green below -12 dB and amber from -12 dB to 0 dB, with a clip light on top.
 
@@ -108,7 +108,7 @@ Hold a key in a bar or a page in the sidebar to start editing at that place.
 - **Bars:** choose which keys go in the **Toolbar**, in the **Sidebar** or **Not on a bar**. You can also pin channels to every page and add a bar with the meters of all channels.
 - **Buttons:** add a button to the page, to the sidebar or to a strip. See [Your own buttons](/docs/own-pages#your-own-buttons).
 
-To keep a layout under a name, use **Saved layouts** in **Bars**. To save it to a file or go back to an earlier one, use **Settings**, **Mixer page**, **Layout files**.
+To keep a layout under a name, use **Saved layouts** in **Bars**. To save it to a file or go back to an earlier one, use **Settings**, **Mixer page**, **Layout file** and **Earlier**.
 
 ## Several channels
 
@@ -167,7 +167,7 @@ Tap a channel name on the mixer to open its settings. Hold it to change the icon
 
 ## Stereo pairs
 
-Open the channel settings, tap **More**, then tap the key that links the channel with its neighbor, for example **Link 1–2**. The same key unlinks them. A linked pair shows as one strip numbered like `1–2`. Moving its fader moves both channels.
+Open the channel settings, tap **More**, then tap the key that links the channel with its neighbor, for example **Link 1–2**. On a linked pair the same key reads **Unlink 1–2** and unlinks them. A linked pair shows as one strip numbered like `1–2`. Moving its fader moves both channels.
 
 ## Phone layout
 

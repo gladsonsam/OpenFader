@@ -5,7 +5,7 @@ order: 7
 description: The effects rack.
 ---
 
-Tap **Tools**, then **Effects**. On a tablet or computer **FX** in the top bar opens it too. There is one card per effects slot. The number of slots, and the effects you can load into them, come from your mixer.
+Tap **Tools**, then **Effects**. On a tablet or computer the **Effects** key in the top bar opens it too. There is one card per effects slot. The number of slots, and the effects you can load into them, come from your mixer.
 
 ![The effects rack with four slots and the FX 1 controls](/screenshots/ipad-2026-11-07/effects-framed.png)
 
@@ -22,17 +22,15 @@ Each setting has a name, a value and a slider. Drag the slider to change it. To 
 
 Some settings are a list of options. Tap one to open the list.
 
-OpenFader writes the names of the settings in full, such as **Reverb delay**. On a computer, point at a name to see how the mixer writes it.
-
 For delays that support it, tap **TAP** or **Tap tempo** in time with the music and the delay time follows. On some effects, such as a chorus, it sets the speed.
 
 ## Presets
 
-Where the mixer supports it, each slot has **Presets**. **Store** saves the settings of the effect on this device. **Recall / Manage** loads, renames or deletes them, and lists **Factory** presets if there are any. **Copy** and **Paste** take the settings to another slot. **Reset**, where it is shown, loads the default settings.
+Where the mixer supports it, the **More** menu of a slot has **Presets** and, where it is shown, **Reset**. **Store** saves the settings of the effect on this device. **Recall / Manage** loads, renames or deletes them, and lists **Factory** presets if there are any. **Copy** and **Paste** take the settings to another slot. **Reset** loads the default settings.
 
 ## On and bypass
 
-**State** takes an effect out and brings it back with its settings: **On** or **Bypassed**. It is there on X Air, X32, M32 and WING, for effects used as an insert or with a switch of their own. If it cannot be used, the reason is shown.
+The switch on a slot card takes an effect out and brings it back with its settings. The card reads **On**, **Off** or **Bypassed**. Where the mixer has a bypass, the **More** menu of the slot also has **Bypass** with the name of the slot. If a switch cannot be used, the reason is shown.
 
 The DL32S has no switch for a whole slot.
 

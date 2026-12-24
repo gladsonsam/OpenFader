@@ -24,7 +24,7 @@ Access limits stop this device from changing certain controls. Use them to hand 
 ![Access limits](/screenshots/ipad-2026-11-07/settings-access-framed.png)
 
 1. Turn on the limits you want, for example **Input routing**, **Mic preamps**, **Channel mute** or **Pan**. **Restrict all** in **More** turns them all on.
-2. Tap **Lock**, type a passcode of four characters twice and tap **Set passcode and lock**.
+2. Tap **Set passcode**, type a passcode of four characters twice and tap **Set passcode and lock**. Once a passcode exists, the same key reads **Lock**.
 
 While locked, the limits cannot be changed until someone taps **Unlock** and enters the passcode. After five wrong passcodes, each further try waits 30 seconds. **Edit mixer** is not available while locked. To change or remove the passcode, unlock first and use **More**.
 
@@ -40,17 +40,16 @@ Things to know:
 
 - **Edit mixer** changes the layout itself. See [Edit mixer](/docs/mixing#edit-mixer).
 - **Setups:** keep several layouts by name, for example one per person or venue.
-- **Layout files:** save and bring back whole layouts.
-  - **Save to a file**, **Share** and **Open a file** take a layout to another device.
-  - **Starting layouts:** begin again from **Front of house**, **Monitors** or **Broadcast**.
-  - **Go back to previous layout** and **Earlier layouts:** undo a change you do not like.
+- **Starting layouts:** begin again from **Front of house**, **Monitors** or **Broadcast**.
+- **Layout file:** **Save to a file**, **Share** and **Open a file** take a layout to another device.
+- **Earlier:** **Go back to previous layout** and **Earlier layouts** undo a change you do not like.
 
 ## Look and controls
 
-- **Appearance:** Dark or Light. Dark is the default. **High contrast** makes text and lines stronger in both. **Accent color** is **Lime**, **Ocean**, **Violet** or **Your own color**.
-- **Interface size:** Comfortable, Compact, Large, Larger or Largest.
+- **Appearance:** Dark or Light. Dark is the default. **High contrast** makes text and lines stronger in both. **Accent color** is **Lime**, **Ocean**, **Violet** or **Your own**.
+- **Interface size:** Compact, Comfortable, Large, Larger or Largest. Comfortable is the default.
 - **Keep screen awake:** stop the device sleeping while OpenFader is open. On by default.
-- **Meters:** **Refresh rate**, **Peak hold** and **Hold clip indicators**. A lower rate saves battery.
+- **Meters:** **Refresh rate** (30 or 60 fps, 30 is the default), **Peak hold** (1, 3 or 5 seconds) and **Hold clip indicators**. A lower rate saves battery.
 - **Faders and selecting:**
   - **Larger fader touch targets** makes fader caps and keys easier to hit. On by default.
   - **Select on fader touch**, **Follow last solo** and **Same channel on devices** choose what selects a channel.
@@ -68,16 +67,16 @@ Things to know:
 
 **Import backup** shows what is in the file. Choose what to add. Nothing is replaced: if a name is already in use, the added one gets a number. Layouts are added under **Setups**. There is one prepared show for each mixer model: if you have another one already, choose which to keep.
 
-**Local mixes** are mix files stored on this device. Add one with **Import mix**, and use the export button on a mix to share it. Nothing there sends anything to the mixer. Turn on **Back up automatically** to keep a copy of them on this device as you work.
+**Local mixes** are mix files stored on this device. Add one with **Import mix**, and use the export button on a mix to share it. Nothing there sends anything to the mixer. **Back up automatically**, under **Backup**, keeps a copy of them on this device as you work.
 
 **Saved mixers** lists the mixers on this device. Tap the forget button on one to remove it.
 
 **App data** has what frees space or starts again:
 
-- **Clear cache** removes temporary files.
+- **Clear cache**, on a phone or tablet, removes temporary files.
 - **Forget saved mixers** removes saved mixer names and addresses.
 - **Reset preferences** puts display, meter and connection settings back to their defaults. Pages and layouts stay.
-- **Delete layouts** removes every page, setup and saved layout for every mixer. **Go back to previous layout** in **Layout files** takes it back.
+- **Delete layouts** removes every page, setup and saved layout for every mixer. **Go back to previous layout** in **Mixer page** takes it back.
 - **Delete local mixes** removes the mix files and their backups.
 - **Reset all app data** removes local mixes, scenes, shows, presets and preferences. Access limits stay, so unlock them first.
 
@@ -90,4 +89,4 @@ None of these change anything on the mixer.
 - **Report a bug** and **Request a feature** open the project's issue pages.
 - **Diagnostics** shows the connection and checks your mixer.
 - **Export diagnostics** creates a file with app settings and counts to attach to a bug report. It contains no mixer addresses and no mix contents.
-- **About OpenFader** leads to the source code, the contributors and the licences.
+- **About OpenFader** has **Source code** and **Contributors**, which open the project pages, and **Licences & credits**.

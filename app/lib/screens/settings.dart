@@ -156,7 +156,8 @@ abstract class SettingsStore extends ChangeNotifier {
 
   LayoutFileStore get layouts;
 
-  Future<int> appStorageBytes();
+  /// The size of the temporary files.
+  Future<int> cacheBytes();
 
   Future<String?> importMix();
   Future<void> exportMix(LocalMix mix);
@@ -167,7 +168,9 @@ abstract class SettingsStore extends ChangeNotifier {
 
   /// Why [part] of a backup cannot come back now.
   String? backupPartClosed(BackupPart part);
-  Future<void> exportBackup();
+
+  /// Gives what could not go into it now.
+  Future<List<String>> exportBackup();
 
   /// Null when nothing was chosen. Changes nothing.
   Future<BackupFile?> pickBackup();

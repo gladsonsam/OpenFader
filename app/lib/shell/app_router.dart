@@ -51,6 +51,7 @@ import '../widgets/native_library.dart' show snapshotStepShortcut;
 import '../core/selected_control_readout.dart';
 import '../core/timings.dart';
 import '../settings/prefs.dart';
+import '../settings/settings_file.dart';
 import '../settings/last_views.dart';
 import '../settings/recents.dart';
 import '../state/app_store.dart';
@@ -442,6 +443,15 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     };
     _restartLoop();
     _tick();
+    if (SettingsFile.takeNotice() case final notice?) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        showConsoleNotice(
+          context,
+          ConsoleNotice(notice, icon: Icons.settings, problem: true),
+        );
+      });
+    }
     // Auto-reconnect stays off unless the preference enables it.
 
     final prefs = PrefsService.instance;

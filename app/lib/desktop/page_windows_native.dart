@@ -6,12 +6,13 @@ import 'dart:math';
 import 'package:flutter/foundation.dart' show debugPrint, listEquals;
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../boot/desktop_host.dart';
 import '../settings/mixer_scopes.dart';
 import '../settings/prefs.dart';
+import '../settings/settings_file_io.dart';
+import '../settings/settings_values.dart';
 import 'page_window_ask.dart';
 
 const _flag = '--page-window';
@@ -21,6 +22,9 @@ const _patience = Duration(seconds: 30);
 
 /// Which page is open is a matter of each window.
 const _pageKey = '${MixerScopes.selectionKey}.';
+
+/// In front of a key that was saved through the newer interface.
+const _plain = 'plain:';
 
 /// Whether every window has the same value for [key].
 bool _shared(String key) =>
@@ -63,6 +67,7 @@ Iterable<String> _keys(Object? data) =>
 class PageWindows {
   PageWindows({required this.onAsked}) {
     PrefsService.instance.addListener(_send);
+    SettingsFile.instance.onPlainChange = _send;
   }
 
   /// A sandboxed app may not start itself again.
@@ -157,6 +162,8 @@ class PageWindows {
     return {
       for (final key in prefs.getKeys())
         if (_shared(key)) key: ?prefs.get(key),
+      for (final MapEntry(:key, :value) in SettingsFile.instance.plain.entries)
+        '$_plain$key': value,
     };
   }
 
@@ -175,6 +182,9 @@ class PageWindows {
     for (final MapEntry(:key, :value) in _values(message['set']).entries) {
       if (!_writable(key)) continue;
       final save = switch (value) {
+        _ when key.startsWith(_plain) => SettingsFile.instance.change({
+          key.substring(_plain.length): value,
+        }),
         final bool value => prefs.setBool(key, value),
         final int value => prefs.setInt(key, value),
         final double value => prefs.setDouble(key, value),
@@ -191,7 +201,11 @@ class PageWindows {
     }
     for (final key in _keys(message['gone'])) {
       if (!_writable(key)) continue;
-      saving.add(prefs.remove(key));
+      saving.add(
+        key.startsWith(_plain)
+            ? SettingsFile.instance.change({key.substring(_plain.length): null})
+            : prefs.remove(key),
+      );
       window.sent.remove(key);
       changed.add(key);
     }
@@ -226,6 +240,9 @@ class PageWindows {
   void dispose() {
     _disposed = true;
     PrefsService.instance.removeListener(_send);
+    if (SettingsFile.instance.onPlainChange == _send) {
+      SettingsFile.instance.onPlainChange = null;
+    }
     closeAll();
     unawaited(
       _listening?.then<void>(
@@ -305,7 +322,7 @@ class PageWindowLink {
               return;
             }
             _store = _SettingsFromMain(_values(message['all']), _write);
-            SharedPreferencesStorePlatform.instance = _store;
+            _store.useForAll();
             ready.complete();
           },
           onError: (Object _) => exit(0),
@@ -365,59 +382,50 @@ class PageWindowLink {
 }
 
 /// The settings of the main window, in place of the file.
-class _SettingsFromMain extends SharedPreferencesStorePlatform {
+class _SettingsFromMain extends SettingsValues {
   _SettingsFromMain(Map<String, Object> settings, this._write)
     : _values = {
         for (final MapEntry(:key, :value) in settings.entries)
-          '$_prefix$key': value,
+          _stored(key): value,
       };
 
-  static const _prefix = 'flutter.';
   final Map<String, Object> _values;
   final void Function(Map<String, Object?> message) _write;
 
   void take(Map<String, Object> set, Set<String> gone) {
     for (final MapEntry(:key, :value) in set.entries) {
-      _values['$_prefix$key'] = value;
+      _values[_stored(key)] = value;
     }
     for (final key in gone) {
-      _values.remove('$_prefix$key');
+      _values.remove(_stored(key));
     }
   }
 
-  static String _name(String key) =>
-      key.startsWith(_prefix) ? key.substring(_prefix.length) : key;
+  static String _stored(String name) => name.startsWith(_plain)
+      ? name.substring(_plain.length)
+      : '${SettingsValues.prefix}$name';
+
+  static String _name(String key) => key.startsWith(SettingsValues.prefix)
+      ? key.substring(SettingsValues.prefix.length)
+      : '$_plain$key';
 
   @override
-  Future<bool> setValue(String valueType, String key, Object value) async {
-    final name = _name(key);
-    if (_shared(name)) {
+  Future<Map<String, Object>> read() async => {..._values};
+
+  @override
+  Future<bool> change(Map<String, Object?> changes) async {
+    final set = <String, Object>{};
+    final gone = <String>[];
+    for (final MapEntry(:key, :value) in changes.entries) {
+      final name = _name(key);
+      if (!_shared(name)) continue;
       if (!_writable(name)) return false;
-      _write({
-        'set': {name: value},
-      });
+      value == null ? gone.add(name) : set[name] = value;
     }
-    _values[key] = value;
+    if (set.isNotEmpty || gone.isNotEmpty) _write({'set': set, 'gone': gone});
+    for (final MapEntry(:key, :value) in changes.entries) {
+      value == null ? _values.remove(key) : _values[key] = value;
+    }
     return true;
   }
-
-  @override
-  Future<bool> remove(String key) async {
-    final name = _name(key);
-    if (_shared(name)) {
-      if (!_writable(name)) return false;
-      _write({
-        'gone': [name],
-      });
-    }
-    _values.remove(key);
-    return true;
-  }
-
-  /// Only the main window resets the app.
-  @override
-  Future<bool> clear() async => false;
-
-  @override
-  Future<Map<String, Object>> getAll() async => _values;
 }

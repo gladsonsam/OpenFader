@@ -14,6 +14,7 @@ import 'package:window_manager/window_manager.dart';
 
 import '../ui/console.dart';
 import '../boot/desktop_host.dart';
+import '../settings/settings_file.dart';
 
 /// Process-owned window/tray integration. Hiding never disposes the shell or
 /// changes its connection, recorder, or polling cadence.
@@ -349,6 +350,11 @@ class DesktopIntegration {
       await DesktopHost.shutdownExisting();
       shutdownPrepared = true;
       await _saveBounds();
+      // A disk that does not answer must not keep the app open.
+      await SettingsFile.settled().timeout(
+        const Duration(seconds: 5),
+        onTimeout: () {},
+      );
       try {
         for (final subscription in _subscriptions) {
           await subscription.cancel();

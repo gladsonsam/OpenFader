@@ -6,12 +6,21 @@
 
 <p align="center">Control your mixer from any device</p>
 
-OpenFader is a free, open-source app for controlling digital mixers. It supports the Behringer X Air series and Mackie DL32S.
+OpenFader is a free, open-source app for controlling digital mixers. Behringer X Air and Mackie DL32S are supported. Behringer X32 and WING need testing on real mixers. The status of each mixer is on the [compatibility page](https://openfader.app/compatibility).
 
-Available for iPhone, iPad, Android, Mac, Windows and Linux.
+## Download
+
+Release builds are on the [releases page](https://github.com/gladsonsam/OpenFader/releases/latest):
+
+- Android: APK
+- Windows: installer
+- Linux: AppImage
+
+There is no published app for iPhone, iPad or Mac. These devices can open the browser page that OpenFader serves from a computer or a Docker container on the same network. The repository also has iOS and macOS projects for building from source.
+
 <p align="center">
-  <img src="app/assets/screenshots/mixer-ipad-fd31a6554e00.gif" width="500" alt="OpenFader offline mixer demo on iPad" />
-  <img src="app/assets/screenshots/mixer-iphone-da5d55326774.gif" width="180" alt="OpenFader offline mixer demo on iPhone" />
+  <img src="app/assets/screenshots/mixer-ipad-fd31a6554e00.gif" width="500" alt="OpenFader offline mixer demo, tablet layout" />
+  <img src="app/assets/screenshots/mixer-iphone-da5d55326774.gif" width="180" alt="OpenFader offline mixer demo, phone layout" />
 </p>
 
 ## Contributing

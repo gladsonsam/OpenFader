@@ -151,12 +151,6 @@ final class ChannelPresetLibrary {
   Future<void> delete(SavedChannelPreset item, void Function() check) =>
       _change(item, null, check);
 
-  Future<int> bytes() => _ordered(
-    (prefs) async => utf8
-        .encode(await prefs.getString(kChannelPresetStorageKey) ?? '')
-        .length,
-  );
-
   Future<void> clear() => _ordered((prefs) async {
     _revision++;
     await prefs.remove(kChannelPresetStorageKey);

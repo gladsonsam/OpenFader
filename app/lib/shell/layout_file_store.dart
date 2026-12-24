@@ -28,6 +28,9 @@ class ShellLayoutFileStore implements LayoutFileStore {
       ? 'Open a mixer first'
       : _mixer.edit.active
       ? 'Finish editing the layout first'
+      // Only its channels tell which strips of a layout it has.
+      : !_mixer.store.engine.capsReady || _mixer.store.engine.strips.isEmpty
+      ? 'Wait until the mixer is read'
       : null;
 
   @override
@@ -146,13 +149,11 @@ class ShellLayoutFileStore implements LayoutFileStore {
   @override
   Future<void> addSetups(List<LayoutSetup> setups) async {
     _check();
+    // They can be for a mixer that is not open now, so nothing is taken out. A
+    // strip that this one does not have is not shown.
     await _prefs.addLayouts(_mixer.mixerScope, [
       for (final setup in setups)
-        LayoutSetup(
-          setup.id,
-          setup.name,
-          LayoutFile(_fit(setup.file!.setup).setup),
-        ),
+        LayoutSetup(setup.id, setup.name, LayoutFile(setup.file!.setup)),
     ]);
   }
 

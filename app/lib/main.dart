@@ -19,6 +19,7 @@ import 'desktop/desktop_integration.dart';
 import 'desktop/page_windows.dart';
 import 'settings/prefs.dart';
 import 'settings/recents.dart';
+import 'settings/settings_file.dart';
 import 'shell/app_router.dart';
 import 'shell/connection_store.dart';
 import 'shell/last_view.dart';
@@ -39,6 +40,8 @@ Future<void> main(List<String> arguments) async {
     await _readSettings();
     return runApp(OpenfaderApp(home: PageWindowGate(link: link)));
   }
+  // Before anything reads a setting.
+  SettingsFile.use();
   if (!kIsWeb) {
     WidgetsBinding.instance.addObserver(_joinLinks);
     _joinLinks.take(

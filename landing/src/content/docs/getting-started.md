@@ -14,11 +14,10 @@ Downloads are on the [GitHub releases page](https://github.com/gladsonsam/OpenFa
 | Platform | File | Notes |
 | --- | --- | --- |
 | Windows, 64-bit | `OpenFader-<version>-windows-x64-setup.exe` | Installs into your user folder. No admin rights needed. |
-| Windows, portable | `openfader-windows-x64.zip` | Unzip and run `openfader.exe`. Keep the other files in the folder next to it. |
 | Android | `OpenFader-<version>-android.apk` | Not on the Play Store. Install the APK directly. |
 | Linux, 64-bit | `OpenFader-<version>-linux-x64.AppImage` | One file, nothing to install. |
 
-There are no iPhone, iPad or Mac downloads yet.
+There is no app for iPhone, iPad or Mac yet. They can use the browser page of a computer that runs OpenFader. See [Connect through a computer](#connect-through-a-computer).
 
 To start the AppImage, make it executable in the file properties, or run `chmod +x OpenFader-*.AppImage`. Then open it.
 
@@ -36,7 +35,7 @@ The app opens on the Connections screen and starts looking for mixers straight a
 
 ![The Connections screen](/screenshots/ipad-2026-11-07/start-connections-framed.png)
 
-1. Tap **Discover** if your mixer is not listed yet. On Android, allow the Nearby Wi-Fi devices permission when asked (older Android versions ask for Location).
+1. Tap **Discover** if your mixer is not listed yet. On Android, allow the Nearby devices permission when asked (older Android versions ask for Location).
 2. Tap **Connect** next to your mixer.
 3. The mixer opens when the connection is ready. If it does not, tap **Open mixer**.
 
@@ -49,6 +48,8 @@ The app asks this the first time you open a mixer. A device that joined a comput
 - **Musician** opens one mix, with only the controls for that mix. Pick yours from the list.
 - **Skip** opens the mixer without choosing.
 
+**Monitors** and **Skip** are there only while you have not changed the layout of that mixer.
+
 You can change the layout later. See [Edit mixer](/docs/mixing#edit-mixer).
 
 ### Add a mixer by IP address
@@ -56,15 +57,15 @@ You can change the layout later. See [Edit mixer](/docs/mixing#edit-mixer).
 If your mixer does not show up, add it by its address. The mixer shows its IP address in its own network settings.
 
 1. Tap **Add manually**.
-2. Enter the **Address**. A join link works too.
-3. Choose the **Type**, or leave it on **Automatic**.
+2. Choose the **Type**, or leave it on **Automatic**.
+3. Enter the **Address**. A join link works too.
 4. Tap **Connect**.
 
-![The Add mixer window](/screenshots/ipad-2026-11-07/connect-add-detail.png)
+![The Add mixer manually window](/screenshots/ipad-2026-11-07/connect-add-detail.png)
 
 > A Mackie DL32S can take up to 90 seconds to load. **Discover** can also miss a DL32S the first time, so adding it by IP address is the reliable way in.
 
-The **Type** list includes Behringer X32 and WING. Support for those is still being tested. See [Supported mixers](/docs/mixers).
+The **Type** list has **Behringer X-Air**, **Behringer X32**, **Mackie DL32S**, **Behringer WING** and **OpenFader computer**. Support for X32 and WING is still being tested. See [Supported mixers](/docs/mixers).
 
 ## Connect through a computer
 
@@ -133,6 +134,6 @@ To set up a show at home and put it on your mixer later, tap **More** on the sta
 
 - Check the mixer is switched on and on the same network and subnet as your device.
 - Check the mixer's IP address has not changed, then add it by address.
-- On Android, check that OpenFader has the Nearby Wi-Fi devices (or Location) permission.
+- On Android, check that OpenFader has the Nearby devices (or Location) permission.
 - "No supported mixer answered. Check the address." means nothing answered there. Check the address and the mixer type.
 - "Searching is not allowed" means the app has no permission to look for mixers. Tap **Allow network access**, allow it and tap **Discover** again.

@@ -101,35 +101,37 @@ class _LookDetailState extends State<_LookDetail> {
         ]),
         if (!own) ...[
           ConsoleFormSection('Touching a channel name', _names(prefs)),
-          ConsoleFormSection('Startup', [
-            _choice('Start on', prefs.startupDest, const [
-              ('connections', 'Connections'),
-              ('last', 'Last mixer'),
-            ], prefs.setStartupDest),
-            _switch(
-              'Find mixers automatically',
-              prefs.autoFind,
-              prefs.setAutoFind,
-            ),
-            _switch(
-              'Reconnect to the last mixer',
-              prefs.reconnectLast,
-              prefs.setReconnectLast,
-            ),
-            if (widget.desktop case final desktop?) ...[
+          // A browser always opens the page of its computer.
+          if (!kIsWeb)
+            ConsoleFormSection('Startup', [
+              _choice('Start on', prefs.startupDest, const [
+                ('connections', 'Connections'),
+                ('last', 'Last mixer'),
+              ], prefs.setStartupDest),
               _switch(
-                'Close to tray',
-                desktop.closeToTray,
-                (on) => _ofDesktop(desktop.setCloseToTray(on)),
+                'Find mixers automatically',
+                prefs.autoFind,
+                prefs.setAutoFind,
               ),
-              if (desktop.startupSupported)
+              _switch(
+                'Reconnect to the last mixer',
+                prefs.reconnectLast,
+                prefs.setReconnectLast,
+              ),
+              if (widget.desktop case final desktop?) ...[
                 _switch(
-                  'Start at sign-in in the tray',
-                  desktop.startAtSignIn,
-                  (on) => _ofDesktop(desktop.setStartAtSignIn(on)),
+                  'Close to tray',
+                  desktop.closeToTray,
+                  (on) => _ofDesktop(desktop.setCloseToTray(on)),
                 ),
-            ],
-          ]),
+                if (desktop.startupSupported)
+                  _switch(
+                    'Start at sign-in in the tray',
+                    desktop.startAtSignIn,
+                    (on) => _ofDesktop(desktop.setStartAtSignIn(on)),
+                  ),
+              ],
+            ]),
         ],
       ],
     );

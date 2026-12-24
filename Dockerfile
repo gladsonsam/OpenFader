@@ -4,9 +4,10 @@
 # Run:   docker run --rm -p 8080:8080 -p 8845:8845 -v openfader-data:/data openfader-serve
 # Mixer: append --driver <registered-driver> --addr <mixer-address>.
 # Optional shared password: OPENFADER_SERVER_PASSWORD (persisted under /data).
+# Flutter and Rust versions match the pins in .github/workflows.
 
 FROM debian:bookworm-slim AS web-builder
-ARG FLUTTER_VERSION=3.47.7
+ARG FLUTTER_VERSION=3.50.0
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
        ca-certificates curl git unzip xz-utils zip libglu1-mesa \
@@ -22,7 +23,7 @@ RUN flutter pub get --enforce-lockfile
 COPY app ./
 RUN flutter build web --release --no-pub --no-web-resources-cdn
 
-FROM rust:1-bookworm AS rust-builder
+FROM rust:1.100.0-bookworm AS rust-builder
 RUN apt-get update \
     && apt-get install -y --no-install-recommends pkg-config libasound2-dev \
     && rm -rf /var/lib/apt/lists/*

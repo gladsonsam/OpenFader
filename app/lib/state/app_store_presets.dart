@@ -727,12 +727,6 @@ mixin _AppStorePresets on _AppStoreContext {
     if (!check && !_presetDisposed) notifyListeners();
   }
 
-  Future<int> processorPresetStorageBytes() async {
-    final prefs = await SharedPreferences.getInstance();
-    return utf8.encode(prefs.getString(kProcessorPresetStorageKey) ?? '').length +
-        await _channelPresets.bytes();
-  }
-
   String? _presetRecallError(_PresetRecall recall) =>
       recall.error ??
       (recall.generation != _presetGeneration

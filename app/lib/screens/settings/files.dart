@@ -28,8 +28,12 @@ class _FilesDetail extends StatelessWidget {
             _Line(
               'Export backup',
               onTap: (_) async {
-                await store.exportBackup();
-                toast('Backup exported');
+                final left = await store.exportBackup();
+                toast(
+                  left.isEmpty
+                      ? 'Backup exported'
+                      : 'Backup exported without ${left.join(', ')}',
+                );
               },
             ),
             _Line('Import backup', onTap: (_) => _add(context)),
@@ -72,9 +76,9 @@ class _FilesDetail extends StatelessWidget {
               ),
           ]),
         ConsoleFormSection('App data', [
-          if (files)
+          if (store.mixes.hasCache)
             FutureBuilder<int>(
-              future: store.appStorageBytes(),
+              future: store.cacheBytes(),
               builder: (context, size) => _action(
                 'Clear cache',
                 value: size.hasData ? _bytes(size.data!) : '–',
@@ -181,7 +185,6 @@ class _FilesDetail extends StatelessWidget {
     await store.prefs.setAutoBackup(on);
     if (on) {
       await store.mixes.snapshotBackup();
-      await store.prefs.setBackupCreatedAt(DateTime.now().toIso8601String());
     }
   }
 
