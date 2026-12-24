@@ -131,9 +131,8 @@ class _InputGroups extends StatelessWidget {
       for (var g = 0; g < count; g++) {
         final name = label(g);
         final number = '${g + 1}';
-        final plain = name == '$title $number' ||
-            name == '$title$number' ||
-            name == '$title group $number';
+        final plain = const ['', ' ', ' group '].any((between) =>
+            name.toLowerCase() == '$title$between$number'.toLowerCase());
         final short = plain ? number : name;
         final observed = value(g);
         numbered &= plain;

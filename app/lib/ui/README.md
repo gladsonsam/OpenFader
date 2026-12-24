@@ -26,6 +26,11 @@ acyclic and avoid accidentally coupling primitives to the whole library.
   toggle on state. `padding: ConsoleButtonPadding.tight/none` for fixed
   slots, `leading`/`trailing` widgets (glyph, drop-down arrow), `alignment`,
   `accent` (also the text colour of `quiet`). Icon-only: `ConsoleIconButton`.
+- What a page is for stays on it, in fixed places. Something set now and then
+  is a `ConsoleLinkRow` (name, value, arrow) that opens a `ConsoleToolPanel`
+  over the page, so nothing under it moves. Nothing opens in place.
+- What is needed rarely: `ConsoleMoreKey`, the three dots at the right end of
+  the first row. One on a surface, with every such action in its menu.
 - One thing on a page: `ConsoleGroup` (a surface with its name, `end` for a
   switch, `children` below). Stack groups with `AppDesign.spaceMd` between
   them. Inside: `ConsoleSlider(headed: true)` for a value, `ConsoleChoiceRow`,
