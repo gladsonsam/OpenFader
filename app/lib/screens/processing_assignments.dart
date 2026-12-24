@@ -653,6 +653,9 @@ class _ProcessingSend extends StatefulWidget {
   /// Where the send is taken from, instead of its level.
   final bool taps;
 
+  /// Only the pan, for a page too narrow to have it beside the level.
+  final bool panOnly;
+
   /// Shared by a list of sends, so that their bars stand in line.
   final double nameWidth;
   final double height;
@@ -665,6 +668,7 @@ class _ProcessingSend extends StatefulWidget {
       this.height = AppDesign.touchTarget,
       this.panRoom = false,
       this.keyRoom = false,
+      this.panOnly = false,
       this.taps = false});
 
   static bool hasTaps(ChannelStore store, ChannelSendVm send) =>
@@ -982,7 +986,7 @@ class _ProcessingSendState extends State<_ProcessingSend> {
 
               return ConsoleSlider(
                       key: ValueKey((rowKey, panField)),
-                      label: 'Pan',
+                      label: widget.panOnly ? send.destName : 'Pan',
                       semanticLabel: '${send.destName} pan',
                       value: pan,
                       min: minPan / 100,
@@ -990,7 +994,7 @@ class _ProcessingSendState extends State<_ProcessingSend> {
                       text: panText(pan),
                       spoken: panText,
                       bar: true,
-                      nameWidth: 0,
+                      nameWidth: widget.panOnly ? widget.nameWidth : 0,
                       pan: true,
                       onFocus: focusPan,
                       onChanged: (v) {
@@ -999,6 +1003,9 @@ class _ProcessingSendState extends State<_ProcessingSend> {
                         focusPan();
                       });
             });
+    if (widget.panOnly) {
+      return SizedBox(height: widget.height, child: pan);
+    }
     final key = mute ?? (linked ? const _LinkedEditIcon() : null);
     return SizedBox(
       height: widget.height,

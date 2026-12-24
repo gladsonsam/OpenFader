@@ -1,7 +1,7 @@
 part of 'channel.dart';
 
 /// What the rows of the Input page open.
-enum _InputPart { source, insert, delay, automix, taps }
+enum _InputPart { source, insert, delay, automix, taps, pans }
 
 class _InputTab extends StatelessWidget {
   final ChannelStore store;
@@ -919,6 +919,28 @@ class _InputTab extends StatelessWidget {
             ),
       ],
     );
+    Widget pans() {
+      final rows = [
+        for (final send in store.sends)
+          if (store.supports('send${send.slot}_pan')) send,
+      ];
+      final names = _namesWidth(context, [for (final row in rows) row.destName]);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final send in rows)
+            _ProcessingSend(
+              store: store,
+              send: send,
+              onFocus: onFocus,
+              nameWidth: names,
+              height: rowHeight,
+              panOnly: true,
+            ),
+        ],
+      );
+    }
+
     switch (part) {
       case _InputPart.source:
         return sourceControls(context);
@@ -930,6 +952,8 @@ class _InputTab extends StatelessWidget {
         return _InputAutomix(store: store, onFocus: onFocus);
       case _InputPart.taps:
         return taps();
+      case _InputPart.pans:
+        return pans();
       case null:
     }
 
@@ -940,6 +964,18 @@ class _InputTab extends StatelessWidget {
           'Send points',
           Icons.alt_route,
           (context) => _open(context, 'Send points', _InputPart.taps),
+        ),
+      );
+    }
+    final panned = store.sends.any(
+      (send) => store.supports('send${send.slot}_pan'),
+    );
+    if (panned && !wide) {
+      more.add(
+        ConsoleMoreAction(
+          'Send pan',
+          Icons.swap_horiz,
+          (context) => _open(context, 'Send pan', _InputPart.pans),
         ),
       );
     }
@@ -1055,9 +1091,7 @@ class _InputTab extends StatelessWidget {
                 onFocus: onFocus,
                 nameWidth: names,
                 height: height,
-                panRoom: rows.any(
-                  (row) => store.supports('send${row.slot}_pan'),
-                ),
+                panRoom: panned && wide,
                 keyRoom: rows.any(
                   (row) =>
                       row.canMute ||
