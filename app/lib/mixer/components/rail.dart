@@ -88,9 +88,21 @@ class _MixerRailState extends State<MixerRail> {
           final groupRows = (groups + groupCols - 1) ~/ groupCols;
           final pageRows = (pages.length + pageCols - 1) ~/ pageCols;
           final outputs = controller.store.busRows;
-          final listMin = headingHeight + rowHeight * 2;
           final sectionsMin = (groups > 0 ? headingHeight + rowHeight : 0) +
               (pages.isNotEmpty ? headingHeight + rowHeight : 0);
+          // Above the pages, the outputs matter more and get half of the rows.
+          // The last one is cut where more follow below.
+          final outputsFirst = layout.sections.indexOf(RailSection.outputs) <
+              layout.sections.indexOf(RailSection.pages);
+          final outputRows = outputs.length +
+              math.max(0, {for (final o in outputs) o.kind}.length - 1);
+          final outputsShown = outputsFirst
+              ? ((box.maxHeight - sectionsMin) / rowHeight / 2)
+                  .floor()
+                  .clamp(2, math.max(2, outputRows))
+              : 2;
+          final listMin = headingHeight +
+              rowHeight * (outputsShown + (outputRows > outputsShown ? .5 : 0));
           final footerRows =
               ((box.maxHeight - listMin - sectionsMin) / rowHeight)
                   .floor()
