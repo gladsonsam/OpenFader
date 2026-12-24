@@ -464,9 +464,11 @@ class LayoutEdit {
 
   List<SavedStrips> get savedStrips => _setup.looksFor(_mixer.mixerScope);
 
-  /// Saves the rows of the chosen types, over [replaced] if there is one.
+  /// Saves the rows of the chosen types, over those in [replaced] if there is
+  /// one. Its other types stay.
   void saveStrips(String name, {SavedStrips? replaced}) {
     final next = SavedStrips(name, {
+      ...?replaced?.strips,
       for (final kind in _kinds) kind: _mixer.stripLayout(kind),
     });
     _apply(
