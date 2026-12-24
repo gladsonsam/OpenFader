@@ -215,8 +215,8 @@ class _PiecesTabState extends State<_PiecesTab> {
         .where(
           (tile) => switch (tile.button?.actions) {
             [final only] =>
-              only.kind == action.kind &&
-                  only.target == action.target &&
+              only.sameControl(action) &&
+                  only.level == action.level &&
                   only.to == action.to,
             _ => false,
           },
@@ -292,8 +292,9 @@ class _PiecesTabState extends State<_PiecesTab> {
         ]),
       for (final group in groups)
         if (!mutes.contains(group)) ...keys(group),
-      if (_setsLevels)
-        ...section('Levels', [
+      ...section('Levels', [
+        for (final action in buttonLevels(controller)) _button(action),
+        if (_setsLevels)
           _Tile(
             label: 'Add a button that sets levels',
             caption: 'Set levels',
@@ -301,7 +302,7 @@ class _PiecesTabState extends State<_PiecesTab> {
             onTap: () => unawaited(_levels()),
             child: const Icon(Icons.playlist_play, size: AppDesign.iconSize),
           ),
-        ]),
+      ]),
     ]);
   }
 

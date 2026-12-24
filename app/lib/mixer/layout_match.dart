@@ -367,10 +367,31 @@ class _Fitter {
             here.titles[key ?? target] ?? step.name,
             to: step.to,
             ask: step.ask,
+            level: step.level,
+            mix: step.mix,
           );
     switch (step.kind) {
       case ButtonKind.mute || ButtonKind.solo:
         return on(_strip(step.target));
+      case ButtonKind.level:
+        final strip = _strip(step.target);
+        final from = step.mix;
+        final mix = from == null ? null : _mix(from);
+        if (strip == null || from != null && mix == null) return null;
+        return strip == step.target && mix == from
+            ? step
+            : ButtonAction(
+                step.kind,
+                strip,
+                [
+                  here.titles[strip] ?? step.name.split(' · ').first,
+                  if (mix != null) here.titles[mix] ?? mix,
+                ].join(' · '),
+                to: step.to,
+                ask: step.ask,
+                level: step.level,
+                mix: mix,
+              );
       case ButtonKind.muteGroup:
         final group = int.tryParse(step.target) ?? -1;
         return group < here.muteGroups ? step : null;
@@ -387,6 +408,7 @@ class _Fitter {
           ButtonKind.scene ||
           ButtonKind.sceneStep ||
           ButtonKind.snapshot ||
+          ButtonKind.recorder ||
           ButtonKind.undo:
         return step;
     }
