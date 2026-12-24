@@ -36,9 +36,14 @@ class RecorderMonitorController extends ChangeNotifier {
   bool _disposed = false;
   String? _actionError;
 
+  /// Told alone while a level moves, so only its slider is built again.
+  final _levels = _Levels();
+  Listenable get levels => _levels;
+
   @override
   void dispose() {
     _disposed = true;
+    _levels.dispose();
     store.removeListener(_syncFromStore);
     super.dispose();
   }
@@ -72,6 +77,13 @@ class RecorderMonitorController extends ChangeNotifier {
     _dirty = true;
     _actionError = null;
     notifyListeners();
+  }
+
+  void _setLevel(void Function(_MonitorConfig config) change) {
+    // The first step also offers the save key and takes an old error away.
+    if (!_dirty || _actionError != null) return _edit(change);
+    change(_config);
+    if (!_disposed) _levels.moved();
   }
 
   void _editAndApply(void Function(_MonitorConfig config) change) {
@@ -157,10 +169,13 @@ class RecorderMonitorController extends ChangeNotifier {
   });
 
   void setGainDb(int index, double value) =>
-      _edit((config) => config.channels[index].gainDb = value);
+      _setLevel((config) => config.channels[index].gainDb = value);
 
   void setPan(int index, double value) =>
-      _edit((config) => config.channels[index].pan = value);
+      _setLevel((config) => config.channels[index].pan = value);
+
+  void _setMasterGainDb(double value) =>
+      _setLevel((config) => config.masterGainDb = value);
 
   Future<void> apply({bool startAfter = false}) async {
     if (_disposed) return;
@@ -216,6 +231,10 @@ class RecorderMonitorController extends ChangeNotifier {
     _actionError = store.error;
     notifyListeners();
   }
+}
+
+class _Levels extends ChangeNotifier {
+  void moved() => notifyListeners();
 }
 
 /// Monitor output tab: output choice, start/stop and master gain. Per-input
@@ -365,13 +384,15 @@ class RecorderMonitorPanel extends StatelessWidget {
         ConsoleGroup(
           title: 'Level',
           children: [
-            MonitorDbSlider(
-              label: 'Gain',
-              value: config.masterGainDb,
-              enabled: !busy,
-              onChanged: (value) =>
-                  controller._edit((config) => config.masterGainDb = value),
-              onChangeEnd: (_) => controller.apply(),
+            ListenableBuilder(
+              listenable: controller.levels,
+              builder: (context, _) => MonitorDbSlider(
+                label: 'Gain',
+                value: controller._config.masterGainDb,
+                enabled: !busy,
+                onChanged: controller._setMasterGainDb,
+                onChangeEnd: (_) => controller.apply(),
+              ),
             ),
             ListenableBuilder(
               listenable: controller.store.live,
