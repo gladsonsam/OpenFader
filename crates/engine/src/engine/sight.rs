@@ -327,6 +327,7 @@ impl Hidden {
                 message,
                 locked_by,
                 ch,
+                ..
             } => {
                 if ch.as_ref().is_some_and(|ch| !shown(ch)) || self.told_in(message) {
                     *message = HIDDEN.into();

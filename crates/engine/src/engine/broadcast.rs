@@ -476,6 +476,7 @@ impl Engine {
             message: format!("strip {ch} locked by {holder}"),
             locked_by: Some(holder.to_string()),
             ch: Some(ch),
+            request_id: None,
         }
     }
 }

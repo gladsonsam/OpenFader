@@ -276,6 +276,7 @@ fn examples() -> Vec<(String, Value)> {
                 message: "strip 0 locked by client-1".to_string(),
                 locked_by: Some("client-1".to_string()),
                 ch: Some(0),
+                request_id: None,
             },
         ),
         (

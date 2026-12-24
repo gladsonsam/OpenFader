@@ -83,6 +83,7 @@ async fn stalled_mailbox_never_drops_control_under_meter_flood() {
             message: "boom".to_string(),
             locked_by: None,
             ch: None,
+            request_id: None,
         }),
     );
     let mut params = Vec::new();

@@ -14,6 +14,7 @@ abstract interface class _AppStoreLibraryContract {
   List<_LibraryQuery> get _libraryQueries;
   void _receiveLibraryRecall(Map<String, dynamic> frame);
   void _receiveLibraryResult(Map<String, dynamic> frame);
+  bool _refuseLibrary(String id, String message);
   void _receiveLibraryDocument(Map<String, dynamic> frame);
   void _checkLibraryQuery(_LibraryQuery query, double now);
   void _pollLibrary(double now);
@@ -373,6 +374,34 @@ mixin _AppStoreLibrary on _AppStoreContext {
     }
     engine.invalidateLocalLibraryStatus(result.revision);
     if (engine.localLibrary == null) refreshLocalLibrary();
+  }
+
+  /// The engine turned the request down before it began.
+  @override
+  bool _refuseLibrary(String id, String message) {
+    final request = _libraryRequests.remove(id);
+    if (request != null) {
+      if (!request.done.isCompleted) {
+        request.done.complete(LocalLibraryCompletion.notDispatched(message));
+      }
+      return true;
+    }
+    final recall = _libraryRecalls.where((r) => r.id == id).firstOrNull;
+    if (recall != null) {
+      _libraryRecalls.remove(recall);
+      if (!recall.done.isCompleted) {
+        recall.done.complete(LocalRecallResult.refused(message));
+      }
+      return true;
+    }
+    if (_libraryDocuments.containsKey(id)) {
+      _failLibraryDocument(id);
+      return true;
+    }
+    final forget = _forgetSavedMixersRequests[id];
+    if (forget == null) return false;
+    _failForgetSavedMixers(forget, message);
+    return true;
   }
 
   void _checkLibraryRecall(_LibraryRecall request, double now) {

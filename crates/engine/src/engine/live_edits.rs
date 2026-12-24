@@ -178,6 +178,7 @@ impl Engine {
                     message: message.into(),
                     locked_by: None,
                     ch: None,
+                    request_id: None,
                 },
             );
         };
@@ -519,6 +520,7 @@ impl Engine {
                 ch,
                 field: field.clone(),
                 uncertain,
+                request_id: cmd.request_id(),
             },
         );
         if let Some(control) = self.group_write_field(cmd).or(ch.zip(field)) {

@@ -24,6 +24,7 @@ abstract interface class _AppStoreDestinationsContract {
   });
   void _pollDestinationEdits(double now);
   void _receiveDestinationResult(Map<String, dynamic> frame);
+  bool _refuseDestination(String id, String message);
 }
 
 mixin _AppStoreDestinations on _AppStoreContext {
@@ -440,6 +441,13 @@ mixin _AppStoreDestinations on _AppStoreContext {
         );
       }
     }
+  }
+
+  @override
+  bool _refuseDestination(String id, String message) {
+    if (!_destinationEdits.containsKey(id)) return false;
+    _finishDestinationEdit(id, message);
+    return true;
   }
 
   @override
