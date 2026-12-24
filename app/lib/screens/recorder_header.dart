@@ -2,45 +2,24 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../mixer/components/toolbar.dart' show MixerBarFrame;
 import '../ui/console.dart';
 
-/// Digit sizes of the timecode well. Recording shows one large counter;
-/// playback keeps a slim one beside the transport keys.
-const double _clockHeroSize = 64;
-const double _clockSlimSize = 30;
-const double _clockHeroHeight = 76;
-const double _clockHeroHeightCompact = 64;
-
-/// Below this window height the hero well gives height back to the tiles.
-const double _shortWindowHeight = 720;
-const double _clockHeroSizeShort = 44;
-const double _clockHeroHeightShort = 52;
 const String _condensed = 'Barlow Condensed';
 
-/// A timecode. It keeps a fixed height and scales its digits down instead of
-/// overflowing a narrow header.
+/// The time in the bar. It keeps its width, whatever it shows.
 class RecorderClockWell extends StatelessWidget {
   const RecorderClockWell({
     super.key,
     required this.text,
-    this.hero = false,
     this.danger = false,
     this.dim = false,
   });
   final String text;
-  final bool hero, danger, dim;
+  final bool danger, dim;
 
-  static bool shortWindow(BuildContext context) =>
-      MediaQuery.sizeOf(context).height < _shortWindowHeight;
-
-  /// Painted height for the current density.
-  static double heightOf(BuildContext context, bool hero) => !hero
-      ? ConsoleKeySize.regular.height
-      : shortWindow(context)
-      ? _clockHeroHeightShort
-      : ConsoleDensity.of(context).largeTargets
-      ? _clockHeroHeight
-      : _clockHeroHeightCompact;
+  static const _digits = 30.0;
+  static const _width = 92.0;
 
   @override
   Widget build(BuildContext context) {
@@ -53,10 +32,8 @@ class RecorderClockWell extends StatelessWidget {
     return Semantics(
       label: 'Time $text',
       excludeSemantics: true,
-      child: Container(
-        height: heightOf(context, hero),
-        padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
-        alignment: Alignment.center,
+      child: SizedBox(
+        width: _width,
         child: FittedBox(
           fit: BoxFit.scaleDown,
           child: Text(
@@ -65,11 +42,7 @@ class RecorderClockWell extends StatelessWidget {
             style: AppDesign.text(
               color: color,
               family: _condensed,
-              size: !hero
-                  ? _clockSlimSize
-                  : shortWindow(context)
-                  ? _clockHeroSizeShort
-                  : _clockHeroSize,
+              size: _digits,
               weight: FontWeight.w600,
               height: 1,
               features: const [FontFeature.tabularFigures()],
@@ -191,28 +164,131 @@ class RecorderKey extends StatelessWidget {
   }
 }
 
-/// The keys of the page and the surfaces above the tracks.
-class RecorderHeader extends StatelessWidget {
-  const RecorderHeader({super.key, required this.children});
+/// Recording or playback, side by side in one frame.
+class RecorderModes extends StatelessWidget {
+  const RecorderModes({super.key, required this.children});
   final List<Widget> children;
 
   @override
-  Widget build(BuildContext context) => ConsoleFocusArea(
-    place: ConsoleAreaPlace.bar,
-    child: Padding(
-      padding: const EdgeInsets.fromLTRB(
-        AppDesign.spaceMd,
-        AppDesign.spaceMd,
-        AppDesign.spaceMd,
-        0,
+  Widget build(BuildContext context) {
+    final p = ConsolePalette.of(context);
+    return Container(
+      height: AppDesign.touchTarget,
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(color: p.panel, borderRadius: AppDesign.radius),
+      foregroundDecoration: BoxDecoration(
+        borderRadius: AppDesign.radius,
+        border: Border.all(color: p.line),
       ),
-      child: Column(
+      child: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: AppDesign.spaceMd,
-        children: children,
+        children: [for (final child in children) Expanded(child: child)],
+      ),
+    );
+  }
+}
+
+class RecorderMode extends StatelessWidget {
+  const RecorderMode({
+    super.key,
+    required this.label,
+    required this.selected,
+    required this.onPressed,
+    this.unavailableReason,
+  });
+  final String label;
+  final bool selected;
+  final VoidCallback? onPressed;
+  final String? unavailableReason;
+
+  @override
+  Widget build(BuildContext context) => MergeSemantics(
+    child: Semantics(
+      selected: selected,
+      child: ConsoleKey(
+        label: label,
+        section: true,
+        on: selected,
+        outlined: true,
+        height: AppDesign.touchTarget,
+        horizontalPadding: AppDesign.spaceXs,
+        onPressed: onPressed,
+        unavailableReason: unavailableReason,
       ),
     ),
   );
+}
+
+/// The bar of the page: as on every page the logo, a field and keys. In the
+/// field are the time and the take.
+class RecorderHeader extends StatelessWidget {
+  const RecorderHeader({
+    super.key,
+    required this.onMixer,
+    required this.clock,
+    required this.title,
+    this.device,
+    required this.keys,
+    this.under = const [],
+  });
+  final VoidCallback onMixer;
+  final Widget clock, title;
+
+  /// At the end of the field.
+  final Widget? device;
+  final List<Widget> keys;
+
+  /// A second row, where one has no room for all.
+  final List<Widget> under;
+
+  /// Inside the lines of the field.
+  static const fieldHeight = AppDesign.touchTarget - 2;
+
+  /// The field does not grow, so its two lines hardly do.
+  static const _largestText = 1.15;
+
+  @override
+  Widget build(BuildContext context) {
+    final compact =
+        MediaQuery.sizeOf(context).width < AppDesign.compactToolbarBreakpoint;
+    return ConsoleFocusArea(
+      place: ConsoleAreaPlace.bar,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          MixerBarFrame(
+            compact: compact,
+            onHome: onMixer,
+            homeLabel: 'Mixer',
+            homeStays: true,
+            readout: MediaQuery.withClampedTextScaling(
+              maxScaleFactor: _largestText,
+              child: Row(
+                spacing: AppDesign.spaceMd,
+                children: [
+                  clock,
+                  Expanded(child: title),
+                  ?device,
+                ],
+              ),
+            ),
+            actions: keys,
+          ),
+          if (under.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                AppDesign.spaceMd,
+                AppDesign.spaceSm,
+                AppDesign.spaceMd,
+                0,
+              ),
+              child: Row(spacing: AppDesign.spaceSm, children: under),
+            ),
+        ],
+      ),
+    );
+  }
 }
 
 /// One surface of the recorder with the usual space around what is in it.
