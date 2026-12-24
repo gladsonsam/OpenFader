@@ -23,6 +23,9 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
   LocalRecallNotice? _recallNotice;
   Object? _noticeOwner;
 
+  /// The mixer that the notice is about.
+  ({String driver, String address})? _noticeOn;
+
   /// The last scene of each show that was recalled here, and its place, for
   /// when it is no longer in the show. Another mixer starts again.
   final _reached = <String, ({String name, int index})>{};
@@ -121,8 +124,20 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
   }
 
   @override
-  LocalRecallNotice? get recallNotice =>
-      _noticeOwner == _mixer ? _recallNotice : null;
+  LocalRecallNotice? get recallNotice {
+    final notice = _recallNotice;
+    if (notice == null || _noticeOwner == _mixer) return notice;
+    // What went wrong is still true when the connection is back.
+    return notice.warning && !notice.pending && _noticeStillFits ? notice : null;
+  }
+
+  bool get _noticeStillFits {
+    final on = _noticeOn;
+    if (on == null || on.driver.isEmpty) return false;
+    if (!engine.connected || engine.driver.isEmpty) return true;
+    return engine.driver == on.driver &&
+        (engine.linkIp.isEmpty || on.address.isEmpty || engine.linkIp == on.address);
+  }
 
   @override
   void dismissRecallNotice() {
@@ -150,6 +165,10 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
   /// well. What went wrong stays until it is closed.
   void _tell(String message, {bool warning = true}) {
     _noticeEnd?.cancel();
+    // The outcome of a recall is about the mixer where it began.
+    if (_recallNotice?.pending != true) {
+      _noticeOn = (driver: engine.driver, address: engine.linkIp);
+    }
     _noticeOwner = _mixer;
     _recallNotice = (text: message, pending: false, warning: warning);
     if (!warning) {
@@ -251,6 +270,7 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
     _pendingContext = _context;
     _noticeEnd?.cancel();
     _noticeOwner = _mixer;
+    _noticeOn = (driver: engine.driver, address: engine.linkIp);
     _recallNotice = (text: 'Recalling $target…', pending: true, warning: false);
     notifyListeners();
     try {
