@@ -794,6 +794,108 @@ class ShellRecorderStore extends RecorderStore {
           16, (_) => _random.nextInt(256).toRadixString(16).padLeft(2, '0'))
       .join();
 
+  /// The marks of the takes that were shown, for the revision that was asked
+  /// for and the one that came, and how often that failed.
+  final Map<
+    String,
+    ({List<RecorderMarker> list, Object? asked, Object? revision, int failed})
+  > _markers = {};
+  final _readingMarkers = <String>{}, _changedMarkers = <String>{};
+
+  @override
+  List<RecorderMarker> markersOf(String? takeId) =>
+      hasMarkers ? _markers[takeId]?.list ?? const [] : const [];
+
+  bool _markersStale(String takeId) {
+    final revisions = _state['markers'];
+    final revision = revisions is Map ? revisions[takeId] : null;
+    if (revision == null) return false;
+    final known = _markers[takeId];
+    return known == null ||
+        revision != known.asked && revision != known.revision ||
+        known.failed > 0 && known.failed < 3;
+  }
+
+  @override
+  Future<void> readMarkers(String takeId) async {
+    if (_disposed ||
+        !_connected ||
+        !_markersStale(takeId) && !_changedMarkers.contains(takeId) ||
+        !_readingMarkers.add(takeId)) {
+      return;
+    }
+    Object? asked;
+    try {
+      do {
+        _changedMarkers.remove(takeId);
+        asked = (_state['markers'] as Map?)?[takeId];
+        final result = await _request('command', body: {
+          'request_id': _requestId(),
+          'action': 'list_markers',
+          'args': {'take_id': takeId},
+        });
+        if (_disposed) return;
+        if (result['ok'] != true || result['markers'] is! List) {
+          throw StateError('${result['error']}');
+        }
+        _markers[takeId] = (
+          list: [
+            for (final marker in _list(result['markers']))
+              if ((marker['id'], marker['frame'])
+                  case (final String id, final num frame))
+                RecorderMarker(
+                  id: id,
+                  frame: frame.toInt(),
+                  label: '${marker['label'] ?? ''}'.trim(),
+                ),
+          ],
+          asked: asked,
+          revision: result['revision'],
+          failed: 0,
+        );
+        _notify();
+      } while (_changedMarkers.contains(takeId) || _markersStale(takeId));
+    } catch (e) {
+      debugPrint('Recorder markers could not be read: $e');
+      final known = _markers[takeId];
+      _markers[takeId] = (
+        list: known?.list ?? const [],
+        asked: asked,
+        revision: known?.revision,
+        failed: asked == known?.asked ? (known?.failed ?? 0) + 1 : 1,
+      );
+    } finally {
+      _readingMarkers.remove(takeId);
+    }
+  }
+
+  @override
+  Future<String?> changeMarkers(
+      String action, Map<String, dynamic> args) async {
+    if (!canOperate || _disposed) return recorderViewOnly;
+    final takeId = '${args['take_id']}';
+    try {
+      final result = await _request('command', body: {
+        'request_id': _requestId(),
+        'action': action,
+        'args': args,
+      });
+      if (result['ok'] != true) throw StateError('${result['error']}');
+    } catch (e) {
+      debugPrint('Recorder command $action failed: $e');
+      return switch (e) {
+        TimeoutException() => 'The recorder took too long. Try again.',
+        IOException() =>
+          'The connection to the recorder computer was lost. Try again.',
+        _ => recorderError(e, action),
+      };
+    }
+    // A stopped recorder tells its state only now and then.
+    _changedMarkers.add(takeId);
+    await readMarkers(takeId);
+    return null;
+  }
+
   final Map<String, Map<String, dynamic>> _waveformCache = {};
   @override
   Future<Map<String, dynamic>> waveform(

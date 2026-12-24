@@ -32,6 +32,17 @@ import 'recorder_takes.dart';
 
 part 'recorder_snapshot.dart';
 
+/// A place in a take, such as the start of a song. The [label] can be empty.
+class RecorderMarker {
+  const RecorderMarker({
+    required this.id,
+    required this.frame,
+    required this.label,
+  });
+  final String id, label;
+  final int frame;
+}
+
 /// Recorder data and commands are supplied by the shell's host adapter.
 abstract class RecorderStore extends ChangeNotifier {
   bool get canAdminRemote;
@@ -65,6 +76,19 @@ abstract class RecorderStore extends ChangeNotifier {
 
   /// Takes whose marked part does not repeat now.
   final Set<String> rangesOff = {};
+
+  /// Whether the recorder keeps markers.
+  bool get hasMarkers => state['markers'] is Map;
+
+  /// Of a take, in order, as they were read last.
+  List<RecorderMarker> markersOf(String? takeId);
+
+  /// Reads them if the recorder tells of a change.
+  Future<void> readMarkers(String takeId);
+
+  /// Adds, renames or deletes one, beside whatever else the recorder does. Null
+  /// when it is done, and why not otherwise.
+  Future<String?> changeMarkers(String action, Map<String, dynamic> args);
   Map<String, dynamic> get state;
 
   /// Fires when only levels and positions in [state] moved. The store itself
