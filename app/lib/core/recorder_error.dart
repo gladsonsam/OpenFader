@@ -21,6 +21,10 @@ String recorderError(Object? error, String action) {
     RegExp(r'^capture failed: (capture \w+( at \w+)?: )?'),
     '',
   );
+  // Two people can press Record at the same time.
+  if (action == 'start_recording' && low.contains('capture active')) {
+    return 'Another recording has just begun.';
+  }
   final plain = plainError(said, fallback: '');
   if (said.isNotEmpty && plain == said) return said;
   for (final (words, reason) in _reasons) {
@@ -32,8 +36,26 @@ String recorderError(Object? error, String action) {
   if (action == 'import_take' && has(const ['no such file', 'os error 2)'])) {
     return 'That folder holds no take.';
   }
+  if (_onTake.contains(action) &&
+      has(const ['no such file', 'os error 2)', 'os error 3)'])) {
+    return 'The files of this take are gone.';
+  }
   return plain.isEmpty ? _failed(action) : plain;
 }
+
+/// Commands that need only the files of a take, no audio interface.
+const _onTake = {
+  'export_take',
+  'delete_take',
+  'rename_take',
+  'annotate',
+  'rename_marker',
+  'move_marker',
+  'delete_marker',
+  'restore_marker',
+  'recover_take',
+  'set_take_gain',
+};
 
 /// What the recorder says about its setup, in words that need no knowledge of
 /// how it works. Null for no reason, [fallback] for one that says nothing here.
@@ -298,6 +320,10 @@ const _reasons = [
     'The interface does not run at the sample rate of the take.',
   ),
   (
+    ['select the interface again'],
+    'The interface changed its setup. Tap Refresh, then choose it again.',
+  ),
+  (
     ['does not support capture', 'non-pcm', 'invalid device sample rate'],
     'This interface cannot record at its sample rate.',
   ),
@@ -322,7 +348,11 @@ const _reasons = [
     'That folder holds no take of OpenFader.',
   ),
   (
-    ['wav pcm format', 'riff', 'rf64', 'wav '],
+    ['unsupported wav pcm'],
+    'Only WAV files with 16, 24 or 32-bit PCM can be imported.',
+  ),
+  (
+    ['riff', 'rf64', 'wav '],
     'That file is not a complete WAV file.',
   ),
   (

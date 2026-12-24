@@ -34,6 +34,7 @@ import '../core/routing_access.dart';
 import '../core/scene_file.dart';
 import '../core/setup_action.dart';
 import '../core/stored_lan.dart';
+import '../core/steady_clock.dart';
 import '../settings/mixer_scopes.dart';
 import '../settings/prefs.dart';
 import '../settings/monitor_presets.dart';
@@ -369,7 +370,7 @@ class AppStore extends _AppStoreContext
   }
 
   @override
-  double _nowMs() => DateTime.now().microsecondsSinceEpoch / 1000.0;
+  double _nowMs() => steadyNow().microsecondsSinceEpoch / 1000.0;
 
   @override
   void dispose() {

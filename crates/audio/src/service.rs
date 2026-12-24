@@ -1185,8 +1185,9 @@ impl RecorderService {
     pub fn takes(&self) -> io::Result<Vec<(String, TakeManifest)>> {
         let mut out = Vec::new();
         for e in fs::read_dir(&self.root)? {
-            let e = e?;
-            if e.file_type()?.is_dir() {
+            // One that is just being removed does not hide the others.
+            let Ok(e) = e else { continue };
+            if e.file_type().is_ok_and(|kind| kind.is_dir()) {
                 if let Ok(m) = read_manifest(e.path()) {
                     out.push((e.file_name().to_string_lossy().into_owned(), m));
                 }

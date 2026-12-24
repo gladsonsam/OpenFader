@@ -14,7 +14,15 @@ import 'native_library_store.dart';
 class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary implements ScenesStore {
   ShellScenesStore(super.app) {
     app.addListener(_settle);
+    app.onRecallEnded = (scene, muted) {
+      // The own recall tells about itself.
+      if (_recallNotice?.pending == true) return;
+      _tell('The recall of $scene stopped${_muted(muted)} · Check levels and routing.');
+    };
   }
+
+  String _muted(List<int> strips) =>
+      strips.isEmpty ? '' : ' · Still muted: ${_names(strips)}';
 
   String? _show;
   bool _busy = false;
@@ -311,7 +319,8 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
           LocalRecallStatus.success =>
             '$target · Recall sent$missed$kept$locks$skipped',
           LocalRecallStatus.refused => 'Not recalled · ${result.message}',
-          LocalRecallStatus.partial => 'Partial recall · Check levels and routing.',
+          LocalRecallStatus.partial =>
+            'Partial recall${_muted(result.missed)} · Check levels and routing.',
           LocalRecallStatus.unconfirmed => 'Recall unconfirmed · Check the mixer.',
         }, warning: result.status != LocalRecallStatus.success ||
             result.overrides > 0 || result.skipped.isNotEmpty ||
@@ -437,6 +446,7 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
     _noticeEnd?.cancel();
     app.cancelLocalLibraryOperations(this, 'The scenes screen was closed.');
     app.removeListener(_settle);
+    app.onRecallEnded = null;
     super.dispose();
   }
 

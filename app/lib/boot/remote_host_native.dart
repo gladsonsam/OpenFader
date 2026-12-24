@@ -371,6 +371,11 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
         throw StateError(
             'Too many attempts. Wait a moment before trying again.');
       }
+      if (response.statusCode == 404 && path == '/device') {
+        // From before devices stayed joined.
+        throw StateError(
+            'Update OpenFader on the computer, or join with a new code.');
+      }
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw HttpException(
             'The computer returned HTTP ${response.statusCode}: $text');

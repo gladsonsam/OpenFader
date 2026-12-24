@@ -2186,7 +2186,9 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
     },
-    /// Unicast, tied to one reviewed library target and mixer session.
+    /// Unicast, tied to one reviewed library target and mixer session. The
+    /// others get it too when the recall ended half way and its client is gone
+    /// or may not recall any more.
     LocalLibraryRecallResult {
         request_id: String,
         driver: String,
@@ -2201,7 +2203,8 @@ pub enum Event {
         /// Levels that somebody moved on their way. They stay there.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         kept_levels: Option<u16>,
-        /// Strips whose level or mute is not the saved one after the recall.
+        /// Strips whose level or mute is not the saved one after the recall. When
+        /// it ended half way, the ones that it was to open and that are muted.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         missed: Vec<u16>,
         /// The mixer did not answer when the levels were read back.

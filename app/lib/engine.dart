@@ -11,6 +11,7 @@ import 'core/mixer_check.dart';
 import 'core/monitor_page.dart';
 import 'core/plain_key.dart';
 import 'core/provider_diagnostics.dart';
+import 'core/steady_clock.dart';
 
 import 'core/output_meters.dart';
 import 'core/local_library.dart';
@@ -234,7 +235,7 @@ class AudioSpectrumFrame {
   static const maxBins = 1024;
   static const expiry = Duration(milliseconds: 1500);
   bool get isShared => ch == null || position == 'shared';
-  bool get isFresh => DateTime.now().difference(receivedAt) < expiry;
+  bool get isFresh => steadyNow().difference(receivedAt) < expiry;
 
   /// Provider human text supplies the source name; no selector mapping here.
   String get label {
@@ -292,7 +293,7 @@ class AudioSpectrumFrame {
         source: source.trim(),
         position: position,
         epoch: epoch,
-        receivedAt: DateTime.now());
+        receivedAt: steadyNow());
   }
 }
 
@@ -864,7 +865,7 @@ class EngineState {
   /// scanning the topology and allocating a mono OutputMeterVm for every strip.
   List<double> stripMeterPeaks() {
     final targets = _outputMeterTargetSet;
-    final now = connected && targets.isNotEmpty ? DateTime.now() : null;
+    final now = connected && targets.isNotEmpty ? steadyNow() : null;
     final peaks = List<double>.filled(strips.length, double.nan);
     for (var i = 0; i < strips.length; i++) {
       if (now != null && targets.contains(strips[i].key)) {
@@ -1088,7 +1089,7 @@ class EngineState {
     final at = _automixGainAt[ch];
     if (!connected ||
         at == null ||
-        DateTime.now().difference(at).inMilliseconds >= 500) {
+        steadyNow().difference(at).inMilliseconds >= 500) {
       return null;
     }
     return automixGain[ch];
@@ -1206,8 +1207,11 @@ class EngineState {
   /// How many effect slots the mixer has.
   int fxSlotCount = 0;
 
+  /// A host from before it told its version. It has no optional functions.
+  bool _oldHost = false;
+
   /// Whether the mixer has this optional function. What it lacks is not shown.
-  bool offers(String function) => functions?.contains(function) ?? true;
+  bool offers(String function) => functions?.contains(function) ?? !_oldHost;
   final Map<int, Set<String>> knownValues = {};
 
   bool valueKnown(int ch, String field) =>
@@ -1717,6 +1721,7 @@ class EngineState {
       case 'hello':
         hellos++;
         if (e['version'] case final String version) engineVersion = version;
+        _oldHost = engineVersion.isEmpty;
         // The full catalogue and any private policy precede this ack on
         // the host's ordered control lane, including on a legacy host.
         if (!_waitingForHello || !_hostStateSeen || !capsReady ||
@@ -2124,7 +2129,7 @@ class EngineState {
         final a = e['db'];
         if (a is num && a.isFinite) {
           automixGain[ch] = a.toDouble();
-          _automixGainAt[ch] = DateTime.now();
+          _automixGainAt[ch] = steadyNow();
         } else {
           automixGain.remove(ch);
           _automixGainAt.remove(ch);
@@ -2134,7 +2139,7 @@ class EngineState {
         if (e['epoch'] is! int || e['epoch'] != _syncEpoch) return false;
         automixGain.clear();
         _automixGainAt.clear();
-        final now = DateTime.now();
+        final now = steadyNow();
         for (final row in e['rows'] as List? ?? const []) {
           if (row case [final int ch, final num db]
               when ch >= 0 && db.isFinite) {
@@ -2489,7 +2494,10 @@ class EngineState {
         if (message?.startsWith('Connection command superseded') == true) {
           return false;
         }
-        error = message ?? error;
+        // Only a host that is older than this app does not know a command.
+        error = message?.startsWith('unknown cmd') == true
+            ? 'Update OpenFader on the computer to use this.'
+            : message ?? error;
         return true;
       default:
         return false;

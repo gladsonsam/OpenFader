@@ -7,6 +7,7 @@ import 'package:qr/qr.dart';
 
 import '../core/join_host.dart';
 import '../core/remote_access.dart';
+import '../core/steady_clock.dart';
 import '../mixer/components/toolbar.dart' show MixerBarFrame;
 import '../mixer/design.dart' show mixerType;
 import '../ui/console.dart';
@@ -640,7 +641,7 @@ class _CodeLine extends StatelessWidget {
         : '${link.name} · ${link.hosts.first}';
     final gone = since == null
         ? 1.0
-        : DateTime.now().difference(since).inMilliseconds /
+        : steadyNow().difference(since).inMilliseconds /
               store.lifetime.inMilliseconds;
     return SizedBox(
       height: height,
@@ -759,7 +760,7 @@ class _Joined extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
     // Less when the page is built again, as when the device turns.
-    final left = _shown - DateTime.now().difference(at);
+    final left = _shown - steadyNow().difference(at);
     if (left <= Duration.zero) return const SizedBox();
     return IgnorePointer(
       child: TweenAnimationBuilder<double>(

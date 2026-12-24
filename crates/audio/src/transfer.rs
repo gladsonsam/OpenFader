@@ -251,13 +251,24 @@ fn commit_dir(stage: &Path, dest: &Path) -> io::Result<()> {
     #[cfg(target_os = "macos")]
     let result = unsafe { libc::renamex_np(src.as_ptr(), dst.as_ptr(), libc::RENAME_EXCL) };
     if result == 0 {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error()).export_at(
-            &format!("publish export directory from '{}'", stage.display()),
-            dest,
-        )
+        return Ok(());
     }
+    let error = io::Error::last_os_error();
+    // Not every disk can refuse to replace something in the same step.
+    let error = match error.raw_os_error() {
+        Some(libc::EINVAL | libc::ENOSYS | libc::ENOTSUP) => {
+            no_target(dest)?;
+            match fs::rename(stage, dest) {
+                Ok(()) => return Ok(()),
+                Err(error) => error,
+            }
+        }
+        _ => error,
+    };
+    Err(error).export_at(
+        &format!("publish export directory from '{}'", stage.display()),
+        dest,
+    )
 }
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn commit_dir(stage: &Path, dest: &Path) -> io::Result<()> {
@@ -268,13 +279,16 @@ fn commit_dir(stage: &Path, dest: &Path) -> io::Result<()> {
     )
 }
 fn commit_file(stage: &Path, dest: &Path) -> io::Result<()> {
-    fs::hard_link(stage, dest).export_at(
-        &format!(
-            "publish export file without overwrite from '{}'",
-            stage.display()
-        ),
-        dest,
-    )?;
+    if let Err(error) = fs::hard_link(stage, dest) {
+        // Many external disks know no links. This also refuses what exists.
+        no_target(dest)?;
+        return fs::rename(stage, dest)
+            .map_err(|_| error)
+            .export_at(
+                &format!("publish export file from '{}'", stage.display()),
+                dest,
+            );
+    }
     fs::remove_file(stage).export_at("remove published export staging link", stage)
 }
 
@@ -552,6 +566,7 @@ pub fn copy_take(source: &Path, destination: &Path) -> io::Result<TakeManifest> 
             output.write_all(&block[..n])?;
             advance(n as u64)?;
         }
+        output.sync_all()?;
     }
     crate::annotations::copy_sidecars(source, &staged)?;
     publish(&staged, &m)?;

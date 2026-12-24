@@ -207,6 +207,9 @@ struct Client {
     /// When it was last connected, in seconds since 1970.
     seen: Option<u64>,
     active: tokio::sync::watch::Sender<bool>,
+    /// Dropped when its rights are limited or it is sent away. What it asked for
+    /// may still run then, although its connection is gone.
+    rights: tokio::sync::watch::Sender<()>,
 }
 
 impl Client {
@@ -227,6 +230,7 @@ impl Client {
             actors: Default::default(),
             seen: None,
             active: tokio::sync::watch::channel(true).0,
+            rights: tokio::sync::watch::channel(()).0,
         }
     }
     /// Whether it is the client that [keeper] has [token] of.
@@ -279,6 +283,8 @@ pub struct RemoteAccess {
     password_file: Option<std::path::PathBuf>,
     access_marker: Option<std::path::PathBuf>,
     devices_file: Option<std::path::PathBuf>,
+    /// The last write of the devices file failed.
+    unsaved: std::sync::atomic::AtomicBool,
 }
 
 fn random_hex(bytes: usize) -> anyhow::Result<String> {
@@ -318,6 +324,7 @@ impl RemoteAccess {
             password_file: None,
             access_marker: None,
             devices_file: None,
+            unsaved: Default::default(),
         })
     }
     pub fn with_password_file(mut self, path: std::path::PathBuf) -> anyhow::Result<Self> {
