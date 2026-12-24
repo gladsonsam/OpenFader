@@ -393,6 +393,10 @@ mixin _AppStoreLocalGroups
     if (!mayShareGroups) {
       throw const LocalGroupException('You may not change shared groups');
     }
+    // One that somebody else took away since it was shown does not come back.
+    if (share && _sharedSeen != null && _shared?.revision != _sharedSeen) {
+      throw _groupsChanged;
+    }
     if (_localSaving || _localRequest != null || _localReceipt != null) {
       throw const LocalGroupException('Finish the current group');
     }
