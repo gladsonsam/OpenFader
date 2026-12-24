@@ -1467,9 +1467,10 @@ impl Engine {
         fade.presses.copied();
         let waiting = fade.waiting(&strips).await.map_err(surface::incomplete)?;
         Box::pin(set_params(Part::Quieter)).await;
+        // The clients hear of these also when the rest of the recall fails.
+        collect_echoes(out);
         let refused = failure.lock().unwrap().take();
         if let Some(error) = refused {
-            collect_echoes(out);
             return Err(error);
         }
         // A main level that does not fade with the strips is set at the end.
