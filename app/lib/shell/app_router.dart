@@ -438,9 +438,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _conn.addListener(_followView);
     _conn.loadProgress.addListener(_updateViewNote);
     _views.absentKeys = _absentKeys;
-    BrowserPlace.instance?.onAsked = (place) {
-      if (mounted && !_showStart && !_choosingRole) _openPlace(place);
-    };
+    BrowserPlace.instance?.onAsked = _openAsked;
     _restartLoop();
     _tick();
     // Auto-reconnect stays off unless the preference enables it.
@@ -1742,9 +1740,15 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     }
   }
 
+  void _openAsked(String place) {
+    if (mounted && !_showStart && !_choosingRole) _openPlace(place);
+  }
+
   @override
   void dispose() {
     ScreenAwake.instance.use(this, false);
+    final browser = BrowserPlace.instance;
+    if (browser?.onAsked == _openAsked) browser?.onAsked = null;
     widget.desktop?.detach(this);
     widget.store.removeListener(_updateDesktopStatus);
     _recorder.removeListener(_updateDesktopStatus);
