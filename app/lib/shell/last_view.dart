@@ -10,6 +10,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart' show WidgetsBinding;
 
+import '../core/output_geq.dart';
 import '../core/timings.dart';
 import '../engine.dart';
 import '../mixer/controller.dart';
@@ -195,7 +196,9 @@ class LastViewRecorder {
         ...frame,
         'controls': [
           for (final control in controls)
-            if (control is Map && !_unseen.contains(control['surface']))
+            if (control is Map &&
+                !_unseen.contains(control['surface']) &&
+                !isOutputGeqBand(control['surface'], control['id']))
               control,
         ],
       };
