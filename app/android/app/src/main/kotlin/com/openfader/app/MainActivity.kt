@@ -1,6 +1,7 @@
 package com.openfader.app
 
 import android.content.Context
+import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
@@ -23,6 +24,13 @@ class MainActivity : FlutterActivity() {
     private var localWatch: ConnectivityManager.NetworkCallback? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Android hands over the join link of the first start again when it
+        // restores the app or opens it from the recent apps.
+        val again = savedInstanceState != null ||
+            intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        if (again && intent.action == Intent.ACTION_VIEW) {
+            intent = Intent(this, MainActivity::class.java)
+        }
         super.onCreate(savedInstanceState)
         // The first frame of the app follows the start screen without a fade.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {

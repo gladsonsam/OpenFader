@@ -2118,6 +2118,7 @@ pub async fn run_with_full(
             }
         }
     });
+    let _awake = awake::watch(&state.engine, &remote);
     let app = app.with_state(state.clone());
 
     eprintln!("openfader-serve: listening on http://{local} (ws://{local}/ws)");

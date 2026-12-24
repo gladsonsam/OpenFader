@@ -122,6 +122,17 @@ impl Engine {
         }
     }
 
+    /// Whether a mixer is in use, also while its connection comes back.
+    pub fn uses_mixer(&self) -> bool {
+        {
+            let link = self.link.read().unwrap();
+            if link.offline || !matches!(link.state.as_str(), "connected" | "reconnecting") {
+                return false;
+            }
+        }
+        self.active_drv().is_hardware()
+    }
+
     // A provider may retire its old socket before a replacement succeeds.
     // Do not resurrect that cached link without a fresh control response.
     fn interrupted_link(&self) -> Option<LinkState> {

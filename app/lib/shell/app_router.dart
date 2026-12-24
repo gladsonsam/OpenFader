@@ -581,18 +581,38 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             transport == 'playing' ||
             transport == 'paused';
         final soundcheck = state['input_mode'] == 'soundcheck';
+        final devices = await _recorder.devicesHere();
+        final lose = switch (devices) {
+          0 => '',
+          1 => 'One other device loses the mixer.',
+          _ => '$devices other devices lose the mixer.',
+        };
+        if (!mounted) return false;
+        if (!needsStop && !soundcheck && devices > 0) {
+          final confirmed = await showConsoleConfirmation(
+            context,
+            title: 'Quit OpenFader?',
+            message: lose,
+            confirmLabel: 'Quit',
+            danger: true,
+          );
+          if (!confirmed || !mounted) return false;
+        }
         if (needsStop || soundcheck) {
-          if (!mounted) return false;
           final confirmed = await showConsoleConfirmation(
             context,
             title: transport == 'recording'
                 ? 'Stop recording and quit?'
                 : 'Stop playback and quit?',
-            message: transport == 'recording'
-                ? 'The recording ends and the take is saved.'
-                : state['listening'] == true
-                ? 'The take stops playing.'
-                : 'The take stops playing and the mixer returns to its live inputs.',
+            message: [
+              if (transport == 'recording')
+                'The recording ends and the take is saved.'
+              else if (state['listening'] == true)
+                'The take stops playing.'
+              else
+                'The take stops playing and the mixer returns to its live inputs.',
+              if (devices > 0) lose,
+            ].join(' '),
             confirmLabel: 'Stop and quit',
             danger: true,
           );
