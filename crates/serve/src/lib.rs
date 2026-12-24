@@ -1229,13 +1229,15 @@ fn pack_peaks(peaks: &[[f32; 2]]) -> String {
     text
 }
 /// Run blocking take analysis on a bounded worker pool; `kind` names the
-/// worker in the busy and failure replies.
+/// worker in the busy and failure replies. Several devices that open a take at
+/// once wait for each other, for less time than the app waits.
 async fn take_worker<T: Send + 'static, E: std::fmt::Display + Send + 'static>(
     limit: &'static tokio::sync::Semaphore,
     kind: &str,
     work: impl FnOnce() -> Result<T, E> + Send + 'static,
 ) -> Result<T, (StatusCode, Json<serde_json::Value>)> {
-    let Ok(permit) = limit.try_acquire() else {
+    let turn = tokio::time::timeout(Duration::from_secs(2), limit.acquire()).await;
+    let Ok(Ok(permit)) = turn else {
         return Err(error_reply(
             StatusCode::SERVICE_UNAVAILABLE,
             format!("{kind} workers busy"),
@@ -1719,8 +1721,13 @@ async fn remote_connect_info(
 /// Set for each connection by the listener that took it.
 type Peer = axum::Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>;
 
+/// How long a sign-in waits for its turn before it is turned away. The app gives
+/// up after four seconds.
+const TURN: Duration = Duration::from_millis(2500);
+
 /// Checks a password away from the tasks that serve the connections. [kept] is
-/// what the client has from its last sign-in, or empty.
+/// what the client has from its last sign-in, or empty. Several devices can
+/// share one address, so a short wait of that address passes unnoticed.
 async fn sign_in(
     remote: Arc<RemoteHost>,
     peer: Option<Peer>,
@@ -1728,16 +1735,28 @@ async fn sign_in(
     kept: Option<(remote_access::Keeper, String)>,
 ) -> Result<anyhow::Result<remote_access::ClientCredential>, tokio::task::JoinError> {
     let address = peer.map(|peer| peer.0 .0.ip().to_canonical());
-    tokio::task::spawn_blocking(move || {
-        remote.access.connect_from(
-            address,
-            body["password"].as_str().unwrap_or(""),
-            body["device"].as_str(),
-            kept.as_ref()
-                .map(|(keeper, token)| (*keeper, token.as_str())),
-        )
-    })
-    .await
+    let asked = Arc::new((body, kept));
+    let began = Instant::now();
+    loop {
+        let (remote, asked) = (remote.clone(), asked.clone());
+        let result = tokio::task::spawn_blocking(move || {
+            let (body, kept) = &*asked;
+            remote.access.connect_from(
+                address,
+                body["password"].as_str().unwrap_or(""),
+                body["device"].as_str(),
+                kept.as_ref()
+                    .map(|(keeper, token)| (*keeper, token.as_str())),
+            )
+        })
+        .await?;
+        match result {
+            Err(e) if e.to_string() == "retry later" && began.elapsed() < TURN => {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            result => return Ok(result),
+        }
+    }
 }
 async fn remote_connect(
     AxumState(app): AxumState<AppState>,

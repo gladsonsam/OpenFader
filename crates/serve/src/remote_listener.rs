@@ -15,7 +15,7 @@ use std::{
     pin::Pin,
     sync::{Arc, Mutex},
     task::{Context, Poll},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::{
     io::{AsyncRead, AsyncWrite, ReadBuf},
@@ -30,7 +30,15 @@ use tokio_rustls::{
     TlsAcceptor,
 };
 
-type Sockets = Arc<Mutex<HashMap<u64, (IpAddr, std::net::TcpStream)>>>;
+type Sockets = Arc<Mutex<HashMap<u64, Open>>>;
+
+struct Open {
+    address: IpAddr,
+    control: std::net::TcpStream,
+    /// When the client last took something, or when it came. None while the
+    /// host has something of it to answer.
+    quiet_since: Option<Instant>,
+}
 
 /// How many connections may be open at once. Anyone on the network can open
 /// some before signing in, and a recording needs free files as well.
@@ -40,6 +48,32 @@ const MOST_OF_ONE: usize = 96;
 /// How long a connection may take to ask for something, or to ask again. A
 /// WebSocket stays open for as long as it is used.
 const PATIENCE: Duration = Duration::from_secs(30);
+/// A connection that took nothing for this long goes when a new one needs its
+/// place. Phones leave such ones behind in weak Wi-Fi, and browsers keep some
+/// that they no longer use. The host writes to a WebSocket every few seconds.
+const QUIET: Duration = Duration::from_secs(15);
+
+/// Makes a place for one more connection from [address]. Says whether there is
+/// one.
+fn make_place(open: &mut HashMap<u64, Open>, address: IpAddr) -> bool {
+    let of_one = open.values().filter(|o| o.address == address).count();
+    let own = of_one >= MOST_OF_ONE;
+    if !own && open.len() < MOST {
+        return true;
+    }
+    let quiet = open
+        .iter()
+        .filter(|(_, o)| !own || o.address == address)
+        .filter_map(|(id, o)| Some((*id, o.quiet_since?)))
+        .filter(|(_, since)| since.elapsed() >= QUIET)
+        .min_by_key(|(_, since)| *since)
+        .map(|(id, _)| id);
+    let Some(gone) = quiet.and_then(|id| open.remove(&id)) else {
+        return false;
+    };
+    let _ = gone.control.shutdown(Shutdown::Both);
+    true
+}
 
 // Hyper transfers this IO into an upgraded connection, so its guard survives
 // the HTTP connection task and also covers WebSocket lifetimes.
@@ -47,6 +81,13 @@ struct Tracked<T> {
     inner: T,
     id: u64,
     sockets: Sockets,
+}
+impl<T> Tracked<T> {
+    fn note(&self, since: Option<Instant>) {
+        if let Some(open) = self.sockets.lock().unwrap().get_mut(&self.id) {
+            open.quiet_since = since;
+        }
+    }
 }
 impl<T> Drop for Tracked<T> {
     fn drop(&mut self) {
@@ -59,7 +100,12 @@ impl<T: AsyncRead + Unpin> AsyncRead for Tracked<T> {
         cx: &mut Context<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.inner).poll_read(cx, buf)
+        let before = buf.filled().len();
+        let result = Pin::new(&mut self.inner).poll_read(cx, buf);
+        if buf.filled().len() > before {
+            self.note(None);
+        }
+        result
     }
 }
 impl<T: AsyncWrite + Unpin> AsyncWrite for Tracked<T> {
@@ -68,7 +114,11 @@ impl<T: AsyncWrite + Unpin> AsyncWrite for Tracked<T> {
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
-        Pin::new(&mut self.inner).poll_write(cx, buf)
+        let result = Pin::new(&mut self.inner).poll_write(cx, buf);
+        if matches!(result, Poll::Ready(Ok(1..))) {
+            self.note(Some(Instant::now()));
+        }
+        result
     }
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         Pin::new(&mut self.inner).poll_flush(cx)
@@ -175,12 +225,8 @@ async fn accept<F: Future<Output = ()>>(
                     }
                 };
                 let address = peer.ip().to_canonical();
-                {
-                    let open = sockets.lock().unwrap();
-                    let of_one = open.values().filter(|(ip, _)| *ip == address).count();
-                    if open.len() >= MOST || of_one >= MOST_OF_ONE {
-                        continue;
-                    }
+                if !make_place(&mut sockets.lock().unwrap(), address) {
+                    continue;
                 }
                 let result = (|| -> io::Result<_> {
                     crate::configure_accepted(&stream)?;
@@ -191,7 +237,7 @@ async fn accept<F: Future<Output = ()>>(
                 let (stream, control) = match result { Ok(v) => v, Err(_) => continue };
                 let id = next_id;
                 next_id = next_id.wrapping_add(1);
-                sockets.lock().unwrap().insert(id, (address, control));
+                sockets.lock().unwrap().insert(id, Open { address, control, quiet_since: Some(Instant::now()) });
                 let tracked = Tracked { inner: stream, id, sockets: sockets.clone() };
                 let acceptor = acceptor.clone();
                 let app = app.clone().layer(axum::Extension(axum::extract::ConnectInfo(peer)));
@@ -206,8 +252,8 @@ async fn accept<F: Future<Output = ()>>(
             }
         }
     }
-    for (_, socket) in sockets.lock().unwrap().values() {
-        let _ = socket.shutdown(Shutdown::Both);
+    for open in sockets.lock().unwrap().values() {
+        let _ = open.control.shutdown(Shutdown::Both);
     }
     tasks.abort_all();
     while tasks.join_next().await.is_some() {}
