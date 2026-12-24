@@ -48,7 +48,7 @@ Things to know:
 
 - **Appearance:** Dark or Light. Dark is the default. **High contrast** makes text and lines stronger in both. **Accent color** is **Lime**, **Ocean**, **Violet** or **Your own**.
 - **Interface size:** Compact, Comfortable, Large, Larger or Largest. Comfortable is the default.
-- **Keep screen awake:** stop the device sleeping while OpenFader is open. On by default.
+- **Keep screen awake:** stop the device sleeping while a mixer is open. On by default.
 - **Meters:** **Refresh rate** (30 or 60 fps, 30 is the default), **Peak hold** (1, 3 or 5 seconds) and **Hold clip indicators**. A lower rate saves battery.
 - **Faders and selecting:**
   - **Larger fader touch targets** makes fader caps and keys easier to hit. On by default.
@@ -88,5 +88,5 @@ None of these change anything on the mixer.
 - **Keyboard** lists the keys you can use on a computer.
 - **Report a bug** and **Request a feature** open the project's issue pages.
 - **Diagnostics** shows the connection and checks your mixer.
-- **Export diagnostics** creates a file with app settings and counts to attach to a bug report. It contains no mixer addresses and no mix contents.
+- **Export diagnostics** creates a file with app settings, counts and the last errors since the app started, to attach to a bug report. It contains no mixer addresses and no mix contents.
 - **About OpenFader** has **Source code** and **Contributors**, which open the project pages, and **Licences & credits**.

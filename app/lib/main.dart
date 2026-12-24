@@ -13,6 +13,7 @@ import 'boot/browser_session.dart';
 import 'engine_protocol.dart';
 import 'boot/launch_screen.dart';
 import 'boot/host_transport.dart';
+import 'core/error_log.dart';
 import 'core/join_link.dart';
 import 'core/timings.dart';
 import 'desktop/desktop_integration.dart';
@@ -32,6 +33,7 @@ import 'ui/console.dart';
 Future<void> main(List<String> arguments) async {
   Timings.mark('main');
   WidgetsFlutterBinding.ensureInitialized();
+  ErrorLog.watch();
   Timings.watchFrames();
   // The app has menus of its own for the secondary button.
   if (kIsWeb) unawaited(BrowserContextMenu.disableContextMenu());

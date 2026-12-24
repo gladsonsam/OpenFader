@@ -19,7 +19,7 @@ A computer running OpenFader can let other devices control its mixer. They join 
 5. Scan the code with the camera of the phone or tablet.
 6. Enter your name on the phone or tablet and tap **Join**.
 
-Both devices must be on the same network. Each code works once and for two minutes. The computer then shows a new one, so you can add the next person right away.
+Both devices must be on the same network. If Windows asks whether OpenFader may use the network, allow it, or no other device can join. Each code works once and for two minutes. The computer then shows a new one, so you can add the next person right away.
 
 If the camera cannot open the code, tap the copy button and send the link. In the app, open **Connections**, tap **Add manually** and paste the link as the **Address**.
 

@@ -7,7 +7,7 @@ pub(crate) async fn finalize(recorder: &crate::recorder::Recorder) -> Result<(),
     finalize_with_annotations(recorder, None).await
 }
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, unix, test))]
 async fn finalize_with_annotations(
     recorder: &crate::recorder::Recorder,
     annotations: Option<&crate::recording_annotations::AnnotationService>,
@@ -55,6 +55,63 @@ async fn finalize_with_annotations(
             .into());
     }
     Ok(())
+}
+
+/// A stop from the system, the container or the terminal. A running take is
+/// saved first. A second signal ends the program at once.
+#[cfg(unix)]
+pub(crate) struct StopSignal(tokio::task::JoinHandle<()>);
+
+#[cfg(unix)]
+impl StopSignal {
+    pub(crate) fn start(
+        recorder: Option<crate::recorder::Recorder>,
+        annotations: Option<crate::recording_annotations::AnnotationService>,
+        shutdown: std::sync::Arc<tokio::sync::Notify>,
+    ) -> std::io::Result<Self> {
+        use tokio::signal::unix::{signal, SignalKind};
+        let mut terminate = signal(SignalKind::terminate())?;
+        let mut interrupt = signal(SignalKind::interrupt())?;
+        Ok(Self(tokio::spawn(async move {
+            asked(&mut terminate, &mut interrupt).await;
+            let ending = async {
+                if let Some(recorder) = &recorder {
+                    let saved = tokio::time::timeout(
+                        std::time::Duration::from_secs(20),
+                        finalize_with_annotations(recorder, annotations.as_ref()),
+                    )
+                    .await;
+                    if !matches!(saved, Ok(Ok(()))) {
+                        eprintln!("openfader-serve: the recording could not be closed and is repaired at the next start: {saved:?}");
+                    }
+                }
+                shutdown.notify_one();
+                std::future::pending::<()>().await;
+            };
+            tokio::select! {
+                () = ending => {}
+                () = asked(&mut terminate, &mut interrupt) => std::process::exit(1),
+            }
+        })))
+    }
+}
+
+#[cfg(unix)]
+async fn asked(
+    terminate: &mut tokio::signal::unix::Signal,
+    interrupt: &mut tokio::signal::unix::Signal,
+) {
+    tokio::select! {
+        _ = terminate.recv() => {}
+        _ = interrupt.recv() => {}
+    }
+}
+
+#[cfg(unix)]
+impl Drop for StopSignal {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 #[cfg(windows)]

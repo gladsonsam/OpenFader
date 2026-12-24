@@ -24,10 +24,16 @@ Source: "..\app\build\windows\x64\runner\Release\openfader-update-helper.exe"; F
 Source: "..\app\build\windows\x64\runner\Release\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 [Tasks]
-Name: "startup"; Description: "Start OpenFader when I sign in"; Flags: unchecked
+; Only for a new installation. Later the app has a switch for it, which an
+; update leaves as it is.
+Name: "startup"; Description: "Start OpenFader when I sign in"; Flags: unchecked; Check: not IsInstalled
 [Icons]
 Name: "{group}\OpenFader"; Filename: "{app}\openfader.exe"
 Name: "{userstartup}\OpenFader"; Filename: "{app}\openfader.exe"; Parameters: "--start-in-tray"; Tasks: startup
+
+[UninstallDelete]
+; The app can make this one itself.
+Type: files; Name: "{userstartup}\OpenFader.lnk"
 
 [Run]
 Filename: "{app}\openfader.exe"; Description: "Open OpenFader"; Flags: nowait postinstall skipifsilent; Check: WasRunning
@@ -39,6 +45,11 @@ var
 function WasRunning: Boolean;
 begin
   Result := RestartOpenFader;
+end;
+
+function IsInstalled: Boolean;
+begin
+  Result := FileExists(AddBackslash(WizardDirValue) + 'openfader.exe');
 end;
 
 const
@@ -66,6 +77,31 @@ begin
   if Result then CloseHandle(Handle);
 end;
 
+function ProgramsClosed: Boolean;
+begin
+  Result := FileIsAvailable(ExpandConstant('{app}\openfader.exe')) and
+     FileIsAvailable(ExpandConstant('{app}\openfader-serve.exe')) and
+     FileIsAvailable(ExpandConstant('{app}\openfader-cli.exe')) and
+     FileIsAvailable(ExpandConstant('{app}\openfader-capture-helper.exe'));
+end;
+
+function InitializeUninstall: Boolean;
+var
+  ExitCode: Integer;
+begin
+  Result := ProgramsClosed;
+  if Result then exit;
+  if SuppressibleMsgBox('OpenFader is running. Quit it now and uninstall it?',
+      mbConfirmation, MB_YESNO, IDYES) <> IDYES then exit;
+  // Its own window asks first when a recording runs.
+  if Exec(ExpandConstant('{app}\openfader-update-helper.exe'),
+      '"' + ExpandConstant('{app}') + '"', '', SW_HIDE, ewWaitUntilTerminated, ExitCode) then
+    Result := ProgramsClosed;
+  if not Result then
+    SuppressibleMsgBox('OpenFader is still running, so nothing was removed. Finish or stop the recording, choose Quit in the system tray and uninstall again.',
+      mbError, MB_OK, IDOK);
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   ExitCode: Integer;
@@ -83,9 +119,6 @@ begin
     Result := 'OpenFader did not complete its safe shutdown. If prompted, finish or stop the recording and confirm Quit. Close any OpenFader CLI sessions. Older versions require you to choose Quit from the system tray yourself. Once OpenFader has closed, retry Setup.';
     exit;
   end;
-  if not FileIsAvailable(ExpandConstant('{app}\openfader.exe')) or
-     not FileIsAvailable(ExpandConstant('{app}\openfader-serve.exe')) or
-     not FileIsAvailable(ExpandConstant('{app}\openfader-cli.exe')) or
-     not FileIsAvailable(ExpandConstant('{app}\openfader-capture-helper.exe')) then
+  if not ProgramsClosed then
     Result := 'OpenFader is still running. Open it from the system tray and choose Quit, then run Setup again. If a recording is active, finish or stop it when prompted.';
 end;

@@ -187,9 +187,14 @@ mixin _AppStoreLibrary on _AppStoreContext {
         request.id, request.driver, request.epoch, target, fadeMs: fadeMs);
     request.sent = true;
     // Transport acceptance is not the engine's terminal receipt.
-    unawaited(_command(request.client, command).catchError((Object _) {
-      if (request.done.isCompleted) return;
-      _interruptRecall(request);
+    unawaited(_command(request.client, command).catchError((Object error) {
+      // No answer can come any more, and nothing else would end the wait.
+      if (!_libraryRecalls.remove(request)) return;
+      if (!request.done.isCompleted) {
+        request.done.complete(error is StateError
+            ? LocalRecallResult.refused(plainError(error))
+            : const LocalRecallResult.unconfirmed());
+      }
       if (!_libraryDisposed) notifyListeners();
     }));
     return request.done.future;
@@ -326,11 +331,16 @@ mixin _AppStoreLibrary on _AppStoreContext {
         .then((_) {
       _checkLibraryRequest(request, _nowMs());
     }, onError: (Object error) {
-      _checkLibraryRequest(request, _nowMs());
-      if (identical(_libraryRequests[id], request)) {
-        _interruptLibrary(request, 'Library transport failed. ${plainError(error)}');
-        if (!_libraryDisposed) notifyListeners();
+      if (!identical(_libraryRequests[id], request)) return;
+      // No answer can come any more, and nothing else would end the wait.
+      _libraryRequests.remove(id);
+      if (!request.done.isCompleted) {
+        request.done.complete(error is StateError
+            ? LocalLibraryCompletion.notDispatched(plainError(error))
+            : LocalLibraryCompletion.interrupted(
+                'Library transport failed. ${plainError(error)}'));
       }
+      if (!_libraryDisposed) notifyListeners();
     }));
     return request.done.future;
   }

@@ -8,13 +8,13 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../core/access_policy.dart';
 import '../core/audio_spectrum_peaks.dart';
 import '../core/talkback_gesture.dart';
 import '../core/monitor_group.dart';
 import '../core/name_action.dart';
+import '../core/screen_awake.dart';
 import '../core/support_folder.dart';
 import '../mixer/layout_file.dart';
 import '../palette.dart';
@@ -994,13 +994,7 @@ class PrefsService extends ChangeNotifier {
       _set('$_exclusiveSoloPrefix$scope', v);
   Future<void> setAutoBackup(bool v) => _set('openfader.autoBackup', v);
 
-  void _applyWakeLock() {
-    unawaited(WakelockPlus.toggle(enable: keepAwake).catchError((Object error) {
-      // Some desktop sessions have no inhibition portal. That must not stop
-      // startup or leave a preference change as an unhandled async error.
-      debugPrint('Keep-awake is unavailable in this desktop session: $error');
-    }));
-  }
+  void _applyWakeLock() => ScreenAwake.instance.allowed = keepAwake;
 
   /// Restore display, meter, and connection defaults. Access limits, mixes,
   /// recents, addresses, layers and saved layouts are untouched. Separate
