@@ -1084,12 +1084,15 @@ class _InputTab extends StatelessWidget {
             );
     }
     const edges = (AppDesign.spaceXs + 1) * 2;
-    // The sends share the height of the page. A long list scrolls.
+    // Rows as high as those of the input levels, closer together where the
+    // list would not fit. A long list scrolls.
     Widget sends(double room) {
       final rows = store.sends;
       final share = (room - edges) / rows.length;
+      final roomy =
+          rowHeight * rows.length + (AppDesign.spaceMd + 1) * 2 <= room;
       final height = share >= AppDesign.touchTarget
-          ? share
+          ? math.min(share, rowHeight)
           : ConsoleDensity.of(context).largeTargets
           ? AppDesign.controlHeight
           : AppDesign.touchTarget;
@@ -1097,9 +1100,9 @@ class _InputTab extends StatelessWidget {
         for (final row in rows) row.destName,
       ], large);
       return Padding(
-        padding: const EdgeInsets.symmetric(
+        padding: EdgeInsets.symmetric(
           horizontal: AppDesign.spaceMd,
-          vertical: AppDesign.spaceXs,
+          vertical: roomy ? AppDesign.spaceMd : AppDesign.spaceXs,
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
