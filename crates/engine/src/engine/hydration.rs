@@ -596,7 +596,7 @@ impl Engine {
         let work = async {
             match (&read.section, read.leaves.as_slice()) {
                 (_, &[(ch, id)]) => {
-                    let value = self.read_param(driver, StripId(ch), id).await?;
+                    let value = self.read_unless_resting(driver, StripId(ch), id).await?;
                     Ok(vec![(ch, id, value)])
                 }
                 (Some(section), _) => self.drv(driver).read_section(section).await,
