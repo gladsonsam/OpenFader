@@ -155,6 +155,7 @@ pub(crate) fn ends_stream(error: &cpal::Error) -> bool {
 const QUEUE_SECS: usize = 10;
 
 const DISK_FULL: &str = "capture failed: disk full; recover take";
+const DISK_FAILED: &str = "capture failed: disk not writable; recover take";
 /// Seconds of audio between two checkpoints.
 const CHECKPOINT_SECS: u64 = 5;
 
@@ -170,6 +171,15 @@ fn out_of_space(error: &io::Error) -> bool {
         error.kind(),
         io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded
     )
+}
+
+/// Why a take ends when the disk refuses it: full, or failed.
+fn disk_reason(error: &io::Error) -> u32 {
+    if out_of_space(error) {
+        7
+    } else {
+        8
+    }
 }
 
 /// A dead input stream must make the monitor read as inactive even while the
@@ -359,9 +369,7 @@ impl CaptureWriter {
                     slot.store((value as f32 / 8_388_608.0).to_bits(), Ordering::Relaxed);
                 }
                 if let Err(e) = writer.append_interleaved(&batch) {
-                    if out_of_space(&e) {
-                        worker_reason.store(7, Ordering::Release);
-                    }
+                    worker_reason.store(disk_reason(&e), Ordering::Release);
                     record_failure(format!("Audio writer failed: {e}"))?;
                     return Err(e);
                 }
@@ -377,9 +385,7 @@ impl CaptureWriter {
                 batch.clear();
                 if since_checkpoint >= u64::from(rate) * CHECKPOINT_SECS {
                     if let Err(e) = writer.checkpoint() {
-                        if out_of_space(&e) {
-                            worker_reason.store(7, Ordering::Release);
-                        }
+                        worker_reason.store(disk_reason(&e), Ordering::Release);
                         record_failure(format!("Audio checkpoint failed: {e}"))?;
                         return Err(e);
                     }
@@ -420,9 +426,8 @@ impl CaptureWriter {
         let result = writer.finish();
         match &result {
             Err(e) => {
-                if ended_full || out_of_space(e) {
-                    worker_reason.store(7, Ordering::Release);
-                }
+                let reason = if ended_full { 7 } else { disk_reason(e) };
+                worker_reason.store(reason, Ordering::Release);
                 record_failure(format!("Audio finalization failed: {e}"))?;
             }
             Ok(_) => durable_frames.store(worker_frames.load(Ordering::Acquire), Ordering::Release),
@@ -979,6 +984,7 @@ impl RecorderService {
                 5 => "capture failed: recording clock could not be saved; recover take".into(),
                 6 => "recording ended: disk full; take saved".into(),
                 7 => DISK_FULL.into(),
+                8 => DISK_FAILED.into(),
                 _ => "capture writer failed; recover take".into(),
             }
         });
@@ -1724,9 +1730,11 @@ impl RecorderService {
         self.last_frames = c.frames.load(Ordering::Relaxed);
         self.last_xruns = dropouts(&c.xruns, &c.stream_xruns);
         if let Err(e) = result {
-            // The disk can turn out to be full at the very end.
-            if c.reason.load(Ordering::Acquire) == 7 {
-                self.last_error = Some(DISK_FULL.into());
+            // The disk can turn out to be full or gone at the very end.
+            match c.reason.load(Ordering::Acquire) {
+                7 => self.last_error = Some(DISK_FULL.into()),
+                8 => self.last_error = Some(DISK_FAILED.into()),
+                _ => {}
             }
             self.last_error.get_or_insert_with(|| e.to_string());
             return Err(e);
