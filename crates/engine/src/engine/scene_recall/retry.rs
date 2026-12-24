@@ -88,7 +88,10 @@ impl Engine {
         let mut last = String::new();
         let mut same_refusal = 0;
         let mut attempt = 1;
-        drv.log_scene_writes(true).await?;
+        if let Err(error) = patiently(&check, || drv.log_scene_writes(true)).await {
+            let _ = drv.log_scene_writes(false).await;
+            return Err(error);
+        }
         let result = loop {
             // Writes stay held after an outage until the mixer is confirmed.
             self.confirm_mixer().await;
