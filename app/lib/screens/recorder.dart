@@ -2196,9 +2196,7 @@ class _RecorderPageState extends State<RecorderPage> {
   Future<void> _toggleLoop(String id) async {
     if (!await _whenFree()) return;
     final range = store.ranges[id];
-    if (range == null ||
-        !store.connected ||
-        !store.canOperate) {
+    if (range == null || !store.connected || !store.canOperate) {
       return;
     }
     void toggle() => setState(() {
@@ -3007,19 +3005,23 @@ class _RecorderPageState extends State<RecorderPage> {
       Widget desk(Widget title, Widget clock, Widget transport) {
         final keys = [
           if (barSoundcheck) soundcheckKey,
-          // It keeps its place, so that nothing moves when it comes and goes.
           if (store.hasMarkers && barMarker)
             SizedBox(
               width: AppDesign.touchTarget,
-              child: addMarker == null
-                  ? null
-                  : RecorderKey(
-                      label: 'Add marker',
-                      icon: Icons.outlined_flag,
-                      iconOnly: true,
-                      expand: true,
-                      onPressed: addMarker,
-                    ),
+              child: RecorderKey(
+                label: 'Add marker',
+                icon: Icons.outlined_flag,
+                iconOnly: true,
+                expand: true,
+                onPressed: addMarker,
+                unavailableReason: !store.connected
+                    ? recorderGone(store)
+                    : !store.canOperate
+                    ? recorderViewOnly
+                    : playbackView
+                    ? 'Open a take first.'
+                    : 'Start recording first.',
+              ),
             ),
           SizedBox(width: _transportWidth, child: transport),
         ];
