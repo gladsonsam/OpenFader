@@ -177,30 +177,75 @@ mixin _AppStoreOutputPresets on _AppStoreContext {
         destinationControlIsCurrent(snapshot[index]) &&
         !_destinationHasPending(control.target);
 
+    /// The rows as the mixer has them after a step that did not get through.
+    /// Null when anything but the moved band differs, or when that one has a
+    /// value from someone else.
+    Future<List<DestinationControlVm>?> readAgain(double value, int tried) async {
+      await Future<void>.delayed(Duration(milliseconds: ps.moveRetryMs * tried));
+      if (access != controlAccessEpoch ||
+          _outputDraftIdentityError(target) != null ||
+          _outputIdentityError(target) != null ||
+          _destinationHasPending(control.target)) {
+        return null;
+      }
+      final live = engine.destinationControls
+          .where((c) => c.target == target.target && c.surface == target.surface)
+          .toList();
+      final rows = [
+        for (final old in snapshot)
+          ...live.where((row) => row.sameSetting(old)).take(1),
+      ];
+      if (live.length != snapshot.length || rows.length != snapshot.length) {
+        return null;
+      }
+      for (var i = 0; i < rows.length; i++) {
+        final had = snapshot[i].value, has = rows[i].value;
+        if (rows[i].authority != 'verified' ||
+            has != had && (i != index || has != value)) {
+          return null;
+        }
+      }
+      return rows;
+    }
+
     return (value) async {
       if (busy || !current()) {
         closed = true;
         return changed;
       }
-      final row = snapshot[index];
-      if (!row.allowsValue(value)) return 'Unsupported EQ setting.';
-      if (row.value == value) return null;
+      if (!snapshot[index].allowsValue(value)) return 'Unsupported EQ setting.';
+      if (snapshot[index].value == value) return null;
       busy = true;
-      DestinationControlVm? receipt;
-      final error = await _sendDestinationControl(
-        row,
-        value,
-        guard: snapshot,
-        onApplied: (applied) => receipt = applied,
-      );
-      final confirmed = receipt;
+      late DestinationControlVm row;
+      String? error;
+      DestinationControlVm? confirmed;
+      for (var tried = 1; ; tried++) {
+        row = snapshot[index];
+        confirmed = null;
+        error = await _sendDestinationControl(
+          row,
+          value,
+          guard: List.of(snapshot),
+          onApplied: (applied) => confirmed = applied,
+        );
+        if (error == null || tried == ps.moveTries) break;
+        // The answer got lost, or the step did.
+        final rows = await readAgain(value, tried);
+        if (rows == null) break;
+        snapshot.setAll(0, rows);
+        if (rows[index].value == value) {
+          error = null;
+          confirmed = rows[index];
+          break;
+        }
+      }
       if (error != null ||
           confirmed == null ||
-          !_sameOutputDomain(row, confirmed)) {
+          !_sameOutputDomain(row, confirmed!)) {
         closed = true;
         return error ?? 'EQ readback changed. Check the mixer.';
       }
-      snapshot[index] = confirmed;
+      snapshot[index] = confirmed!;
       busy = false;
       if (!current()) {
         closed = true;

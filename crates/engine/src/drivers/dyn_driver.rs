@@ -1720,6 +1720,11 @@ pub trait DynDriver: Send + Sync {
     ) -> anyhow::Result<Option<openfader_core::link_settings::SceneLinkState>> {
         Ok(None)
     }
+    /// The strips that the mixer mutes and opens together with this one, read
+    /// now. For drivers whose strips the recall does not close beforehand.
+    async fn mute_members(&self, strip: StripId) -> anyhow::Result<Vec<StripId>> {
+        Ok(vec![strip])
+    }
     /// Whether somebody changed a stereo link since the recall began.
     fn scene_links_moved(&self) -> bool {
         false

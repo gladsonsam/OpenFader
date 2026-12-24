@@ -31,6 +31,11 @@ const LINK_RENEW: Duration = Duration::from_millis(500);
 /// How long a mixer may still change links after it loaded a scene.
 const LINK_UNSETTLED: Duration = Duration::from_secs(2);
 
+/// Whether linked inputs share their fader and mute.
+const LINKED_MUTES: &str = "/config/linkcfg/fdrmute";
+/// Channels, aux inputs and effect returns come before it.
+const FIRST_BUS: u16 = 48;
+
 struct Reading {
     at: Instant,
     linked: bool,
@@ -256,6 +261,27 @@ impl X32Driver {
     /// The same, but each edit asks the mixer.
     pub(crate) async fn linked_members_now(&self, strip: StripId) -> anyhow::Result<Vec<StripId>> {
         self.members_of_pair(strip, false).await
+    }
+
+    /// The strips whose mute moves with this one, read now. Linked inputs can
+    /// keep their own faders and mutes. Whether that preference counts for
+    /// buses and matrices is not known, so their link always does.
+    pub async fn mute_members(&self, strip: StripId) -> anyhow::Result<Vec<StripId>> {
+        let members = self.linked_members_now(strip).await?;
+        let input = link_leaf(strip)?.is_some_and(|(_, base)| base.0 < FIRST_BUS);
+        if members.len() < 2 || !input {
+            return Ok(members);
+        }
+        let session = self.session()?;
+        let reply = session
+            .query_timeout(LINKED_MUTES, crate::QUERY_TIMEOUT)
+            .await?;
+        self.ensure_current(&session)?;
+        Ok(if crate::mapping::strict_bool(&reply)? {
+            members
+        } else {
+            vec![strip]
+        })
     }
 
     async fn members_of_pair(&self, strip: StripId, gesture: bool) -> anyhow::Result<Vec<StripId>> {

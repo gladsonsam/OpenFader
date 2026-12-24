@@ -10,6 +10,14 @@ typedef ParamValue = Object;
 
 const int confirmTimeoutMs = 2000;
 
+/// How long after a drag its last position may still go out, because an
+/// earlier step was slow or got lost.
+const int lateMoveMs = 10000;
+
+/// How often a step of a drag that did not get through is sent, and the pause
+/// before the next time.
+const int moveTries = 3, moveRetryMs = 300;
+
 /// Confirmed per-channel values (channel -> id -> engineering value).
 typedef ChannelValues = Map<int, Map<String, ParamValue>>;
 

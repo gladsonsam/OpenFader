@@ -11,6 +11,14 @@ class _SendEdit {
   bool Function()? guard;
   bool delivered = false;
   Object? verified;
+
+  /// What the mixer had before, when this left, and how often it was tried.
+  final Object? before;
+  final double leftAt;
+  final int tries;
+
+  /// It did not get through. The newest value goes out at this time.
+  double? retryAt;
   _SendEdit(
     this.ch,
     this.field,
@@ -19,8 +27,11 @@ class _SendEdit {
     this.access,
     this.sent,
     this.route,
-    this.guard,
-  );
+    this.guard, {
+    required this.before,
+    required this.leftAt,
+    this.tries = 1,
+  });
 }
 
 abstract interface class _AppStoreSendEditsContract {
@@ -125,6 +136,8 @@ mixin _AppStoreSendEdits on _AppStoreContext {
       pending,
       scope.route,
       guard,
+      before: engine.params[ch]?[field],
+      leftAt: _nowMs(),
     );
     if (!_accessParamAllowed(ch, field, command: _sendCommand(edit))) {
       _reportControlNotice('Only lower this send in Insert mode.');
@@ -152,6 +165,38 @@ mixin _AppStoreSendEdits on _AppStoreContext {
         },
       ),
     );
+  }
+
+  void _sendAgain(String key, _SendEdit edit, ps.PendingEdit value, int tries) =>
+      _dispatchSend(
+        key,
+        _SendEdit(
+          edit.ch,
+          edit.field,
+          edit.source,
+          edit.session,
+          edit.access,
+          value,
+          edit.route,
+          edit.guard,
+          before: engine.params[edit.ch]?[edit.field],
+          leftAt: _nowMs(),
+          tries: tries,
+        ),
+      );
+
+  /// A step did not get through. The newest value still goes out, once the
+  /// mixer shows that nobody else changed the send.
+  void _missSend(String key, _SendEdit edit, String error) {
+    if (edit.retryAt != null) return;
+    final pending = _maps.pending[key];
+    if (pending == null ||
+        edit.tries >= ps.moveTries ||
+        _nowMs() - pending.atMs > ps.lateMoveMs) {
+      _finishSend(key, error);
+    } else {
+      edit.retryAt = _nowMs() + ps.moveRetryMs * edit.tries;
+    }
   }
 
   void _finishSend(String key, [String? error]) {
@@ -208,10 +253,13 @@ mixin _AppStoreSendEdits on _AppStoreContext {
       for (final entry in _sendEdits.entries.toList()) {
         if (ch == null || ch == entry.value.ch) {
           _sendErrorRevision = _errorRevision;
-          _finishSend(
-            entry.key,
-            plainMessage(frame['message'] as String? ?? 'Send unavailable'),
-          );
+          final error =
+              plainMessage(frame['message'] as String? ?? 'Send unavailable');
+          if (frame['locked_by'] != null) {
+            _finishSend(entry.key, error);
+          } else {
+            _missSend(entry.key, entry.value, error);
+          }
         }
       }
       return false;
@@ -231,7 +279,7 @@ mixin _AppStoreSendEdits on _AppStoreContext {
     if (frame['authority'] == 'accepted' &&
         _explicitStripScope(ch, field) != null) {
       // A fallback echo contains the requested value, not a desk reading.
-      if (own) _finishSend(key, 'Send unconfirmed. Check the mixer.');
+      if (own) _missSend(key, edit, 'Send unconfirmed. Check the mixer.');
       return true;
     }
     if (own && frame['authority'] == 'verified') edit.verified = frame['value'];
@@ -250,19 +298,42 @@ mixin _AppStoreSendEdits on _AppStoreContext {
       final key = entry.key;
       final edit = entry.value;
       final pending = _maps.pending[key];
-      if (pending == null || now - edit.sent.atMs >= ps.confirmTimeoutMs) {
+      // A newer value waits for this one.
+      final limit = pending != null && pending.value != edit.sent.value
+          ? ps.lateMoveMs
+          : ps.confirmTimeoutMs;
+      if (pending == null ||
+          edit.retryAt == null && now - edit.leftAt >= limit) {
         _finishSend(key, 'Send unconfirmed. Check the mixer.');
       } else if (engine.session != edit.session ||
           controlAccessEpoch != edit.access ||
           !engine.connected ||
           !engine.capsReady ||
           _explicitStripScope(edit.ch, edit.field) != edit.source ||
-          !engine.valueKnown(edit.ch, edit.field) ||
+          edit.retryAt == null && !engine.valueKnown(edit.ch, edit.field) ||
           _presetEditingBlocked(edit.ch, edit.field)) {
         _finishSend(key, 'Send unavailable');
       } else if (edit.guard?.call() == false ||
           edit.route != _inputScope(edit.ch, edit.field)?.route) {
         _finishSend(key, 'That send was changed elsewhere. This is its value now.');
+      } else if (edit.retryAt case final at?) {
+        if (now < at) continue;
+        final has = engine.params[edit.ch]?[edit.field];
+        if (!engine.valueKnown(edit.ch, edit.field) || has == null) {
+          if (now - edit.leftAt >= ps.lateMoveMs) {
+            _finishSend(key, 'Send unconfirmed. Check the mixer.');
+          }
+        } else if (has == pending.value) {
+          _finishSend(key);
+        } else if (has != edit.before &&
+            has != edit.sent.value &&
+            has != edit.verified) {
+          _finishSend(key, 'Send changed. Check its current value.');
+        } else if (!_accessParamAllowed(edit.ch, edit.field)) {
+          _finishSend(key, 'Send unavailable');
+        } else {
+          _sendAgain(key, edit, pending, edit.tries + 1);
+        }
       } else if (edit.delivered && edit.verified != null) {
         if (edit.sent.value == pending.value ||
             pending.value == engine.params[edit.ch]?[edit.field]) {
@@ -272,19 +343,7 @@ mixin _AppStoreSendEdits on _AppStoreContext {
         } else if (!_accessParamAllowed(edit.ch, edit.field)) {
           _finishSend(key, 'Send unavailable');
         } else {
-          _dispatchSend(
-            key,
-            _SendEdit(
-              edit.ch,
-              edit.field,
-              edit.source,
-              edit.session,
-              edit.access,
-              pending,
-              edit.route,
-              edit.guard,
-            ),
-          );
+          _sendAgain(key, edit, pending, 1);
         }
       }
     }
