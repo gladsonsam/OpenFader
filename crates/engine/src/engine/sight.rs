@@ -13,6 +13,9 @@ use openfader_core::{
 pub(super) struct Hidden {
     strips: std::collections::BTreeSet<u16>,
     keys: HashSet<String>,
+    /// The mixes and effects that were not chosen. Their names and masters are
+    /// still sent, but not the groups that are kept for them.
+    mixes: HashSet<String>,
     /// Target and surface of each part of the monitor page.
     page: HashSet<(String, String)>,
     /// Part of the layout number of the output levels that this client gets,
@@ -110,6 +113,12 @@ impl Hidden {
             Event::SpectrumTargetResult { ch: Some(ch), .. } if self.strips.contains(ch) => {
                 Shown::Nothing
             }
+            // Another device changed the groups of a mix that is not theirs.
+            Event::SharedGroups {
+                request_id: None,
+                destination,
+                ..
+            } if !self.shows_mix(destination) => Shown::Nothing,
             Event::State { .. }
             | Event::Meters { .. }
             | Event::Taps { .. }
@@ -372,12 +381,27 @@ impl Hidden {
                     *result = json!({"status": result["status"], "message": HIDDEN});
                 }
             }
-            Event::SharedGroups { groups, .. } => {
-                groups.retain(|group| !group.strips.iter().any(|key| self.keys.contains(key)));
+            Event::SharedGroups {
+                destination,
+                groups,
+                ..
+            } => {
+                let mix = self.shows_mix(destination);
+                groups.retain(|group| mix && self.shows_group(group));
             }
             // Decided in [`Self::sees`].
             _ => {}
         }
+    }
+
+    /// Whether a mix is for this client. Linked buses are named together, see
+    /// [`crate::protocol::SharedGroupsCommand`].
+    fn shows_mix(&self, destination: &str) -> bool {
+        !destination.split('+').any(|key| self.mixes.contains(key))
+    }
+
+    pub(super) fn shows_group(&self, group: &crate::protocol::SharedGroup) -> bool {
+        !group.strips.iter().any(|key| self.keys.contains(key))
     }
 
     /// Whether a destination row is for this client. One that does not say what
@@ -495,6 +519,10 @@ impl Hidden {
             if self.page.iter().any(|(part, _)| part == target))
         {
             Some(WHOLE)
+        } else if matches!(cmd, Cmd::SharedGroups(request)
+            if !self.shows_mix(&request.destination))
+        {
+            Some("This mix is not shown to you")
         } else if about_strips(cmd) {
             serde_json::to_value(cmd)
                 .map_or(true, |cmd| self.named_in(&cmd))
@@ -636,7 +664,11 @@ impl Engine {
             ..Hidden::default()
         };
         for family in &topology {
-            if !matches!(family.kind, StripKind::In | StripKind::Ret) {
+            let mix = matches!(
+                family.kind,
+                StripKind::Bus | StripKind::FxSnd | StripKind::Mtx
+            );
+            if !mix && !matches!(family.kind, StripKind::In | StripKind::Ret) {
                 continue;
             }
             for index in family.first..family.first + family.count {
@@ -645,7 +677,12 @@ impl Engine {
                 else {
                     continue;
                 };
-                if driver != active || !chosen.contains(&key) {
+                if driver == active && chosen.contains(&key) {
+                    continue;
+                }
+                if mix {
+                    hidden.mixes.insert(key);
+                } else {
                     hidden.strips.insert(ch);
                     hidden.keys.insert(key);
                 }

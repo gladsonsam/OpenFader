@@ -294,6 +294,13 @@ impl Engine {
                 "shared_groups",
                 self.data_dir.is_some() && drv.local_group_profile().is_some(),
             ),
+            // Those of every mix, changed one at a time.
+            (
+                "shared_mix_groups",
+                self.data_dir.is_some()
+                    && (drv.local_group_profile().is_some()
+                        || drv.monitor_group_capabilities().is_some()),
+            ),
             ("mix_draft", drv.mix_draft_connection().is_some()),
             ("layer_actions", drv.layer_actions_available()),
             ("scene_controls", drv.scene_controls_available()),

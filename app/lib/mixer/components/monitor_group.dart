@@ -6,6 +6,7 @@ import '../../ui/console.dart';
 import '../../widgets/inline_feedback.dart';
 import '../controller.dart';
 import '../design.dart';
+import 'group_sharing.dart';
 
 Future<void> showMonitorGroups(
   BuildContext context,
@@ -14,6 +15,12 @@ Future<void> showMonitorGroups(
 ) async {
   final store = controller.store;
   if (!store.monitorGroupsCurrent(menu)) return;
+  await offerGroupSharing(
+    context,
+    groups: () => store.monitorGroupsToShare(menu),
+    decide: (groups, share) => store.shareMonitorGroups(menu, groups, share: share),
+  );
+  if (!context.mounted || !store.monitorGroupsCurrent(menu)) return;
   final result = await showConsoleDialog<MonitorGroup>(context,
     barrierDismissible: false,
     builder: (_) => _Groups(store, menu, controller.spill?.id),
@@ -59,7 +66,7 @@ class _GroupsState extends State<_Groups> {
   @override
   void initState() {
     super.initState();
-    store.addListener(_scope);
+    store.addListener(_changed);
     _scope();
     if (!current) return;
     try {
@@ -104,9 +111,85 @@ class _GroupsState extends State<_Groups> {
     });
   }
 
+  void _changed() {
+    _scope();
+    _follow();
+  }
+
+  /// Another device can change the shared groups while this is open.
+  void _follow() {
+    if (!mounted || !current || busy) return;
+    final List<MonitorGroup> next;
+    try {
+      next = store.monitorGroups(menu);
+    } on MonitorGroupException {
+      return;
+    }
+    if (next.length == groups.length &&
+        next.indexed.every((row) => row.$2.matches(groups[row.$1]))) {
+      return;
+    }
+    final before = group;
+    final now =
+        next.where((g) => g.id == before?.id).firstOrNull ?? next.firstOrNull;
+    setState(() {
+      groups = next;
+      group = now;
+    });
+    // What is being typed stays. Saving says when that group has changed.
+    if (editor || before != null && now?.matches(before) == true) return;
+    if (now == null) {
+      _edit(null);
+    } else {
+      _read(now, notice: 'Another device changed the group.');
+    }
+  }
+
+  /// Gives a group of this device to every device.
+  Future<void> _share(MonitorGroup item) async {
+    if (busy || !current) return;
+    offset.value = 0;
+    setState(() {
+      saving = true;
+      capture = null;
+      message = null;
+    });
+    String? failed;
+    try {
+      await store.shareMonitorGroups(menu, [item], share: true);
+    } on MonitorGroupException catch (e) {
+      failed = e.message;
+    }
+    if (!mounted) return;
+    setState(() => saving = false);
+    if (current) _load(item.id, notice: failed);
+  }
+
+  /// Shows the groups as they are now, with the levels of one of them.
+  void _load(String? id, {String? notice}) {
+    try {
+      final next = store.monitorGroups(menu);
+      final target =
+          next.where((g) => g.id == id).firstOrNull ?? next.firstOrNull;
+      setState(() {
+        groups = next;
+        group = target;
+        editor = false;
+        deleting = false;
+      });
+      if (target == null) {
+        _edit(null);
+      } else {
+        _read(target, notice: notice);
+      }
+    } on MonitorGroupException catch (e) {
+      setState(() => message = e.message);
+    }
+  }
+
   @override
   void dispose() {
-    store.removeListener(_scope);
+    store.removeListener(_changed);
     name.dispose();
     offset.dispose();
     super.dispose();
@@ -140,6 +223,7 @@ class _GroupsState extends State<_Groups> {
       if (mounted) setState(() => message = notice ?? e.message);
     } finally {
       if (mounted) setState(() => loading = false);
+      _follow();
     }
   }
 
@@ -163,44 +247,29 @@ class _GroupsState extends State<_Groups> {
 
   Future<void> _save({bool remove = false}) async {
     if (busy || !current) return;
-    final next = [...groups];
-    final index = next.indexWhere((g) => g.id == editing?.id);
-    MonitorGroup? target;
-    if (remove) {
-      if (index < 0) return;
-      next.removeAt(index);
-      target = next.firstOrNull;
-    } else {
-      target = MonitorGroup(
-        id: editing?.id ?? DateTime.now().microsecondsSinceEpoch.toString(),
-        name: name.text.trim(),
-        strips: selected.toList(),
-      );
-      if (index < 0) {
-        next.add(target);
-      } else {
-        next[index] = target;
-      }
-    }
+    final before = editing;
+    if (remove && before == null) return;
+    final target = remove
+        ? before!
+        : MonitorGroup(
+            id: before?.id ?? DateTime.now().microsecondsSinceEpoch.toString(),
+            name: name.text.trim(),
+            strips: selected.toList(),
+          );
     setState(() {
       saving = true;
       message = null;
     });
     try {
-      await store.saveMonitorGroups(menu, next);
-      if (!mounted || !current) return;
-      setState(() {
-        groups = next;
-        saving = false;
-        editor = false;
-        group = target;
-        deleting = false;
-      });
-      if (target == null) {
-        _edit(null);
-      } else {
-        await _read(target);
-      }
+      await store.saveMonitorGroup(
+        menu,
+        target,
+        before: before,
+        remove: remove,
+      );
+      if (!mounted) return;
+      setState(() => saving = false);
+      if (current) _load(remove ? null : target.id);
     } on MonitorGroupException catch (e) {
       if (mounted) {
         setState(() {
@@ -276,14 +345,33 @@ class _GroupsState extends State<_Groups> {
         height: height,
         leastHeight: AppDesign.touchTarget * (editor ? 7 : fine ? 11 : 9),
         busy: busy,
-        end: ConsoleIconButton(
-          label: moving
-              ? 'Stop group move'
-              : editor
-              ? 'Cancel'
-              : 'Close',
-          onPressed: saving || stopping ? null : _back,
-          child: Icon(moving ? Icons.stop_circle_outlined : Icons.close),
+        end: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (group case final target?
+                when current &&
+                    !busy &&
+                    !editor &&
+                    !fine &&
+                    store.isUnsharedMonitorGroup(menu, target))
+              ConsoleMoreKey(
+                actions: [
+                  shareGroupAction(
+                    () => _share(target),
+                    allowed: store.mayShareMonitorGroups(menu),
+                  ),
+                ],
+              ),
+            ConsoleIconButton(
+              label: moving
+                  ? 'Stop group move'
+                  : editor
+                  ? 'Cancel'
+                  : 'Close',
+              onPressed: saving || stopping ? null : _back,
+              child: Icon(moving ? Icons.stop_circle_outlined : Icons.close),
+            ),
+          ],
         ),
         keys: editor
             ? _editorKeys(colors)
@@ -512,6 +600,7 @@ class _GroupsState extends State<_Groups> {
   List<Widget> _groupKeys() {
     final target = group!;
     final enabled = current && !busy && !fine;
+    final mayEdit = store.canEditMonitorGroup(menu, target);
     return [
       if (capture == null && !busy && current)
         ConsoleKey(
@@ -523,7 +612,8 @@ class _GroupsState extends State<_Groups> {
         expand: true,
         label: 'Edit',
         semanticLabel: 'Edit group',
-        onPressed: enabled ? () => _edit(target) : null,
+        onPressed: enabled && mayEdit ? () => _edit(target) : null,
+        unavailableReason: mayEdit ? null : notYourGroups,
       ),
       ConsoleKey(
         expand: true,

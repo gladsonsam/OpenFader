@@ -7,6 +7,7 @@ import '../../core/local_group.dart';
 import '../../core/strip_name.dart';
 import '../../ui/console.dart';
 import '../design.dart';
+import 'group_sharing.dart';
 
 part 'local_group_editor.dart';
 part 'local_group_levels.dart';
@@ -26,7 +27,13 @@ class _GroupNote extends StatelessWidget {
 Future<void> showLocalGroups(BuildContext context, LocalGroupStore store, LocalGroupMenu menu) async {
   if (!store.localGroupsCurrent(menu)) return;
   try {
-    await _offerSharing(context, store, menu);
+    await offerGroupSharing(
+      context,
+      groups: () => store.groupsToShare(menu),
+      decide: (groups, share) async {
+        if (store.localGroupsCurrent(menu)) await store.shareGroups(menu, groups, share: share);
+      },
+    );
     if (!context.mounted || !store.localGroupsCurrent(menu)) return;
     await showConsoleDialog<void>(
       context,
@@ -38,25 +45,6 @@ Future<void> showLocalGroups(BuildContext context, LocalGroupStore store, LocalG
   }
 }
 
-/// Asks once about the groups that are saved on this device only.
-Future<void> _offerSharing(BuildContext context, LocalGroupStore store, LocalGroupMenu menu) async {
-  try {
-    final groups = store.groupsToShare(menu);
-    if (groups.isEmpty) return;
-    final share = await showConsoleConfirmation(
-      context,
-      title: 'Share your groups?',
-      message:
-          '${groups.map((group) => group.name).join(', ')}\n\n'
-          'Every device of this mixer can then use them. Otherwise they stay on this device.',
-      confirmLabel: 'Share',
-    );
-    if (store.localGroupsCurrent(menu)) await store.shareGroups(menu, groups, share: share);
-  } on MonitorGroupException catch (e) {
-    if (context.mounted) showConsoleFeedback(context, e.message, problem: true);
-  }
-}
-
 class _InputGroups extends StatefulWidget {
   final LocalGroupStore store;
   final LocalGroupMenu menu;
@@ -65,8 +53,6 @@ class _InputGroups extends StatefulWidget {
   @override
   State<_InputGroups> createState() => _InputGroupsState();
 }
-
-const _notYours = 'You may not change shared groups';
 
 class _InputGroupsState extends State<_InputGroups> {
   LocalGroupStore get store => widget.store;
@@ -309,7 +295,7 @@ class _InputGroupsState extends State<_InputGroups> {
                   label: 'Edit',
                   semanticLabel: 'Edit group',
                   onPressed: canEdit && mayEdit ? () => _edit(target) : null,
-                  unavailableReason: mayEdit ? null : _notYours,
+                  unavailableReason: mayEdit ? null : notYourGroups,
                 ),
                 ConsoleKey(
                   expand: true,
@@ -392,12 +378,9 @@ class _InputGroupsState extends State<_InputGroups> {
                                 selected != null && store.isUnsharedGroup(menu, selected))
                               ConsoleMoreKey(
                                 actions: [
-                                  ConsoleMoreAction(
-                                    'Share group',
-                                    Icons.devices_outlined,
-                                    (_) => _share(selected),
-                                    detail: 'For every device of this mixer',
-                                    unavailableReason: store.mayShareGroups ? null : _notYours,
+                                  shareGroupAction(
+                                    () => _share(selected),
+                                    allowed: store.mayShareGroups,
                                   ),
                                 ],
                               ),
@@ -428,7 +411,7 @@ class _InputGroupsState extends State<_InputGroups> {
                                   : store.canEditLocalGroup(menu, selected)
                                   ? () => _edit(selected)
                                   : null,
-                              unavailableReason: _notYours,
+                              unavailableReason: notYourGroups,
                             ),
                         ],
                         children: [

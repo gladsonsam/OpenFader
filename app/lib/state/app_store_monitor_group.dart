@@ -13,7 +13,12 @@ abstract interface class _AppStoreMonitorGroupContract
 // Reuse the mix picker's epoch, canonical output membership and local
 // access checks. This flow has its own request and one-use move permit.
 mixin _AppStoreMonitorGroups
-    on _AppStoreContext, _AppStoreMixCopy, _AppStoreStrips {
+    on
+        _AppStoreContext,
+        _AppStoreMixCopy,
+        _AppStoreStrips,
+        _AppStoreLayerActions,
+        _AppStoreLocalGroups {
   _MixRequest? _groupRequest;
   _MixScope? _groupOwner;
   MonitorGroupMenu? _groupMenu;
@@ -36,16 +41,25 @@ mixin _AppStoreMonitorGroups
         engine.model.isEmpty) {
       return null;
     }
+    final outputs = _mixMembers(scope.source);
+    final asked =
+        _sharesEachMix &&
+            outputs.isNotEmpty &&
+            outputs.every(_mixMemberAvailable)
+        ? _askShared(_ownerOf(scope), _hostMix(outputs), sends: true)
+        : null;
     final result = await _requestMonitor(scope, 'inspect');
+    // With an error the groups of this device are used, as without a host.
+    if (asked != null && await asked == null) return null;
     final caps = result['capabilities'];
     if (scope != _mixScope || result['status'] != 'available' || caps is! Map) {
       return null;
     }
     final destinations = caps['destinations'], keys = caps['strips'];
     final min = caps['min_db'], max = caps['max_db'];
-    final outputs = _mixMembers(scope.source);
     if (destinations is! List ||
         outputs.isEmpty ||
+        !listEquals(outputs, _mixMembers(scope.source)) ||
         !outputs.contains(scope.source) ||
         outputs.toSet().length != outputs.length ||
         !outputs.every(
@@ -194,37 +208,175 @@ mixin _AppStoreMonitorGroups
         [engine.driver, engine.model, mixerScope, menu.outputs]);
   }
 
-  @override
-  List<MonitorGroup> monitorGroups(MonitorGroupMenu menu) =>
-      PrefsService.instance.monitorGroups(_monitorScopeKey(menu));
+  /// How the host names a mix, the same from either side of a linked pair.
+  String _hostMix(List<String> outputs) => ([...outputs]..sort()).join('+');
+
+  /// Null when no host keeps the groups of this mix.
+  _SharedGroups? _hostGroups(MonitorGroupMenu menu) {
+    final shared = _mixShared;
+    return shared != null &&
+            _mixSharedFor == _mixScope &&
+            shared.destination == _hostMix(menu.outputs)
+        ? shared
+        : null;
+  }
 
   @override
-  Future<void> saveMonitorGroups(
+  List<MonitorGroup> monitorGroups(MonitorGroupMenu menu) {
+    final key = _monitorScopeKey(menu);
+    final own = PrefsService.instance.monitorGroups(key);
+    final shared = _hostGroups(menu);
+    if (shared == null) return own;
+    return List.unmodifiable([
+      ...shared.groups,
+      for (final group in _unshared(key, own, shared))
+        if (!shared.has(group.id)) group,
+    ]);
+  }
+
+  static const _monitorGroupChanged = MonitorGroupException(
+    'Group changed. Reopen groups.',
+  );
+  static const _notYourGroups = MonitorGroupException(
+    'You may not change shared groups',
+  );
+
+  @override
+  bool mayShareMonitorGroups(MonitorGroupMenu menu) =>
+      _hostGroups(menu) != null && _mayChangeShared;
+
+  @override
+  bool canEditMonitorGroup(MonitorGroupMenu menu, MonitorGroup group) =>
+      _mayChangeShared || _hostGroups(menu)?.has(group.id) != true;
+
+  @override
+  bool isUnsharedMonitorGroup(MonitorGroupMenu menu, MonitorGroup group) =>
+      _hostGroups(menu)?.has(group.id) == false;
+
+  @override
+  List<MonitorGroup> monitorGroupsToShare(MonitorGroupMenu menu) {
+    final shared = _hostGroups(menu);
+    if (shared == null || !_mayChangeShared) return const [];
+    final key = _monitorScopeKey(menu);
+    final kept = PrefsService.instance.groupsDecided(key)[''];
+    return [
+      for (final group in _unshared(
+        key,
+        PrefsService.instance.monitorGroups(key),
+        shared,
+      ))
+        if (!shared.has(group.id) && kept?.contains(group.id) != true) group,
+    ];
+  }
+
+  Future<_SharedGroups> _writeMixGroup(
     MonitorGroupMenu menu,
-    List<MonitorGroup> groups,
-  ) async {
-    final scope = _monitorScopeKey(menu);
-    final saved = monitorGroups(menu);
-    final ids = <String>{};
-    final names = <String>{};
+    Map<String, Object> change,
+  ) {
+    final scope = _mixScope, shared = _hostGroups(menu);
+    if (scope == null || shared == null) throw _monitorGroupChanged;
+    // One at a time: a second one would take the answer of the first.
+    if (_sharedAsk != null) throw const MonitorGroupException('Mixer busy.');
+    return _writeShared(
+      _ownerOf(scope),
+      shared.destination,
+      shared,
+      {'change': change},
+      sends: true,
+    );
+  }
+
+  @override
+  Future<void> shareMonitorGroups(
+    MonitorGroupMenu menu,
+    List<MonitorGroup> groups, {
+    required bool share,
+  }) async {
+    final key = _monitorScopeKey(menu);
+    final own = PrefsService.instance.monitorGroups(key);
+    if (groups.isEmpty) return;
+    if (!mayShareMonitorGroups(menu)) throw _notYourGroups;
+    if (!groups.every(
+      (group) => own.any(group.matches) && isUnsharedMonitorGroup(menu, group),
+    )) {
+      throw _monitorGroupChanged;
+    }
+    if (!share) return _saveDecided(key, '', groups);
+    _interruptMonitorGroup();
     for (final group in groups) {
+      final names = {
+        for (final other in _hostGroups(menu)?.groups ?? const <MonitorGroup>[])
+          other.name.trim().toLowerCase(),
+      };
+      final saved = await _writeMixGroup(menu, {
+        'save': MonitorGroup(
+          id: group.id,
+          name: _AppStoreLocalGroups._freeName(group.name.trim(), names),
+          strips: group.strips,
+          pairs: group.pairs,
+        ),
+      });
+      await _saveDecided(key, saved.list, [group]);
+    }
+  }
+
+  @override
+  Future<void> saveMonitorGroup(
+    MonitorGroupMenu menu,
+    MonitorGroup group, {
+    MonitorGroup? before,
+    bool remove = false,
+  }) async {
+    final key = _monitorScopeKey(menu);
+    final all = monitorGroups(menu), shared = _hostGroups(menu);
+    // Another device can have changed it since it was shown.
+    final now = all.where((other) => other.id == group.id).firstOrNull;
+    if (before == null ? now != null : now?.matches(before) != true) {
+      throw _monitorGroupChanged;
+    }
+    if (!remove) {
+      final name = group.name.trim().toLowerCase();
       if (!group.valid ||
-          !ids.add(group.id) ||
-          !names.add(group.name.trim().toLowerCase())) {
+          all.any(
+            (other) =>
+                other.id != group.id &&
+                other.name.trim().toLowerCase() == name,
+          )) {
         throw const MonitorGroupException(
           'Choose a unique group name and members.',
         );
       }
-      if (!saved.any(group.matches)) _checkGroup(menu, group, saved: false);
+      if (now?.matches(group) == true) return;
+      _checkGroup(menu, group, saved: false);
     }
+    final toHost =
+        shared != null &&
+        (shared.has(group.id) || before == null && _mayChangeShared);
+    if (toHost && !_mayChangeShared) throw _notYourGroups;
     _interruptMonitorGroup();
-    try {
-      await PrefsService.instance.saveMonitorGroups(
-        scope,
-        List.unmodifiable(groups),
+    if (toHost) {
+      await _writeMixGroup(
+        menu,
+        remove ? {'remove': group.id} : {'save': group},
       );
-    } catch (_) {
-      throw const MonitorGroupException('Could not save this group.');
+    } else {
+      final own = [...PrefsService.instance.monitorGroups(key)];
+      final at = own.indexWhere((other) => other.id == group.id);
+      if (at < 0) {
+        own.add(group);
+      } else if (remove) {
+        own.removeAt(at);
+      } else {
+        own[at] = group;
+      }
+      try {
+        await PrefsService.instance.saveMonitorGroups(
+          key,
+          List.unmodifiable(own),
+        );
+      } catch (_) {
+        throw const MonitorGroupException('Could not save this group.');
+      }
     }
     _monitorScopeKey(menu);
   }

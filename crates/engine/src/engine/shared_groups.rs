@@ -2,7 +2,7 @@
 //! mixer. A group is only a list of inputs: whoever moves one is checked for
 //! each of its inputs, as with a group that a device keeps for itself.
 use super::*;
-use crate::protocol::{SharedGroup, SharedGroupsCommand};
+use crate::protocol::{SharedGroup, SharedGroupChange, SharedGroupsCommand};
 use anyhow::{ensure, Context};
 use serde::{Deserialize, Serialize};
 use std::io::{ErrorKind, Write as _};
@@ -107,7 +107,7 @@ fn check(groups: &[SharedGroup]) -> anyhow::Result<()> {
                 && ids.insert(&group.id)
                 && !group.name.trim().is_empty()
                 && group.name.chars().count() <= 48
-                && (2..=256).contains(&group.strips.len())
+                && (1..=256).contains(&group.strips.len())
                 && strips.len() == group.strips.len()
                 && group.strips.iter().all(key)
                 && group.pairs.iter().flatten().all(|key| strips.contains(key)),
@@ -117,13 +117,42 @@ fn check(groups: &[SharedGroup]) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `groups` with one of them changed. One that the client does not see is
+/// answered like one that is gone.
+fn changed(
+    groups: &[SharedGroup],
+    change: &SharedGroupChange,
+    seen: impl Fn(&SharedGroup) -> bool,
+) -> anyhow::Result<Vec<SharedGroup>> {
+    const GONE: &str = "Groups changed. Reopen groups";
+    let mut groups = groups.to_vec();
+    let at = |id: &str| groups.iter().position(|group| group.id == id);
+    match change {
+        SharedGroupChange::Remove(id) => {
+            let at = at(id).filter(|&at| seen(&groups[at])).context(GONE)?;
+            groups.remove(at);
+        }
+        SharedGroupChange::Save(group) => {
+            ensure!(seen(group), "Check the selected inputs");
+            match at(&group.id) {
+                Some(at) => {
+                    ensure!(seen(&groups[at]), GONE);
+                    groups[at] = group.clone();
+                }
+                None => groups.push(group.clone()),
+            }
+        }
+    }
+    Ok(groups)
+}
+
 impl Engine {
     fn shared_groups_file(&self) -> anyhow::Result<PathBuf> {
         let dir = self.data_dir.as_ref().context("Groups cannot be shared here")?;
         Ok(dir.join(FILE))
     }
 
-    /// Reads the shared groups of a mix, or replaces them when the client has
+    /// Reads the shared groups of a mix, or changes them when the client has
     /// seen the last change. The other clients are told about a new list.
     pub(super) async fn apply_shared_groups(
         &self,
@@ -188,25 +217,35 @@ impl Engine {
         let at = place(&mixers, &mixer);
         let mut kept = at.map_or_else(|| mixer.clone(), |at| mixers[at].clone());
         let mut mix = kept.mixes.remove(destination).unwrap_or_default();
-        let Some(groups) = &request.groups else {
+        if request.groups.is_none() && request.change.is_none() {
             return Ok((kept.list, mix));
-        };
+        }
         self.policy_of(writer)
             .allow_shared_change()
             .map_err(|_| anyhow::anyhow!("You may not change shared groups"))?;
-        // A client that does not see every group would remove the others.
-        let sees_all = {
+        let sight = {
             let clients = self.clients.read().unwrap();
-            clients.get(writer).is_some_and(|client| client.sight().is_none())
+            clients.get(writer).map(|client| client.sight())
         };
-        ensure!(sees_all, "You may not change shared groups");
+        let sight = sight.context("You may not change shared groups")?;
         ensure!(
             request.expected_revision == Some(mix.revision),
             "Groups changed. Reopen groups"
         );
-        check(groups)?;
+        let groups = match (&request.groups, &request.change) {
+            (None, Some(change)) => changed(&mix.groups, change, |group| {
+                sight.as_ref().is_none_or(|hidden| hidden.shows_group(group))
+            })?,
+            (Some(groups), None) => {
+                // A client that does not see every group would remove the others.
+                ensure!(sight.is_none(), "You may not change shared groups");
+                groups.clone()
+            }
+            _ => anyhow::bail!("Reopen groups"),
+        };
+        check(&groups)?;
         mix.revision += 1;
-        mix.groups.clone_from(groups);
+        mix.groups = groups;
         kept.mixes.insert(destination.clone(), mix.clone());
         if kept.list.is_empty() {
             let made = SystemTime::now().duration_since(UNIX_EPOCH)?;
