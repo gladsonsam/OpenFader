@@ -1640,7 +1640,19 @@ impl Engine {
                 family.kind == openfader_core::StripKind::Main
                     && (fade.glides.contains_key(&first) || fade.by_hand(first))
             });
-            if let Some(m) = scene.main_fader.filter(|_| !glides) {
+            // Without reports nobody knows of a hand that came after the fade,
+            // so a level that the fade has set and confirmed is not set again.
+            let set = |level: f32| {
+                want_fader
+                    && !drv.reports_changes()
+                    && strips.iter().any(|(saved, index)| {
+                        hands::same(saved.fader, level)
+                            && topo.iter().any(|family| {
+                                family.kind == StripKind::Main && family.first == usize::from(*index)
+                            })
+                    })
+            };
+            if let Some(m) = scene.main_fader.filter(|level| !glides && !set(*level)) {
                 check()?;
                 let main = topo
                     .iter()

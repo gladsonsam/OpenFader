@@ -2085,6 +2085,7 @@ pub enum Event {
     /// answered for [`SILENT_AFTER`](crate::engine::SILENT_AFTER). The session
     /// goes on: it ends with the next packet, or the link is lost.
     /// `unread` is only there, and true, after the device of the engine slept,
+    /// or after nobody looked at a mixer that does not report its changes,
     /// until the levels and mutes have been read again.
     Link {
         state: String,

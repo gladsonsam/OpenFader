@@ -292,13 +292,13 @@ impl Engine {
 
     /// See whether this device slept since the last look. The mixer may have
     /// forgotten it meanwhile, and nobody told us what changed. A clock that was
-    /// set forward only costs a read.
-    pub(super) fn notice_sleep(&self) {
+    /// set forward only costs a read. True when it slept.
+    pub(super) fn notice_sleep(&self) -> bool {
         let now = std::time::SystemTime::now();
         let before = std::mem::replace(&mut *self.awake_at.lock().unwrap(), now);
         let slept = now.duration_since(before).unwrap_or_default();
         if slept < SLEPT_AFTER || self.reads_suspended.load(Ordering::Acquire) {
-            return;
+            return false;
         }
         openfader_core::diagnostic!(
             "engine: awake again after {} s; asking the mixer for everything",
@@ -309,11 +309,12 @@ impl Engine {
         self.repair_dirty.store(true, Ordering::Release);
         self.read_levels_again();
         self.check_link();
+        true
     }
 
     /// Somebody may have moved the faders meanwhile. Clients hear when the
     /// levels and mutes are right again, so that nobody grabs an old one.
-    fn read_levels_again(&self) {
+    pub(super) fn read_levels_again(&self) {
         let Some(engine) = self.me.get().and_then(Weak::upgrade) else {
             return;
         };

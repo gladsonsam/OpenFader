@@ -305,6 +305,7 @@ impl Engine {
                     }
                 }
                 if let Some(v) = quiet {
+                    let rested = self.all_quiet();
                     let before = self
                         .clients
                         .write()
@@ -314,7 +315,14 @@ impl Engine {
                     // It missed what is only sent when it changes.
                     if !v && before == Some(true) {
                         self.meters_wanted.fetch_add(1, Ordering::Relaxed);
-                        self.notice_sleep();
+                        // A mixer that reports nothing was hardly read while
+                        // nobody looked, so its levels can be old as well.
+                        if !self.notice_sleep()
+                            && rested
+                            && !self.active_drv().reports_changes()
+                        {
+                            self.read_levels_again();
+                        }
                         self.looked_at.notify_waiters();
                     }
                 }
