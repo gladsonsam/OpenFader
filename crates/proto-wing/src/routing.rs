@@ -101,6 +101,11 @@ fn route_prefix(strip: StripId, target: &str) -> anyhow::Result<String> {
     ))
 }
 
+/// The sources with a preamp that can be set from here.
+fn has_preamp(group: &str) -> bool {
+    matches!(group, "LCL" | "A" | "B" | "C")
+}
+
 impl WingDriver {
     /// The gain steps of each kind of preamp, where they are known.
     pub fn gain_steps(&self) -> Vec<ParamSteps> {
@@ -179,6 +184,29 @@ impl WingDriver {
     pub(crate) async fn source_id(&self, strip: StripId, target: &str) -> anyhow::Result<f32> {
         source_number(&self.routing_source(strip, target).await?)
     }
+    /// The source of an input, the gain of its preamp and the trim behind it.
+    /// It is the same text on every connection while none of them changes.
+    pub async fn source_level(&self, strip: StripId) -> anyhow::Result<String> {
+        let source = self.selected_source(strip).await?;
+        let bits = |value: ParamValue| match value {
+            ParamValue::Float(value) => Ok(format!("{:08x}", value.to_bits())),
+            _ => anyhow::bail!("WING: invalid gain"),
+        };
+        let gain = match source.split_once(' ') {
+            Some((group, _)) if has_preamp(group) => {
+                let gain = self.preamp_mapping(strip, "gain").await?;
+                bits(self.read(&gain).await?)?
+            }
+            _ => "none".to_owned(),
+        };
+        let trim = bits(self.read(&crate::mapping::mapping(strip, "trim")?).await?)?;
+        ensure!(
+            self.selected_source(strip).await? == source,
+            "WING: selected source changed during read"
+        );
+        Ok(format!("v1:{source}:{gain}:{trim}"))
+    }
+
     pub(crate) async fn preamp_mapping(
         &self,
         strip: StripId,
@@ -189,7 +217,7 @@ impl WingDriver {
             .split_once(' ')
             .context("WING: input has no physical preamp")?;
         ensure!(
-            matches!(group, "LCL" | "A" | "B" | "C"),
+            has_preamp(group),
             "WING: selected source has no controllable preamp"
         );
         let index: u8 = index.parse()?;

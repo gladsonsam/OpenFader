@@ -72,6 +72,9 @@ pub fn root(strip: StripId) -> anyhow::Result<(String, StripKind)> {
     Ok((format!("/{}/{}", f.key, i - f.first + 1), f.kind))
 }
 
+/// Tenths of a dB from the bottom of a fader to its top.
+pub const FADER_TENTHS: u16 = 1540;
+
 // This is OpenFader's lossless normalized representation, NOT WING's raw OSC
 // position. All wire writes use dB. Dart wingLaw must use these same endpoints.
 pub fn fader_db(v: f32) -> anyhow::Result<f32> {

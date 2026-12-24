@@ -62,7 +62,7 @@ impl Profile {
         policy: u64,
     ) -> Option<Self> {
         let connection = driver.mix_draft_connection()?;
-        let grid = driver.fader_grid().filter(|g| g.valid())?;
+        let grid = driver.mix_draft_grid().filter(|g| g.valid())?;
         let topology = driver.topology();
         let mut targets = Vec::new();
         if !driver.layer_actions_available() {
@@ -125,7 +125,7 @@ impl<'a> Edit<'a> {
                 if !(0.0..=1.0).contains(&raw) || (raw > 0.0 && raw as f32 == 0.0) {
                     return None;
                 }
-                Setting::Fader(driver.layer_scene_number(Control::Fader, raw as f32)?)
+                Setting::Fader(driver.mix_draft_level(raw as f32)?)
             }
             _ => return None,
         };

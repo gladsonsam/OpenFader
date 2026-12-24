@@ -135,7 +135,7 @@ class MixDraftGrid {
     List<String> inputs,
     String model,
   ) {
-    final grid = FaderQuantization.fromMetadata(metadata),
+    final grid = FaderQuantization.forDrafts(metadata),
         law = lawForDriver(driver);
     final targets = result['targets'];
     if (result['status'] != 'available' ||
@@ -180,6 +180,19 @@ class MixDraftGrid {
     // The provider reports native positions as single precision.
     return valid(n) && (exact - level).abs() <= exact * 1.2e-7 ? n : null;
   }
+
+  /// Whether a live level is shown as this step. A level can lie halfway
+  /// between two, where the last bit of the number must not decide.
+  bool shows(double level, int tick) =>
+      level.isFinite && (level * intervals - tick).abs() <= .51;
+
+  /// Whether the steps are the same in dB all the way. Such a scale leaves
+  /// the usual levels only a small part of a fader.
+  bool get evenDb =>
+      (_law.toDb(.5) - (_law.floorDb + _law.topDb) / 2).abs() < .01;
+
+  int tickOf(double db) =>
+      (_law.fromDb(db) * intervals).round().clamp(0, intervals);
 
   double dbAt(int tick) {
     if (!valid(tick)) throw RangeError.value(tick);
