@@ -59,6 +59,8 @@ extension RecallNote on ScenesStore {
 // Implemented by the shell over the engine or a fixture sim.
 abstract class ScenesStore extends ChangeNotifier
     implements NativeLibraryStore {
+  /// Which strip this is, whatever its name, such as "Ch 5".
+  String placeOf(String key);
   @override
   NativeLibraryVm? get nativeLibrary => null;
   @override

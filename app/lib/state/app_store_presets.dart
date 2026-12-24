@@ -284,7 +284,7 @@ mixin _AppStorePresets on _AppStoreContext {
           key: strip.key,
           driver: engine.driver,
           family: family,
-          name: strip.shownName,
+          name: engine.stripName(strip),
           kind: kind);
       if (engine.clientPolicy?.waiting != true &&
           _presetFields(target)

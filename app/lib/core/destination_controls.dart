@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'strip_name.dart';
+
 /// A provider-owned control shared by all sends feeding one destination.
 /// IDs and choices stay opaque to screens; values retain provider units.
 class DestinationChoiceVm {
@@ -245,7 +247,9 @@ class DestinationControlVm {
           (id != 'return_solo' ||
               targetAllowed(target.replaceFirst('fx/', 'fxret/'))));
 
-  String get destinationName => targetName == null || targetName!.isEmpty
+  String get destinationName => targetName == null ||
+          targetName!.isEmpty ||
+          sameStripName(targetName!, targetLabel)
       ? targetLabel
       : '$targetLabel, $targetName';
   String? get valueLabel {

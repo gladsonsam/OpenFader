@@ -310,11 +310,11 @@ extension _ChannelClipboard on _AppStorePresets {
         return cmp == 0 ? a.compareTo(b) : cmp;
       });
       String channel(String name, String key) {
-        final tag = plainKey(key);
+        final tag = engine.placeOfKey(key);
         return name.isEmpty || name == tag ? tag : '$tag · $name';
       }
       final pair = recall.pair;
-      final destination = plainKey(recall.target.key);
+      final destination = engine.placeOfKey(recall.target.key);
       final groups = <ProcessingChanges>[];
       for (final shared in [true, false]) {
         final rows = [
@@ -330,7 +330,7 @@ extension _ChannelClipboard on _AppStorePresets {
         if (rows.isEmpty) continue;
         groups.add((
           target: shared
-              ? '$destination + ${plainKey(pair!.key)}'
+              ? '$destination + ${engine.placeOfKey(pair!.key)}'
               : pair == null
                   ? destination
                   : '$destination only',

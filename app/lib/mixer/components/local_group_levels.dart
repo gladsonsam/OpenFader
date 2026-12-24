@@ -140,7 +140,7 @@ class _GroupLevelsState extends State<_GroupLevels> {
         : colors.text;
     final title = capture.menu.label(
       row.key,
-      observed: {row.key: row.name.trim().isEmpty ? row.source : row.name},
+      observed: {row.key: row.name.trim().isEmpty || sameStripName(row.name, row.key) ? row.source : row.name},
     );
     return Semantics(
       label: '$title, ${row.source}${row.muted ? ', muted' : ''}',

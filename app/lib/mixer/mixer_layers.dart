@@ -2,7 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart' show listEquals, mapEquals, setEquals;
 
-import '../engine.dart' show EngineState, Strip, plainKey;
+import '../engine.dart' show EngineState, Strip;
 import '../core/model_names.dart';
 import 'custom_buttons.dart';
 import 'page_layout.dart';
@@ -16,8 +16,6 @@ typedef LayerChannelOption = ({
   String? source,
   String? unavailable,
 });
-
-final _wordEdge = RegExp(r'([a-z])([A-Z])');
 
 /// Keys of the empty places on a page, beside those of its channels.
 const _spacePrefix = 'space:';
@@ -35,37 +33,11 @@ const noInputReason = 'No input on this mixer';
 /// Use the mixer's strip families for display only. Saved layouts and
 /// gestures always refer to the exact key, including non-numeric keys.
 LayerChannelOption layerChannel(EngineState engine, Strip strip) {
-  final name = strip.name.trim();
-  String? label;
-  for (final family in engine.topology) {
-    final first = family['first'], count = family['count'];
-    if (first is! int || count is! int) continue;
-    final offset = strip.ch - first;
-    if (offset < 0 || offset >= count) continue;
-    final keys = family['strip_keys'];
-    if (keys is List && (keys.length <= offset || keys[offset] != strip.key)) {
-      continue;
-    }
-    final prefix = family['name_prefix'], title = family['label'];
-    if (count == 1 && title is String && title.trim().isNotEmpty) {
-      label = title.trim();
-    } else if (prefix is String && prefix.trim().isNotEmpty) {
-      final words = prefix.trim().replaceAllMapped(
-        _wordEdge,
-        (m) => '${m[1]} ${m[2]}',
-      );
-      label = '${words.toUpperCase()} ${offset + 1}';
-    }
-    break;
-  }
-  final source = label ?? plainKey(strip.key);
-  final unnamed = name.isEmpty || name == strip.key;
+  final given = engine.givenName(strip), place = engine.placeOf(strip);
   return (
     key: strip.key,
-    name: unnamed ? source : name,
-    source: unnamed || name.toLowerCase() == source.toLowerCase()
-        ? null
-        : source,
+    name: given.isEmpty ? place : given,
+    source: given.isEmpty ? null : place,
     unavailable: engine.hasConnector(strip.ch) ? null : noInputReason,
   );
 }

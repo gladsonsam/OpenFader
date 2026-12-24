@@ -151,7 +151,7 @@ mixin _AppStoreChannel on _AppStoreContext {
   String get displayName {
     if (stripKey == 'main') return 'Main LR';
     for (final s in engine.strips) {
-      if (s.ch == _channel && s.name.isNotEmpty) return s.name;
+      if (s.ch == _channel) return engine.stripName(s);
     }
     return 'CH${(_channel + 1).toString().padLeft(2, '0')}';
   }
@@ -1251,19 +1251,22 @@ mixin _AppStoreChannel on _AppStoreContext {
     for (final control in engine.destinationControls) {
       final reported = control.targetName?.trim();
       if (control.sendSlot == slot && reported != null && reported.isNotEmpty) {
-        return reported;
+        final strip = _sendStrip(slot);
+        return strip != null && engine.givenName(strip, reported).isEmpty
+            ? engine.placeOf(strip)
+            : reported;
       }
     }
     final strip = _sendStrip(slot);
     final destination = paramMetadata('send${slot}_level')?['destination'];
     if (destination is Map && destination['key'] is String) {
-      if (strip != null && strip.name.isNotEmpty) return strip.name;
+      if (strip != null && strip.name.isNotEmpty) return engine.stripName(strip);
       if (destination['label'] is String) return destination['label'] as String;
     }
 
     final auxCount = mixerProviderPolicy(engine.driver).legacyAuxCount;
     if (auxCount == 0) return 'Send $slot';
-    if (strip != null && strip.name.isNotEmpty) return strip.name;
+    if (strip != null && strip.name.isNotEmpty) return engine.stripName(strip);
     return slot <= auxCount ? 'Aux $slot' : 'FX ${slot - auxCount}';
   }
 

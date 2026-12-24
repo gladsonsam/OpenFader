@@ -114,8 +114,8 @@ const SETTINGS: &[(&str, (&str, &str), &str, &str)] = &[
     ("osc.f2", OSCILLATOR, "frequency_2", "Frequency 2"),
     ("osc.destination", OSCILLATOR, "destination", "Destination"),
     ("tape.autoplay", PLAYER, "folder", "Play folder"),
-    ("automix.x", GROUPS, "enable_x", "Enable X"),
-    ("automix.y", GROUPS, "enable_y", "Enable Y"),
+    ("automix.x", GROUPS, "enable_x", "Group X"),
+    ("automix.y", GROUPS, "enable_y", "Group Y"),
     ("settings.dca_mute", MUTES, "dca_mute", "DCAs as mute groups"),
 ];
 

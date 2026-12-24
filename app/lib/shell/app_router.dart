@@ -361,12 +361,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       _joinHost = ShellJoinHostStore(
         host,
         hostComputerName,
-        (key) =>
-            widget.store.engine.strips
-                .where((strip) => strip.key == key)
-                .firstOrNull
-                ?.name ??
-            widget.store.mixName(key),
+        (key) => switch (widget.store.engine.strips
+            .where((strip) => strip.key == key)
+            .firstOrNull) {
+          final strip? => widget.store.engine.stripName(strip),
+          null => widget.store.mixName(key),
+        },
         widget.store.isPersonalMix,
         widget.store.mixMembers,
       )..addListener(_deviceWaits);

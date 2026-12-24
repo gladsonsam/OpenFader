@@ -55,12 +55,12 @@ mixin _AppStoreAssignments on _AppStoreContext {
       final ch = (family['first'] as num).toInt() + left;
       final strip = engine.strips.where((s) => s.ch == ch).firstOrNull;
       if (strip == null) break;
-      final name = strip.name.trim();
-      final own = RegExp(
-        '^(${RegExp.escape(_dcaWord ?? 'DCA')}|DCA)?\\s*0*$number\$',
-        caseSensitive: false,
-      );
-      return name.isEmpty || own.hasMatch(name) ? '$number' : name;
+      final name = engine.givenName(strip);
+      return name.isEmpty ||
+              int.tryParse(name) == number ||
+              sameStripName(name, 'DCA $number')
+          ? '$number'
+          : name;
     }
     return '$number';
   }

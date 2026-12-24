@@ -316,8 +316,8 @@ mixin _AppStoreMeters on _AppStoreContext {
       final identity = captureNameTarget(strip.ch);
       final tag = identity?.compactLabel ?? identity?.label ??
           plainKey(strip.key);
-      final name = strip.name.trim();
-      final named = name.isNotEmpty && name != '-' && name != tag;
+      final name = engine.givenName(strip);
+      final named = name.isNotEmpty && name != '-';
       return BridgeLadder(
           ch: strip.ch,
           label: named ? name : tag,
@@ -567,7 +567,7 @@ mixin _AppStoreMeters on _AppStoreContext {
         ch: ch,
         key: identity.key,
         label: identity.label ?? plainKey(identity.key),
-        name: identity.name?.trim() ?? '',
+        name: identity.givenName,
       ));
     }
     return options;

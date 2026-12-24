@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/layer_action.dart';
-import '../../core/plain_key.dart';
 import '../../ui/console.dart';
 import '../design.dart';
 
@@ -11,6 +10,9 @@ class LayerStepEditor extends StatelessWidget {
   final LayerActionMenu? menu;
   final List<LayerTarget> steps;
   final Map<String, String> names;
+
+  /// Which strip a key is, such as "Ch 5".
+  final String Function(String key) placeOf;
   final ValueChanged<List<LayerTarget>> onChanged;
 
   const LayerStepEditor({
@@ -19,18 +21,19 @@ class LayerStepEditor extends StatelessWidget {
     required this.menu,
     required this.steps,
     required this.names,
+    required this.placeOf,
     required this.onChanged,
   });
 
   String _label(String strip) {
     final name = names[strip]?.trim();
     if (name == null || name.isEmpty || name == strip) {
-      return plainKey(strip);
+      return placeOf(strip);
     }
     final duplicate = names.entries.any(
       (e) => e.key != strip && e.value.trim().toLowerCase() == name.toLowerCase(),
     );
-    return duplicate ? '$name · ${plainKey(strip)}' : name;
+    return duplicate ? '$name · ${placeOf(strip)}' : name;
   }
 
   Widget _step(BuildContext context, LayerActionMenu menu, LayerTarget step) {

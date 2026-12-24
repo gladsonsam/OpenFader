@@ -228,6 +228,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
           scene: entry == null && store.show == name ? name : target,
           load: () => store.sceneControls(name, captured, number: entry?.number),
           visible: () => mounted && identical(widget.store, store),
+          placeOf: store.placeOf,
         );
       case 'recall':
         await _recall(name, entry, leave: leave);

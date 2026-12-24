@@ -185,6 +185,9 @@ mixin _AppStoreMixDrafts
   @override
   ValueListenable<MixDraftState> get mixDraft => _draftView;
 
+  @override
+  String placeOf(String key) => engine.placeOfKey(key);
+
   int? get _draftHost => switch (_api) {
     final SessionEngineApi api => api.polledSession,
     _ => null,

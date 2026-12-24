@@ -39,9 +39,9 @@ extension _ControlGroupInfluence on _AppStoreContext {
 
         final master = engine.strips.where((s) => s.ch == index).firstOrNull;
         final visible = master != null && accessTargetAllowed(master.key);
-        final name = visible && master.name.trim().isNotEmpty
-            ? master.name
-            : '${family['name_prefix'] ?? 'Group'} ${n + 1}';
+        final name = visible
+            ? engine.stripName(master)
+            : stripPlace(family, n) ?? 'Group ${n + 1}';
         if (holding) heldBy.add(name);
         if (!visible) {
           complete = false;
@@ -131,7 +131,7 @@ extension _MuteGroupControls on _AppStoreContext {
       if (!review) return '';
       final names = row.members.map((key) {
         final strip = engine.strips.where((s) => s.key == key).singleOrNull;
-        return strip?.shownName ?? plainKey(key);
+        return strip == null ? plainKey(key) : engine.stripName(strip);
       });
       return '${row.description}\n\n${names.join('\n')}';
     }

@@ -435,8 +435,8 @@ mixin _AppStorePrepared on _AppStoreContext {
             ? number.substring(cut)
             : number,
       );
-      final name = strip?.name.trim() ?? '';
-      if (name.isNotEmpty && name != number) names.add(name);
+      final name = strip == null ? '' : engine.givenName(strip);
+      if (name.isNotEmpty) names.add(name);
     }
     return [
       numbers.join(' + '),

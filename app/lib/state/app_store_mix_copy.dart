@@ -156,10 +156,8 @@ mixin _AppStoreMixCopy on _AppStoreContext {
 
   /// Number and name of a strip, for a list of all of them.
   String stripTitle(Strip strip) {
-    final id = _mixStripLabel(strip.key), name = strip.name.trim();
-    return name.isEmpty || name.toLowerCase() == id.toLowerCase()
-        ? id
-        : '$id  $name';
+    final id = _mixStripLabel(strip.key), name = engine.givenName(strip);
+    return name.isEmpty ? id : '$id  $name';
   }
 
   /// The sends to a mix as the provider describes them, or null where they are

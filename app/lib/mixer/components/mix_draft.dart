@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/mix_draft.dart';
-import '../../core/plain_key.dart';
+import '../../core/strip_name.dart';
 import '../../u4law.dart' show dbToPos, faderDb;
 import '../../ui/console.dart';
 import '../design.dart';
@@ -352,8 +352,12 @@ class _DraftViewState extends State<_DraftView> {
     );
   }
 
-  String _label(MixDraftInput row, int i) =>
-      row.name.trim().isEmpty ? 'Input ${i + 1}' : '${i + 1}  ${row.name}';
+  String _label(MixDraftInput row, int i) {
+    final name = row.name.trim(), place = store.placeOf(row.key);
+    return name.isEmpty || sameStripName(name, place)
+        ? place
+        : '${i + 1}  $name';
+  }
 
   /// What can be drafted. The rest is not listed.
   List<(int, MixDraftInput)> _open(MixDraftState state) => [
@@ -608,7 +612,7 @@ class _DraftViewState extends State<_DraftView> {
         _identity(Icons.tune, preview.destinationLabel, 'Connected mixer'),
         for (final row in preview.rows) ...[
           Divider(height: 1, thickness: 1, color: p.line),
-          _resumeRow(draft, preview, row, locations[row.key] ?? plainKey(row.key)),
+          _resumeRow(draft, preview, row, locations[row.key] ?? store.placeOf(row.key)),
         ],
       ],
     );
@@ -676,7 +680,7 @@ class _DraftViewState extends State<_DraftView> {
     final review = state.review;
     String title(String key) {
       final index = draft.rows.indexWhere((r) => r.key == key);
-      return index < 0 ? key : _label(draft.rows[index], index);
+      return index < 0 ? store.placeOf(key) : _label(draft.rows[index], index);
     }
 
     if (progress != null) {

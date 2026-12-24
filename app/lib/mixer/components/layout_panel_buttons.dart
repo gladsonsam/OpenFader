@@ -131,7 +131,7 @@ class _ButtonsTab extends StatelessWidget {
                       _tile(
                         (sidebar: false, strip: strip),
                         button,
-                        on: names[strip] ?? plainKey(strip),
+                        on: names[strip] ?? controller.store.engine.placeOfKey(strip),
                       ),
                 _add('Add to a strip', null),
               ],

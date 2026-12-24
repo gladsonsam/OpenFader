@@ -219,7 +219,7 @@ extension _InputPresetLabels on _AppStoreContext {
       final strip = engine.strips
           .where((s) => s.key == (to?.$2 ?? to?.$1))
           .firstOrNull;
-      final mix = strip?.shownName ?? 'mix $slot';
+      final mix = strip == null ? 'mix $slot' : engine.stripName(strip);
       return switch (send[2]) {
         'level' => 'send to $mix',
         'on' => 'mute to $mix',

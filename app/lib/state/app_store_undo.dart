@@ -502,7 +502,7 @@ mixin _AppStoreUndo on _AppStoreContext {
 
   String _undoChannelName(int ch) {
     final strip = engine.strips.where((s) => s.ch == ch).firstOrNull;
-    return strip?.shownName ?? '${ch + 1}';
+    return strip == null ? '${ch + 1}' : engine.stripName(strip);
   }
 
   /// An output as the list of mixes calls it.
@@ -511,7 +511,7 @@ mixin _AppStoreUndo on _AppStoreContext {
       if (_processingTargetForAccessBus(row.id) == output) return row.name;
     }
     final strip = engine.strips.where((s) => s.key == output).firstOrNull;
-    return strip?.shownName ?? plainKey(output);
+    return strip == null ? plainKey(output) : engine.stripName(strip);
   }
 
   static final _undoSend = RegExp(r'^send(\d+)_(\w+)$');

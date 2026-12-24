@@ -96,7 +96,7 @@ class ChannelToolbar extends StatelessWidget {
             ? 'Main LR'
             : target?.label ?? 'Channel ${store.channelNumber}';
         final named = store.stripKey != 'main' &&
-            (target?.name?.trim().isNotEmpty ?? false);
+            (target?.givenName.isNotEmpty ?? false);
         final title = named ? '$identity, ${store.displayName}' : identity;
         final shortId = target?.compactLabel;
         final heading = !compact || !named

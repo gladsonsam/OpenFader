@@ -118,8 +118,7 @@ class _ControlNoticesState extends State<ControlNotices> {
       if (taken.isNotEmpty) {
         final names = [
           for (final strip in engine.strips)
-            if (taken.contains(strip.ch) && strip.name.trim().isNotEmpty)
-              strip.name.trim(),
+            if (taken.contains(strip.ch)) engine.stripName(strip),
         ];
         final what = names.length == taken.length && names.length <= 3
             ? names.join(', ')

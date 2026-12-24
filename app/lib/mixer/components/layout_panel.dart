@@ -6,7 +6,6 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/plain_key.dart';
 import '../../ui/console.dart';
 import '../../widgets/channel_symbol.dart';
 import '../../widgets/inline_feedback.dart';
@@ -993,6 +992,14 @@ class _ChannelTile extends StatelessWidget {
     this.label,
   });
 
+  static final _word = RegExp(r'[^\d–]');
+
+  /// The name is under it, so a strip without one needs only its number here.
+  String get _number {
+    final digits = channel.number.replaceAll(_word, '');
+    return channel.showsNumber || digits.isEmpty ? channel.number : digits;
+  }
+
   @override
   Widget build(BuildContext context) => _Tile(
     label: label ?? channel.name,
@@ -1010,7 +1017,7 @@ class _ChannelTile extends StatelessWidget {
             child: ChannelIconArtwork(channel.icon),
           )
         : Text(
-            channel.number,
+            _number,
             style: AppDesign.type(
               AppDesign.controlLabel,
               weight: FontWeight.w600,

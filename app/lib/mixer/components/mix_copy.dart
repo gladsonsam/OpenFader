@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/mix_copy.dart';
+import '../../core/strip_name.dart';
 import '../../ui/console.dart';
 import '../design.dart';
 
@@ -570,7 +571,9 @@ class _Deltas extends StatelessWidget {
 
 String _title(MixCopyRow row) {
   final name = row.name.trim();
-  return name.isEmpty || name.toLowerCase() == row.label.toLowerCase()
+  return name.isEmpty ||
+          sameStripName(name, row.label) ||
+          sameStripName(name, row.key)
       ? row.label
       : '${row.label}  $name';
 }

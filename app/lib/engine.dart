@@ -14,6 +14,7 @@ import 'core/plain_error.dart';
 import 'core/plain_key.dart';
 import 'core/provider_diagnostics.dart';
 import 'core/steady_clock.dart';
+import 'core/strip_name.dart';
 
 import 'core/output_meters.dart';
 import 'core/local_library.dart';
@@ -27,6 +28,7 @@ export 'core/local_library.dart';
 export 'core/destination_controls.dart';
 export 'core/output_relationships.dart';
 export 'core/plain_key.dart';
+export 'core/strip_name.dart';
 
 /// Passive native desk reports, separate from OpenFader's local scene library.
 /// `complete` distinguishes a validated stored-show catalogue from partial pushes.
@@ -327,10 +329,6 @@ class Strip {
     fader: ((j['fader'] as num?) ?? 0.0).toDouble(),
     muted: (j['muted'] as bool?) ?? false,
   );
-
-  /// The name, or CH02 for a strip without one.
-  String get shownName =>
-      name.trim().isEmpty ? plainKey(key) : name;
 }
 
 // ---------------------------------------------------------------------------
@@ -945,6 +943,51 @@ class EngineState {
     for (final entry in params.entries.toList()) {
       _applyStripValues(entry.key, entry.value, again: true);
     }
+  }
+
+  (Map<String, dynamic>, int)? _seatOf(Strip strip) {
+    for (final family in topology) {
+      final first = family['first'], count = family['count'];
+      if (first is! num || count is! num) continue;
+      final offset = strip.ch - first.toInt();
+      if (offset < 0 || offset >= count) continue;
+      final keys = family['strip_keys'];
+      if (keys is List &&
+          (offset >= keys.length || keys[offset] != strip.key)) {
+        continue;
+      }
+      return (family, offset);
+    }
+    return null;
+  }
+
+  /// Which strip this is, whatever its name: "Bus 4".
+  String placeOf(Strip strip) {
+    final seat = _seatOf(strip);
+    return (seat == null ? null : stripPlace(seat.$1, seat.$2)) ??
+        plainKey(strip.key);
+  }
+
+  String placeOfKey(String key) {
+    final strip = strips.where((s) => s.key == key).firstOrNull;
+    return strip == null ? plainKey(key) : placeOf(strip);
+  }
+
+  /// The name that a person gave this strip. Empty when it only has the one
+  /// that says which strip it is. [name] is another one reported for it.
+  String givenName(Strip strip, [String? name]) {
+    final said = (name ?? strip.name).trim();
+    final seat = _seatOf(strip);
+    final factory = seat == null
+        ? sameStripName(said, strip.key)
+        : isFactoryStripName(said, strip.key, seat.$1, seat.$2);
+    return factory ? '' : said;
+  }
+
+  /// What lists, dialogs and strips call it.
+  String stripName(Strip strip) {
+    final given = givenName(strip);
+    return given.isEmpty ? placeOf(strip) : given;
   }
 
   /// Strips of [family] this model has a connector for, counted from the

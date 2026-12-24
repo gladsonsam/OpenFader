@@ -37,12 +37,8 @@ class GroupChannels extends StatelessWidget {
           strip,
   ];
 
-  static String _name(NamedStrip strip) {
-    final name = strip.name.trim();
-    return name.isEmpty || name == strip.number
-        ? strip.number
-        : '${strip.number} $name';
-  }
+  static String _name(NamedStrip strip) =>
+      strip.named ? '${strip.number} ${strip.name}' : strip.name;
 
   @override
   Widget build(BuildContext context) {

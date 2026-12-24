@@ -33,6 +33,9 @@ enum MixDraftReceiptStatus { verified, pending, blocked, unconfirmed }
 
 abstract interface class MixDraftStore {
   ValueListenable<MixDraftState> get mixDraft;
+
+  /// Which strip this is, whatever its name, such as "Ch 5".
+  String placeOf(String key);
   Future<void> inspectMixDraft();
   Future<void> pullMixDraft({bool replace = false});
   void editMixDraftFader(String key, int tick);

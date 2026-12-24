@@ -49,19 +49,12 @@ mixin _AppStoreAppearance on _AppStoreContext {
       final rawName = ps.optimisticValue(_maps, ch, 'name');
       final family = _presetFamily(ch);
       final first = family?['first'];
-      final count = family?['count'];
-      final prefix = family?['name_prefix'];
-      final index = first is num ? ch - first.toInt() + 1 : ch + 1;
-      final String? label;
-      if (family?['kind'] == 'in') {
-        label = 'Channel $index';
-      } else if (family?['kind'] == 'bus') {
-        label = 'Bus $index';
-      } else if (count == 1 && family?['label'] is String) {
-        label = family!['label'] as String;
-      } else {
-        label = prefix is String && prefix.isNotEmpty ? '$prefix $index' : null;
-      }
+      final index = family == null || first is! num
+          ? ch + 1
+          : ch - first.toInt() + firstStripNumber(family);
+      final label = family?['kind'] == 'in'
+          ? 'Channel $index'
+          : engine.placeOf(strip);
       final target = ChannelNameTarget(
         engine.session,
         ch,
@@ -69,6 +62,8 @@ mixin _AppStoreAppearance on _AppStoreContext {
         rawName is String ? rawName : null,
         accessEpoch: controlAccessEpoch,
         label: label,
+        factoryName:
+            rawName is String && engine.givenName(strip, rawName).isEmpty,
         compactLabel: family?['kind'] == 'in' ? '$index' : null,
         iconScope: PrefsService.instance.channelIcons?.scope(engine.driver),
       );

@@ -95,8 +95,8 @@ const GROUPS: &[Group] = &[
         AUTOMIX,
         "Automix",
         &[
-            (&["x"], "enable_x", "Enable X"),
-            (&["y"], "enable_y", "Enable Y"),
+            (&["x"], "enable_x", "Group X"),
+            (&["y"], "enable_y", "Group Y"),
         ],
     ),
     (

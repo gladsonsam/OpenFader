@@ -162,9 +162,7 @@ class _Name extends StatelessWidget {
             border: Border.all(color: palette.keyBorder),
           ),
           child: ConsoleText(
-            channel.name == channel.number || channel.name.isEmpty
-                ? channel.number
-                : '${channel.number}  ${channel.name}',
+            channel.title,
             weight: FontWeight.w600,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
@@ -293,7 +291,7 @@ class _LanePainter extends CustomPainter {
               button: true,
               enabled: open != null,
               selected: channel.key == selected,
-              label: 'Go to ${channel.number} ${channel.name}',
+              label: 'Go to ${channel.title}',
               textDirection: TextDirection.ltr,
               onTap: open == null ? null : () => open!(channel.channel!),
             ),

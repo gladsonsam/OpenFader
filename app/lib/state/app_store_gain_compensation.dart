@@ -231,12 +231,9 @@ mixin _AppStoreGain on _AppStoreContext, _AppStoreAccess, _AppStoreMixCopy {
   String _gainDestination(List<String> members) {
     return members
         .map((key) {
-          final name = engine.strips
-              .where((s) => s.key == key)
-              .singleOrNull
-              ?.name
-              .trim();
-          return name == null || name.isEmpty ? _mixLabel(key) : name;
+          final strip = engine.strips.where((s) => s.key == key).singleOrNull;
+          final name = strip == null ? '' : engine.givenName(strip);
+          return name.isEmpty ? _mixLabel(key) : name;
         })
         .toSet()
         .join(' / ');
