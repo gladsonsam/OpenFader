@@ -305,9 +305,10 @@ class NativeLibraryPanel extends StatelessWidget with _SlotActions {
     BuildContext context,
     Map<String, dynamic> action,
     String title,
-    String description,
-  ) async {
-    final captured = store.nativeContext;
+    String description, [
+    Object? list,
+  ]) async {
+    final captured = list ?? store.nativeContext;
     final ok = await showConsoleConfirmation(
       context,
       title: title,
@@ -427,35 +428,47 @@ class NativeLibraryPanel extends StatelessWidget with _SlotActions {
     String title,
   ) async {
     final ctl = TextEditingController();
+    final formKey = GlobalKey<FormState>();
+    Map<String, dynamic>? read(String? text) {
+      try {
+        final decoded = jsonDecode(text ?? '');
+        return decoded is Map ? Map<String, dynamic>.from(decoded) : null;
+      } on FormatException {
+        return null;
+      }
+    }
+
     try {
-      final text = await showConsoleDialog<String>(
+      return await showConsoleDialog<Map<String, dynamic>>(
         context,
         builder: (context) => ConsoleDialog(
           title: title,
           content: SizedBox(
             width: 480,
-            child: TextField(
-              controller: ctl,
-              maxLines: 8,
-              decoration: const InputDecoration(
-                labelText: 'Paste exported archive JSON',
+            child: Form(
+              key: formKey,
+              child: TextFormField(
+                controller: ctl,
+                maxLines: 8,
+                validator: (text) => read(text) == null
+                    ? 'This is not an exported file.'
+                    : null,
+                decoration: const InputDecoration(
+                  labelText: 'Paste exported archive JSON',
+                ),
               ),
             ),
           ),
           actions: consoleDialogActions(
             context,
             confirmLabel: 'Continue',
-            onConfirm: () => Navigator.pop(context, ctl.text),
+            onConfirm: () {
+              if (formKey.currentState?.validate() != true) return;
+              Navigator.pop(context, read(ctl.text));
+            },
           ),
         ),
       );
-      if (text == null || text.trim().isEmpty) return null;
-      final decoded = jsonDecode(text);
-      if (decoded is Map<String, dynamic>) return decoded;
-      if (decoded is Map) return Map<String, dynamic>.from(decoded);
-      return null;
-    } catch (_) {
-      return null;
     } finally {
       ctl.dispose();
     }
@@ -469,41 +482,49 @@ class NativeLibraryPanel extends StatelessWidget with _SlotActions {
     final ctls = {
       for (final field in form.fields) field.key: TextEditingController(),
     };
+    final formKey = GlobalKey<FormState>();
+    int? read(NativeCopyField field, String? text) {
+      final value = int.tryParse(text?.trim() ?? '');
+      return value == null || value < field.min || value > field.max
+          ? null
+          : value;
+    }
+
     try {
       return await showConsoleDialog<Map<String, int>>(
         context,
         builder: (context) => ConsoleDialog(
           title: form.title,
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (final field in form.fields) ...[
-                TextField(
-                  controller: ctls[field.key],
-                  keyboardType: TextInputType.number,
-                  decoration: InputDecoration(
-                    labelText: '${field.label} (${field.min}-${field.max})',
+          content: Form(
+            key: formKey,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final field in form.fields) ...[
+                  TextFormField(
+                    controller: ctls[field.key],
+                    keyboardType: TextInputType.number,
+                    validator: (text) => read(field, text) == null
+                        ? 'Choose a number from ${field.min} to ${field.max}.'
+                        : null,
+                    decoration: InputDecoration(
+                      labelText: '${field.label} (${field.min}-${field.max})',
+                    ),
                   ),
-                ),
-                const SizedBox(height: AppDesign.spaceSm),
+                  const SizedBox(height: AppDesign.spaceSm),
+                ],
               ],
-            ],
+            ),
           ),
           actions: consoleDialogActions(
             context,
             confirmLabel: form.submitLabel,
             onConfirm: () {
-              final args = <String, int>{};
-              for (final field in form.fields) {
-                final value =
-                    int.tryParse((ctls[field.key]!.text).trim()) ?? -1;
-                if (value < field.min || value > field.max) {
-                  Navigator.pop(context);
-                  return;
-                }
-                args[field.key] = value;
-              }
-              Navigator.pop(context, args);
+              if (formKey.currentState?.validate() != true) return;
+              Navigator.pop(context, {
+                for (final field in form.fields)
+                  field.key: read(field, ctls[field.key]!.text)!,
+              });
             },
           ),
         ),
@@ -877,6 +898,9 @@ class NativeLibraryPanel extends StatelessWidget with _SlotActions {
       listenable: store,
       builder: (dialog, _) {
         final view = store.nativeLibrary;
+        // What an entry offers is for the list it was tapped in, also after a
+        // name was asked for.
+        final captured = store.nativeContext;
         final issue = !store.nativeBusy && !store.nativeLastConfirmed
             ? store.nativeNotice ??
                   switch (store.nativeStatus) {
@@ -910,10 +934,15 @@ class NativeLibraryPanel extends StatelessWidget with _SlotActions {
                             enabled: !store.nativeBusy,
                             onAction: (action) => store.nativeAction(
                               action,
-                              store.nativeContext,
+                              captured,
                             ),
-                            onConfirm: (action, title, message) =>
-                                _confirm(dialog, action, title, message),
+                            onConfirm: (action, title, message) => _confirm(
+                              dialog,
+                              action,
+                              title,
+                              message,
+                              captured,
+                            ),
                             onNewName: (initial) => _newName(dialog, initial),
                             onSlotName: (title, min, max) => _slotName(
                               dialog,

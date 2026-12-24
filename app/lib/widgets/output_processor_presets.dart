@@ -61,6 +61,7 @@ class _OutputPresetLibraryState extends State<_OutputPresetLibrary> {
   final _name = TextEditingController();
   List<ProcessorPreset> _presets = const [];
   bool _busy = false;
+  bool _loaded = false;
   bool _recalling = false;
   bool _recallSucceeded = false;
   OutputPresetTarget? _completedTarget;
@@ -81,7 +82,11 @@ class _OutputPresetLibraryState extends State<_OutputPresetLibrary> {
 
   Future<void> _load() async {
     final presets = await widget.store.loadOutputPresets(widget.target);
-    if (mounted) setState(() => _presets = presets);
+    if (!mounted) return;
+    setState(() {
+      _presets = presets;
+      _loaded = true;
+    });
   }
 
   Future<void> _run(Future<void> Function() work) async {
@@ -230,6 +235,14 @@ class _OutputPresetLibraryState extends State<_OutputPresetLibrary> {
                                   onPressed:
                                       enabled ? () => _recall(null) : null),
                           ]),
+                          if (!_loaded && !_busy) ...[
+                            const SizedBox(height: AppDesign.spaceMd),
+                            const ConsoleText('Could not load presets.',
+                                tone: ConsoleTextTone.muted),
+                            ConsoleButton(
+                                label: 'Try again',
+                                onPressed: () => _run(_load)),
+                          ],
                           if (_presets.isNotEmpty) ...[
                             const SizedBox(height: AppDesign.spaceMd),
                             ConsoleSections(children: [

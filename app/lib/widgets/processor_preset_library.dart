@@ -32,6 +32,7 @@ class _ProcessorPresetLibrary extends StatefulWidget {
 class _ProcessorPresetLibraryState extends State<_ProcessorPresetLibrary> {
   List<ProcessorPreset> _presets = const [];
   bool _busy = false;
+  bool _loaded = false;
   String? _error;
   String? _result;
 
@@ -47,7 +48,12 @@ class _ProcessorPresetLibraryState extends State<_ProcessorPresetLibrary> {
     setState(() => _busy = true);
     try {
       final presets = await widget.store.loadProcessorPresets(target);
-      if (mounted) setState(() => _presets = presets);
+      if (mounted) {
+        setState(() {
+          _presets = presets;
+          _loaded = true;
+        });
+      }
     } catch (error) {
       if (mounted) setState(() => _error = 'Could not load presets. ${plainError(error)}');
     } finally {
@@ -76,7 +82,11 @@ class _ProcessorPresetLibraryState extends State<_ProcessorPresetLibrary> {
 
   Future<void> _reload() async {
     final presets = await widget.store.loadProcessorPresets(widget.target!);
-    if (mounted) setState(() => _presets = presets);
+    if (!mounted) return;
+    setState(() {
+      _presets = presets;
+      _loaded = true;
+    });
   }
 
   Future<void> _name({ProcessorPreset? preset, bool copy = false}) => _run(() async {
@@ -218,12 +228,17 @@ class _ProcessorPresetLibraryState extends State<_ProcessorPresetLibrary> {
                                 Semantics(
                                   hint: pasteError ??
                                       'Paste copied processor',
-                                  child: ConsoleButton(
-                                      onPressed: enabled && pasteError == null
-                                          ? _review
-                                          : null,
-                                      icon: Icons.paste,
-                                      label: 'Paste processor')),
+                                  child: ConsoleReasonTap(
+                                      reason: _busy
+                                          ? null
+                                          : unavailable ?? pasteError,
+                                      child: ConsoleButton(
+                                          onPressed:
+                                              enabled && pasteError == null
+                                              ? _review
+                                              : null,
+                                          icon: Icons.paste,
+                                          label: 'Paste processor'))),
                             ]),
                           ],
                           const SizedBox(height: 8),
@@ -232,7 +247,11 @@ class _ProcessorPresetLibraryState extends State<_ProcessorPresetLibrary> {
                                       child: ConsoleText(
                                           _busy
                                               ? 'Loading presets…'
-                                              : 'No presets available.',
+                                              : unavailable ??
+                                                    (_loaded
+                                                        ? 'No presets available.'
+                                                        : 'Could not load presets. Reload to try again.'),
+                                          textAlign: TextAlign.center,
                                           tone: ConsoleTextTone.muted)),
                           for (final (index, preset) in _presets.indexed) ...[
                                   if (index > 0)
