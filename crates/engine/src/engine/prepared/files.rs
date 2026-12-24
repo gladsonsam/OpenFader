@@ -1,6 +1,6 @@
 //! The files of the prepared shows. A file is only removed when somebody
 //! deletes the show or starts over. One that cannot be used is kept under
-//! another name.
+//! another name. One of a newer version stays where that version finds it.
 use super::*;
 use anyhow::{ensure, Context};
 use std::io::{ErrorKind, Read, Write};
@@ -13,8 +13,10 @@ const MOST_BYTES: usize = 8 * 1024 * 1024;
 enum Found {
     Nothing,
     Work(Box<SavedWork>),
-    /// Not a show that this version knows, with the word for its new name.
+    /// Not a show, with the word for its new name.
     Odd(&'static str),
+    /// Only a newer version can read it.
+    Newer,
 }
 
 fn read_work(file: &Path) -> anyhow::Result<Found> {
@@ -31,7 +33,7 @@ fn read_work(file: &Path) -> anyhow::Result<Found> {
         return Ok(Found::Odd("damaged"));
     };
     match saved["version"].as_u64() {
-        Some(version) if version > u64::from(VERSION) => return Ok(Found::Odd("newer")),
+        Some(version) if version > u64::from(VERSION) => return Ok(Found::Newer),
         Some(version) if version == u64::from(VERSION) => {}
         _ => return Ok(Found::Odd("damaged")),
     }
@@ -103,8 +105,8 @@ impl Engine {
         Some(dir.join(format!("{}_{}.json", plain(driver), plain(model))))
     }
 
-    /// The work on one model. Fails when there is a file that cannot be read,
-    /// and nobody can tell what is in it.
+    /// The work on one model. Fails when there is a file that cannot be read
+    /// now or that a newer version made. Nothing is written over it.
     pub(super) fn saved_work(&self, driver: &str, model: &str) -> anyhow::Result<SavedWork> {
         let mut works = self.prepared.works.lock().unwrap();
         self.load_work(&mut works, driver, model)
@@ -135,6 +137,7 @@ impl Engine {
         };
         let work = match found {
             Found::Work(work) => *work,
+            Found::Newer => anyhow::bail!("This show was made by a newer OpenFader"),
             Found::Nothing | Found::Odd(_) => SavedWork::default(),
         };
         works.insert(key, work.clone());
