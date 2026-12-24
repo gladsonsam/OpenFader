@@ -1733,6 +1733,13 @@ class EngineState {
           return false;
         }
         _waitingForHello = false;
+        // The rights come before this. A host that sent none has no roles, as
+        // after going back to an older version.
+        if (identical(_clientPolicy, ClientPolicy.pending)) {
+          _policyAware = false;
+          _clientPolicy = null;
+          _hide(null);
+        }
         return true;
       case 'client_policy':
         if (clientId.isEmpty || e['id'] != clientId) return false;

@@ -1747,6 +1747,10 @@ fn client_routes() -> Router<AppState> {
         .route("/ws", get(ws_handler))
         .route("/api/recorder/v1/state", get(recorder_state))
         .route("/api/recorder/v1/devices", get(recorder_devices))
+        .route(
+            "/api/recorder/v1/devices/refresh",
+            axum::routing::post(recorder_refresh_devices),
+        )
         .route("/api/recorder/v1/takes", get(recorder_takes))
         .route(
             "/api/recorder/v1/inspect",
@@ -2044,10 +2048,6 @@ pub async fn run_with_full(
         .route(
             "/api/recorder/v1/shutdown",
             axum::routing::post(desktop_shutdown),
-        )
-        .route(
-            "/api/recorder/v1/devices/refresh",
-            axum::routing::post(recorder_refresh_devices),
         )
         .route("/", get(static_root))
         .route("/{*path}", get(static_file));

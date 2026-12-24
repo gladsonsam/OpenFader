@@ -276,10 +276,6 @@ fn router(app: AppState) -> Router {
         .route("/web/join", axum::routing::post(join))
         .route("/web/disconnect", axum::routing::post(disconnect))
         .merge(client_routes())
-        .route(
-            "/api/recorder/v1/devices/refresh",
-            axum::routing::post(recorder_refresh_devices),
-        )
         .route("/", get(root))
         .route("/{*path}", get(file))
         .layer(middleware::from_fn_with_state(app.clone(), origin_guard))

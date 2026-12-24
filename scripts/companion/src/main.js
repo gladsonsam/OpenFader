@@ -145,6 +145,8 @@ export default class OpenFader extends InstanceBase {
       clearTimeout(item.timer)
       this.pending.delete(message.request_id)
       this.setVariableValues({ last_result: message.result.status || 'observed', last_error: message.result.error || '', last_response: JSON.stringify(message.result).slice(0,65536) })
+      // From a CLI that is older than this module.
+      if (message.result.error === 'Unknown tool.') message.result.error = 'Update OpenFader on this computer to use this'
       if (message.result.ok === false || message.result.status === 'uncertain') item.reject(new Error(message.result.error || message.result.status))
       else item.resolve(message.result)
     }

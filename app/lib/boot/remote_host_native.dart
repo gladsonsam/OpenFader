@@ -26,6 +26,12 @@ class RemoteServer {
       previousFingerprint != null && previousFingerprint != fingerprint;
 }
 
+/// A computer from before devices stayed joined.
+class _OlderHost extends StateError {
+  _OlderHost()
+    : super('Update OpenFader on the computer, or join with a new code.');
+}
+
 /// TLS is established and the actual peer certificate checked before the
 /// HttpClient receives a socket and can send any request bytes.
 class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
@@ -374,9 +380,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
             'Too many attempts. Wait a moment before trying again.');
       }
       if (response.statusCode == 404 && path == '/device') {
-        // From before devices stayed joined.
-        throw StateError(
-            'Update OpenFader on the computer, or join with a new code.');
+        throw _OlderHost();
       }
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw HttpException(
@@ -491,11 +495,17 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
       client.close(force: true);
       // The host answered but did not let it in.
       if (error is WebSocketException && !_disposed) {
-        final known = await resume(
-          endpoint,
-          fingerprint: _fingerprint,
-          token: token,
-        );
+        RemoteHost? known;
+        try {
+          known = await resume(
+            endpoint,
+            fingerprint: _fingerprint,
+            token: token,
+          );
+        } on _OlderHost {
+          // It forgets its sign-ins when it closes, so only a new one helps.
+          if (_joined) rethrow;
+        }
         if (known == null && !_disposed) removed.value = true;
       } else if (!_disposed) {
         _away.start();

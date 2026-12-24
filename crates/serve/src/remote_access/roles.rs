@@ -197,6 +197,8 @@ impl RemoteAccess {
                     "musician"
                 };
                 json!({"id":id, "device":device, "label":label, "waiting":waiting, "role":role, "stale":stale, "hold":hold, "connections":actors.len(), "seen":seen,
+                // An older app comes back as a new client when it signs in again.
+                "unkept":!state.clients[id].is_stored(),
                 "main_faders":!stale && grant.main_faders(),
                 "strips":if stale {&[]} else {grant.selection()}})
             })
@@ -274,6 +276,9 @@ impl RemoteAccess {
             );
         }
         self.guard_new_clients(&mut state, &grant)?;
+        if body["protect_new"] == true && !grant.is_full() && !state.read_only_default {
+            self.set_default(&mut state, true)?;
+        }
         let room = self.devices_file.is_some() && self.room_for_device(&state);
         let client = state.clients.get_mut(id).expect("checked above");
         let before = std::mem::replace(&mut client.grant, grant.clone());
