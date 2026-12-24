@@ -231,7 +231,9 @@ impl Engine {
             }
             anyhow::ensure!(inventory["connected"] == true, "Native provider disconnected");
             anyhow::ensure!(inventory["operations"].as_array().is_some_and(|ops| ops.iter().any(|v| v == &operation)), "Native operation unsupported");
-            anyhow::ensure!(expected.as_ref() == Some(&inventory), "Native inventory changed; inspect again");
+            let same = expected.as_ref()
+                .is_some_and(|expected| openfader_core::input_processors::same_capture(expected, &inventory));
+            anyhow::ensure!(same, "Native inventory changed; inspect again");
             let selection = slot_review::Selection::restricted(
                 writer, &driver, epoch, policy_revision, &action, &inventory,
             )?;
