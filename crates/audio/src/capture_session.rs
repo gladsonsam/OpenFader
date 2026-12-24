@@ -6,7 +6,7 @@
 //! the control thread, never in the realtime callback. The callback itself
 //! performs no allocation, locking or waiting.
 
-use crate::live_insert::{BareInput, InsertTap};
+use crate::live_insert::{above_plugins, BareInput, InsertTap};
 use crate::monitor::{MonitorRuntime, MonitorStatus, MonitorTap};
 use crate::MAX_CHANNELS;
 use cpal::traits::StreamTrait;
@@ -24,10 +24,15 @@ use std::{
 /// without a real monitor runtime or audio device.
 pub(super) trait Tap: Send {
     fn push(&mut self, frame: &[i32]);
+    /// How old the frames of a callback are, as the driver tells.
+    fn note_delay(&mut self, _delay: Duration) {}
 }
 impl Tap for InsertTap {
     fn push(&mut self, frame: &[i32]) {
         InsertTap::push(self, frame);
+    }
+    fn note_delay(&mut self, delay: Duration) {
+        InsertTap::note_delay(self, delay);
     }
 }
 impl Tap for MonitorTap {
@@ -146,6 +151,14 @@ impl CaptureCallback {
         true
     }
 
+    /// Only live inserts want to know.
+    pub(super) fn note_delay(&mut self, info: &cpal::InputCallbackInfo) {
+        if let Some(tap) = &mut self.insert {
+            let time = info.timestamp();
+            tap.note_delay(time.callback.saturating_duration_since(time.capture));
+        }
+    }
+
     pub(super) fn process<T: cpal::Sample>(&mut self, data: &[T])
     where
         f64: cpal::FromSample<T>,
@@ -182,6 +195,7 @@ impl CaptureCallback {
                         self.retire(Retired::AttachedMonitor);
                     }
                     Ok(Control::AttachInsert(tap)) => {
+                        above_plugins();
                         if let Some(old) = self.insert.replace(tap) {
                             if !self.retire(Retired::Insert(old)) {
                                 break;

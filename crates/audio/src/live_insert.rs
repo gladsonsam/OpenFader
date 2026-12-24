@@ -162,6 +162,11 @@ pub struct InsertStatus {
     /// What this adds to the delay of the interface and the plugins.
     pub delay_frames: u32,
     pub delay_ms: f32,
+    /// Delay of the interface itself, as its driver tells; 0 while unknown.
+    #[serde(default)]
+    pub input_frames: u32,
+    #[serde(default)]
+    pub output_frames: u32,
     pub missed_blocks: u64,
     /// How often the signal had to stop and fade in again.
     pub interruptions: u64,
@@ -202,6 +207,9 @@ struct Shared {
     beats: AtomicU64,
     block: AtomicU32,
     delay: AtomicU32,
+    /// Of the interface itself, as its driver tells.
+    input_delay: AtomicU32,
+    output_delay: AtomicU32,
     misses: AtomicU64,
     gaps: AtomicU64,
     slots: [Slot; MAX_CHANNELS],
@@ -628,14 +636,43 @@ enum Retired {
 
 /// Input side. A full ring means that the output does not run; the frames are
 /// dropped then and nothing else happens.
-pub(crate) struct InsertTap(rtrb::Producer<Frame>);
+pub(crate) struct InsertTap {
+    ring: rtrb::Producer<Frame>,
+    shared: Arc<Shared>,
+    rate: u32,
+}
+
+fn frames_of(time: Duration, rate: u32) -> u32 {
+    (time.as_secs_f64() * f64::from(rate)).round() as u32
+}
 
 impl InsertTap {
     pub(crate) fn push(&mut self, samples: &[i32]) {
         let mut frame = [0; MAX_CHANNELS];
         let n = samples.len().min(MAX_CHANNELS);
         frame[..n].copy_from_slice(&samples[..n]);
-        let _ = self.0.push(frame);
+        let _ = self.ring.push(frame);
+    }
+
+    /// How old the frames of this callback are, once for each.
+    pub(crate) fn note_delay(&mut self, delay: Duration) {
+        let frames = frames_of(delay, self.rate);
+        self.shared.input_delay.store(frames, Ordering::Relaxed);
+    }
+}
+
+/// Plugins get real-time priority where the system allows it. A callback of the
+/// interface has to come before them, or they could hold up a recording. Called
+/// once by each callback thread; it does not wait.
+pub(crate) fn above_plugins() {
+    // The other systems give their callback threads such a priority.
+    #[cfg(target_os = "linux")]
+    // SAFETY: valid values for the calling thread. A refusal changes nothing.
+    unsafe {
+        let mut param: libc::sched_param = std::mem::zeroed();
+        param.sched_priority = 20;
+        let policy = libc::SCHED_FIFO | libc::SCHED_RESET_ON_FORK;
+        libc::sched_setscheduler(0, policy, &param);
     }
 }
 
@@ -664,8 +701,9 @@ pub(crate) struct Engine {
     retired: rtrb::Producer<Retired>,
     outputs: usize,
     rate: usize,
-    /// Both callbacks come one after the other from one driver.
+    /// Both callbacks come one after the other on one thread.
     together: bool,
+    raised: bool,
     /// The new block, `LARGEST` frames for each input.
     planes: Vec<f32>,
     chains: [Option<Box<Chain>>; MAX_CHANNELS],
@@ -678,6 +716,9 @@ pub(crate) struct Engine {
 
 impl Engine {
     pub(crate) fn render<T: cpal::SizedSample + cpal::FromSample<f32>>(&mut self, out: &mut [T]) {
+        if !std::mem::replace(&mut self.raised, true) {
+            above_plugins();
+        }
         out.fill(T::EQUILIBRIUM);
         self.shared.beats.fetch_add(1, Ordering::Relaxed);
         self.obey();
@@ -723,6 +764,12 @@ impl Engine {
             self.at += frames as u64;
         }
         self.clear(closing);
+    }
+
+    /// How long until the frames of this callback are heard.
+    pub(crate) fn note_delay(&mut self, delay: Duration) {
+        let frames = frames_of(delay, self.rate as u32);
+        self.shared.output_delay.store(frames, Ordering::Relaxed);
     }
 
     fn obey(&mut self) {
@@ -1160,6 +1207,8 @@ impl Control {
             block: shared.block.load(Ordering::Relaxed),
             delay_frames: delay,
             delay_ms: delay as f32 * 1000.0 / self.rate as f32,
+            input_frames: shared.input_delay.load(Ordering::Relaxed),
+            output_frames: shared.output_delay.load(Ordering::Relaxed),
             missed_blocks: shared.misses.load(Ordering::Relaxed),
             interruptions: shared.gaps.load(Ordering::Relaxed),
             returns: entries
@@ -1193,8 +1242,8 @@ pub(crate) struct InsertSetup {
     pub(crate) inputs: usize,
     pub(crate) outputs: usize,
     pub(crate) rate: u32,
-    /// Both callbacks come one after the other from one driver, the input
-    /// first. Else the output stays a block behind, against jitter.
+    /// Both callbacks come in turn on one thread. Else the output stays a
+    /// block behind, against jitter.
     pub(crate) together: bool,
     pub(crate) switch: InsertSwitch,
     pub(crate) input_failed: Arc<AtomicBool>,
@@ -1240,6 +1289,8 @@ impl LiveInserts {
             beats: AtomicU64::new(0),
             block: AtomicU32::new(0),
             delay: AtomicU32::new(0),
+            input_delay: AtomicU32::new(0),
+            output_delay: AtomicU32::new(0),
             misses: AtomicU64::new(0),
             gaps: AtomicU64::new(0),
             slots: std::array::from_fn(slot),
@@ -1259,6 +1310,7 @@ impl LiveInserts {
             outputs,
             rate: rate as usize,
             together,
+            raised: false,
             planes: vec![1.0; inputs * LARGEST],
             chains: std::array::from_fn(|_| None),
             returns: std::array::from_fn(|_| None),
@@ -1275,6 +1327,11 @@ impl LiveInserts {
             at: 1 << 40,
             delay: 0,
             silent: 0,
+        };
+        let tap = InsertTap {
+            ring: tap,
+            shared: shared.clone(),
+            rate,
         };
         let control = Arc::new(Mutex::new(Control {
             shared,
@@ -1305,7 +1362,7 @@ impl LiveInserts {
             done,
             worker: Some(worker),
         };
-        Ok((new, engine, InsertTap(tap)))
+        Ok((new, engine, tap))
     }
 
     pub(crate) fn arm(&self, request: &InsertRequest, stamp: u32) -> io::Result<()> {
