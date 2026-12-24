@@ -69,7 +69,7 @@ The recorder has [keys of its own](/docs/recording#keyboard). The same lists are
 Tap **Tools**, then **Undo** to take back your last change. The tile shows what it takes back, for example **Lead Vocal fader**. Tap again for the change before it, up to 50. The tile is there only while there is something to take back.
 
 - It works for faders, mutes, pan, sends, EQ, gate and compressor, also on outputs. One drag is one change.
-- **Copy mix** and **Pre/post** for a whole mix are one change each.
+- **Copy mix** and **Pre/post** for a whole mix are one change each. So is a paste or a preset on a channel.
 - It takes back only what you changed on this device. If something was changed again since, for example on another device, it stays as it is and a notice says so.
 - Gain, phantom power, routing and scenes are not taken back. A prepared show has its own **Undo** in [Scenes](/docs/scenes#preparing-a-show).
 - The list is empty after a recall and when the mixer disconnects.

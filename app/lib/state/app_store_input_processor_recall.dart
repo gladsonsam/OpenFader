@@ -219,6 +219,7 @@ extension _InputProcessorRecall on _AppStorePresets {
     _PresetRecall? recall;
     var confirmed = 0;
     var attempted = 0;
+    var before = const <String, Object?>{};
     try {
       if (plan == null) throw StateError('Review the changes again.');
       final target = plan.target;
@@ -231,6 +232,10 @@ extension _InputProcessorRecall on _AppStorePresets {
       if (jsonEncode(snapshot) != jsonEncode(plan.snapshot)) {
         throw StateError('Processor changed. Review again.');
       }
+      before = {
+        for (final field in plan.changes)
+          field: settingOf(target.channel, field),
+      };
       for (final field in plan.changes) {
         if (plan.clipboard && !identical(_inputClipboard, source)) {
           throw StateError('Clipboard changed. Copy again.');
@@ -272,6 +277,15 @@ extension _InputProcessorRecall on _AppStorePresets {
         total: count,
       );
     } finally {
+      if (plan != null &&
+          attempted > 0 &&
+          plan.target.session == engine.session) {
+        _noteUndoPaste(
+          plan.clipboard ? 'paste on' : 'preset on',
+          plan.target.channel,
+          before,
+        );
+      }
       if (recall != null) _endInputProcessor(recall);
     }
   }

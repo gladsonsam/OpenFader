@@ -30,7 +30,10 @@ class _OpenChange {
   /// What the mixer made of it, read as soon as it has answered. What somebody
   /// else moves after that is no part of it.
   List<_UndoValue>? values;
-  _OpenChange(this.part, this.shared);
+
+  /// For the step, see [_UndoStep].
+  final String? name, stays;
+  _OpenChange(this.part, this.shared, {this.name, this.stays});
 }
 
 class _UndoStep {
@@ -40,7 +43,10 @@ class _UndoStep {
 
   /// What it did as a whole, where that says more than its parts.
   final String? name;
-  _UndoStep(this.part, this.values, [this.press, this.name]);
+
+  /// What it changed too and cannot be taken back.
+  final String? stays;
+  _UndoStep(this.part, this.values, [this.press, this.name, this.stays]);
 }
 
 abstract interface class _AppStoreUndoContract {
@@ -48,17 +54,19 @@ abstract interface class _AppStoreUndoContract {
   void _noteUndoMaster(String output, String field, Object? before);
   void _noteUndoSends(
     String name,
-    List<({String key, String field, Object before, Object after})> sends,
-  );
+    List<({String key, String field, Object before, Object after})> sends, {
+    List<String> muted = const [],
+  });
+  void _noteUndoPaste(String name, int ch, Map<String, Object?> before);
   void _pollUndo(double now);
   void _dropClosedUndo();
   void _clearUndo();
 }
 
 /// Takes back what was changed on this device, the last change first. A change
-/// of a whole mix is one step. Presets, groups and recalls have their own
-/// commands and are not kept here. What they change is seen as a change since,
-/// and stays.
+/// of a whole mix is one step, and so are a paste and a preset on a channel.
+/// Output presets, groups and recalls have their own commands and are not kept
+/// here. What they change is seen as a change since, and stays.
 mixin _AppStoreUndo on _AppStoreContext {
   static const _mostSteps = 50, _restMs = 500.0, _echoMs = 200.0;
 
@@ -186,13 +194,36 @@ mixin _AppStoreUndo on _AppStoreContext {
     _openChanges[id] = change;
   }
 
+  /// Processing that was put on [ch] in one go. [name] stands before the name
+  /// of the channel. [before] is what the mixer had, in the order of the change.
+  @override
+  void _noteUndoPaste(String name, int ch, Map<String, Object?> before) {
+    final change = _OpenChange(
+      'paste',
+      false,
+      name: '$name ${_undoChannelName(ch)}',
+      stays: before.keys.any((field) => field.endsWith('_key_src'))
+          ? 'the key source'
+          : null,
+    )..at = _nowMs();
+    for (final MapEntry(key: field, :value) in before.entries) {
+      if (value != null && _canUndo(field)) {
+        change.before[(ch: ch, output: '', field: field)] = value;
+      }
+    }
+    if (change.before.isEmpty) return;
+    // A paste over a paste that has not come to rest is a change of its own.
+    _openChanges['$ch:paste:${change.at}'] = change;
+  }
+
   /// Sends that the mixer confirmed to have changed in one go. They are put back
-  /// in the order given here.
+  /// in the order given here, and then the mixes that were [muted] for it.
   @override
   void _noteUndoSends(
     String name,
-    List<({String key, String field, Object before, Object after})> sends,
-  ) {
+    List<({String key, String field, Object before, Object after})> sends, {
+    List<String> muted = const [],
+  }) {
     final channels = {for (final strip in engine.strips) strip.key: strip.ch};
     final values = <_UndoValue>[
       for (final send in sends)
@@ -203,6 +234,13 @@ mixin _AppStoreUndo on _AppStoreContext {
             after: send.after,
             moved: _undoMoves((ch: ch, output: '', field: send.field)),
           ),
+      for (final output in muted)
+        if ((ch: null, output: output, field: 'mute') case final _UndoKey key
+            when (_outputIndex(output, 'bus') ??
+                        _outputIndex(output, 'subgroup')) !=
+                    null &&
+                _undoValue(key) != null)
+          (key: key, before: false, after: true, moved: null),
     ];
     if (values.isEmpty) return;
     _undoSteps.add(_UndoStep('sends', values, null, name));
@@ -283,7 +321,9 @@ mixin _AppStoreUndo on _AppStoreContext {
         return _nameUndo();
       }
     }
-    _undoSteps.add(_UndoStep(change.part, values, press));
+    _undoSteps.add(
+      _UndoStep(change.part, values, press, change.name, change.stays),
+    );
     if (_undoSteps.length > _mostSteps) _undoSteps.removeAt(0);
     _nameUndo();
   }
@@ -485,6 +525,13 @@ mixin _AppStoreUndo on _AppStoreContext {
     for (final value in step.values) {
       final key = value.key, now = _undoValue(key);
       if (sameSetting(now, value.before)) continue;
+      // A mix that was muted for a copy only opens with its own sends.
+      if (key.ch == null &&
+          step.part == 'sends' &&
+          (failed != null || stayed > 0)) {
+        stayed++;
+        continue;
+      }
       final moved = _undoMoves(key);
       if (!sameSetting(now, value.after) ||
           // Linked or taken apart since, so it would move another channel.
@@ -509,7 +556,9 @@ mixin _AppStoreUndo on _AppStoreContext {
       }
       return 'Not undone: $name. ${failed.replaceFirst(RegExp(r'\.$'), '')}.';
     }
-    if (stayed == 0) return null;
+    if (stayed == 0) {
+      return step.stays == null ? null : 'Undone except ${step.stays}.';
+    }
     return stayed == step.values.length
         ? 'Not undone: $name was changed since.'
         : 'Undone except $stayed of ${step.values.length}, changed since.';
