@@ -51,6 +51,13 @@ class ProcessorPresetLibrary {
         (items) => {for (final item in items) item.id}.length == items.length,
       );
 
+  /// The app may be open in a second window, which has saved presets too.
+  static Future<SharedPreferences> _latest() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.reload();
+    return prefs;
+  }
+
   /// Insert or replace [preset] by id. Rejects duplicate display names in
   /// the same scope with [StateError].
   Future<void> save(ProcessorPreset preset) {
@@ -63,7 +70,7 @@ class ProcessorPresetLibrary {
       // Re-validate through the strict codec so hand-built presets can
       // never persist unknown fields or bad primitives.
       final canonical = ProcessorPreset.fromJson(preset.toJson()).copyWith();
-      final prefs = await SharedPreferences.getInstance();
+      final prefs = await _latest();
       final (items: current, :unread) = _read(prefs);
       final scope = _scopeKey(canonical);
       for (final other in current) {
@@ -86,7 +93,7 @@ class ProcessorPresetLibrary {
   /// written. Throws when there is no room for all of them.
   Future<void> addAll(List<ProcessorPreset> added, {bool check = false}) {
     return _serialized(() async {
-      final prefs = await SharedPreferences.getInstance();
+      final prefs = await _latest();
       final (:items, :unread) = _read(prefs);
       final next = besideOwn(
         items,
@@ -108,7 +115,7 @@ class ProcessorPresetLibrary {
       final nameError = validateProcessorPresetName(name);
       if (nameError != null) throw StateError(nameError);
       final trimmed = name.trim();
-      final prefs = await SharedPreferences.getInstance();
+      final prefs = await _latest();
       final (items: current, :unread) = _read(prefs);
       final target = current.where((preset) => preset.id == id).firstOrNull;
       if (target == null) throw StateError('Preset not found.');
@@ -134,7 +141,7 @@ class ProcessorPresetLibrary {
   /// Delete preset [id]; no-op when unknown.
   Future<void> delete(String id) {
     return _serialized(() async {
-      final prefs = await SharedPreferences.getInstance();
+      final prefs = await _latest();
       final (items: current, :unread) = _read(prefs);
       if (!current.any((preset) => preset.id == id)) return;
       await _persist(
