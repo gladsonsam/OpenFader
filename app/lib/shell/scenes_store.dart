@@ -105,6 +105,17 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
     };
   }
 
+  @override
+  String? get libraryProblem {
+    final library = engine.localLibrary;
+    if (library?.status != LocalLibraryHealth.error) return null;
+    final error = library?.error ?? '';
+    // An older engine names the file instead.
+    return error.isEmpty || error.startsWith('local library')
+        ? 'The file with shows could not be read'
+        : error;
+  }
+
   /// A lasting limit. What passes is in [heldReason], as a line here would
   /// move the rows under it.
   @override
@@ -116,7 +127,7 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
     if (app.blockedAccess.isNotEmpty) return 'View only · Access limits';
     final library = engine.localLibrary;
     if (library?.status == LocalLibraryHealth.error) {
-      return 'Read only · Library unavailable';
+      return 'Read only';
     }
     return library?.mode == LocalLibraryMode.memory
         ? 'Not saved after the app closes.'

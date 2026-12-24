@@ -42,7 +42,7 @@ fn restored<D: DynDriver + ?Sized>(
         }
         None => 0.,
     };
-    if saved.tap != before.tap {
+    if !saved.tap_is(before) {
         ensure!(
             lead.tap_with
                 .iter()
@@ -52,10 +52,16 @@ fn restored<D: DynDriver + ?Sized>(
         let field = lead.tap.as_deref();
         let value = field
             .zip(saved.tap.as_deref())
-            .and_then(|(field, label)| tap_choice(drv, field, label));
-        after.tap_value =
-            Some(value.ok_or_else(|| anyhow!("The preset does not fit {who}"))? as u16);
-        after.tap.clone_from(&saved.tap);
+            .and_then(|(field, saved)| {
+                let value = match saved.parse::<u16>() {
+                    Ok(value) => f32::from(value),
+                    Err(_) => tap_choice(drv, field, saved)?,
+                };
+                Some((value as u16, tap_label(drv, field, value)?.to_owned()))
+            });
+        let (value, label) = value.ok_or_else(|| anyhow!("The preset does not fit {who}"))?;
+        after.tap_value = Some(value);
+        after.tap = Some(label);
     }
     // The same setting can come back from the mixer with a tiny error.
     if same(drv, &lead.level, before.level_db, after.level_db) {

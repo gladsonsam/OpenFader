@@ -1,6 +1,6 @@
 //! Local monitor preset v1. Only engineering values and logical compatibility
 //! keys cross the boundary. Session identities and native guards stay private.
-use super::{Capabilities, Plan};
+use super::{Capabilities, Contribution, Plan};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashSet;
 
@@ -45,6 +45,8 @@ pub struct Send {
     pub level_db: Option<f32>,
     #[serde(deserialize_with = "nullable")]
     pub pan: Option<f32>,
+    /// The native number of the choice, as its name can change. Older files
+    /// hold the name.
     #[serde(deserialize_with = "nullable")]
     pub tap: Option<String>,
     #[serde(deserialize_with = "nullable")]
@@ -54,6 +56,19 @@ pub struct Send {
     pub on: Option<bool>,
     /// Provider-declared logical active source, never a device identifier.
     pub route: String,
+}
+
+impl Send {
+    /// Whether the saved tap is the one of `now`.
+    pub fn tap_is(&self, now: &Contribution) -> bool {
+        match (&self.tap, now.tap_value) {
+            (None, None) => true,
+            (Some(saved), Some(value)) => {
+                *saved == value.to_string() || now.tap.as_ref() == Some(saved)
+            }
+            _ => false,
+        }
+    }
 }
 
 fn token(value: &str) -> bool {
@@ -81,7 +96,7 @@ impl Preset {
                     level_members: row.level_scope().to_vec(),
                     level_db: row.after.level_db,
                     pan: row.after.pan,
-                    tap: row.after.tap.clone(),
+                    tap: row.after.tap_value.map(|value| value.to_string()),
                     subgroup: row.after.subgroup,
                     on: row.after.on,
                     route: row
@@ -100,6 +115,17 @@ impl Preset {
         };
         preset.validate(caps)?;
         Ok(preset)
+    }
+
+    /// Whether `plan` ends in exactly this mix.
+    pub fn is_made_by(&self, caps: &Capabilities, plan: &Plan) -> anyhow::Result<bool> {
+        let mut made = Self::from_plan(caps, plan)?;
+        for ((made, saved), row) in made.rows.iter_mut().zip(&self.rows).zip(&plan.rows) {
+            if saved.tap_is(&row.after) {
+                made.tap.clone_from(&saved.tap);
+            }
+        }
+        Ok(made == *self)
     }
 
     pub fn validate(&self, caps: &Capabilities) -> anyhow::Result<()> {

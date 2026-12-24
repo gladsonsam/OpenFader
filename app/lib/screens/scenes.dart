@@ -450,12 +450,12 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
         ?key,
       ]);
 
-  /// Why nothing is listed, while it is not known yet what there is.
+  /// Why nothing is listed, while it is not known what there is.
   String? get _unread {
     final store = widget.store;
     return store.busy || store.shows.isNotEmpty || store.entries.isNotEmpty
         ? null
-        : store.heldReason;
+        : store.libraryProblem ?? store.heldReason;
   }
 
   /// The open show. A tap offers the others and a new one.

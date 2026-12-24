@@ -190,14 +190,16 @@ mixin _AppStoreFxPresets on _AppStoreContext {
   }
 
   @override
-  Future<List<FxPreset>> loadFxPresets(FxPresetTarget target) async {
+  Future<PresetList<FxPreset>> loadFxPresets(FxPresetTarget target) async {
     _requireFxTarget(target);
     final rows = await _fxLibrary.load();
     _requireFxTarget(target);
-    return [
-      ...engine.factoryFxPresets.where((r) => r.driver == target.driver),
-      ...rows.where((r) => r.driver == target.driver),
-    ];
+    bool ours(FxPreset preset) => preset.driver == target.driver;
+    final own = presetsThatFit(rows, fits: ours, sameMixer: ours);
+    return (
+      fit: [...engine.factoryFxPresets.where(ours), ...own.fit],
+      others: own.others,
+    );
   }
 
   @override

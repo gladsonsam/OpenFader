@@ -75,7 +75,9 @@ const LIBRARY_VERSION_V1: u64 = 1;
 /// Generous explicit resource guards. Every bound ERRORS (never silent
 /// truncation); each is far above any real desk (largest topology: sim at
 /// 77 strips; 999 numbered slots is the protocol range itself).
-pub const MAX_FILE_BYTES: usize = 8 << 20;
+/// The file holds about 90 scenes of a large mixer. Every change copies the
+/// whole library in memory, so it must not grow without an end.
+pub const MAX_FILE_BYTES: usize = 16 << 20;
 pub const MAX_NUMBERED_SCENES: usize = 999;
 pub const MAX_SHOWS: usize = 512;
 pub const MAX_SCENES_PER_SHOW: usize = 512;
@@ -234,6 +236,10 @@ pub fn load_library(data_dir: Option<&Path>) -> LoadOutcome {
         return empty(LibraryMode::Memory);
     };
     data_dir.into_iter().for_each(remove_left_over);
+    let damaged = |detail: String| {
+        openfader_core::diagnostic!("engine: local library {}: {detail}", path.display());
+        "The file with shows is damaged".to_string()
+    };
     let fail = |error: String| LoadOutcome {
         numbered: HashMap::new(),
         shows: Vec::new(),
@@ -247,7 +253,11 @@ pub fn load_library(data_dir: Option<&Path>) -> LoadOutcome {
         Ok(raw) => raw,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return empty(LibraryMode::Device),
         Err(e) => {
-            return fail(format!("local library {} unreadable: {e}", path.display()));
+            openfader_core::diagnostic!(
+                "engine: local library {} unreadable: {e}",
+                path.display()
+            );
+            return fail("The file with shows could not be read".to_string());
         }
     };
     if raw.len() > MAX_FILE_BYTES {
@@ -259,9 +269,12 @@ pub fn load_library(data_dir: Option<&Path>) -> LoadOutcome {
     let doc: Value = match serde_json::from_slice(&raw) {
         Ok(doc) => doc,
         Err(e) => {
-            return fail(format!("local library {} is not JSON: {e}", path.display()));
+            return fail(damaged(format!("not JSON: {e}")));
         }
     };
+    if is_newer(&doc) {
+        return fail(NEWER_LIBRARY.to_string());
+    }
     match parse_library_doc(&doc) {
         Ok((numbered, shows)) => LoadOutcome {
             numbered,
@@ -272,8 +285,17 @@ pub fn load_library(data_dir: Option<&Path>) -> LoadOutcome {
                 error: None,
             },
         },
-        Err(e) => fail(format!("local library {} invalid: {e}", path.display())),
+        Err(e) => fail(damaged(format!("invalid: {e}"))),
     }
+}
+
+const NEWER_LIBRARY: &str = "These shows are from a newer OpenFader";
+
+fn is_newer(document: &Value) -> bool {
+    document
+        .get("version")
+        .and_then(Value::as_u64)
+        .is_some_and(|version| version > LIBRARY_VERSION)
 }
 
 // ================= strict document model =================
@@ -1513,12 +1535,8 @@ pub(crate) fn merge_library_doc(
     numbered: &mut HashMap<u16, StoredScene>,
     shows: &mut Vec<Show>,
 ) -> Result<(), String> {
-    if document
-        .get("version")
-        .and_then(Value::as_u64)
-        .is_some_and(|version| version > LIBRARY_VERSION)
-    {
-        return Err("These shows are from a newer OpenFader".to_string());
+    if is_newer(document) {
+        return Err(NEWER_LIBRARY.to_string());
     }
     let (new_numbered, new_shows) = parse_library_doc(document).map_err(|error| {
         openfader_core::diagnostic!("engine: library document refused: {error}");
@@ -1793,8 +1811,7 @@ pub fn prepare_file(
 ) -> Result<PreparedFile, String> {
     validate_candidate(numbered, shows)?;
     let doc = build_library_doc(numbered, shows);
-    let bytes =
-        serde_json::to_vec_pretty(&doc).map_err(|e| format!("library serialize failed: {e}"))?;
+    let bytes = serde_json::to_vec(&doc).map_err(|e| format!("library serialize failed: {e}"))?;
     if bytes.len() > MAX_FILE_BYTES {
         return Err(format!(
             "Shows and snapshots together are too large to keep, the limit is {} MB",

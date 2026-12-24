@@ -1,5 +1,6 @@
 import 'channel_clipboard.dart';
 import 'channel_preset.dart';
+import 'preset_list.dart';
 
 export 'channel_clipboard.dart'
     show ChannelProcessingTarget, ChannelProcessingPaste;
@@ -17,7 +18,7 @@ abstract interface class ChannelPresetStore implements ChannelClipboardStore {
   Future<ChannelPresetMenu> openChannelPresets(ChannelProcessingTarget target);
   bool channelPresetsCurrent(ChannelPresetMenu menu);
   bool channelPresetReviewCurrent(ChannelProcessingPaste proposal);
-  Future<List<SavedChannelPreset>> channelPresets(ChannelPresetMenu menu);
+  Future<PresetList<SavedChannelPreset>> channelPresets(ChannelPresetMenu menu);
   Future<void> saveChannelPreset(
     ChannelPresetMenu menu,
     String name,

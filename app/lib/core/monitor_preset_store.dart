@@ -1,11 +1,12 @@
 import 'mix_copy.dart';
 import 'monitor_preset.dart';
+import 'preset_list.dart';
 
 /// Local entries are portable. Only a fresh review for the active mix
 /// authorizes recall through the shared, stoppable mix copy operation.
 abstract interface class MonitorPresetStore implements MixCopyStore {
   bool monitorPresetsCurrent(MixCopyMenu menu);
-  Future<List<SavedMonitorPreset>> monitorPresets(MixCopyMenu menu);
+  Future<PresetList<SavedMonitorPreset>> monitorPresets(MixCopyMenu menu);
   Future<void> saveMonitorPreset(MixCopyMenu menu, String name);
   Future<MonitorPresetFile?> pickMonitorPreset(MixCopyMenu menu);
   Future<void> importMonitorPreset(
