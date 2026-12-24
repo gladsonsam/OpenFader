@@ -141,7 +141,7 @@ class ConsoleFormLine extends StatelessWidget {
   final String? semanticLabel;
   final String? unavailableReason;
 
-  /// Gets the line, for a menu beside it. Null for one that is only read.
+  /// Gets the value, for a menu beside it. Null for one that is only read.
   final ValueChanged<BuildContext>? onPressed;
   const ConsoleFormLine(
     this.label, {
@@ -163,6 +163,8 @@ class ConsoleFormLine extends StatelessWidget {
     final press = reason == null ? onPressed : null;
     final name = semanticLabel ?? label;
     final on = this.on;
+    // A menu opens at the value, not at the start of the line.
+    var end = context;
     // The name gives way to the value, which takes up to half of the line.
     Widget row(double width) => Padding(
       padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
@@ -184,23 +186,44 @@ class ConsoleFormLine extends StatelessWidget {
               ),
             ),
           ),
-          if (swatch case final color?)
-            DecoratedBox(
-              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-              child: const SizedBox.square(dimension: AppDesign.spaceMd),
+          if (value.isNotEmpty || icon != null)
+            Builder(
+              builder: (context) {
+                end = context;
+                return Row(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: AppDesign.spaceSm,
+                  children: [
+                    if (swatch case final color?)
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: color,
+                          shape: BoxShape.circle,
+                        ),
+                        child: const SizedBox.square(
+                          dimension: AppDesign.spaceMd,
+                        ),
+                      ),
+                    if (value.isNotEmpty)
+                      ConstrainedBox(
+                        constraints: BoxConstraints(maxWidth: width / 2),
+                        child: ConsoleText(
+                          value,
+                          tone: ConsoleTextTone.muted,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    if (icon case final icon?)
+                      Icon(
+                        icon,
+                        size: AppDesign.removeIconSize,
+                        color: p.mutedText,
+                      ),
+                  ],
+                );
+              },
             ),
-          if (value.isNotEmpty)
-            ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: width / 2),
-              child: ConsoleText(
-                value,
-                tone: ConsoleTextTone.muted,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-          if (icon case final icon?)
-            Icon(icon, size: AppDesign.removeIconSize, color: p.mutedText),
           if (on != null)
             ConsoleSwitch(
               label: name,
@@ -224,7 +247,7 @@ class ConsoleFormLine extends StatelessWidget {
                     // The switch is what gets the focus and is read out.
                     excludeFromSemantics: true,
                     canRequestFocus: false,
-                    onTap: press == null ? null : () => press(context),
+                    onTap: press == null ? null : () => press(end),
                     child: body,
                   ),
                 )
@@ -235,12 +258,12 @@ class ConsoleFormLine extends StatelessWidget {
                   enabled: press != null,
                   label: name,
                   value: value.isEmpty ? null : value,
-                  onTap: press == null ? null : () => press(context),
+                  onTap: press == null ? null : () => press(end),
                   excludeSemantics: true,
                   child: Material(
                     type: MaterialType.transparency,
                     child: InkWell(
-                      onTap: press == null ? null : () => press(context),
+                      onTap: press == null ? null : () => press(end),
                       child: body,
                     ),
                   ),
