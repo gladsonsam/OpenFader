@@ -792,13 +792,6 @@ class ShellRecorderStore extends RecorderStore {
           16, (_) => _random.nextInt(256).toRadixString(16).padLeft(2, '0'))
       .join();
 
-  @override
-  Future<Map<String, dynamic>> inspectTake(String takeId) async {
-    final result = await _request('inspect', body: {'take_id': takeId});
-    if (result['error'] != null) throw StateError('${result['error']}');
-    return result;
-  }
-
   final Map<String, Map<String, dynamic>> _waveformCache = {};
   @override
   Future<Map<String, dynamic>> waveform(

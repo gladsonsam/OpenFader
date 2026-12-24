@@ -85,7 +85,6 @@ abstract class RecorderStore extends ChangeNotifier {
   void setInputMeter(bool wanted);
   Future<bool> quitHost();
   Future<bool> refreshDevices();
-  Future<Map<String, dynamic>> inspectTake(String takeId);
 
   /// The extrema between two frames. `channels` holds a [Float32List] for each
   /// one, with the lowest and highest value of each step in turn.
@@ -2065,58 +2064,6 @@ class _RecorderPageState extends State<RecorderPage> {
     await _repeat(range, range.$2);
   }
 
-  Future<void> _inspectTake(Map<String, dynamic> take) async {
-    try {
-      final data = await store.inspectTake(take['id'] as String);
-      if (!mounted) return;
-      final manifest = data['manifest'] as Map;
-      await showConsoleDialog<void>(
-        context,
-        builder: (context) => ConsoleDialog(
-          title: 'Take details, ${take['id']}',
-          scrollable: false,
-          content: SizedBox(
-            width: 600,
-            child: SingleChildScrollView(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Manifest: ${manifest['frames']} frames, ${manifest['sample_rate']} Hz, ${manifest['channels']} channels, complete ${manifest['complete']}',
-                  ),
-                  if (recorderBits(manifest['capture_sample_format'])
-                      case final bits?)
-                    Text('Recorded from the interface in $bits'),
-                  for (final h in data['wav_headers'] as List)
-                    Text(
-                      'WAV ${h['file']}: ${h['channels']} channels, ${h['bits_per_sample']} bit, ${h['sample_rate']} Hz, ${h['frames']} frames',
-                    ),
-                  Text(
-                    'Measured frames ${data['start_frame']}–${data['end_frame']} (end exclusive), normalized PCM',
-                  ),
-                  for (final c in data['channels'] as List)
-                    SelectableText(
-                      'Ch ${c['channel']}: min ${(c['min'] as num).toStringAsFixed(8)}  max ${(c['max'] as num).toStringAsFixed(8)}  RMS ${(c['rms'] as num).toStringAsFixed(8)}',
-                    ),
-                ],
-              ),
-            ),
-          ),
-          actions: [
-            ConsoleButton(
-              variant: ConsoleButtonVariant.quiet,
-              size: ConsoleButtonSize.regular,
-              onPressed: () => Navigator.pop(context),
-              label: 'Close',
-            ),
-          ],
-        ),
-      );
-    } catch (e) {
-      _fail('Could not read take details. ${plainError(e)}');
-    }
-  }
-
   Future<void> _clearLoop(Map<String, dynamic> take) async {
     final frames = (take['duration_frames'] as num?)?.toInt();
     if (frames == null || frames <= 0) return;
@@ -2269,23 +2216,8 @@ class _RecorderPageState extends State<RecorderPage> {
     final complete = take?['complete'] == true;
     final linked = take != null && _snapshotLinks.containsKey(take['id']);
     final editing = _startingPlay || _editingLink;
-    final action = await showAnchoredMenu<String>(anchor, [
-      // The first line even for whoever may only look, before the first take.
-      if (store.canOperate || !recording && take == null)
-        _menuItem('new', 'New take', enabled: _canPrepare, reason: _liveFirst),
-      if (store.canShareMixer) _menuItem('web_access', 'Web access'),
-      if (recording || take != null) ...[
-        if (store.canOperate || store.canShareMixer) const PopupMenuDivider(),
-        _menuItem('fit', 'Show whole take'),
-        if (recording) _menuItem('follow', 'Follow recording'),
-        _menuItem(
-          'waveforms',
-          _enlargeWaveforms ? 'Normal waveforms' : 'Enlarge quiet waveforms',
-        ),
-      ],
-      if (take != null && !recording && (complete || store.canOperate)) ...[
-        const PopupMenuDivider(),
-        if (complete) _menuItem('details', 'Take details'),
+    final ofTake = [
+      if (take != null && !recording) ...[
         if (prepared && store.canOperate && caps['seek'] == true)
           _menuItem('goto', 'Go to time', enabled: canSeek),
         if (loops) _menuItem('loop', 'Loop range', enabled: enabled),
@@ -2324,6 +2256,22 @@ class _RecorderPageState extends State<RecorderPage> {
             reason: _transferBusy ? _transferRuns : _liveFirst,
           ),
       ],
+    ];
+    final action = await showAnchoredMenu<String>(anchor, [
+      // The first line even for whoever may only look, before the first take.
+      if (store.canOperate || !recording && take == null)
+        _menuItem('new', 'New take', enabled: _canPrepare, reason: _liveFirst),
+      if (store.canShareMixer) _menuItem('web_access', 'Web access'),
+      if (recording || take != null) ...[
+        if (store.canOperate || store.canShareMixer) const PopupMenuDivider(),
+        _menuItem('fit', 'Show whole take'),
+        if (recording) _menuItem('follow', 'Follow recording'),
+        _menuItem(
+          'waveforms',
+          _enlargeWaveforms ? 'Normal waveforms' : 'Enlarge quiet waveforms',
+        ),
+      ],
+      if (ofTake.isNotEmpty) ...[const PopupMenuDivider(), ...ofTake],
     ]);
     if (!mounted || action == null) return;
     switch (action) {
@@ -2346,8 +2294,6 @@ class _RecorderPageState extends State<RecorderPage> {
         setState(() => _enlargeWaveforms = !_enlargeWaveforms);
       case 'follow':
         setState(() => _followTimelineRequest++);
-      case 'details':
-        if (take != null) await _inspectTake(take);
       case 'goto':
         if (take != null) await _goToTime(take);
       case 'loop':
