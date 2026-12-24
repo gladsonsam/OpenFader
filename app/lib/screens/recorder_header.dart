@@ -62,12 +62,16 @@ class RecorderTitle extends StatelessWidget {
     required this.title,
     this.detail,
     this.warning = false,
+    this.dim = false,
   });
   final String title;
   final String? detail;
 
   /// Of what [detail] says.
   final bool warning;
+
+  /// For what cannot be used now.
+  final bool dim;
 
   /// Of a row with the two lines and keys beside them.
   static double heightOf(BuildContext context) => math.max(
@@ -87,6 +91,7 @@ class RecorderTitle extends StatelessWidget {
       ConsoleText(
         title,
         role: ConsoleTextRole.sectionTitle,
+        tone: dim ? ConsoleTextTone.muted : ConsoleTextTone.normal,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
       ),
