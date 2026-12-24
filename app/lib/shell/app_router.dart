@@ -87,6 +87,7 @@ import '../mixer/page.dart';
 import '../mixer/start_layout.dart';
 import '../screens/routing.dart';
 import '../screens/recorder.dart';
+import 'recorder_buttons.dart';
 import 'recorder_store.dart';
 import '../screens/scenes.dart';
 import '../core/prepared_transfer.dart';
@@ -274,6 +275,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   late final ShellDebugStore _debug;
   late final ShellConsoleControlsStore _consoleControls;
   late final ShellRecorderStore _recorder;
+  late final _recorderButtons = RecorderButtons(
+    _recorder,
+    () => widget.api is HostTransport && !_recorderClosed,
+  );
   ShellJoinHostStore? _joinHost;
 
   /// The windows that show one page each, next to this one.
@@ -406,7 +411,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _fx = ShellFxStore(widget.store);
     _mixer = MixerController(
       widget.store,
-      buttonTargets: ShellButtonTargets(_fx, _scenes),
+      buttonTargets: ShellButtonTargets(_fx, _scenes, _recorderButtons),
     );
     _mixer.onShowMixer = () {
       if (mounted && _tab != AppTab.mixer) _go(AppTab.mixer);
@@ -1878,6 +1883,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _fx.dispose();
     _debug.dispose();
     _consoleControls.dispose();
+    _recorderButtons.dispose();
     _recorder.dispose();
     openedJoinLink.removeListener(_takeJoinLink);
     _joinHost?.dispose();
