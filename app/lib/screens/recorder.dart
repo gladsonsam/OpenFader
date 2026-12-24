@@ -1102,6 +1102,8 @@ class _RecorderPageState extends State<RecorderPage> {
             await output.writeFrom(part);
             copied(part.length);
           }
+          // On the disk itself: a stick may be pulled out right after this.
+          await output.flush();
         } finally {
           await output.close();
         }
@@ -2138,8 +2140,10 @@ class _RecorderPageState extends State<RecorderPage> {
       if (_cancelledStart && _previewTakeId == id && !_takeAvailable(id)) {
         _previewTakeId = null;
       }
+      // Somebody else may have been faster, and then that take runs.
       if ((_cancelledStart || store.error != null && !store.pending) &&
-          store.state['transport'] == 'stopped') {
+          (store.state['transport'] == 'stopped' ||
+              store.state['selected_take_id'] != id)) {
         // What was begun of this take may lie on the disk already.
         if (named) {
           _draftId = _newTakeId();
