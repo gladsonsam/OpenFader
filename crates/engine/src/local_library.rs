@@ -1588,7 +1588,6 @@ pub(crate) fn param_value_json(pv: &ParamValue) -> Value {
     }
 }
 
-/// Render v12 for protected strips, v11 for native processors, v10 for full named snapshots, v9 for link settings, v8 for output EQ, v7 for RTA settings, v6 for monitor settings, v5 for output taps, v4 for automix, v3 for FX insert or mute-group state, otherwise retain v2.
 /// The lowest version that can hold these scenes, so that older builds can
 /// still read what they know.
 fn library_version(numbered: &HashMap<u16, KeptScene>, shows: &[Show]) -> u64 {
