@@ -137,6 +137,7 @@ impl Hidden {
             | Event::DestinationControlResult { .. }
             | Event::ProcessorGroupResult { .. }
             | Event::LocalGroupResult { .. }
+            | Event::LayerActionResult { .. }
             | Event::MonitorGroupResult { .. } => Shown::Part,
             // The other mixers and servers on the network.
             Event::Devices { .. } | Event::Servers { .. } => Shown::Nothing,
@@ -167,7 +168,6 @@ impl Hidden {
             | Event::SetupActionResult { .. }
             | Event::MixCopyResult { .. }
             | Event::SendTapBatchResult { .. }
-            | Event::LayerActionResult { .. }
             | Event::FeedbackEqResult { .. }
             | Event::NativeLibraryResult { .. } => Shown::Nothing,
         }
@@ -359,6 +359,7 @@ impl Hidden {
             }
             Event::ProcessorGroupResult { result, .. }
             | Event::LocalGroupResult { result, .. }
+            | Event::LayerActionResult { result, .. }
             | Event::MonitorGroupResult { result, .. } => {
                 self.prune(result);
                 if self.named_in(result) {
@@ -524,6 +525,10 @@ fn for_everyone(cmd: &Cmd) -> bool {
 
 /// Requests that name the strips they are about.
 fn about_strips(cmd: &Cmd) -> bool {
+    if let Cmd::LayerAction(req) = cmd {
+        // One made from a scene reads what the scene has for every strip.
+        return req.scene.is_none() && req.remap.is_none();
+    }
     matches!(
         cmd,
         Cmd::Lock { .. }
