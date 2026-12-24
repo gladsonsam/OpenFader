@@ -142,12 +142,21 @@ impl Default for ServeOptions {
     }
 }
 
-/// Socket options for an accepted connection (MR1): disable Nagle so
-/// fader/meter frames go out immediately. No permessage-deflate is
+/// Socket options for an accepted connection (MR1): notice a client that is
+/// gone, and disable Nagle so fader/meter frames go out immediately. No permessage-deflate is
 /// configured anywhere (the upgrade path never negotiates extensions),
 /// which this function documents by taking no compression parameter.
 pub(crate) fn configure_accepted(stream: &tokio::net::TcpStream) -> std::io::Result<()> {
-    stream.set_nodelay(true)
+    stream.set_nodelay(true)?;
+    // A phone that left the network says no goodbye. Its connection ends after
+    // some minutes, or they would add up over a long show.
+    let keepalive = socket2::TcpKeepalive::new()
+        .with_time(Duration::from_secs(60))
+        .with_interval(Duration::from_secs(15));
+    if let Err(error) = socket2::SockRef::from(stream).set_tcp_keepalive(&keepalive) {
+        eprintln!("openfader-serve: TCP keepalive failed: {error}");
+    }
+    Ok(())
 }
 
 async fn ws_handler(
@@ -1748,6 +1757,15 @@ async fn serve_loop(
             Ok(v) => v,
             Err(e) => {
                 eprintln!("openfader-serve: accept error: {e:#}; continuing");
+                // Without a free socket it would fail again at once.
+                if !matches!(
+                    e.kind(),
+                    std::io::ErrorKind::ConnectionAborted
+                        | std::io::ErrorKind::ConnectionReset
+                        | std::io::ErrorKind::ConnectionRefused
+                ) {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
                 continue;
             }
         };

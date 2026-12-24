@@ -135,6 +135,8 @@ struct Late {
 #[derive(Default)]
 struct WriteLog {
     sent: Vec<(String, Vec<OscType>)>,
+    /// How many of them there may be before the replaced ones go.
+    tidy_at: usize,
     /// When each address was last written, and what the mixer reported for
     /// it afterwards without being asked. That is somebody else's change.
     after: HashMap<String, (std::time::Instant, Option<Vec<OscType>>)>,
@@ -143,7 +145,24 @@ struct WriteLog {
     moved: bool,
 }
 
+/// Below this many writes a log keeps all of them.
+const LOG_TIDY: usize = 4096;
+
 impl WriteLog {
+    /// The last write to each address, in the order they were sent.
+    fn last_sent(&self) -> Vec<(String, Vec<OscType>)> {
+        let mut seen = HashSet::new();
+        let mut last: Vec<_> = self
+            .sent
+            .iter()
+            .rev()
+            .filter(|(addr, _)| seen.insert(addr.as_str()))
+            .cloned()
+            .collect();
+        last.reverse();
+        last
+    }
+
     fn reported(&mut self, at: std::time::Instant, msg: &OscMessage) {
         if msg.args.is_empty() {
             return;
@@ -890,16 +909,7 @@ impl OscSession {
     /// The last logged write to each address, in the order they were sent.
     pub fn logged_writes(&self) -> Vec<(String, Vec<OscType>)> {
         let log = self.written.lock().unwrap();
-        let mut seen = HashSet::new();
-        let mut last: Vec<_> = log
-            .iter()
-            .flat_map(|log| &log.sent)
-            .rev()
-            .filter(|(addr, _)| seen.insert(addr.as_str()))
-            .cloned()
-            .collect();
-        last.reverse();
-        last
+        log.as_ref().map(WriteLog::last_sent).unwrap_or_default()
     }
 
     /// Read several addresses at the same time. Replies keep the order asked.
@@ -940,6 +950,10 @@ impl OscSession {
         self.retry.wrote(addr);
         if let Some(log) = self.written.lock().unwrap().as_mut() {
             log.sent.push((addr.to_string(), args.to_vec()));
+            if log.sent.len() >= log.tidy_at.max(LOG_TIDY) {
+                log.sent = log.last_sent();
+                log.tidy_at = log.sent.len() * 2;
+            }
             log.after
                 .insert(addr.to_string(), (std::time::Instant::now(), None));
         }
