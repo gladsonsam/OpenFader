@@ -19,7 +19,7 @@ class LayoutSetup {
   LayoutSetup renamed(String name) => LayoutSetup._(id, name, file, _unread);
 
   static const firstId = 'first';
-  static const firstName = 'My setup';
+  static const firstName = 'My layout';
 
   Map<String, Object?> toJson() => {
     'id': id,

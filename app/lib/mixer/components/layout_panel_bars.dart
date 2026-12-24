@@ -38,8 +38,8 @@ class _BarsTab extends StatelessWidget {
   Future<void> _save(BuildContext context) async {
     final name = await showConsoleTextInput(
       context,
-      title: 'Save layout',
-      fieldLabel: 'Layout name',
+      title: 'Save bars and strips',
+      fieldLabel: 'Name',
       confirmLabel: 'Save',
       maxLength: 36,
       validate: (value) {
@@ -71,7 +71,7 @@ class _BarsTab extends StatelessWidget {
       _showBeside(
         anchor,
         controller,
-        'Saved layouts',
+        'Saved bars and strips',
         (popup) => [
           ConsoleSections(
             children: [
@@ -91,7 +91,7 @@ class _BarsTab extends StatelessWidget {
                   ),
                 ),
               ConsoleLinkRow(
-                label: 'Save this layout',
+                label: 'Save these',
                 icon: Icons.add,
                 arrow: null,
                 onPressed: (_) {
@@ -134,7 +134,7 @@ class _BarsTab extends StatelessWidget {
             onPressed: (anchor) => unawaited(_meters(anchor)),
           ),
           ConsoleLinkRow(
-            label: 'Saved layouts',
+            label: 'Saved bars and strips',
             value: edit.savedLayouts.isEmpty
                 ? ''
                 : '${edit.savedLayouts.length}',

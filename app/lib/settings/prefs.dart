@@ -731,7 +731,7 @@ class PrefsService extends ChangeNotifier {
     if (id == layoutSetup(scope)) return;
     final setups = layoutSetups(scope);
     final file = setups.where((setup) => setup.id == id).firstOrNull?.file;
-    if (file == null) throw StateError('This setup could not be read.');
+    if (file == null) throw StateError('This layout could not be read.');
     await _saveSetups(scope, setups);
     if (fit?.note != null) {
       // The whole one stays in the earlier layouts.
@@ -763,7 +763,7 @@ class PrefsService extends ChangeNotifier {
   /// Not for the one in use. A backup of it stays.
   Future<void> deleteLayoutSetup(String scope, String id) async {
     if (id == layoutSetup(scope)) {
-      throw StateError('Choose another setup first.');
+      throw StateError('Choose another layout first.');
     }
     final setups = layoutSetups(scope);
     for (final setup in setups) {

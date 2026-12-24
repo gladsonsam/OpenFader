@@ -22,7 +22,7 @@ enum BarItem {
   mixTools('Mix tools'),
   names('Channel names', 'Names'),
   channels('Several channels', 'Several'),
-  setups('Setups'),
+  setups('Layouts'),
   connections('Connections', 'Connect'),
   layout('Edit mixer', 'Edit');
 
