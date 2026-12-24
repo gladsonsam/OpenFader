@@ -26,6 +26,9 @@ class _StripPanMotion {
   double? retryAt;
   int tries = 1;
 
+  /// Whether a step that does not get through now is sent once more.
+  bool get triesAgain => sent != null && tries < ps.moveTries;
+
   bool get active => identical(store._panMotions[ch], this);
   _LinkedEdit? read() =>
       store.sendsOnFaders ? null : store._linkedEdit(ch, 'pan', fields);
@@ -88,7 +91,7 @@ class _StripPanMotion {
     final type = event['type'], member = event['ch'];
     if (type == 'error' && (member == null || member == ch) ||
         type == 'edit_not_sent' && member == ch && event['field'] == 'pan') {
-      if (sent == null || event['locked_by'] != null || tries >= ps.moveTries) {
+      if (event['locked_by'] != null || !triesAgain) {
         stop('Pan unconfirmed. Check the mixer.');
       } else {
         retryAt ??= store._nowMs() + ps.moveRetryMs * tries;
