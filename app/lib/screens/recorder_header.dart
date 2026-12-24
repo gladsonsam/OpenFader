@@ -83,9 +83,17 @@ class RecorderClockWell extends StatelessWidget {
 
 /// Two-line label: a title with a muted detail line beneath.
 class RecorderTitle extends StatelessWidget {
-  const RecorderTitle({super.key, required this.title, this.detail});
+  const RecorderTitle({
+    super.key,
+    required this.title,
+    this.detail,
+    this.warning = false,
+  });
   final String title;
   final String? detail;
+
+  /// Of what [detail] says.
+  final bool warning;
 
   /// Of a row with the two lines and keys beside them.
   static double heightOf(BuildContext context) => math.max(
@@ -112,7 +120,7 @@ class RecorderTitle extends StatelessWidget {
         ConsoleText(
           detail!,
           role: ConsoleTextRole.caption,
-          tone: ConsoleTextTone.muted,
+          tone: warning ? ConsoleTextTone.warning : ConsoleTextTone.muted,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
         ),
@@ -369,190 +377,43 @@ class RecorderHelpTap extends StatelessWidget {
   }
 }
 
-/// The audio interface that is used, and what listens to it.
-class RecorderInterface extends StatelessWidget {
-  const RecorderInterface({
+/// What listens to the inputs: where to, how loud, and what got lost.
+class RecorderMonitorRow extends StatelessWidget {
+  const RecorderMonitorRow({
     super.key,
-    required this.device,
-    required this.note,
-    this.noteHelp,
-    required this.gone,
-    this.format,
-    this.onDevice,
-    this.monitor,
-    this.onMonitor,
-    this.oneLine = false,
+    required this.monitor,
+    required this.onPressed,
   });
-
-  /// Under the name, where a phone usually keeps room for two.
-  final bool oneLine;
-
-  /// Null while none is chosen.
-  final String? device;
-
-  /// Its channels and rate.
-  final String? format;
-
-  /// Opens the page to choose one.
-  final VoidCallback? onDevice;
-
-  /// Instead of the name while there is something to know.
-  final String? note;
-
-  /// What a tap on [note] says, or null.
-  final String? noteHelp;
-
-  /// Why the keys cannot be used while they have nothing to open.
-  final String gone;
-
-  /// Input monitor state; null hides the monitor group.
-  final RecorderMonitorSummary? monitor;
-  final VoidCallback? onMonitor;
-
-  /// The two keys, also for a page without room for this surface.
-  static List<Widget> keys({
-    required bool chosen,
-    required String gone,
-    required VoidCallback? onDevice,
-    required RecorderMonitorSummary? monitor,
-    required VoidCallback? onMonitor,
-    bool named = false,
-  }) => [
-    RecorderKey(
-      label: named
-          ? 'Interface'
-          : chosen
-          ? 'Change'
-          : 'Choose',
-      semanticLabel: chosen
-          ? 'Change audio interface'
-          : 'Choose audio interface',
-      onPressed: onDevice,
-      unavailableReason: gone,
-    ),
-    if (monitor != null)
-      RecorderKey(
-        label: 'Monitor',
-        semanticLabel: monitor.active ? 'Input monitor, on' : 'Input monitor',
-        selected: monitor.active,
-        onPressed: onMonitor,
-        unavailableReason: gone,
-      ),
-  ];
+  final RecorderMonitorSummary monitor;
+  final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) {
-    final narrow = MediaQuery.sizeOf(context).width < AppDesign.phoneBreakpoint;
     final m = monitor;
-    final text = note ?? [device ?? 'None chosen', ?format].join(', ');
-    return RecorderSurface(
-      child: Row(
-        spacing: AppDesign.spaceSm,
-        children: [
-          Expanded(
-            child: RecorderHelpTap(
-              help: noteHelp,
+    final wide = MediaQuery.sizeOf(context).width >= AppDesign.phoneBreakpoint;
+    return ConsoleLinkRow(
+      label: 'Input monitor',
+      value: !m.active
+          ? 'Off'
+          : m.drops > 0
+          ? 'Dropouts ${m.drops}'
+          : m.output ?? 'On',
+      onPressed: onPressed == null ? null : (_) => onPressed!(),
+      end: !m.active || !wide
+          ? null
+          : Semantics(
+              label: 'Monitor level left and right',
+              excludeSemantics: true,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.end,
+                spacing: AppDesign.spaceXs,
                 children: [
-                  ConsoleFitText(
-                    const ['Audio interface', 'Interface'],
-                    textAlign: TextAlign.start,
-                    leastSize: AppDesign.controlLabel,
-                    style: consoleTextStyle(
-                      context,
-                      ConsoleTextRole.sectionTitle,
-                    ),
-                  ),
-                  Tooltip(
-                    message: text,
-                    child: Stack(
-                      children: [
-                        // Keeps the height of the surface, whatever it says.
-                        if (narrow && !oneLine)
-                          const ExcludeSemantics(
-                            child: ConsoleText(
-                              '\n',
-                              role: ConsoleTextRole.caption,
-                            ),
-                          ),
-                        ConsoleText(
-                          text,
-                          role: ConsoleTextRole.caption,
-                          tone: ConsoleTextTone.muted,
-                          maxLines: narrow && !oneLine ? 2 : 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ],
-                    ),
-                  ),
+                  _MonitorBar(label: 'L', peak: m.peakLeft),
+                  _MonitorBar(label: 'R', peak: m.peakRight),
                 ],
               ),
             ),
-          ),
-          if (m != null && m.active && (!narrow || m.drops > 0))
-            _monitorGroup(context, m),
-          ...keys(
-            chosen: device != null,
-            gone: gone,
-            onDevice: onDevice,
-            monitor: m,
-            onMonitor: onMonitor,
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _monitorGroup(BuildContext context, RecorderMonitorSummary m) {
-    final wide = MediaQuery.sizeOf(context).width >= AppDesign.phoneBreakpoint;
-    final output = m.output;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (wide) ...[
-          if (output != null)
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 140),
-              child: Tooltip(
-                message: 'Monitor output, $output',
-                child: ConsoleText(
-                  output,
-                  role: ConsoleTextRole.caption,
-                  tone: ConsoleTextTone.muted,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ),
-          const SizedBox(width: AppDesign.spaceSm),
-          Semantics(
-            label: 'Monitor level left and right',
-            excludeSemantics: true,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                _MonitorBar(label: 'L', peak: m.peakLeft),
-                const SizedBox(height: AppDesign.spaceXs),
-                _MonitorBar(label: 'R', peak: m.peakRight),
-              ],
-            ),
-          ),
-          if (m.drops > 0) const SizedBox(width: AppDesign.spaceSm),
-        ],
-        if (m.drops > 0)
-          Tooltip(
-            message: 'Gaps in the monitor sound',
-            child: ConsoleText(
-              'Monitor dropouts ${m.drops}',
-              role: ConsoleTextRole.caption,
-              tone: ConsoleTextTone.warning,
-              maxLines: 1,
-            ),
-          ),
-      ],
     );
   }
 }

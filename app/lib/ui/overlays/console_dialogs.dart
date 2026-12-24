@@ -13,6 +13,7 @@ import '../layout/console_status_line.dart';
 import '../motion.dart';
 import '../text/console_fit_text.dart';
 import '../text/console_text.dart';
+import 'console_more.dart';
 
 /// Standard console dialog: panel surface, title, body and action bar.
 /// Dialogs only return decisions or text; callers own validation and actions.
@@ -175,6 +176,32 @@ class ConsolePanelTitle extends StatelessWidget {
         bottom: 0,
         child: ConsoleBusyBar(busy: busy),
       ),
+    ],
+  );
+}
+
+/// The title of a panel with the three dots for what is needed rarely there.
+/// The key that closes the panel stays the last one.
+class ConsolePanelHeading extends StatelessWidget {
+  final String title;
+  final List<ConsoleMoreAction> more;
+  const ConsolePanelHeading(this.title, {super.key, required this.more});
+
+  @override
+  Widget build(BuildContext context) => Row(
+    children: [
+      Expanded(
+        child: Semantics(
+          header: true,
+          child: ConsoleText(
+            title,
+            role: ConsoleTextRole.sectionTitle,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      ),
+      ConsoleMoreKey(actions: more),
     ],
   );
 }

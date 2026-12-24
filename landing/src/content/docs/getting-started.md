@@ -75,7 +75,7 @@ The quickest way is a code: tap **Add device** on **Connections**. See [Joining 
 To use an address and a password instead:
 
 1. Tap **Tools**, then **Recorder**.
-2. In the recorder, tap **More**, then **Web access**.
+2. In the recorder, open the menu with the three dots and tap **Web access**.
 3. For browsers, switch on **Browser access**. The address appears below it.
 4. For the OpenFader app on other devices, tap **Access settings**, then switch on **App connections**. You can also set a **Password** there.
 

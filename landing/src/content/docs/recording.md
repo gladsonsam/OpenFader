@@ -20,7 +20,7 @@ Up to 64 channels. Takes are saved as 24-bit WAV.
 ## Set up your audio interface
 
 1. Tap **Tools**, then **Recorder**.
-2. Under **Interface**, tap **Choose**.
+2. Tap **Audio interface** at the bottom. On a phone on its side it is in the menu with the three dots.
 3. Pick your interface. If it is missing, tap **Refresh**.
 
 OpenFader remembers the interface on the recorder computer.
@@ -37,17 +37,17 @@ The recorder shows how much recording time is left on the disk. It stops by itse
 
 If the interface is unplugged, the recording ends and the take is saved up to that moment. Plug it in again and tap **Record** for a new take.
 
-To choose a name before you record, tap **More**, then **New take**. To change it later, open **Takes**, tap the take and tap **Rename**.
+To choose a name before you record, choose **New take** in the menu with the three dots. To change it later, tap **Playback**, then the name of the take. In **Takes**, tap the take and tap **Rename**.
 
 ### Track names
 
-Tracks take their names from the mixer when OpenFader can read which channel feeds which USB input. To change a name, tap **Change** beside the audio interface, open **Inputs**, and tap or hold an input. Tap **Save name** to keep it. **Use mixer name** and **Use automatic names** go back to the names from the mixer. Names in existing recordings stay as they were.
+Tracks take their names from the mixer when OpenFader can read which channel feeds which USB input. To change a name, tap **Audio interface**, open **Inputs**, and tap or hold an input. Tap **Save name** to keep it. **Use mixer name** and **Use automatic names** go back to the names from the mixer. Names in existing recordings stay as they were.
 
 Naming does not change the routing of the mixer.
 
 ### Listen to the inputs
 
-**Monitor** under **Interface** plays the inputs you choose through an output of the recorder computer.
+**Input monitor** plays the inputs you choose through an output of the recorder computer.
 
 ## Play back and move around
 
@@ -61,21 +61,21 @@ If OpenFader can switch the inputs of your mixer, the take plays through the mix
 
 While a take is ready to play:
 
-- Tap the waveform to jump to that point. **More**, **Go to time** takes an exact time.
+- Tap the waveform to jump to that point. **Go to time** in the menu takes an exact time.
 - Pinch to zoom. Double-tap to show the whole take.
 
-To repeat one part, hold and drag across the waveform, or enter the times in **More**, **Loop range**. You can do this before you tap **Play**. OpenFader keeps the range of each take until it quits. **Clear loop** in **More** removes it.
+To repeat one part, hold and drag across the waveform, or enter the times in **Loop range** in the menu. You can do this before you tap **Play**. OpenFader keeps the range of each take until it quits. **Clear loop** in the menu removes it.
 
 To hear only some tracks, use **M** (mute) and **S** (solo) beside the names. On a small screen, tap the name of the track. **All on** brings them all back. This changes only what is played, not the take, and it is forgotten when OpenFader quits.
 
-**Mixer** at the top left takes you to the normal mixer, so you can work on EQ, dynamics and levels during playback. **Return to live** brings back the live inputs and keeps those changes.
+**Mixer**, the house at the top left, takes you to the normal mixer, so you can work on EQ, dynamics and levels during playback. **Return to live** brings back the live inputs and keeps those changes.
 
-On mixers with snapshots, **More** also has **Link mixer snapshot**. The snapshot is only recalled when you choose **Recall linked snapshot…**.
+On mixers with snapshots, the menu also has **Link mixer snapshot**. The snapshot is only recalled when you choose **Recall linked snapshot…**.
 
 ## Export a take
 
 1. If a soundcheck is running, tap **Return to live**. If you are listening to a take, tap **Close**.
-2. Open **Takes**, tap the take and tap **Export**.
+2. Tap the name of the take to open **Takes**, tap the take and tap **Export**.
 3. If you marked a **Loop range** in this take, choose whether to export that part or the **Whole take**. This is how to get one song out of a long take.
 4. Choose **Separate tracks** for one WAV file per channel, or **Stereo mix** for one stereo WAV file.
 5. Pick a folder and wait for the message that the take is exported. Long takes can take several minutes. **Cancel** beside the progress ends the export and removes what was written.
@@ -88,7 +88,7 @@ Exports use 24-bit WAV, with RF64 for files over 4 GiB. Your audio software must
 
 ## Import a take
 
-Open **Takes** and tap **Import take**. Choose **Multichannel WAV file**, **OpenFader take folder** or **Folder of separate tracks**. A folder of separate tracks must have come from OpenFader.
+Tap **Playback**, then the name of the take, and tap **Import take**. Choose **Multichannel WAV file**, **OpenFader take folder** or **Folder of separate tracks**. A folder of separate tracks must have come from OpenFader.
 
 Export and import only work on the computer itself, not from a phone.
 
@@ -96,7 +96,7 @@ Export and import only work on the computer itself, not from a phone.
 
 On the computer:
 
-1. In the recorder, tap **More**, then **Web access**.
+1. In the recorder, open the menu with the three dots and tap **Web access**.
 2. For the OpenFader app, tap **Access settings**, then switch on **App connections**. For a browser, switch on **Browser access** and note the address.
 3. Set a **Password** in **Access settings** if you want one.
 

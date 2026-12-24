@@ -291,21 +291,14 @@ mixin _SlotActions {
   }
 }
 
-class NativeLibrarySection extends StatelessWidget with _SlotActions {
+/// What is stored in the mixer itself, as a panel over the page.
+class NativeLibraryPanel extends StatelessWidget with _SlotActions {
   @override
   final ScenesStore store;
 
-  /// Opens the next and previous snapshot, where the mixer has them.
-  final VoidCallback? steps;
-
-  /// Keeps the place of [steps] while they cannot be used for a moment.
-  final bool showSteps;
-  const NativeLibrarySection({
-    super.key,
-    required this.store,
-    this.steps,
-    this.showSteps = false,
-  });
+  /// The slots that the mixer tells by itself.
+  final Widget? reported;
+  const NativeLibraryPanel({super.key, required this.store, this.reported});
 
   Future<void> _confirm(
     BuildContext context,
@@ -745,76 +738,67 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
     final summary = issue
         ? store.nativeNotice ?? 'Check details'
         : _summary(view);
-    return ConsoleGroup(
-      title: view?.label ?? 'Mixer snapshots',
-      // Beside the name, so that nothing under it moves when the list has been
-      // read and these are known.
-      end: SizedBox(
-        height: AppDesign.touchTarget,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (view != null || issue)
-              ConsoleIconButton(
-                label: 'Snapshot details',
-                onPressed: busy ? null : () => _details(context),
-                child: const Icon(Icons.info_outline),
-              ),
-            if (view != null && _actions(context, view).isNotEmpty)
-              Builder(
-                builder: (anchor) => ConsoleIconButton(
-                  label: 'Snapshot actions',
-                  onPressed: busy ? null : () => _more(anchor, view),
-                  child: const Icon(Icons.more_horiz),
-                ),
-              ),
-          ],
-        ),
+    final title = view?.label ?? 'Mixer snapshots';
+    // What cannot be done now says why.
+    ConsoleMoreAction action(String label, IconData icon, VoidCallback? run,
+            [String reason = '']) =>
+        ConsoleMoreAction(
+          label,
+          icon,
+          (_) => store.nativeBusy || run == null
+              ? showConsoleFeedback(
+                  context,
+                  store.nativeBusy ? 'Wait until this is done' : reason,
+                  problem: true,
+                )
+              : run(),
+        );
+    return ConsoleToolPanel(
+      title: title,
+      busy: busy,
+      header: ConsolePanelHeading(
+        title,
+        more: [
+          if (view != null)
+            for (final offer in _actions(context, view))
+              action(offer.label, offer.icon, offer.run, 'No free place'),
+          if (view != null || issue)
+            action('Details', Icons.info_outline, () => _details(context)),
+        ],
       ),
-      children: [
-        ConsoleBusyBar(busy: busy),
-        ConsoleNavigationTile(
-          label: summary ?? 'Show snapshots',
-          leading: issue
-              ? Icon(Icons.warning_amber_rounded,
-                  color: ConsolePalette.of(context).amber)
-              : null,
-          onTap: busy
-              ? null
-              : () => hasBanks
-                    ? _openBanks(context)
-                    : hasSlots
-                    ? _browse(context, view!)
-                    : _load(context, browse: true),
+      keys: [
+        ConsoleKey(
+          label: busy ? 'Cancel' : 'Refresh',
+          semanticLabel: busy ? 'Cancel waiting' : 'Refresh snapshots',
+          icon: busy ? Icons.close : Icons.refresh,
+          expand: true,
+          onPressed: busy ? store.cancelNativeAction : () => _load(context),
         ),
-        ConsoleKeys(
-          fill: true,
+      ],
+      children: [
+        ConsoleSections(
           children: [
-            ConsoleKey(
-              label: busy ? 'Cancel' : 'Refresh',
-              semanticLabel: busy ? 'Cancel waiting' : 'Refresh snapshots',
-              icon: busy ? Icons.close : Icons.refresh,
-              expand: true,
-              onPressed: busy ? store.cancelNativeAction : () => _load(context),
+            ConsoleLinkRow(
+              label: summary ?? 'Show snapshots',
+              icon: issue ? Icons.warning_amber_rounded : null,
+              onPressed: busy
+                  ? null
+                  : (_) => hasBanks
+                        ? _openBanks(context)
+                        : hasSlots
+                        ? _browse(context, view!)
+                        : _load(context, browse: true),
             ),
-            if (steps != null || showSteps)
-              ConsoleKey(
-                label: 'Snapshot steps',
-                icon: Icons.view_carousel_outlined,
-                expand: true,
-                onPressed: busy ? null : steps,
-                unavailableReason: busy
-                    ? 'Wait until this is done'
-                    : 'The mixer is not connected',
-              ),
           ],
         ),
+        if (reported case final reported?)
+          Flexible(child: SingleChildScrollView(child: reported)),
       ],
     );
   }
 
   /// What this mixer offers beside its list.
-  List<({String label, VoidCallback? run})> _actions(
+  List<({String label, IconData icon, VoidCallback? run})> _actions(
     BuildContext context,
     NativeLibraryVm view,
   ) {
@@ -824,9 +808,8 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
     return [
       if (writable && view.supports('store'))
         (
-          label: view.slots.length < view.capacity
-              ? 'Save snapshot'
-              : 'Save snapshot · no free place',
+          label: 'Save snapshot',
+          icon: Icons.add,
           run: view.slots.length < view.capacity
               ? () => _confirm(
                   context,
@@ -837,11 +820,16 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
               : null,
         ),
       if (writable && view.supports('capture'))
-        (label: 'Save snapshot', run: () => _capture(context)),
+        (
+          label: 'Save snapshot',
+          icon: Icons.add,
+          run: () => _capture(context),
+        ),
       if (writable && view.supports('recall') && view.banks.isEmpty)
         if (view.guard['default_slot'] case final Object slot)
           (
             label: 'Recall Default',
+            icon: Icons.restart_alt,
             run: () => _confirm(
               context,
               {'op': 'recall', 'slot': slot},
@@ -850,10 +838,15 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
             ),
           ),
       if (view.supports('read_show'))
-        (label: 'Check current show', run: direct('read_show')),
+        (
+          label: 'Check current show',
+          icon: Icons.fact_check_outlined,
+          run: direct('read_show'),
+        ),
       if (store.nativeWritable && view.supports('export_file'))
         (
           label: 'Save show file',
+          icon: Icons.save_alt,
           run: () => _confirm(
             context,
             {'op': 'export_file'},
@@ -862,23 +855,18 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
           ),
         ),
       if (store.nativeWritable && view.supports('inspect_file'))
-        (label: 'Open show file', run: store.importNativeFile),
-      if (store.hasNativeFile)
-        (label: 'Save file copy', run: store.exportNativeFile),
-    ];
-  }
-
-  Future<void> _more(BuildContext anchor, NativeLibraryVm view) async {
-    final actions = _actions(anchor, view);
-    final index = await showAnchoredMenu<int>(anchor, [
-      for (final (index, action) in actions.indexed)
-        PopupMenuItem(
-          value: index,
-          enabled: action.run != null,
-          child: Text(action.label),
+        (
+          label: 'Open show file',
+          icon: Icons.folder_open_outlined,
+          run: store.importNativeFile,
         ),
-    ]);
-    if (index != null && anchor.mounted) actions[index].run?.call();
+      if (store.hasNativeFile)
+        (
+          label: 'Save file copy',
+          icon: Icons.file_copy_outlined,
+          run: store.exportNativeFile,
+        ),
+    ];
   }
 
   /// The banks of a mixer that keeps several kinds of entries.
