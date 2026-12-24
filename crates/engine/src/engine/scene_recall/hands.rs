@@ -98,6 +98,13 @@ impl Hand {
         taken.seen
     }
 
+    /// Whether the mixer last reported a hand here, and no command of this app
+    /// came after it.
+    fn left_at(&self, seen: f32) -> bool {
+        let place = self.taken.and_then(|taken| taken.seen);
+        place.is_some_and(|place| same(place, seen))
+    }
+
     pub(super) fn last_sent(&self) -> Option<f32> {
         self.sent.back().map(|(_, step)| *step)
     }
@@ -173,6 +180,32 @@ impl Levels {
             strip,
             _leaving: leaving,
         })
+    }
+
+    /// Permission to put a fader back where a hand left it, unless it moved
+    /// on. A command of this app waits for this, and has the last word.
+    async fn turn_back(&self, strip: u16, seen: f32) -> Option<LevelTurn<'_>> {
+        let leaving = self.leaving.read().await;
+        let mut faders = self.faders.lock().unwrap();
+        let fader = faders.get_mut(&strip)?;
+        if !fader.hand.left_at(seen) {
+            return None;
+        }
+        fader.leaving += 1;
+        drop(faders);
+        Some(LevelTurn {
+            levels: self,
+            strip,
+            _leaving: leaving,
+        })
+    }
+
+    /// Whether the last hand on this fader left it here.
+    fn left_at(&self, strip: u16, seen: f32) -> bool {
+        let faders = self.faders.lock().unwrap();
+        faders
+            .get(&strip)
+            .is_some_and(|fader| fader.hand.left_at(seen))
     }
 
     /// Somebody moves these with this app. A level that is already on its way
@@ -318,16 +351,17 @@ impl ScopedSceneFade<'_> {
                 continue;
             }
             (self.check)()?;
-            if !matches!(levels.place(index), Some((Some(place), _)) if same(place, seen)) {
+            let Some(_turn) = levels.turn_back(index, seen).await else {
                 // It moved on.
                 continue;
-            }
+            };
             let value = ParamValue::Float(seen);
             let row = self.positions.get(&index);
             let put_back = if row.is_some() || self.checked_buses.contains(&index) {
                 let context = BTreeMap::new();
                 let check = |members: &[StripId]| {
                     (self.check)()?;
+                    anyhow::ensure!(levels.left_at(index, seen), "Fader taken");
                     row.map_or(Ok(()), |row| {
                         row.check(self.driver.as_ref(), strip, "fader", members)
                     })
