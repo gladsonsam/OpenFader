@@ -1994,8 +1994,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       fallback: 'No OpenFader answered at that address.',
     );
     return noAnswer(error) || RegExp(r'(address|network)\.$').hasMatch(said)
-        ? '$said Check the address, the Wi-Fi, and that OpenFader is open on '
-              'that computer.'
+        ? '$said Check that OpenFader is open there.'
         : said;
   }
 
@@ -2255,7 +2254,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           endpoint,
     ];
     if (endpoints.isEmpty) {
-      return say('This device knows another computer at that address. Add it under Add manually.');
+      return say('Another computer is known at that address. Tap Add manually.');
     }
     if (!mounted) return;
     final host = await showJoinDialog<RemoteHost>(

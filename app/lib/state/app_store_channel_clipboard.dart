@@ -174,7 +174,7 @@ extension _ChannelClipboard on _AppStorePresets {
       if (copy.driver == anchor.driver &&
           copy.family == anchor.family &&
           !setEquals(copy.values.keys.toSet(), fields.toSet())) {
-        return 'The two channels use different models. Copy EQ, gate or compressor alone.';
+        return 'Different models. Copy EQ, gate or compressor alone.';
       }
       if (copy.driver != anchor.driver ||
           copy.family != anchor.family ||

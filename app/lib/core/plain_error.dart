@@ -23,12 +23,10 @@ String plainError(Object? error, {String fallback = 'That did not work.'}) {
   final low = text.toLowerCase();
   bool has(List<String> words) => words.any(low.contains);
   if (low.startsWith('no reply')) {
-    return 'The mixer did not answer. Check that it is on, that this device '
-        'is on the same Wi-Fi, and that the address is right.';
+    return 'No answer. Check the address, that the mixer is on, and the Wi-Fi.';
   }
   if (low.contains('too many devices')) {
-    return 'There is no room for another device. Remove one under Joined '
-        'devices on the computer.';
+    return 'No room for another device. Remove one on the computer.';
   }
   if (has(const ['remote access disabled'])) return accessOff;
   if (has(const ['handshakeexception', 'certificate'])) {

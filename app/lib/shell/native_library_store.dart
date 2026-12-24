@@ -137,7 +137,7 @@ mixin ShellNativeLibrary on ShellStoreAdapter {
               '${result['message']} Save file copy puts the show in a file.';
         } catch (error) {
           result['status'] = 'rejected';
-          result['message'] = failed('The show file could not be saved on this device.', error);
+          result['message'] = failed('The show file was not saved here.', error);
         }
       }
       final index = result['file_index'];
@@ -374,7 +374,7 @@ mixin ShellNativeLibrary on ShellStoreAdapter {
       throw StateError(
         before.outcome == NativeActionResult.interrupted
             ? stopped
-            : 'The present settings could not be read. Nothing was changed. Try again.',
+            : 'The settings could not be read. Nothing was changed. Try again.',
       );
     }
     final now = DateTime.now();
@@ -391,8 +391,7 @@ mixin ShellNativeLibrary on ShellStoreAdapter {
       _showBackups(await MixerFileBackups.keep(backup));
     } catch (_) {
       throw StateError(
-        'The present settings could not be kept. Nothing was changed. '
-        'Check the free space on this device.',
+        'Nothing was changed. Make room on this device for a backup.',
       );
     }
     try {
@@ -427,8 +426,7 @@ mixin ShellNativeLibrary on ShellStoreAdapter {
     await _fileListAgain();
     if (outcome != NativeActionResult.confirmed) {
       throw StateError(
-        'The mixer did not confirm all of it. Check it, or put back what was '
-        'there before.',
+        'The mixer did not confirm all of it. Check it, or put it back.',
       );
     }
     return done;
@@ -478,7 +476,7 @@ mixin ShellNativeLibrary on ShellStoreAdapter {
     _nativeReview = null;
     _nativeNotice = 'Cancelled · refresh';
     _nativeStatus =
-        'Stopped waiting. The mixer may already have changed. Refresh the list.';
+        'Stopped waiting. The mixer may have changed. Refresh the list.';
     if (!isDisposed) notifyListeners();
   }
 

@@ -76,7 +76,7 @@ String? _known(String low) {
 }
 
 const _reinstall =
-    'A part of OpenFader is missing on the recorder computer. Install it again.';
+    'Part of OpenFader is missing. Install it again on that computer.';
 
 /// Sentences of the recorder that name its own parts.
 const _setup = [
@@ -118,7 +118,7 @@ const _setup = [
       'linked preamps on stereo pairs',
       'mode override',
     ],
-    'The inputs of this mixer are set in a way that OpenFader cannot switch.',
+    'OpenFader cannot switch the inputs of this mixer as they are set.',
   ),
   (
     ['routing changed', 'routing conflict', 'soundcheck routing'],
@@ -135,7 +135,7 @@ const _setup = [
   ),
   (
     ['saved audio interface is unavailable'],
-    'The last audio interface is not connected. Connect it or choose another.',
+    'The last interface is not connected. Connect it or choose another.',
   ),
   (
     ['saved audio interface', 'saved input labels'],
@@ -169,8 +169,7 @@ const _setup = [
   ),
   (
     ['no usable asio'],
-    'No interface with an ASIO driver found. Install its 64-bit driver and '
-        'close other audio programs, then tap Refresh.',
+    'No ASIO driver found. Install the one of your interface.',
   ),
   (
     ['before refreshing audio interfaces'],
@@ -294,11 +293,9 @@ String _failed(String action) => switch (action) {
   'return_manual_live' ||
   'stop_manual_output' => 'The live inputs are not confirmed. Try again.',
   'rebind_recovery' =>
-    'The mixer inputs could not be checked. Connect the mixer that played '
-        'the take, then try again.',
+    'The inputs are not checked. Connect the mixer that played.',
   'accept_current_routing' =>
-    'The mixer inputs are not as before playback yet. Set them back, then '
-        'try again.',
+    'The inputs are not as before playback. Set them back first.',
   'import_take' => 'The take was not imported. Try again.',
   'export_take' => 'The take was not exported. Try again.',
   'delete_take' => 'The take was not deleted. Try again.',
@@ -321,8 +318,7 @@ const _reasons = [
   (['no space left', 'os error 28)', 'disk full'], _full),
   (
     ['permission denied', 'os error 13)', 'read-only file system'],
-    'OpenFader may not write to the recordings folder of the recorder '
-        'computer.',
+    'OpenFader may not write to that folder. Choose another.',
   ),
   (
     [
@@ -359,7 +355,7 @@ const _reasons = [
       'device unavailable',
       'device is no longer available',
     ],
-    'The audio interface is not connected. Connect it or choose another.',
+    'The interface is not connected. Connect it or choose another.',
   ),
   (['ambiguous audio interface'], 'Two interfaces look the same. Unplug one.'),
   (

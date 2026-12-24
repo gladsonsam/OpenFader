@@ -81,8 +81,8 @@ class SettingsFile extends SettingsValues {
       debugPrint('No copy of the settings: $error');
     }
     _notice = before == null
-        ? 'The settings file was damaged and settings start new. Import a backup if you have one.'
-        : 'The settings file was damaged. Settings are as at the last start. Check your latest changes.';
+        ? 'Settings were damaged and start new. Import a backup.'
+        : 'Settings were damaged. An older copy is used. Check it.';
   }
 
   /// Null for a file that is damaged. An empty one is too.

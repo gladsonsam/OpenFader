@@ -245,8 +245,7 @@ String recorderGone(RecorderStore store) => store.recorderComputer == null
 /// What helps against gaps in the sound.
 String dropoutsHelp(RecorderStore store) => store.recorderComputer == null
     ? 'Close other programs, or raise the buffer size of the interface.'
-    : 'On the recorder computer, close other programs or raise the buffer '
-          'size of the interface.';
+    : 'On the recorder computer, close programs or raise the buffer.';
 const recorderViewOnly = 'View only. Access is given on the recorder computer.';
 const monitoringStopped = 'Monitoring stopped. Start it again.';
 const recorderWaits = 'Waiting for the recorder…';
@@ -1562,7 +1561,7 @@ class _RecorderPageState extends State<RecorderPage> {
       final hostRoot = store.state['transfer_directory'];
       if (hostRoot is! String || !path.isAbsolute(hostRoot)) {
         throw StateError(
-          'The recorder has no transfer folder. Restart OpenFader on the recorder computer.',
+          'No transfer folder. Restart OpenFader on that computer.',
         );
       }
       if (!importing) {
@@ -1680,8 +1679,7 @@ class _RecorderPageState extends State<RecorderPage> {
         // Sticks are often sold with a file system that ends at 4 GB.
         FileSystemException(:final osError?)
             when osError.errorCode == (Platform.isWindows ? 223 : 27) =>
-          'That disk cannot hold a file this large. Use one with exFAT, or '
-              'export the tracks.',
+          'The file is too large for that disk. Export the tracks instead.',
         FileSystemException(:final path?, :final osError?) =>
           '${osError.message} ($path).',
         FileSystemException(:final message) => message,
@@ -1874,11 +1872,8 @@ class _RecorderPageState extends State<RecorderPage> {
   void _refuseRate(List<Map<String, dynamic>> devices, Object? takeRate) =>
       _fail(
         devices.length == 1
-            ? 'The take is $takeRate Hz, ${devices.single['name']} runs at '
-                  '${devices.single['sample_rate']} Hz. Set the interface to '
-                  '$takeRate Hz, then tap Play again.'
-            : 'No interface runs at $takeRate Hz, the rate of the take. Set '
-                  'one to it, then tap Play again.',
+            ? 'Set the interface to $takeRate Hz for this take, then tap Play.'
+            : 'This take needs an interface at $takeRate Hz. Set one, then tap Play.',
       );
 
   /// Where a take begins to play: where the user went, or at the part that
@@ -2046,10 +2041,8 @@ class _RecorderPageState extends State<RecorderPage> {
       if (devices.isEmpty) {
         _fail(
           store.state['needs_asio'] == true
-              ? 'No audio output with an ASIO driver found. Connect an '
-                    'interface that has one, then tap Play again.'
-              : 'No interface with outputs found. Connect one to the '
-                    'recorder computer, then tap Play again.',
+              ? 'No ASIO output found. Connect such an interface, then tap Play.'
+              : 'No outputs found. Connect an interface, then tap Play again.',
         );
         return;
       }

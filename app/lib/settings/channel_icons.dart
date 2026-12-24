@@ -187,8 +187,7 @@ class ChannelIconRepository {
             final selection = ChannelIconSelection.fromJson(raw);
             if (selection.kind == ChannelIconKind.imported &&
                 selection.id == id) {
-              throw StateError('This image is used by a saved channel icon. '
-                  'Choose Automatic or another icon on that channel first.');
+              throw StateError('A channel still uses this image. Give it another icon first.');
             }
           }
         }

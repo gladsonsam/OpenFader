@@ -457,7 +457,7 @@ mixin _AppStoreAppearance on _AppStoreContext {
     return ChannelIconEditResult(
         true,
         failure == null
-            ? 'Saved on this device. The mixer accepted the icon but has not confirmed it.'
+            ? 'Saved on this device. The mixer has not confirmed the icon.'
             : 'Saved on this device, not on the mixer. '
                 '${plainError(failure, fallback: 'Try again.')}',
         native: failure == null

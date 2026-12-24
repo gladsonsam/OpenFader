@@ -526,7 +526,7 @@ mixin _AppStoreLibrary on _AppStoreContext {
           'The connection changed. Some addresses may have been removed.');
     } else if (now >= request.deadline) {
       _failForgetSavedMixers(request,
-          'There was no answer in time. Some addresses may have been removed.');
+          'No answer in time. Check which addresses are left.');
     }
   }
 
@@ -545,7 +545,7 @@ mixin _AppStoreLibrary on _AppStoreContext {
         !frame.containsKey('error') ||
         (error != null && error is! String)) {
       _failForgetSavedMixers(request,
-          'The answer could not be read. Some addresses may have been removed.');
+          'The answer was not readable. Check which addresses are left.');
       return;
     }
     _checkForgetSavedMixers(request, _nowMs());
@@ -576,8 +576,7 @@ mixin _AppStoreLibrary on _AppStoreContext {
         if (completion.result == null ||
             _libraryRequests.containsKey(request.id)) {
           throw StateError(
-              'The last change of the shows is not confirmed yet. Nothing was '
-                  'deleted. Try again.');
+              'The last change is not confirmed yet. Nothing was deleted.');
         }
       }
       for (final request in _libraryRecalls.toList()) {
