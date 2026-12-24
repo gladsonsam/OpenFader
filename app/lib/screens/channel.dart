@@ -26,6 +26,7 @@ import '../core/feedback_eq.dart';
 import '../core/gain_compensation.dart';
 import '../settings/prefs.dart';
 import '../mixer/geometry.dart';
+import '../widgets/channel/graph_axis.dart';
 import '../widgets/channel/graph_node.dart';
 import '../widgets/channel/eq_shape_glyph.dart';
 import '../ui/console.dart';

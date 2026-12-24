@@ -891,6 +891,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     ].join('/')}';
   }
 
+  /// Counts the addresses of an output, so one that is typed again opens too.
+  int _outputsAsked = 0;
+
   /// False where there is no such page here.
   bool _openPlace(String place) {
     final List<String> parts;
@@ -911,6 +914,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     if (parts.firstOrNull == 'output') {
       store.openOutputProcessing(part);
       if (store.outputProcessingTarget != part) return false;
+      _channelFocus.value = null;
+      _outputsAsked++;
       openTab();
       _go(AppTab.channel);
       return true;
@@ -3916,7 +3921,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       AppTab.channel =>
         store.outputProcessingTarget != null
             ? OutputProcessingPage(
-                initialSurface: _mixer.outputSurfaceFor(store.tab),
+                initialSurface: _mixer.outputSurfaceFor(store.tab,
+                    output: store.outputProcessingTarget),
+                tab: store.tab,
+                asked: _outputsAsked,
+                onTab: store.setTab,
                 stripStore: store,
                 controlFocus: _channelFocus,
                 store: store,
