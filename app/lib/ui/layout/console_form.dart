@@ -42,36 +42,44 @@ class ConsoleForm extends StatelessWidget {
       );
       return ConsoleSections(
         children: [
-          for (final row in rows)
-            _framed(
-              row,
-              Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppDesign.spaceMd,
-                  vertical: AppDesign.spaceSm,
-                ),
-                child: beside
-                    ? Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          SizedBox(
-                            width: name,
-                            height: ConsoleSectionRow.heightOf(context),
-                            child: Align(
-                              alignment: Alignment.centerLeft,
-                              child: _label(row),
-                            ),
-                          ),
-                          Expanded(child: _keys(row, width)),
-                        ],
-                      )
-                    : Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        spacing: AppDesign.spaceXs,
-                        children: [_label(row), _keys(row, width)],
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: AppDesign.spaceMd),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: beside ? AppDesign.spaceSm : AppDesign.spaceMd,
+              children: [
+                for (final row in rows)
+                  _framed(
+                    row,
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppDesign.spaceMd,
                       ),
-              ),
+                      child: beside
+                          ? Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                SizedBox(
+                                  width: name,
+                                  height: ConsoleSectionRow.heightOf(context),
+                                  child: Align(
+                                    alignment: Alignment.centerLeft,
+                                    child: _label(row),
+                                  ),
+                                ),
+                                Expanded(child: _keys(row, width)),
+                              ],
+                            )
+                          : Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              spacing: AppDesign.spaceXs,
+                              children: [_label(row), _keys(row, width)],
+                            ),
+                    ),
+                  ),
+              ],
             ),
+          ),
         ],
       );
     },
