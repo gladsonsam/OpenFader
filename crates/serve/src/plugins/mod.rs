@@ -2154,7 +2154,11 @@ impl Service {
             return self.crashed(place.0, "stopped answering");
         }
         if status.given_up {
-            return self.crashed(place.0, "was too slow or gave no usable sound");
+            let why = match self.scope {
+                Scope::Live => "was too slow. Raise the buffer size of the interface",
+                Scope::Take(_) => "was too slow",
+            };
+            return self.crashed(place.0, why);
         }
         if let Some(running) = self.running.get_mut(&chain) {
             running.load = status.load;

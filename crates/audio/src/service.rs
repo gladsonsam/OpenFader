@@ -22,7 +22,7 @@ use std::{
         mpsc, Arc,
     },
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 // Select the device's native PCM representation; ASIO drivers often expose
@@ -1333,6 +1333,12 @@ impl RecorderService {
         }
         if self.inserts.is_none() {
             self.open_inserts(outputs)?;
+            // The plugins are opened for the block of the device, so the answer
+            // to this has to tell it.
+            let start = Instant::now();
+            while self.insert_status().block == 0 && start.elapsed() < Duration::from_millis(300) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
         }
         let armed = match &self.inserts {
             Some(inserts) => inserts.live.arm(request, stamp),
@@ -1363,6 +1369,7 @@ impl RecorderService {
             outputs: usize::from(outputs),
             rate,
             together: cfg!(windows),
+            exact: true,
             switch,
             input_failed: session.signal.failed.clone(),
             output_failed: output_failed.clone(),

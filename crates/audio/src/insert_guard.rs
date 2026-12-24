@@ -11,12 +11,11 @@ const SHARE: usize = 10;
 /// A rise is looked at over this many windows at least.
 const SHORTEST: usize = 8;
 const RISE_DB: f32 = 20.0;
-/// -6 dBFS.
-const LOUD: f32 = 0.501;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Alarm {
-    /// The level climbs evenly towards full scale.
+    /// The level climbed evenly up to the ceiling. Feedback always gets there;
+    /// a swell in the music that ends below it is left alone.
     Rising,
     /// It stays at the ceiling.
     Stuck,
@@ -79,14 +78,14 @@ impl Guard {
         self.levels.rotate_left(1);
         self.levels[HISTORY - 1] = level;
         self.filled = (self.filled + 1).min(HISTORY);
-        let full = self.out.max(self.input) * SHARE >= self.window;
-        self.stuck = if full { self.stuck + 1 } else { 0 };
-        let loud = self.top >= LOUD;
+        let many = self.out.max(self.input) * SHARE >= self.window;
+        self.stuck = if many { self.stuck + 1 } else { 0 };
+        let full = self.top >= CEILING;
         (self.seen, self.square, self.top) = (0, 0.0, 0.0);
         (self.out, self.input) = (0, 0);
         if self.stuck >= STUCK {
             Some(Alarm::Stuck)
-        } else if loud && self.rises() {
+        } else if full && self.rises() {
             Some(Alarm::Rising)
         } else {
             None
