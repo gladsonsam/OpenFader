@@ -440,6 +440,7 @@ class MixerToolbar extends StatelessWidget {
                                 ? null
                                 : () {
                                     controller.select(channel);
+                                    if (!controller.opens(channel)) return;
                                     onNavigate(MixerDestination.channel);
                                   },
                             behavior: HitTestBehavior.opaque,

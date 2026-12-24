@@ -1004,6 +1004,7 @@ class _MixerPageState extends State<MixerPage> {
 
   void _open(MixerChannel ch, ChannelTab? tab) {
     widget.controller.select(ch);
+    if (!widget.controller.opens(ch)) return;
     if (tab != null) widget.controller.store.setTab(tab);
     widget.onNavigate(MixerDestination.channel);
   }
@@ -1405,6 +1406,7 @@ class _MixerPageState extends State<MixerPage> {
                           ? (tab) {
                               controller.select(ch);
                               if (!ch.master) {
+                                if (!controller.opens(ch)) return null;
                                 controller.store.setTab(tab);
                               } else if (!controller.openMasterProcessing(
                                 tab,

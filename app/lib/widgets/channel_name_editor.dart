@@ -1546,7 +1546,7 @@ class _NameEditorState extends State<_NameEditor> {
                                   SizedBox.square(
                                       dimension: AppDesign.touchTarget,
                                       child: ConsoleIconButton(
-                                          label: 'Open EQ and dynamics',
+                                          label: 'Open channel',
                                           onPressed: _pending || _clipboardActive
                                               ? null
                                               : () {
