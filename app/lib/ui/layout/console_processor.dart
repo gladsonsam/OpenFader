@@ -180,6 +180,8 @@ class ConsoleProcessorName extends StatelessWidget {
             label: title,
             semanticLabel: semanticLabel,
             toggle: true,
+            // Never narrower than a touch target, which would move it in.
+            horizontalPadding: AppDesign.spaceLg,
             size: AppDesign.landscapePhone(MediaQuery.sizeOf(context))
                 ? ConsoleKeySize.compact
                 : ConsoleKeySize.regular,

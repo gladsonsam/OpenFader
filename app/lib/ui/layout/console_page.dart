@@ -203,6 +203,8 @@ class ConsoleLinkRow extends StatelessWidget {
     return SizedBox(
       height: heightOf(context),
       child: Row(
+        // All of the height can be tapped.
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Expanded(
             child: Builder(
@@ -243,7 +245,7 @@ class ConsoleLinkRow extends StatelessWidget {
           if (end case final end?)
             Padding(
               padding: const EdgeInsets.only(right: AppDesign.spaceMd),
-              child: end,
+              child: Center(widthFactor: 1, child: end),
             ),
         ],
       ),
