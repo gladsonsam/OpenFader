@@ -1,6 +1,8 @@
 // Shell adapter: monitor, talkback, oscillator and USB player. The shell owns polling.
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
+
 import '../core/destination_controls.dart';
 import '../core/monitor_page.dart';
 import '../core/talkback_gesture.dart';
@@ -22,11 +24,79 @@ class ShellMonitorStore extends ShellStoreAdapter implements MonitorStore {
   final _lanes = <(String, String), _Lane>{};
   int? _session;
 
+  final _levels = _Levels();
+  @override
+  Listenable get levels => _levels;
+
+  /// What the page showed when it was told last, while a change is on its way.
+  _Shown? _shown;
+
   @override
   void dispose() {
     _settings.removeListener(forwardChange);
     _drop(null);
     super.dispose();
+    _levels.dispose();
+  }
+
+  /// A level that moves tells only [levels]. The page is told when anything
+  /// else that it shows is new.
+  @override
+  void forwardChange() {
+    if (isDisposed) return;
+    if (_lanes.isEmpty) {
+      _shown = null;
+      return super.forwardChange();
+    }
+    final now = _look();
+    if (_shown case final before? when _onlyLevels(before, now)) {
+      return _levels.tell();
+    }
+    _shown = now;
+    super.forwardChange();
+  }
+
+  _Shown _look() {
+    final controls = [
+      for (final part in [...monitor, ...talkback, ...oscillator, ...player])
+        ...part.controls,
+    ];
+    return (
+      state: (
+        engine.connected,
+        engine.capsReady,
+        engine.monitorPage,
+        engine.clientPolicy,
+        app.locked,
+        app.controlAccessEpoch,
+        talkbackMode,
+        oscillatorRuns,
+      ),
+      controls: controls,
+      values: [for (final control in controls) value(control)],
+    );
+  }
+
+  bool _onlyLevels(_Shown before, _Shown now) {
+    if (before.state != now.state ||
+        before.controls.length != now.controls.length) {
+      return false;
+    }
+    for (final (index, control) in now.controls.indexed) {
+      final old = before.controls[index];
+      // The mixer reads a group again after a change, which is not a new one.
+      if (!identical(old, control) &&
+          (_laneOf(control) == null ||
+              !old.sameSetting(control) ||
+              old.readOnly != control.readOnly ||
+              old.destinationName != control.destinationName)) {
+        return false;
+      }
+      final was = before.values[index], value = now.values[index];
+      final level = control.numeric && !control.readOnly;
+      if (level ? (was == null) != (value == null) : was != value) return false;
+    }
+    return true;
   }
 
   /// A device with limits, as that of a musician, sees none of it.
@@ -56,9 +126,19 @@ class ShellMonitorStore extends ShellStoreAdapter implements MonitorStore {
   @override
   double? value(DestinationControlVm control) {
     final lane = _laneOf(control);
-    return lane?.wanted[control.id]?.value ??
-        control.value ??
-        (lane?.settling == true ? lane!.seen[control.id] : null);
+    if (lane == null) return control.value;
+    // The page keeps the control it was built with while a level moves.
+    final now = engine.destinationControls
+        .where(
+          (row) =>
+              row.id == control.id &&
+              row.target == control.target &&
+              row.surface == control.surface,
+        )
+        .firstOrNull;
+    return lane.wanted[control.id]?.value ??
+        (now ?? control).value ??
+        (lane.settling ? lane.seen[control.id] : null);
   }
 
   @override
@@ -70,6 +150,7 @@ class ShellMonitorStore extends ShellStoreAdapter implements MonitorStore {
   Future<String?> set(DestinationControlVm control, double value) {
     if (!ready(control)) return Future.value(_unavailable);
     _checkSession();
+    if (_lanes.isEmpty) _shown = _look();
     final lane = _lanes.putIfAbsent((
       control.target,
       control.surface,
@@ -175,7 +256,9 @@ class ShellMonitorStore extends ShellStoreAdapter implements MonitorStore {
         settled = true;
       }
     }
-    if (settled) forwardChange();
+    if (!settled) return;
+    _shown = null;
+    forwardChange();
   }
 
   @override
@@ -231,6 +314,16 @@ class ShellMonitorStore extends ShellStoreAdapter implements MonitorStore {
     ]);
     return errors.nonNulls.firstOrNull;
   }
+}
+
+typedef _Shown = ({
+  Object state,
+  List<DestinationControlVm> controls,
+  List<double?> values,
+});
+
+class _Levels extends ChangeNotifier {
+  void tell() => notifyListeners();
 }
 
 class _Want {

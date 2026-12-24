@@ -242,6 +242,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   late final PreparedTransfer _prepared;
   late final ShellSettingsStore _settings;
   late final ShellMonitorStore _monitor;
+
+  /// One widget for all, so that only its store builds the page again.
+  late final _monitorPage = MonitorPage(store: _monitor);
   late final ShellFxStore _fx;
   late final ShellDebugStore _debug;
   late final ShellConsoleControlsStore _consoleControls;
@@ -3573,7 +3576,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         onClose: () => _go(AppTab.mixer),
         openChannel: _openMeter(),
       ),
-      AppTab.monitor => MonitorPage(store: _monitor),
+      AppTab.monitor => _monitorPage,
       AppTab.names => ChannelNamesPage(
         key: ValueKey((store.engine.driver, store.connectionEpoch)),
         store: store,

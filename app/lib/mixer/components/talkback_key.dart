@@ -83,7 +83,7 @@ class _TalkbackKeyState extends State<TalkbackKey> {
   );
 
   bool get _ready {
-    if (_gesture.canPress) return true;
+    if (_gesture.takesPress) return true;
     if (!_gesture.busy) _say('Talkback is not available now.');
     return false;
   }

@@ -35,9 +35,17 @@ class TalkbackGestureController {
   DestinationControlVm? _owned;
   int? _ownedSession;
   bool _busy = false;
+  int? _busySession;
+
+  /// The finger that came down while a switch was on its way.
+  _WaitingPress? _waiting;
+
+  /// What to send after the switch that is on its way. Only the last wish
+  /// counts, and none is left once that switch is answered.
+  bool? _wish;
   bool _disposed = false;
   String? _error;
-  bool get held => _press != null;
+  bool get held => _press != null || _waiting != null;
   bool get busy => _busy;
   String? get error => _error;
   bool get canPress {
@@ -57,6 +65,27 @@ class TalkbackGestureController {
         isCurrent(row);
   }
 
+  /// Also while a switch is on its way. The press then counts after it.
+  bool get takesPress => canPress || _canWait;
+  bool get _canWait =>
+      !_disposed &&
+      _busy &&
+      !held &&
+      sessionActive() &&
+      _busySession == session();
+
+  /// What the mixer has once everything asked for so far is sent.
+  bool get _aim {
+    final activation = _activation;
+    return _wish ??
+        (activation != null && !activation.stop && !activation.cancelled);
+  }
+
+  void _forget() {
+    _waiting = null;
+    _wish = null;
+  }
+
   void _notify() {
     if (!_disposed) changed();
   }
@@ -71,6 +100,7 @@ class TalkbackGestureController {
   /// peer transition (including ABA) forfeits ownership. Unreceived transitions
   /// and same-value peer writes cannot be attributed by this protocol.
   void poll() {
+    if (_busy && (!sessionActive() || _busySession != session())) _forget();
     final press = _press;
     final owned = _owned;
     final activation = _activation;
@@ -106,6 +136,13 @@ class TalkbackGestureController {
 
   void press(TalkbackModePreference mode, {int elapsedMilliseconds = 0}) {
     poll();
+    if (_canWait) {
+      final waiting = _waiting = _WaitingPress(
+          nowMilliseconds() - elapsedMilliseconds, mode, _aim);
+      if (waiting.talks) _wish = true;
+      _notify();
+      return;
+    }
     if (!canPress) return;
     final row = current()!;
     _error = null;
@@ -121,6 +158,19 @@ class TalkbackGestureController {
   }
 
   void release() {
+    if (_waiting != null) poll();
+    if (_waiting case final waiting?) {
+      _waiting = null;
+      final shortTap =
+          nowMilliseconds() - waiting.started < autoHoldMilliseconds;
+      _wish = switch (waiting.mode) {
+        TalkbackModePreference.momentary => false,
+        TalkbackModePreference.latch => !waiting.on,
+        TalkbackModePreference.auto => !waiting.on && shortTap,
+      };
+      _notify();
+      return;
+    }
     final press = _press;
     if (press == null) return;
     _press = null;
@@ -160,7 +210,7 @@ class TalkbackGestureController {
   }
 
   void tap(TalkbackModePreference mode) {
-    if (!canPress) return;
+    if (!takesPress) return;
     press(mode);
     release();
   }
@@ -168,6 +218,14 @@ class TalkbackGestureController {
   /// Pointer cancel, route disposal, focus/app interruption, or mode change.
   /// A cancelled Auto short tap must not become a latched activation.
   void cancel() {
+    final waiting = _waiting;
+    _waiting = null;
+    // Nothing that was not sent yet may switch it on after this.
+    if (_wish == true ||
+        waiting != null && waiting.mode != TalkbackModePreference.latch) {
+      _wish = false;
+    }
+    if (waiting != null) _notify();
     final press = _press;
     if (press == null) return;
     _press = null;
@@ -182,6 +240,7 @@ class TalkbackGestureController {
   /// Leaving the page or the app: also ends a latched talkback of ours.
   void letGo() {
     cancel();
+    _forget();
     _activation?.stop = true;
     if (!_busy && _owned != null) unawaited(_stopOwned(_ownedSession!));
   }
@@ -199,12 +258,14 @@ class TalkbackGestureController {
   Future<void> _activate(_TalkbackPress press) async {
     if (_busy || press.session != session() || !_matches(press.initial)) return;
     _busy = true;
+    _busySession = press.session;
     _activation = press;
     _notify();
     final result = await _send(press.initial, 1);
     if (identical(_activation, press)) _activation = null;
     _busy = false;
     final receipt = result.applied;
+    var applied = false;
     if (press.abandoned || press.session != session() || !sessionActive()) {
       if (identical(_press, press)) _press = null;
       _owned = null;
@@ -227,9 +288,30 @@ class TalkbackGestureController {
     } else {
       _owned = receipt;
       _ownedSession = press.session;
-      if (press.stop || press.cancelled) await _stopOwned(press.session);
+      applied = true;
+      final stop = switch (_wish) {
+        final wish? => !wish,
+        null => press.stop || press.cancelled,
+      };
+      _wish = null;
+      // A finger that is down stays in line until it is off.
+      stop
+          ? await _stopOwned(press.session)
+          : _takeOver(press.session, receipt, press.initial);
     }
+    if (!applied) _forget();
     _notify();
+  }
+
+  /// The finger that waited holds the key from now on.
+  void _takeOver(int session, DestinationControlVm row,
+      [DestinationControlVm? before]) {
+    final waiting = _waiting;
+    if (waiting == null) return;
+    _waiting = null;
+    // One that talks now is released like the press that switched it on.
+    _press = _TalkbackPress(session, waiting.started, waiting.mode,
+        waiting.talks && before != null ? before : row);
   }
 
   Future<void> _stopOwned(int capturedSession) async {
@@ -239,6 +321,7 @@ class TalkbackGestureController {
         _ownedSession != capturedSession ||
         !_matches(owned)) {
       _owned = null;
+      _forget();
       _error =
           'Talkback may still be on. Check the mixer.';
       _notify();
@@ -252,11 +335,13 @@ class TalkbackGestureController {
     if (_busy) return;
     if (capturedSession != session() || !_matches(captured)) {
       _owned = null;
+      _forget();
       _error = 'Talkback may still be on. Check the mixer.';
       _notify();
       return;
     }
     _busy = true;
+    _busySession = capturedSession;
     _owned = null; // A failed/uncertain OFF cannot retain enable ownership.
     _notify();
     final result = await _send(captured, 0);
@@ -273,8 +358,28 @@ class TalkbackGestureController {
         receipt.revision == captured.revision ||
         receipt.value != 0 ||
         !_matches(receipt)) {
+      _forget();
       _error = result.error ??
           'Talkback may still be on. Check the mixer.';
+    } else {
+      final again = _wish == true && !_disposed;
+      _wish = null;
+      if (again) {
+        final waiting = _waiting;
+        final holds = waiting != null && waiting.talks;
+        final press = _TalkbackPress(
+            capturedSession,
+            holds ? waiting.started : nowMilliseconds(),
+            holds ? waiting.mode : TalkbackModePreference.latch,
+            receipt);
+        if (holds) {
+          _waiting = null;
+          _press = press;
+        }
+        unawaited(_activate(press));
+      } else {
+        _takeOver(capturedSession, receipt);
+      }
     }
     _notify();
   }
@@ -285,6 +390,20 @@ class TalkbackGestureController {
     // A pending ON may still finish: its captured cancel intent can only
     // clean up its exact receipt on the same session. It can never re-enable.
   }
+}
+
+class _WaitingPress {
+  final int started;
+  final TalkbackModePreference mode;
+
+  /// Whether talkback was to be on without this press.
+  final bool on;
+  _WaitingPress(this.started, this.mode, this.on);
+
+  /// Wants it on for as long as the finger is down.
+  bool get talks =>
+      mode == TalkbackModePreference.momentary ||
+      mode == TalkbackModePreference.auto && !on;
 }
 
 class _TalkbackPress {

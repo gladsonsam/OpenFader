@@ -20,6 +20,9 @@ abstract interface class MonitorStore implements Listenable {
 
   /// What was asked for, until the mixer reports it. Null when not read yet.
   double? value(DestinationControlVm control);
+
+  /// Tells when only levels moved. The store itself then tells nothing.
+  Listenable get levels;
   bool ready(DestinationControlVm control);
 
   /// Gives what went wrong. A later value for the same control replaces it.
@@ -399,7 +402,12 @@ class _Part extends StatelessWidget {
             : control.valueLabel ?? '–',
       );
     }
-    if (control.numeric) return _range(context, control);
+    if (control.numeric) {
+      return ListenableBuilder(
+        listenable: store.levels,
+        builder: (context, _) => _range(context, control),
+      );
+    }
     final value = store.value(control);
     final usable = _usable(control);
     final label = _label(control);
@@ -538,7 +546,7 @@ class _TalkKeyState extends State<_TalkKey> {
     if (key != LogicalKeyboardKey.space && key != LogicalKeyboardKey.enter) {
       return KeyEventResult.ignored;
     }
-    if (event is KeyDownEvent && _held == null && gesture.canPress) {
+    if (event is KeyDownEvent && _held == null && gesture.takesPress) {
       _held = key;
       gesture.press(widget.mode);
     } else if (event is KeyUpEvent && key == _held) {
