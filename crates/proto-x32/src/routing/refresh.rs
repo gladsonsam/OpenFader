@@ -53,25 +53,7 @@ pub(crate) async fn refresh_route_on(
         generation_for_session(session)? == generation,
         "x32: output session changed during route refresh"
     );
-    let src_path = route_src_addr(&addr);
-    let src = read_route_int(session, &src_path).await?;
-    let (tap, invert) = match &addr {
-        RouteAddr::OutputPatch { plane, slot } => {
-            let tap = read_route_int(session, &format!("/outputs/{plane}/{slot:02}/pos")).await?;
-            let invert = read_output_invert(session, plane, *slot).await?;
-            anyhow::ensure!((0..=8).contains(&tap), "x32: output tap not advertised");
-            anyhow::ensure!((0..=1).contains(&invert), "x32: output invert invalid");
-            (tap, invert)
-        }
-        RouteAddr::FxSource { .. } => {
-            anyhow::ensure!(
-                (0..addrs::FX_SOURCE_COUNT).contains(&src),
-                "x32: FX source out of range"
-            );
-            (0, 0)
-        }
-        _ => (0, 0),
-    };
+    let (src, tap, invert) = read_route_values(session, &addr).await?;
     anyhow::ensure!(
         generation_for_session(session)? == generation,
         "x32: output session changed during route refresh"
@@ -335,6 +317,32 @@ pub(crate) async fn route_maintenance_task(
     }
 }
 
+/// Source, tap and invert of a route, asked for at the same time. Only outputs
+/// have the last two.
+pub(super) async fn read_route_values(
+    session: &std::sync::Arc<openfader_transport::OscSession>,
+    addr: &RouteAddr,
+) -> anyhow::Result<(i32, i32, i32)> {
+    let src_path = route_src_addr(addr);
+    if let RouteAddr::OutputPatch { plane, slot } = addr {
+        let tap_path = format!("/outputs/{plane}/{slot:02}/pos");
+        let (src, tap, invert) = futures::try_join!(
+            read_route_int(session, &src_path),
+            read_route_int(session, &tap_path),
+            read_output_invert(session, plane, *slot)
+        )?;
+        anyhow::ensure!((0..=8).contains(&tap), "x32: output tap not advertised");
+        anyhow::ensure!((0..=1).contains(&invert), "x32: output invert invalid");
+        return Ok((src, tap, invert));
+    }
+    let src = read_route_int(session, &src_path).await?;
+    anyhow::ensure!(
+        !matches!(addr, RouteAddr::FxSource { .. }) || (0..addrs::FX_SOURCE_COUNT).contains(&src),
+        "x32: FX source out of range"
+    );
+    Ok((src, 0, 0))
+}
+
 /// Independent int read against an explicit session (routing/patch plane).
 /// Fresh readback, never a cache: a successful write is not confirmation.
 pub(crate) async fn read_route_int(
@@ -353,7 +361,7 @@ pub(crate) async fn read_route_int(
 
 // An absent recorder invert leaf contributes a fixed sentinel to the
 // internal route signature. It is never returned as an observed control.
-pub(super) async fn read_output_invert(
+async fn read_output_invert(
     session: &std::sync::Arc<openfader_transport::OscSession>,
     plane: &str,
     slot: u16,

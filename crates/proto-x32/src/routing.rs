@@ -36,7 +36,7 @@ use cache::{
     remember_output_controls, remember_route, shown_route_raws, shown_route_state,
     OUTPUT_CTL_CACHE, ROUTE_CACHE,
 };
-use refresh::{read_output_invert, read_route_int, refresh_output_controls_on, refresh_route_on};
+use refresh::{read_route_int, read_route_values, refresh_output_controls_on, refresh_route_on};
 pub(crate) use refresh::{route_maintenance_task, RouteRefresh};
 pub use tables::*;
 
@@ -645,6 +645,15 @@ pub fn feeds_channels(id: &str) -> bool {
         .any(|plane| id.starts_with(plane))
 }
 
+/// Routes that can move each other share this. INS can move both inputs of an
+/// effect.
+pub fn route_group(id: &str) -> &str {
+    match id.starts_with("fx/source/") {
+        true => id.rsplit_once('/').map_or(id, |(slot, _)| slot),
+        false => id,
+    }
+}
+
 impl X32Driver {
     /// Generation bound to one exact session [`Arc`]. Every async route
     /// flow pins its session first and derives the generation from that
@@ -667,30 +676,9 @@ impl X32Driver {
         session: &std::sync::Arc<openfader_transport::OscSession>,
         addr: &RouteAddr,
     ) -> anyhow::Result<(i32, i32, i32)> {
-        let src_path = route_src_addr(addr);
-        let src = read_route_int(session, &src_path).await?;
+        let values = read_route_values(session, addr).await?;
         self.ensure_current(session)?;
-        let (tap, invert) = match addr {
-            RouteAddr::OutputPatch { plane, slot } => {
-                let tap_path = format!("/outputs/{plane}/{slot:02}/pos");
-                let tap = read_route_int(session, &tap_path).await?;
-                self.ensure_current(session)?;
-                let invert = read_output_invert(session, plane, *slot).await?;
-                self.ensure_current(session)?;
-                anyhow::ensure!((0..=8).contains(&tap), "x32: output tap not advertised");
-                anyhow::ensure!((0..=1).contains(&invert), "x32: output invert invalid");
-                (tap, invert)
-            }
-            RouteAddr::FxSource { .. } => {
-                anyhow::ensure!(
-                    (0..addrs::FX_SOURCE_COUNT).contains(&src),
-                    "x32: FX source out of range"
-                );
-                (0, 0)
-            }
-            _ => (0, 0),
-        };
-        Ok((src, tap, invert))
+        Ok(values)
     }
 
     /// Live route state behind a plane destination id (fresh reads, never
@@ -743,7 +731,7 @@ impl X32Driver {
                 return Ok(());
             }
         }
-        let _guard = self.writes.write().await;
+        let _guard = self.setting_guard(&session, route_group(id)).await;
         self.ensure_current(&session)?;
         anyhow::ensure!(
             generation == expected.generation
@@ -824,34 +812,27 @@ impl X32Driver {
         let RouteAddr::OutputPatch { plane, slot } = &addr else {
             anyhow::bail!("x32: patch detail is outputs/* only")
         };
-        let src = read_route_int(session, &format!("/outputs/{plane}/{slot:02}/src")).await?;
-        self.ensure_current(session)?;
-        let tap = read_route_int(session, &format!("/outputs/{plane}/{slot:02}/pos")).await?;
-        self.ensure_current(session)?;
-        let invert = read_output_invert(session, plane, *slot).await?;
-        self.ensure_current(session)?;
-        let (delay_on, delay_ms) = if *plane == "main" {
-            let on =
-                read_route_int(session, &format!("/outputs/{plane}/{slot:02}/delay/on")).await?;
-            self.ensure_current(session)?;
+        let delay = async {
+            if *plane != "main" {
+                return anyhow::Ok((None, None));
+            }
+            let on_path = format!("/outputs/{plane}/{slot:02}/delay/on");
             let mapping = Mapping {
                 path: format!("/outputs/{plane}/{slot:02}/delay/time"),
                 kind: WireKind::Linf(0.3, 500.0),
             };
-            let reply = session
-                .query_timeout(&mapping.path, crate::QUERY_TIMEOUT)
-                .await?;
-            self.ensure_current(session)?;
-            let value = mapping.decode(&reply)?;
-            let openfader_core::ParamValue::Float(ms) = value else {
+            let (on, reply) = futures::try_join!(
+                read_route_int(session, &on_path),
+                session.query_timeout(&mapping.path, crate::QUERY_TIMEOUT)
+            )?;
+            let openfader_core::ParamValue::Float(ms) = mapping.decode(&reply)? else {
                 anyhow::bail!("x32: invalid delay readback")
             };
-            (Some(on != 0), Some(ms))
-        } else {
-            (None, None)
+            Ok((Some(on != 0), Some(ms)))
         };
-        anyhow::ensure!((0..=8).contains(&tap), "x32: output tap not advertised");
-        anyhow::ensure!((0..=1).contains(&invert), "x32: output invert invalid");
+        let ((src, tap, invert), (delay_on, delay_ms)) =
+            futures::try_join!(read_route_values(session, &addr), delay)?;
+        self.ensure_current(session)?;
         let source = addrs::output_source_label(src)?;
         let state = with_proof(proof, || {
             remember_route(id, generation, src, tap, invert, &source)
@@ -1415,7 +1396,7 @@ impl X32Driver {
             None => route.source.clone(),
         };
         let (expected_raw, tap_raw, invert_raw) = shown_route_raws(Some(generation), id)?;
-        let _lane = self.writes.write().await;
+        let _lane = self.setting_guard(&session, id).await;
         self.ensure_current(&session)?;
         anyhow::ensure!(
             self.route_generation_for(&session)? == generation,
@@ -1637,35 +1618,22 @@ impl X32Driver {
             "x32: input source is channel/aux only"
         );
         anyhow::ensure!(check(), "x32: routing session or policy changed");
-        // Pin one session for the whole guarded write: the pre-read above
-        // ran on a possibly older session, so the lane re-resolves and
-        // only that lane's session is ever written or read back.
+        // One session for the whole guarded write.
         let session = self.session()?;
-        let live = self.input_source_routing_on(&session, strip).await?;
-        anyhow::ensure!(
-            live == expected,
-            "x32: input source changed; reopen the control"
-        );
         let value = match group {
             Some((group, index)) => input_source_index(group, index)?,
             None => 0,
         };
-        let _guard = self.writes.write().await;
-        self.ensure_current(&session)?;
         let path = format!("{root}/config/source");
+        let _guard = self.setting_guard(&session, &path).await;
+        self.ensure_current(&session)?;
         let live_again = read_route_int(&session, &path).await?;
         self.ensure_current(&session)?;
         anyhow::ensure!(
             input_source_label(live_again).ok().as_deref() == Some(expected),
             "x32: input source changed; reopen the control"
         );
-        session.send(&path, vec![OscType::Int(value)]).await?;
-        let reply = session
-            .query_written(&path, crate::QUERY_TIMEOUT, &|reply: &rosc::OscMessage| {
-                crate::mapping::strict_int(reply).is_ok_and(|read| read == value)
-            })
-            .await?;
-        self.ensure_current(&session)?;
+        let reply = self.recall_int(&session, &path, value).await?;
         let read = crate::mapping::strict_int(&reply).map_err(|e| anyhow::anyhow!("x32: {e}"))?;
         anyhow::ensure!(
             read == value,

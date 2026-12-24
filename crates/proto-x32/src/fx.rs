@@ -209,7 +209,7 @@ impl X32Driver {
         };
         let reply = {
             let session = self.session()?;
-            let _guard = self.writes.write().await;
+            let _guard = self.setting_guard(&session, &addr).await;
             self.ensure_current(&session)?;
             let Some(reply) = self.send_and_read(&session, &addr, arg, &agrees).await? else {
                 return Ok(value);

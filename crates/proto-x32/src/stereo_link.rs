@@ -296,7 +296,8 @@ impl X32Driver {
     }
 
     /// Read a pair link. An edit takes a reading that arrived since it was
-    /// made. Within a `gesture` it also takes the answer to an earlier move.
+    /// made. Within a `gesture` it also takes the answer to an earlier move, and
+    /// so do the settings of a recall, which ends when a link changes.
     async fn pair_linked(&self, path: &str, base: StripId, gesture: bool) -> anyhow::Result<bool> {
         let (session, links) = {
             let link = self.link.read().unwrap();
@@ -311,13 +312,18 @@ impl X32Driver {
             }
             None => None,
         };
+        let recall = session.logging_writes();
         let known = || {
-            let gesture = gesture && !session.logging_writes();
-            gesture
+            (gesture && !session.watched_setting_moved())
                 .then(|| links.known(path, &session.silence()))
                 .flatten()
         };
-        if let Some(linked) = made.and_then(|made| links.since(path, made).or_else(known)) {
+        let linked = match made {
+            Some(made) => links.since(path, made).or_else(|| known().filter(|_| !recall)),
+            None if recall => known(),
+            None => None,
+        };
+        if let Some(linked) = linked {
             self.ensure_current(&session)?;
             return Ok(linked);
         }
