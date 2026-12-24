@@ -94,6 +94,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
     fn param_grid(&self, param: &str) -> Option<(u16, bool)> {
         openfader_proto_x32::threshold_steps(param).map(|steps| (steps, false))
     }
+    fn param_detents(&self, param: &str) -> Vec<(f32, u16)> { openfader_proto_x32::sends::level_detents(param) }
 
     // ---- Polling and readback proof ----
     fn param_readback_equivalent(&self, param: &str, read: &ParamValue, written: &ParamValue) -> Option<bool> {
