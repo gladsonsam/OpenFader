@@ -3,7 +3,17 @@ import 'package:flutter/widgets.dart';
 
 import '../ui/console.dart';
 
-enum RecorderAction { playPause, back, forward, start, end }
+enum RecorderAction {
+  playPause,
+  back,
+  forward,
+  start,
+  end,
+  zoomIn,
+  zoomOut,
+  zoomFit,
+  follow,
+}
 
 /// The keys for the tracks of the recorder. They are asked before the controls
 /// are: an arrow would go on to a control that starts or stops something.
@@ -25,6 +35,13 @@ class RecorderKeys {
     LogicalKeyboardKey.arrowRight: RecorderAction.forward,
     LogicalKeyboardKey.home: RecorderAction.start,
     LogicalKeyboardKey.end: RecorderAction.end,
+    LogicalKeyboardKey.add: RecorderAction.zoomIn,
+    LogicalKeyboardKey.equal: RecorderAction.zoomIn,
+    LogicalKeyboardKey.numpadAdd: RecorderAction.zoomIn,
+    LogicalKeyboardKey.minus: RecorderAction.zoomOut,
+    LogicalKeyboardKey.numpadSubtract: RecorderAction.zoomOut,
+    LogicalKeyboardKey.keyZ: RecorderAction.zoomFit,
+    LogicalKeyboardKey.keyF: RecorderAction.follow,
   };
 
   /// A control that has the keyboard uses these itself.
@@ -37,10 +54,19 @@ class RecorderKeys {
   };
 
   /// Go on while the key is held.
-  static const _steps = {RecorderAction.back, RecorderAction.forward};
+  static const _steps = {
+    RecorderAction.back,
+    RecorderAction.forward,
+    RecorderAction.zoomIn,
+    RecorderAction.zoomOut,
+  };
 
-  /// These mean something else, or a finer step, with Shift.
-  static const _shifted = {RecorderAction.back, RecorderAction.forward};
+  /// The arrows take finer steps with Shift, and many keyboards need it for +.
+  static const _shifted = {
+    RecorderAction.back,
+    RecorderAction.forward,
+    RecorderAction.zoomIn,
+  };
 
   /// The key that went down here and is still held.
   LogicalKeyboardKey? _held;

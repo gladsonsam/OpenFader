@@ -233,6 +233,15 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
         _seekEnd(false);
       case RecorderAction.end:
         _seekEnd(true);
+      case RecorderAction.zoomIn:
+        _setZoom(_zoom * 1.5);
+      case RecorderAction.zoomOut:
+        _setZoom(_zoom / 1.5);
+      case RecorderAction.zoomFit:
+        _zoomFit();
+      case RecorderAction.follow:
+        setState(() => _follow = !_follow);
+        if (_follow) _reveal(_current);
     }
   }
 
@@ -255,11 +264,45 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
       _seekTake = widget.store.state['selected_take_id'];
       _follow = true;
     });
-    if (_horizontal.hasClients) {
-      final x = to / frames * _view * _zoom;
-      if (x < _offset || x > _offset + _view) _place(_zoom, x - _view / 2);
-    }
+    _reveal(to);
     _sendSeek();
+  }
+
+  /// Brings frame [at] into view.
+  void _reveal(double at) {
+    if (!_horizontal.hasClients) return;
+    final x = at / _frames * _view * _zoom;
+    if (x < _offset || x > _offset + _view) _place(_zoom, x - _view / 2);
+  }
+
+  /// The frame at the left and the number of frames in view before
+  /// [_zoomFit], until the user zooms on.
+  (double, double)? _beforeFit;
+
+  /// Shows the marked part, or the whole take. Once more goes back.
+  void _zoomFit() {
+    if (!_horizontal.hasClients) return;
+    void show(double from, double length) {
+      final zoom = (_frames / length).clamp(1.0, _maxZoom);
+      _place(zoom, from / _frames * _view * zoom);
+    }
+
+    if (_beforeFit case (final from, final length)) {
+      _beforeFit = null;
+      show(from, length);
+      return;
+    }
+    _beforeFit = (_offset / (_view * _zoom) * _frames, _frames / _zoom);
+    if ((widget.loopStartFrame, widget.loopEndFrame) case (
+      final start?,
+      final end?,
+    )) {
+      // A little of what is around it.
+      final beside = (end - start) / 20;
+      show(start - beside, end - start + beside * 2);
+    } else {
+      show(0, _frames);
+    }
   }
 
   /// Home and End. The end of a loop is its last second, which leads on to its
@@ -402,6 +445,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
   }
 
   void _startNavigation(double x) {
+    _beforeFit = null;
     _pinchZoom = _zoom;
     _pinchX = x;
     _pinchAnchor = _follow && _head != null
@@ -506,6 +550,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     if (oldWidget.fitRequest != widget.fitRequest) {
       _zoom = 1;
       _nextOffset = 0;
+      _beforeFit = null;
     }
     if (oldWidget.followRequest != widget.followRequest) {
       _follow = true;
@@ -536,6 +581,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
       _zoom = 1;
       _zoomFrames = null;
       _nextOffset = null;
+      _beforeFit = null;
     }
   }
 
@@ -546,6 +592,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
   /// Keeps what is at [focusX] in the view, or in the middle of it. A position
   /// that the view follows stays where it is instead.
   void _setZoom(double value, {double? focusX}) {
+    _beforeFit = null;
     final next = value.clamp(1.0, _maxZoom);
     if (next == _zoom || !_horizontal.hasClients) return;
     var focus = focusX ?? _view / 2;
