@@ -60,7 +60,9 @@ fn error(e: impl std::fmt::Display) -> io::Error {
     io::Error::other(e.to_string())
 }
 fn valid_id(id: &str) -> io::Result<()> {
-    if id.is_empty() || id == "." || id == ".." || id.contains(['/', '\\']) {
+    // On Windows a colon can name another disk.
+    let elsewhere = id.contains(['/', '\\']) || (cfg!(windows) && id.contains(':'));
+    if id.is_empty() || id == "." || id == ".." || elsewhere {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "invalid take id",
