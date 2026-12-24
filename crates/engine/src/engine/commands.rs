@@ -323,6 +323,9 @@ impl Engine {
             let generation = self.connection_gen.load(Ordering::Acquire);
             let mut out = Vec::new();
             let group_write = self.group_write_field(&cmd);
+            if let Some((index, field)) = &group_write {
+                self.ignore_reads_before(*index, field, started);
+            }
             let ch = match &cmd {
                 Cmd::ParamGuarded { ch, .. } => Some(*ch),
                 _ => None,
@@ -360,6 +363,7 @@ impl Engine {
         if matches!(result, Ok(None)) && generation == self.connection_gen.load(Ordering::Acquire) {
             if let Some((index, field)) = group_write {
                 self.retire_group_observation(index, &field, started);
+                self.ignore_reads_before(index, &field, Instant::now() + live_edits::APPLIED);
                 // Subgroup membership is push-only; the rest can be read.
                 if !field.starts_with("_sg") {
                     self.settle_read(index, &field);

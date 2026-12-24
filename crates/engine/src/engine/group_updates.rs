@@ -321,6 +321,16 @@ impl Engine {
         Some((index, field))
     }
 
+    /// A read that was sent before this moment may still show the value from
+    /// before a write. The control would jump back until the next read.
+    pub(super) fn ignore_reads_before(&self, index: u16, field: &str, at: Instant) {
+        let mut sync = self.sync_state.lock().unwrap();
+        let strip = sync.master_recovery.as_ref().and_then(|m| m.canonical(index, field));
+        let (index, field) = strip.unwrap_or((index, field));
+        let since = sync.unconfirmed.entry((index, field.to_string())).or_insert(at);
+        *since = at.max(*since);
+    }
+
     pub(super) fn retire_group_observation(&self, index: u16, field: &str, started: Instant) {
         let mut sync = self.sync_state.lock().unwrap();
         self.refresh_group_mutes(index, field, true);

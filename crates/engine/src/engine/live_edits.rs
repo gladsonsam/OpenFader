@@ -31,7 +31,7 @@ impl Drop for AtWork<'_> {
 const CALM: Duration = Duration::from_millis(300);
 
 /// How long a mixer may take to show what was written to it.
-const APPLIED: Duration = Duration::from_millis(100);
+pub(super) const APPLIED: Duration = Duration::from_millis(100);
 
 /// How long after a move its lost write is sent again.
 const RESEND: Duration = Duration::from_secs(2);
