@@ -690,12 +690,12 @@ impl X32Driver {
                 .get("archive")
                 .cloned()
                 .ok_or_else(|| anyhow::anyhow!("x32 native: missing archive"))?;
-            let summary = validate_archive(&archive)?;
+            validate_archive(&archive)?;
             anyhow::ensure!(valid(), "x32 native: session changed during inspection");
             return Ok(openfader_core::native_library::receipt(
                 "confirmed",
                 "Archive validated locally. No mixer write or recall was performed.",
-                json!({"archive": summary, "inventory": expected.clone()}),
+                expected.clone(),
             ));
         }
         if op == "export_archive" {
