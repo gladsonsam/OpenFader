@@ -156,9 +156,29 @@ class _KeyboardKeys extends StatelessWidget {
     final undo = defaultTargetPlatform == TargetPlatform.macOS
         ? 'Cmd+Z'
         : 'Ctrl+Z';
+    List<Widget> lines(List<(String, String)> keys) => [
+      for (final (key, does) in keys)
+        Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppDesign.spaceLg,
+            vertical: AppDesign.spaceMd,
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: AppDesign.spaceMd,
+            children: [
+              Expanded(flex: 2, child: ConsoleText(key)),
+              Expanded(
+                flex: 3,
+                child: ConsoleText(does, tone: ConsoleTextTone.muted),
+              ),
+            ],
+          ),
+        ),
+    ];
     return ConsoleSections(
       children: [
-        for (final (keys, does) in [
+        ...lines([
           ('Up / Down', 'Nudge the fader. Hold Shift for fine steps'),
           ('Left / Right', 'Select the next or previous channel'),
           ('M', 'Mute'),
@@ -178,24 +198,25 @@ class _KeyboardKeys extends StatelessWidget {
           ('Arrows', 'Change its value, or go to another control'),
           ('Shift+F10', 'Same as holding it'),
           ('Escape', 'Back to the strips, or close the open page'),
-        ])
-          Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppDesign.spaceLg,
-              vertical: AppDesign.spaceMd,
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              spacing: AppDesign.spaceMd,
-              children: [
-                Expanded(flex: 2, child: ConsoleText(keys)),
-                Expanded(
-                  flex: 3,
-                  child: ConsoleText(does, tone: ConsoleTextTone.muted),
-                ),
-              ],
-            ),
+        ]),
+        const Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: AppDesign.spaceLg,
+            vertical: AppDesign.spaceMd,
           ),
+          child: ConsoleGroupTitle('Recorder'),
+        ),
+        ...lines(const [
+          ('Space', 'Pause or resume the take'),
+          ('Left / Right', 'Move 5 seconds. Hold Shift for 1 second'),
+          ('Home / End', 'Go to the start or the end'),
+          ('+ / -', 'Zoom'),
+          ('Z', 'Show the loop or the whole take, and back'),
+          ('F', 'Follow the position'),
+          ('L', 'Loop on or off'),
+          ('Up / Down', 'Select a track'),
+          ('M / S', 'Mute or solo the selected track'),
+        ]),
       ],
     );
   }

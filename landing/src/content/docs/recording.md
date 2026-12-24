@@ -62,15 +62,34 @@ If OpenFader can switch the inputs of your mixer, the take plays through the mix
 While a take is ready to play:
 
 - Tap the waveform to jump to that point. **Go to time** in the menu takes an exact time.
-- Pinch to zoom. Double-tap to show the whole take.
+- Pinch to zoom, or hold Ctrl (Cmd on a Mac) and turn the mouse wheel. On a touch screen, double-tap to show the whole take.
+- The view follows the position. Scroll sideways to look at another part. It follows again when you jump to a point or start playback.
 
-To repeat one part, hold and drag across the waveform, or enter the times in **Loop range** in the menu. You can do this before you tap **Play**. OpenFader keeps the range of each take until it quits. **Clear loop** in the menu removes it.
+To repeat one part, hold and drag across the waveform, or enter the times in **Loop range** in the menu. With a mouse you can also drag across the times above the tracks. You can do this before you tap **Play**. OpenFader keeps the range of each take until it quits. **Clear loop** in the menu removes it.
 
 To hear only some tracks, use **M** (mute) and **S** (solo) beside the names. On a small screen, tap the name of the track. **All on** brings them all back. This changes only what is played, not the take, and it is forgotten when OpenFader quits.
 
 **Mixer**, the house at the top left, takes you to the normal mixer, so you can work on EQ, dynamics and levels during playback. **Return to live** brings back the live inputs and keeps those changes.
 
 On mixers with snapshots, the menu also has **Link mixer snapshot**. The snapshot is only recalled when you choose **Recall linked snapshot…**.
+
+### Keyboard
+
+On a computer, these keys work in the recorder. None of them starts or stops a recording.
+
+| Key | Does |
+| --- | --- |
+| Space | Pause or resume the take. Tap **Play** to start it the first time |
+| Left / Right | Move 5 seconds. Hold Shift for 1 second |
+| Home / End | Go to the start or the end |
+| + / - | Zoom |
+| Z | Show the loop or the whole take, and back |
+| F | Follow the position |
+| L | Loop on or off |
+| Up / Down | Select a track |
+| M / S | Mute or solo the selected track |
+
+After you go to a control with Tab, Space and the arrows work on that control until you click somewhere.
 
 ## Export a take
 

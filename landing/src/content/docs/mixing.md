@@ -58,7 +58,7 @@ On a computer, select a channel and use these keys. They work on the selected ch
 | Shift+F10 or the menu key | Same as holding it |
 | Escape | Back to the strips, or close the open page |
 
-The same list is in **Settings**, **Help**, **Keyboard**.
+The recorder has [keys of its own](/docs/recording#keyboard). The same lists are in **Settings**, **Help**, **Keyboard**.
 
 ## Undo
 
