@@ -378,6 +378,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _recorder.addListener(_updateDesktopStatus);
     _updateDesktopStatus();
     WidgetsBinding.instance.addObserver(this);
+    // It can start in the tray, and is told nothing then.
+    final started = WidgetsBinding.instance.lifecycleState;
+    _away = _wasAway =
+        started == AppLifecycleState.hidden ||
+        started == AppLifecycleState.paused;
+    widget.store.inSight = !_away;
     WifiNet.watch(_checkConnection);
     if (widget.api case final RemoteHost host) {
       host.removed.addListener(_onSignedOut);
@@ -1622,10 +1628,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       widget.store.savePrepared();
     }
     if (state == AppLifecycleState.resumed) _conn.resumeDiscovery();
-    _away = switch (state) {
-      AppLifecycleState.resumed || AppLifecycleState.inactive => false,
-      _ => true,
-    };
+    _away = !appInSight(state);
+    widget.store.inSight = !_away;
     _restWhenAway();
     if (state == AppLifecycleState.paused) {
       unawaited(_saveView());
@@ -1792,7 +1796,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       _restWhenAway();
       ScreenAwake.instance.use(
         this,
-        !_showStart || _lastView != null || widget.store.engine.connected,
+        // A hidden window keeps no screen on for a mixer that is not there.
+        widget.store.engine.connected ||
+            !_away && (!_showStart || _lastView != null),
       );
       unawaited(_tellQuiet());
       await widget.store.pollMeters();
