@@ -391,7 +391,10 @@ class _ConsoleSliderState extends State<ConsoleSlider> {
                       bottom: 0,
                       right: 0,
                       width: AppDesign.touchTarget * 1.5,
-                      child: entry(const SizedBox.expand()),
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: enter,
+                      ),
                     ),
                 ],
               ),
