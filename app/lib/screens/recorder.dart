@@ -564,6 +564,27 @@ class _LoopDialogState extends State<_LoopDialog> {
   }
 }
 
+/// Tells every running copy of the app that files in the folder [transfers] are
+/// in use, until the result is closed or this program ends. With [alone] it is
+/// null while another one uses them. Null too where files cannot be locked.
+Future<RandomAccessFile?> holdTransfers(
+  String transfers, {
+  bool alone = false,
+}) async {
+  RandomAccessFile? file;
+  try {
+    // Beside the folder, which holds nothing but the transfers.
+    file = await File(path.join(path.dirname(transfers), 'transfers.lock'))
+        .open(mode: FileMode.append);
+    return await file.lock(
+      alone ? FileLock.exclusive : FileLock.blockingShared,
+    );
+  } on FileSystemException {
+    await file?.close();
+    return null;
+  }
+}
+
 /// Ends a copy that this app makes itself.
 class _TransferStopped implements Exception {
   const _TransferStopped();
@@ -1077,6 +1098,7 @@ class _RecorderPageState extends State<RecorderPage> {
     });
     String? staged;
     String? exportDestination;
+    RandomAccessFile? inUse;
     var safeToClean = false, failed = false;
     final cancelled = importing ? 'Import cancelled' : 'Export cancelled';
     try {
@@ -1107,6 +1129,7 @@ class _RecorderPageState extends State<RecorderPage> {
           'The recorder transfer folder is not a folder ($root).',
         );
       }
+      inUse = await holdTransfers(root);
       final nonce = List.generate(
         16,
         (_) => Random.secure().nextInt(256).toRadixString(16).padLeft(2, '0'),
@@ -1199,6 +1222,8 @@ class _RecorderPageState extends State<RecorderPage> {
           }
         }
       }
+      // Closing it lets go of it.
+      await inUse?.close();
       if (mounted) {
         setState(() {
           _transferring = _transferStopped = false;
@@ -1442,7 +1467,26 @@ class _RecorderPageState extends State<RecorderPage> {
         // The provider revalidates its routing profile and physical state on
         // every entry. Playback never recalls a mixer scene or processing.
         final args = await _soundcheckArguments(takeId, take ?? {}, deviceId!);
-        if (args == null) return;
+        if (args == null || !mounted) return;
+        // Whoever has just mapped the tracks was told what happens.
+        if (args['mapping_confirmed'] != true) {
+          final confirmed = await showConsoleConfirmation(
+            context,
+            title: 'Replace the live inputs?',
+            message:
+                'The mixer plays “${_takeName(take ?? {})}” instead of its '
+                'live inputs until you tap Return to live.',
+            confirmLabel: 'Play take',
+            danger: true,
+          );
+          if (!confirmed ||
+              !mounted ||
+              !_canPrepare ||
+              !_takeAvailable(takeId) ||
+              store.state['selected_device_id'] != deviceId) {
+            return;
+          }
+        }
         await store.command('enter_soundcheck', args);
       } else {
         var mapping = List<int?>.generate(
@@ -1826,6 +1870,7 @@ class _RecorderPageState extends State<RecorderPage> {
   static const double _recordKeyWidth = 220;
   static const double _modeKeyWidth = 96;
   static const double _transportKeyWidth = 112;
+  static const double _stopKeyWidth = 96;
   static const double _soundcheckKeyWidth = 120;
 
   static String _hms(dynamic frames, dynamic rate) {
@@ -2589,11 +2634,15 @@ class _RecorderPageState extends State<RecorderPage> {
           semanticLabel: 'Stop playback',
           icon: Icons.stop,
           iconOnly: wordless,
+          width: wordless ? null : _stopKeyWidth,
           onPressed: soundcheck && enabled ? () => store.command('stop') : null,
           unavailableReason: soundcheck
               ? 'Waiting for the recorder…'
               : 'Nothing is playing',
         );
+        // On a phone the length stands under the name, so that the clock keeps
+        // its size beside two full keys.
+        final lengthBelow = tight && !cramped;
         final clock = FittedBox(
           fit: BoxFit.scaleDown,
           child: Row(
@@ -2609,7 +2658,7 @@ class _RecorderPageState extends State<RecorderPage> {
                   dim: !prepared,
                 ),
               ),
-              if (duration != null)
+              if (duration != null && !lengthBelow)
                 ConsoleText(
                   'of $duration',
                   tone: ConsoleTextTone.muted,
@@ -2620,10 +2669,12 @@ class _RecorderPageState extends State<RecorderPage> {
         );
         final title = RecorderTitle(
           title: take != null ? _takeName(take) : 'No take open',
-          detail: switch (_takeDate(take?['id'])) {
-            _ when cramped => null,
+          detail: switch ([
+            if (!cramped) _takeDate(take?['id']),
+            if (lengthBelow) ?duration,
+          ].where((part) => part.isNotEmpty).join(', ')) {
             '' => null,
-            final date => date,
+            final detail => detail,
           },
         );
         final name = Expanded(
