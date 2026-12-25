@@ -1611,7 +1611,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "openfader-audio"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "cpal",
  "libc",
@@ -1624,7 +1624,7 @@ dependencies = [
 
 [[package]]
 name = "openfader-cli"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "anyhow",
  "bytes",
@@ -1645,7 +1645,7 @@ dependencies = [
 
 [[package]]
 name = "openfader-core"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "anyhow",
  "libc",
@@ -1658,7 +1658,7 @@ dependencies = [
 
 [[package]]
 name = "openfader-engine"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1680,7 +1680,7 @@ dependencies = [
 
 [[package]]
 name = "openfader-flutter-bridge"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "anyhow",
  "flutter_rust_bridge",
@@ -1693,7 +1693,7 @@ dependencies = [
 
 [[package]]
 name = "openfader-plugins"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "clap-sys",
  "core-foundation-sys",
@@ -1709,7 +1709,7 @@ dependencies = [
 
 [[package]]
 name = "openfader-proto-dl32s"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "anyhow",
  "openfader-core",
@@ -1720,7 +1720,7 @@ dependencies = [
 
 [[package]]
 name = "openfader-proto-wing"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "anyhow",
  "futures",
@@ -1733,7 +1733,7 @@ dependencies = [
 
 [[package]]
 name = "openfader-proto-x32"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "anyhow",
  "futures",
@@ -1746,7 +1746,7 @@ dependencies = [
 
 [[package]]
 name = "openfader-proto-xair"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "anyhow",
  "futures",
@@ -1759,7 +1759,7 @@ dependencies = [
 
 [[package]]
 name = "openfader-serve"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1789,7 +1789,7 @@ dependencies = [
 
 [[package]]
 name = "openfader-sim"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "anyhow",
  "openfader-core",
@@ -1799,7 +1799,7 @@ dependencies = [
 
 [[package]]
 name = "openfader-transport"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "anyhow",
  "futures",
