@@ -10,7 +10,7 @@ use crate::{
     model::{ParamInfo, PluginRef, SlotSpec, SlotStatus, MAX_CHAIN_CHANNELS, MAX_SLOTS},
     protocol::{ChainStatus, Event},
     wake::Ringer,
-    window::PluginWindow,
+    window::{catch_errors, PluginWindow},
 };
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::{
@@ -1009,6 +1009,7 @@ impl Chain {
             let error = &mut self.slots[index].error;
             *error = error.take().or(warning);
         }
+        catch_errors();
     }
 
     /// Destroy a slot, now or when the audio side has let go of it.

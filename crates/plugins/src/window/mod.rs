@@ -14,6 +14,13 @@ mod system;
 
 use system::Window;
 
+/// Errors of the window system shall not end the process. Again after a plugin
+/// may have changed that.
+#[cfg(target_os = "linux")]
+pub use system::catch_errors;
+#[cfg(not(target_os = "linux"))]
+pub fn catch_errors() {}
+
 const NO_WINDOW: &str = "The plugin window could not be opened.";
 /// A size the plugin does not take is corrected when the user has let go.
 const STILL: Duration = Duration::from_millis(250);
@@ -40,7 +47,9 @@ impl PluginWindow {
         let mut window = Window::open(&title)?;
         // An error leaves no view behind, so the window may go.
         let scale = window.scale();
-        let (width, height, resizable) = instance.attach_window(window.parent(), scale)?;
+        let attached = instance.attach_window(window.parent(), scale);
+        catch_errors();
+        let (width, height, resizable) = attached?;
         window.show((width, height), resizable);
         Ok(Self {
             window,

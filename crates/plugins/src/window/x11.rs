@@ -1,10 +1,14 @@
-//! An X11 window. The library is loaded when the first window opens, so the
-//! plugin host also starts where it is missing.
+//! An X11 window. The library is loaded while running, so the plugin host also
+//! starts where it is missing.
 use super::{Result, Size, NO_WINDOW};
 use std::{
     ffi::{c_int, c_long, c_uchar, c_ulong, CStr, CString},
+    io::Write,
     ptr::{null, null_mut},
-    sync::Once,
+    sync::{
+        atomic::{AtomicU32, Ordering::Relaxed},
+        Once,
+    },
 };
 use x11_dl::xlib::{
     ClientMessage, ConfigureNotify, Display, FocusChangeMask, FocusIn, NotifyInferior, PMaxSize,
@@ -22,10 +26,41 @@ pub struct Window {
     resizable: bool,
 }
 
-/// The library's own handler ends the process, also for errors that plugins
-/// make when their view closes.
-unsafe extern "C" fn ignore(_: *mut Display, _: *mut XErrorEvent) -> c_int {
+/// Notes the first errors and goes on. Called on the thread that uses the
+/// connection, where no other request may be made.
+unsafe extern "C" fn note(_: *mut Display, error: *mut XErrorEvent) -> c_int {
+    static NOTED: AtomicU32 = AtomicU32::new(0);
+    if NOTED.load(Relaxed) < 10 {
+        NOTED.fetch_add(1, Relaxed);
+        // SAFETY: the library passes a valid event.
+        let error = unsafe { &*error };
+        let _ = writeln!(
+            std::io::stderr(),
+            "X error {} of request {}.{}, resource {:#x}",
+            error.error_code,
+            error.request_code,
+            error.minor_code,
+            error.resourceid
+        );
+    }
     0
+}
+
+/// The library's own handler ends the process at any error, and the sound with
+/// it. There is one handler for all plugins of the process, and one that a
+/// plugin has left may be gone with it. Without the library nothing is done.
+pub fn catch_errors() {
+    if let Ok(x) = Xlib::open() {
+        // SAFETY: main thread; `note` stays valid. The threads come first, as
+        // the library demands.
+        unsafe {
+            static THREADS: Once = Once::new();
+            THREADS.call_once(|| {
+                (x.XInitThreads)();
+            });
+            (x.XSetErrorHandler)(Some(note));
+        }
+    }
 }
 
 // SAFETY for this file: main thread only. `display` and `window` are valid
@@ -34,12 +69,8 @@ impl Window {
     pub fn open(title: &str) -> Result<Self> {
         let x = Xlib::open().map_err(|_| NO_WINDOW.to_owned())?;
         let title = CString::new(title).unwrap_or_default();
+        catch_errors();
         unsafe {
-            static THREADS: Once = Once::new();
-            THREADS.call_once(|| {
-                (x.XInitThreads)();
-            });
-            (x.XSetErrorHandler)(Some(ignore));
             let display = (x.XOpenDisplay)(null());
             if display.is_null() {
                 return Err(NO_WINDOW.into());
@@ -200,9 +231,9 @@ impl Window {
 
 impl Drop for Window {
     fn drop(&mut self) {
+        // The plugin may have changed it while its view closed.
+        catch_errors();
         unsafe {
-            // A plugin may have put its own in place.
-            (self.x.XSetErrorHandler)(Some(ignore));
             (self.x.XDestroyWindow)(self.display, self.window);
             (self.x.XCloseDisplay)(self.display);
         }
