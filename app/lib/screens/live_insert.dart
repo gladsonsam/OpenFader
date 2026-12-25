@@ -194,11 +194,11 @@ class _LiveInsertLineState extends State<LiveInsertLine> {
         if (waits) 'Waiting for the plugins',
         '${on.length == 1 ? 'Output' : 'Outputs'} '
             '${on.map((insert) => insert.output + 1).join(' and ')}',
+        if (delay != null) _delayText(delay),
         {
           for (final insert in on)
             _decibels(inserts.levelOf(insert.input).value),
         }.join(' and '),
-        if (delay != null) _delayText(delay),
       ].join(', '),
       waits || delay != null && delay.total >= LiveDelay.long
           ? ConsoleTextTone.warning

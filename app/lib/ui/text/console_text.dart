@@ -108,7 +108,8 @@ class ConsoleText extends StatelessWidget {
           .copyWith(
             height: maxLines != 1
                 ? AppDesign.textHeight
-                : text.codeUnits.any(_tall)
+                // A cut line also loses the tails of its letters otherwise.
+                : !shrinks || text.codeUnits.any(_tall)
                 ? AppDesign.fullHeight
                 : null,
           ),
