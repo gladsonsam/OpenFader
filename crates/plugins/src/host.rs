@@ -9,6 +9,7 @@ use crate::{
     protocol::{Busy, ChainStatus, Event, Notice, Op, Reply, Request},
     shm,
     wake::Ringer,
+    window,
 };
 use serde::Serialize;
 use std::{
@@ -98,8 +99,10 @@ pub fn take_stdio() -> io::Result<(File, File)> {
     }
 }
 
-/// A plugin that crashes shall not leave a dialog or a memory dump behind.
+/// A plugin that crashes shall not leave a dialog or a memory dump behind, and
+/// an error of its window is no crash.
 pub fn crash_silently() {
+    window::catch_errors();
     #[cfg(unix)]
     // SAFETY: a valid structure.
     unsafe {
