@@ -21,7 +21,9 @@ Usage: openfader-serve [--port PORT] [--bind ADDR] [--driver sim|xair|x32|dl32s|
 Options:
   --sim-only      Disable hardware connections and LAN discovery
   --port <n>       HTTP+WS port (default 8080)
-  --bind <addr>    bind address (default 0.0.0.0, reachable over LAN)
+  --bind <addr>    bind address (default 127.0.0.1, this computer only).
+                   Whoever reaches it needs no password: 0.0.0.0 opens it to
+                   the whole network
   --driver <name>  sim (default), xair, x32, dl32s, wing
   --preset <name>  sim desk preset: generic (default), demo, xr18, dl32s, studio
                    (hardware drivers ignore it)
@@ -83,7 +85,7 @@ async fn main() -> anyhow::Result<()> {
         anyhow::bail!("--desktop-host accepts no other arguments");
     }
     let mut port: u16 = if desktop_host { 0 } else { 8080 };
-    let mut bind = if desktop_host { "127.0.0.1" } else { "0.0.0.0" }.to_string();
+    let mut bind = "127.0.0.1".to_string();
     let mut poll_ms: u64 = 50;
     let mut opts = ServeOptions {
         hydrate_on_connect: desktop_host,
@@ -157,12 +159,6 @@ async fn main() -> anyhow::Result<()> {
     }
 
     if opts.web_port.is_some() || opts.app_port.is_some() {
-        let explicit_bind = argv
-            .iter()
-            .any(|v| v == "--bind" || v.starts_with("--bind="));
-        if !explicit_bind {
-            bind = "127.0.0.1".into();
-        }
         anyhow::ensure!(bind.parse::<std::net::IpAddr>()?.is_loopback(), "Remote hosting requires a loopback administration --bind; clients use --app-bind or --web-bind instead");
     }
     let sock: SocketAddr = format!("{bind}:{port}").parse()?;
