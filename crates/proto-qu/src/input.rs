@@ -281,11 +281,7 @@ pub(crate) fn row_applies(
     if !matches!(row.wire, Wire::Preamp { .. }) {
         return true;
     }
-    match route(state, ch) {
-        Ok(Route::Local) => row.id != PAD,
-        Ok(Route::Remote(_)) => true,
-        Ok(Route::Usb) | Err(_) => false,
-    }
+    read_preamp(row, ch, state).is_ok()
 }
 
 fn push_setting(

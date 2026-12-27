@@ -534,6 +534,7 @@ pub(crate) fn apply_nrpn(
     if state.values.insert(key, raw) == Some(raw) {
         return Vec::new();
     }
+    state.asked.remove(&key);
     updates_for_nrpn_key(state, facts, key)
 }
 
