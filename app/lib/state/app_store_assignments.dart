@@ -24,6 +24,15 @@ mixin _AppStoreAssignments on _AppStoreContext {
       return int.tryParse(label) == null ? label : 'Mute group $label';
     }
     if (id == 'lr_assign') return _mainMixName(_primaryMainTarget);
+    if (parameterAssignsTo(engine.parameterMetadata[id]) case final key?) {
+      final strip = engine.strips.where((s) => s.key == key).firstOrNull;
+      final name = strip == null ? '' : engine.givenName(strip);
+      if (name.isNotEmpty) return name;
+      final label = engine.topology
+          .where((family) => family['key'] == key)
+          .firstOrNull?['label'];
+      return label is String && label.isNotEmpty ? label : 'Other main';
+    }
     final member = _membership.firstMatch(id)!;
     if (_dcaWord case final word?) return '$word ${member[1]}';
     final label = engine.parameterMetadata[id]?['label'] as String?;
@@ -126,6 +135,16 @@ mixin _AppStoreAssignments on _AppStoreContext {
           kind: 'Outputs',
           short: _assignmentLabel('lr_assign'),
         ),
+      for (final id in engine.supportedParams)
+        if (parameterAssignsTo(engine.parameterMetadata[id]) case final key?
+            when engine.strips.any((s) => s.key == key) && offered(id))
+          ChannelAssignmentChoice(
+            id,
+            _assignmentLabel(id),
+            kind: 'Outputs',
+            short: _assignmentLabel(id),
+            otherMain: true,
+          ),
       for (var g = 0; g < engine.subgroupCount; g++)
         if (engine.subgroupAssign.containsKey('${target.channel}:$g') &&
             (includeUnknown || _groupOpen(target.key, 'subgroup', g)))

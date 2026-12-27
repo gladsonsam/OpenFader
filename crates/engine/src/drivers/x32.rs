@@ -789,6 +789,9 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
         openfader_proto_x32::X32Driver::log_scene_writes(self, on).await
     }
     fn scene_links_moved(&self) -> bool { openfader_proto_x32::X32Driver::scene_links_moved(self) }
+    fn param_assigns_to(&self, param: &str) -> Option<&'static str> {
+        (param == "x32:mono_assign").then_some("mainm")
+    }
     fn param_recall_group(&self, param: &str) -> Option<&'static str> {
         if param == "source" { return Some("source"); }
         if param == "x32:mono_assign" || param == "x32:mono_level" { return Some("sends_main"); }

@@ -117,6 +117,9 @@ impl Engine {
                     }
                     frame.presentations.insert(0, row);
                 }
+                if let Some(key) = self.drv(&driver).param_assigns_to(def.id) {
+                    frame.presentations.insert(0, json!({ "assigns_to": key }));
+                }
                 if let Some(group) = self.drv(&driver).param_recall_group(def.id) {
                     frame.presentations.insert(0, json!({ "recall_group": group }));
                 }

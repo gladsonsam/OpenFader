@@ -557,6 +557,9 @@ impl Row {
     }
 }
 
+/// Puts a strip in the second stereo output.
+pub const SUB_ASSIGN: &str = "yamaha:sub_assign";
+
 const ALL_FAMILIES: &[Family] = &[
     Family::Ch,
     Family::St,
@@ -649,6 +652,15 @@ static BASICS: &[Row] = &[
         DM7_LR_FAMILIES,
     )
     .models(models::DM7_MODELS)
+    .later(),
+    row(
+        SUB_ASSIGN,
+        Address::Tail("ToSt/On"),
+        Codec::Switch,
+        DM7_LR_FAMILIES,
+    )
+    .models(models::DM7_MODELS)
+    .y(YPositions::One(1))
     .later(),
     row(
         "gain",

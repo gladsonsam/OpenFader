@@ -84,7 +84,13 @@ impl_dyn_driver!(openfader_proto_yamaha::YamahaDriver {
         })
     }
 
+    fn param_assigns_to(&self, param: &str) -> Option<&'static str> {
+        (param == openfader_proto_yamaha::params::SUB_ASSIGN).then_some("sub")
+    }
     fn param_recall_group(&self, param: &str) -> Option<&'static str> {
+        if matches!(param, "lr_assign" | openfader_proto_yamaha::params::SUB_ASSIGN) {
+            return Some("sends_main");
+        }
         let (head, _) = param.split_once('_')?;
         let slot = head.strip_prefix("send")?.parse::<u16>().ok()?;
         let to = self.destination(slot)?;

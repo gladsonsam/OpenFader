@@ -103,11 +103,15 @@ class ChannelAssignmentChoice {
 
   /// The heading of its kind, and what it is called under that.
   final String kind, short;
+
+  /// Whether it is another main output.
+  final bool otherMain;
   const ChannelAssignmentChoice(
     this.id,
     this.label, {
     required this.kind,
     required this.short,
+    this.otherMain = false,
   });
 }
 

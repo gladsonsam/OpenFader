@@ -367,6 +367,16 @@ bool? _presentationCondition(
 
 /// Resolve provider presentations against this strip's current values.
 /// Unknown dependencies disable edits until hydration supplies them.
+/// The other main output that this switch sends a strip to, by its key.
+String? parameterAssignsTo(Map<String, dynamic>? metadata) {
+  final rows = metadata?['presentations'];
+  if (rows is! List) return null;
+  for (final row in rows) {
+    if (row case {'assigns_to': final String key}) return key;
+  }
+  return null;
+}
+
 Map<String, dynamic>? parameterPresentation(
     Map<String, dynamic>? metadata, double? Function(String) value,
     {String? stripKind}) {

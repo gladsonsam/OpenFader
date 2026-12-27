@@ -647,6 +647,7 @@ impl Engine {
                     }
                 }
                 let send_topology = send.then(|| self.driver_topology(&driver));
+                let assignment = assignment || self.drv(&driver).param_assigns_to(&field).is_some();
                 let level = fader_level(&field, &pv)?;
                 let authorize = |policy: &Policy, member: StripId| {
                     if !send || member.0 == ch {

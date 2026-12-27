@@ -98,7 +98,18 @@ pub static ROWS: &[Row] = &[
     .later(),
 ];
 
-static LPF_DEFS: &[ParamDef] = &[
+static DM7_DEFS: &[ParamDef] = &[
+    ParamDef {
+        id: crate::params::SUB_ASSIGN,
+        kind: ParamKind::Bool,
+        scope: ParamScope::Channel,
+        scopes: &[StripKind::In, StripKind::Bus],
+        min: 0.0,
+        max: 0.0,
+        unit: "",
+        default: ParamDefault::Bool(false),
+        label: "Stereo B assign",
+    },
     ParamDef {
         id: "yamaha:lpf_on",
         kind: ParamKind::Bool,
@@ -125,7 +136,7 @@ static LPF_DEFS: &[ParamDef] = &[
 
 pub fn defs(facts: &ModelFacts) -> &'static [ParamDef] {
     if facts.model.bit() & models::DM7_MODELS != 0 {
-        LPF_DEFS
+        DM7_DEFS
     } else {
         &[]
     }

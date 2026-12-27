@@ -16,9 +16,20 @@ class _InputGroups extends StatelessWidget {
 
   static bool exists(ChannelStore store) =>
       store.paramApplies('lr_assign') ||
+      _otherMains(store).isNotEmpty ||
       store.subgroupCount > 0 ||
       store.dcaCount > 0 ||
       store.muteGroupCount > 0;
+
+  static List<ChannelAssignmentChoice> _otherMains(ChannelStore store) {
+    final target = store.captureNameTarget();
+    return target == null
+        ? const []
+        : [
+            for (final choice in store.assignmentsForChannel(target))
+              if (choice.otherMain) choice,
+          ];
+  }
 
   static String _family(ChannelStore store) => store.dcaCount > 0 &&
           store.dcaGroupLabel(0).toUpperCase().startsWith('DCA')
@@ -92,7 +103,8 @@ class _InputGroups extends StatelessWidget {
     }
 
     final rows = <Widget>[];
-    if (store.paramApplies('lr_assign')) {
+    final others = _otherMains(store);
+    if (store.paramApplies('lr_assign') || others.isNotEmpty) {
       rows.add(_AssignmentRow(
         title: 'Main',
         linked: link?.paired == true,
@@ -100,7 +112,7 @@ class _InputGroups extends StatelessWidget {
         nameWidth: nameWidth,
         large: large,
         buttons: [
-          _ProcessingButton(
+          if (store.paramApplies('lr_assign')) _ProcessingButton(
             fill: true,
             height: ConsoleSlider.barHeight(rowHeight),
             fontSize: assignmentFont,
@@ -110,6 +122,14 @@ class _InputGroups extends StatelessWidget {
             active: main == true,
             onTap: main == null ? null : toggleMain,
           ),
+          for (final choice in others)
+            membership(
+              choice.id,
+              choice.label,
+              choice.short,
+              store.assignmentForChannel(target!, choice.id),
+              store.linkedEditContext(choice.id),
+            ),
         ],
       ));
     }

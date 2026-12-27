@@ -393,6 +393,10 @@ pub trait DynDriver: Send + Sync {
     fn param_applicable_strips(&self, _param: &str) -> Option<Vec<u16>> {
         None
     }
+    /// The other main output that this switch sends a strip to, by its key.
+    fn param_assigns_to(&self, _param: &str) -> Option<&'static str> {
+        None
+    }
     /// Another number whenever the patch of the mixer gives a strip or a send
     /// other settings than the catalogue that was sent.
     fn catalogue_revision(&self) -> u64 {

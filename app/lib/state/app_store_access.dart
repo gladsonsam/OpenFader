@@ -493,6 +493,7 @@ mixin _AppStoreAccess on _AppStoreContext {
             : _captureOutputEdit(output, _paramOutputFamily(field)) != null)) {
       return false;
     }
+    final assignsTo = parameterAssignsTo(engine.parameterMetadata[field]);
     final policy = engine.clientPolicy;
     if (policy != null) {
       final level = field == 'fader' ||
@@ -503,7 +504,8 @@ mixin _AppStoreAccess on _AppStoreContext {
           field == 'fader' && command != null &&
               !policy.allowsFader(command['value']) ||
           !policy.allowMain &&
-              (field == 'lr_assign' || field.startsWith('dca') ||
+              (field == 'lr_assign' || assignsTo != null ||
+                  field.startsWith('dca') ||
                   field.endsWith('_grpon')) ||
           field == 'link' &&
               (!policy.allowMain || !policy.allowRename || policy.maxFader < 1)) {
@@ -612,6 +614,7 @@ mixin _AppStoreAccess on _AppStoreContext {
       return false;
     }
     if (field == 'lr_assign' && !accessTargetAllowed('main')) return false;
+    if (assignsTo != null && !accessTargetAllowed(assignsTo)) return false;
     final dca = _accessDca.firstMatch(field);
     if (dca != null && !accessTargetAllowed('dca/${dca[1]!.padLeft(2, '0')}')) {
       return false;
