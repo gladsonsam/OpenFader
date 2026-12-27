@@ -209,12 +209,7 @@ impl SoundcraftUiDriver {
         let state = live.state();
         let key = strips::key(strip, "mgmask", live.facts)
             .ok_or_else(|| anyhow!("soundcraft-ui: strip {} does not exist", strip.0))?;
-        let reported = mask(&state, &key)?;
-        ensure!(
-            reported <= membership_bits(live.facts),
-            "soundcraft-ui: {key} mute group mask {reported} out of range"
-        );
-        Ok(reported)
+        Ok(mask(&state, &key)? & membership_bits(live.facts))
     }
 
     pub fn restore_mute_group_mask(
@@ -244,6 +239,7 @@ impl SoundcraftUiDriver {
         }
         check(&[strip])?;
         live.write_value(&key, &Value::Number(f64::from(wanted)))?;
+        self.announce(live, &key, None);
         Ok(())
     }
 
@@ -259,7 +255,7 @@ impl SoundcraftUiDriver {
     /// What was opened by hand on the mixer ends with the group: a new group
     /// closes its members, and the last one that goes leaves them open.
     pub(crate) fn write_mute_group(&self, group: u8, on: bool) -> anyhow::Result<()> {
-        self.write_mute_group_checked(group, on, &|| -> anyhow::Result<()> { Ok(()) })
+        self.write_mute_group_checked(group, on, &|| Ok(()))
     }
 
     fn write_mute_group_checked(
