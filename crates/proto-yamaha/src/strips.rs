@@ -13,9 +13,10 @@ pub enum Family {
     FxSnd,
     Mtx,
     Dca,
+    Main,
 }
 
-pub const ALL_FAMILIES: [Family; 8] = [
+pub const ALL_FAMILIES: [Family; 9] = [
     Family::Ch,
     Family::St,
     Family::FxRet,
@@ -24,6 +25,7 @@ pub const ALL_FAMILIES: [Family; 8] = [
     Family::FxSnd,
     Family::Mtx,
     Family::Dca,
+    Family::Main,
 ];
 
 impl Family {
@@ -37,6 +39,7 @@ impl Family {
             Family::FxSnd => "fxsnd",
             Family::Mtx => "mtx",
             Family::Dca => "dca",
+            Family::Main => "main",
         }
     }
 
@@ -50,6 +53,7 @@ impl Family {
             Family::FxSnd => StripKind::FxSnd,
             Family::Mtx => StripKind::Mtx,
             Family::Dca => StripKind::Dca,
+            Family::Main => StripKind::Main,
         }
     }
 
@@ -63,6 +67,7 @@ impl Family {
             Family::FxSnd => "FX sends",
             Family::Mtx => "Matrix",
             Family::Dca => "DCA",
+            Family::Main => "Main",
         }
     }
 
@@ -76,6 +81,7 @@ impl Family {
             Family::FxSnd => "FXS",
             Family::Mtx => "Mtx",
             Family::Dca => "DCA",
+            Family::Main => "Main",
         }
     }
 
@@ -89,6 +95,7 @@ impl Family {
             Family::FxSnd => 6,
             Family::Mtx => 4,
             Family::Dca => 11,
+            Family::Main => 4,
         }
     }
 
@@ -103,6 +110,7 @@ impl Family {
             Family::FxSnd => "Fx",
             Family::Mtx => "Mtrx",
             Family::Dca => "DCA",
+            Family::Main => "St",
         }
     }
 
@@ -131,6 +139,7 @@ impl Family {
             Family::FxSnd => facts.fx_sends,
             Family::Mtx => facts.matrices,
             Family::Dca => facts.dcas,
+            Family::Main => facts.main_positions,
         })
     }
 
@@ -138,7 +147,7 @@ impl Family {
     /// per strip; stem mixes have one strip per mono or stereo mix.
     pub fn count(self, facts: &ModelFacts) -> usize {
         match self {
-            Family::St | Family::FxRet => self.positions(facts) / 2,
+            Family::St | Family::FxRet | Family::Main => self.positions(facts) / 2,
             Family::Bus => {
                 usize::from(facts.mono_mixes) + usize::from(facts.stereo_mixes)
             }
@@ -211,7 +220,7 @@ pub fn positions_of(family: Family, index: usize, facts: &ModelFacts) -> Option<
         return Some((facts.mono_x..end).collect());
     }
     let positions = match family {
-        Family::St | Family::FxRet => {
+        Family::St | Family::FxRet | Family::Main => {
             let first = u16::try_from(index.checked_mul(2)?).ok()?;
             vec![first, first.checked_add(1)?]
         }
@@ -264,7 +273,7 @@ pub fn strip_of_x(family: Family, x: u16, facts: &ModelFacts) -> Option<StripId>
         return None;
     }
     let index = match family {
-        Family::St | Family::FxRet => usize::from(x) / 2,
+        Family::St | Family::FxRet | Family::Main => usize::from(x) / 2,
         Family::Bus => {
             let mono = facts.mono_mixes;
             if x < mono {

@@ -15,6 +15,7 @@ const DCA_FAMILIES: &[Family] = &[
     Family::Bus,
     Family::Mtx,
     Family::Sub,
+    Family::Main,
 ];
 
 const DCA_SCOPES: &[StripKind] = &[
@@ -23,6 +24,7 @@ const DCA_SCOPES: &[StripKind] = &[
     StripKind::Bus,
     StripKind::Mtx,
     StripKind::Custom("sub"),
+    StripKind::Main,
 ];
 
 const DM7_DCA_SCOPES: &[StripKind] = &[
@@ -30,6 +32,7 @@ const DM7_DCA_SCOPES: &[StripKind] = &[
     StripKind::Bus,
     StripKind::Mtx,
     StripKind::Custom("sub"),
+    StripKind::Main,
 ];
 
 macro_rules! dca_row {

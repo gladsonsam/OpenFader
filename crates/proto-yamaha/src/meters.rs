@@ -70,6 +70,7 @@ impl Part {
             Family::Mtx => Some(Part::Mtrx),
             Family::Sub if shares_st(facts) => Some(Part::St),
             Family::Sub => Some(Part::Mono),
+            Family::Main => Some(Part::St),
             Family::FxSnd | Family::Dca => None,
         }
     }

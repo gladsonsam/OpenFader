@@ -226,19 +226,23 @@ impl MixerDriver for YamahaDriver {
 
     async fn set_main_fader(&self, value: f32) -> anyhow::Result<()> {
         let value = validate_fader(value)?;
-        self.main_write("_main_fader", &ParamValue::Float(value))
+        let strip = self.main_strip()?;
+        self.set_fader(strip, value).await
     }
 
     async fn get_main_fader(&self) -> anyhow::Result<f32> {
-        param_float(self.main_read("_main_fader")?)
+        let strip = self.main_strip()?;
+        self.get_fader(strip).await
     }
 
     async fn set_main_mute(&self, muted: bool) -> anyhow::Result<()> {
-        self.main_write("_main_mute", &ParamValue::Bool(muted))
+        let strip = self.main_strip()?;
+        self.set_mute(strip, muted).await
     }
 
     async fn get_main_mute(&self) -> anyhow::Result<bool> {
-        param_bool(self.main_read("_main_mute")?)
+        let strip = self.main_strip()?;
+        self.get_mute(strip).await
     }
 
     async fn set_mute_group(&self, group: u8, muted: bool) -> anyhow::Result<()> {
@@ -326,36 +330,19 @@ impl YamahaDriver {
             .ok_or_else(|| anyhow!("yamaha: {} {index} out of range", family.label()))
     }
 
-    fn main_read(&self, id: &str) -> anyhow::Result<ParamValue> {
-        let guard = self.link.read().unwrap();
-        let live = guard
-            .as_ref()
-            .ok_or_else(|| anyhow!("yamaha: not connected"))?;
-        let facts = live.facts;
-        let resolved = params::fixed_row(id, &facts)
-            .ok_or_else(|| anyhow!("yamaha: {id} is not available"))?;
-        let key = params::state_key(resolved.address, 0, 0);
-        let state = live.state();
-        params::read_raw(&state, resolved.row, &facts, key)
-    }
-
-    fn main_write(&self, id: &str, value: &ParamValue) -> anyhow::Result<()> {
-        let guard = self.link.read().unwrap();
-        let live = guard
-            .as_ref()
-            .ok_or_else(|| anyhow!("yamaha: not connected"))?;
-        let facts = live.facts;
-        let resolved = params::fixed_row(id, &facts)
-            .ok_or_else(|| anyhow!("yamaha: {id} is not available"))?;
-        let positions: Vec<u16> = (0..facts.main_positions).collect();
-        params::write_resolved(resolved, &positions, value, live)
+    fn main_strip(&self) -> anyhow::Result<StripId> {
+        let facts = self.model_facts();
+        strips::strip_of(Family::Main, 0, &facts)
+            .ok_or_else(|| anyhow!("yamaha: main is not available on this model"))
     }
 
     pub fn main_name(&self) -> anyhow::Result<String> {
-        param_text(self.main_read("_main_name")?)
+        let strip = self.main_strip()?;
+        param_text(self.param_read(strip, "name")?)
     }
 
     pub fn set_main_name(&self, name: &str) -> anyhow::Result<()> {
-        self.main_write("_main_name", &ParamValue::Text(name.to_string()))
+        let strip = self.main_strip()?;
+        self.param_write(strip, "name", ParamValue::Text(name.to_string()))
     }
 }

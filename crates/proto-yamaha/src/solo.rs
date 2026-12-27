@@ -17,6 +17,7 @@ const FX_SND: &[Family] = &[Family::FxSnd];
 const MTRX: &[Family] = &[Family::Mtx];
 const SUB: &[Family] = &[Family::Sub];
 const DCA: &[Family] = &[Family::Dca];
+const MAIN: &[Family] = &[Family::Main];
 
 pub static ROWS: &[Row] = &[
     row(
@@ -67,6 +68,14 @@ pub static ROWS: &[Row] = &[
     )
     .models(models::DM3)
     .internal(),
+    row(
+        "solo",
+        Address::Fixed("MIXER:Current/Cue/St/On"),
+        Codec::Switch,
+        MAIN,
+    )
+    .models(models::DM3)
+    .internal(),
     row("solo", Address::Cue("On"), Codec::Switch, CH)
         .models(models::CLQL_MODELS)
         .internal(),
@@ -85,6 +94,9 @@ pub static ROWS: &[Row] = &[
     row("solo", Address::Cue("On"), Codec::Switch, DCA)
         .models(models::CLQL_MODELS)
         .internal(),
+    row("solo", Address::Cue("On"), Codec::Switch, MAIN)
+        .models(models::CLQL_MODELS)
+        .internal(),
     row("solo", Address::Cue("On"), Codec::Switch, CH)
         .models(models::DM7_MODELS)
         .internal(),
@@ -98,6 +110,9 @@ pub static ROWS: &[Row] = &[
         .models(models::DM7_MODELS)
         .internal(),
     row("solo", Address::Cue("On"), Codec::Switch, DCA)
+        .models(models::DM7_MODELS)
+        .internal(),
+    row("solo", Address::Cue("On"), Codec::Switch, MAIN)
         .models(models::DM7_MODELS)
         .internal(),
 ];

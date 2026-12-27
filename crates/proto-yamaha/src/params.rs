@@ -569,6 +569,7 @@ const ALL_FAMILIES: &[Family] = &[
     Family::FxSnd,
     Family::Mtx,
     Family::Dca,
+    Family::Main,
 ];
 const PAN_FAMILIES: &[Family] = &[Family::Ch];
 const ST_FAMILIES: &[Family] = &[Family::St];
@@ -697,27 +698,6 @@ static BASICS: &[Row] = &[
     )
     .models(models::DM3)
     .later(),
-    row(
-        "_main_fader",
-        Address::Fixed("MIXER:Current/St/Fader/Level"),
-        Codec::Fader,
-        &[],
-    )
-    .internal(),
-    row(
-        "_main_mute",
-        Address::Fixed("MIXER:Current/St/Fader/On"),
-        Codec::Mute,
-        &[],
-    )
-    .internal(),
-    row(
-        "_main_name",
-        Address::Fixed("MIXER:Current/St/Label/Name"),
-        Codec::Name,
-        &[],
-    )
-    .internal(),
 ];
 
 static PARTS: &[&[Row]] = &[
@@ -903,7 +883,6 @@ fn valid_position(facts: &ModelFacts, resolved: ResolvedRow, x: u16, y: u16) -> 
         return strips::owns_x(family, x, facts);
     }
     match resolved.row.id {
-        "_main_fader" | "_main_mute" | "_main_name" => x < facts.main_positions,
         "_mute_group" | "_mute_group_name" => x < facts.mute_groups,
         _ => crate::outputs::valid_position(facts, resolved.row, x, y),
     }
@@ -990,9 +969,6 @@ fn updates_for(
             .collect();
     }
     match resolved.row.id {
-        "_main_fader" | "_main_mute" | "_main_name" if x == 0 => {
-            vec![(StripId(0), resolved.row.id, value)]
-        }
         "_mute_group" | "_mute_group_name" if x < facts.mute_groups => {
             vec![(StripId(x), resolved.row.id, value)]
         }
@@ -1133,7 +1109,6 @@ pub(crate) fn sync_requests(facts: &ModelFacts, part: SyncPart) -> Vec<SyncReque
             continue;
         }
         match resolved.row.id {
-            "_main_fader" | "_main_mute" | "_main_name" => push(0, y),
             "_mute_group" | "_mute_group_name" => {
                 for group in 0..facts.mute_groups {
                     push(group, y);

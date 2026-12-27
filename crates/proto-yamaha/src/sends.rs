@@ -17,17 +17,19 @@ const CLQL_MTRX_SOURCES: &[Family] = &[
     Family::St,
     Family::Bus,
     Family::Sub,
+    Family::Main,
 ];
 const FX_TF_SOURCES: &[Family] = &[Family::Ch, Family::St];
-const MTRX_TF_SOURCES: &[Family] = &[Family::Bus, Family::Sub];
+const MTRX_TF_SOURCES: &[Family] = &[Family::Bus, Family::Sub, Family::Main];
 const MTRX_DM3_SOURCES: &[Family] = &[
     Family::Ch,
     Family::St,
     Family::FxRet,
     Family::Bus,
+    Family::Main,
 ];
 const DM7_MIX_SOURCES: &[Family] = &[Family::Ch];
-const DM7_MTRX_SOURCES: &[Family] = &[Family::Ch, Family::Bus, Family::Sub];
+const DM7_MTRX_SOURCES: &[Family] = &[Family::Ch, Family::Bus, Family::Sub, Family::Main];
 const PAN_TF_FAMILY: &[Family] = &[Family::Ch];
 
 macro_rules! level_on_tap {
@@ -447,7 +449,11 @@ const SUB_SCOPES: &[StripKind] = &[
     StripKind::Custom("st"),
     StripKind::Custom("fxret"),
 ];
-const MTRX_SCOPES: &[StripKind] = &[StripKind::Bus, StripKind::Custom("sub")];
+const MTRX_SCOPES: &[StripKind] = &[
+    StripKind::Bus,
+    StripKind::Custom("sub"),
+    StripKind::Main,
+];
 
 macro_rules! defs {
     ($($send:literal $scopes:expr),+ $(,)?) => {
@@ -494,6 +500,7 @@ const CL_MTRX_SCOPES: &[StripKind] = &[
     StripKind::Custom("st"),
     StripKind::Bus,
     StripKind::Custom("sub"),
+    StripKind::Main,
 ];
 
 macro_rules! defs_tap {
@@ -558,6 +565,7 @@ const DM7_MTRX_SCOPES: &[StripKind] = &[
     StripKind::In,
     StripKind::Bus,
     StripKind::Custom("sub"),
+    StripKind::Main,
 ];
 
 static DM7_MIX_DEFS: &[ParamDef] = defs_tap!(
