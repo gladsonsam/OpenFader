@@ -24,8 +24,19 @@ Set<BarItem>? closedKeys(MixerController mixer, Set<String> blocked) {
         blocked.contains(AccessFamily.channelId.key))
       BarItem.names,
     if (policy?.allowsSolo == false ||
-        blocked.contains(AccessFamily.channelSolo.key))
+        blocked.contains(AccessFamily.channelSolo.key) ||
+        !_hasSolo(mixer))
       BarItem.solo,
     if (!hasMixTools(mixer)) BarItem.mixTools,
   };
+}
+
+/// Whether any strip can be soloed. Taken as true while values still arrive,
+/// since some mixers show their solos only then.
+bool _hasSolo(MixerController mixer) {
+  final store = mixer.store, engine = store.engine;
+  return engine.loadProgress?.finished == false ||
+      store.showMasterSolo ||
+      engine.solos.isNotEmpty ||
+      engine.strips.any((strip) => store.stripOffers(strip.ch, 'solo'));
 }
