@@ -650,6 +650,21 @@ class WingProviderPolicy extends MixerProviderPolicy {
       (reported?.toInt() ?? (hasSix ? 6 : 4)).clamp(4, 8);
 }
 
+class SoundcraftUiProviderPolicy extends MixerProviderPolicy {
+  const SoundcraftUiProviderPolicy();
+  // Input EQ bands b1..b4 are bells and carry no filter type.
+  @override
+  int? eqPresentationType(int? native) => EqFilterShape.bell.value;
+  // Ui24R HPF slope keys: native 0/1/2 = 12/24/36 dB/oct.
+  @override
+  int hpfSlope(double? native) => switch (native?.toInt()) {
+        0 => 12,
+        1 => 24,
+        2 => 36,
+        _ => 12,
+      };
+}
+
 class SimProviderPolicy extends MixerProviderPolicy {
   const SimProviderPolicy();
   @override
@@ -683,6 +698,7 @@ MixerProviderPolicy mixerProviderPolicy(String driver) => switch (driver) {
       'x32' => const X32ProviderPolicy(),
       'dl32s' => const Dl32sProviderPolicy(),
       'wing' => const WingProviderPolicy(),
+      'soundcraft-ui' => const SoundcraftUiProviderPolicy(),
       'sim' => const SimProviderPolicy(),
       _ => const UnsupportedProviderPolicy(),
     };

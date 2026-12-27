@@ -5,6 +5,7 @@ enum MixerType {
   x32('Behringer X32', 'x32'),
   dl32s('Mackie DL32S', 'dl32s'),
   wing('Behringer WING', 'wing'),
+  soundcraftUi('Soundcraft Ui', 'soundcraft-ui'),
   server('OpenFader computer', 'openfader-server');
 
   const MixerType(this.label, this.driver);

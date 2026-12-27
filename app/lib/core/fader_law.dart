@@ -3,6 +3,8 @@
 // UI dB readouts must use the registered provider law. Unknown providers
 // have no inferred conversion.
 
+import 'dart:math' as math;
+
 const double topDb = 10;
 
 /// Design and X-Air floor in dB (DL32S uses -120, carried on its own law).
@@ -178,12 +180,53 @@ const FaderLaw wingLaw = FaderLaw(
   topDb: 10,
 );
 
+// Soundcraft Ui: a smooth curve instead of joints. 0 dB is at 0.7647.
+double _soundcraftUiToDb(double f) {
+  if (!f.isFinite || f <= 0) return double.negativeInfinity;
+  final v = f.clamp(0.0, 1.0);
+  final amp = 2.676529517952372e-4 *
+      math.exp(v *
+          (23.90844819639692 +
+              v *
+                  (-26.23877598214595 +
+                      (12.195249692570245 - 0.4878099877028098 * v) * v))) *
+      (v < 0.055 ? math.sin(28.559933214452666 * v) : 1.0);
+  if (amp <= 0) return double.negativeInfinity;
+  return 20 * math.log(amp) / math.ln10;
+}
+
+double _soundcraftUiFromDb(double db) {
+  if (!db.isFinite || db <= -120) return 0;
+  if (db >= topDb) return 1;
+  var low = 0.0;
+  var high = 1.0;
+  for (var i = 0; i < 60; i++) {
+    final mid = (low + high) / 2;
+    if (_soundcraftUiToDb(mid) < db) {
+      low = mid;
+    } else {
+      high = mid;
+    }
+  }
+  return (low + high) / 2;
+}
+
+const FaderLaw soundcraftUiLaw = FaderLaw(
+  id: 'soundcraft-ui',
+  label: 'Soundcraft Ui',
+  toDb: _soundcraftUiToDb,
+  fromDb: _soundcraftUiFromDb,
+  floorDb: -120,
+  topDb: topDb,
+);
+
 const Map<String, FaderLaw> _laws = {
   'wing': wingLaw,
   'design': designLaw,
   'xair': xairLaw,
   'x32': x32Law,
   'dl32s': dl32sLaw,
+  'soundcraft-ui': soundcraftUiLaw,
 };
 
 /// Registered provider law, or null when no conversion is known.
