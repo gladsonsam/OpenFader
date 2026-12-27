@@ -15,6 +15,8 @@ const FX_RET: &[Family] = &[Family::FxRet];
 const BUS: &[Family] = &[Family::Bus];
 const FX_SND: &[Family] = &[Family::FxSnd];
 const MTRX: &[Family] = &[Family::Mtx];
+const SUB: &[Family] = &[Family::Sub];
+const DCA: &[Family] = &[Family::Dca];
 
 pub static ROWS: &[Row] = &[
     row(
@@ -65,6 +67,24 @@ pub static ROWS: &[Row] = &[
     )
     .models(models::DM3)
     .internal(),
+    row("solo", Address::Cue("On"), Codec::Switch, CH)
+        .models(models::CLQL_MODELS)
+        .internal(),
+    row("solo", Address::Cue("On"), Codec::Switch, ST)
+        .models(models::CLQL_MODELS)
+        .internal(),
+    row("solo", Address::Cue("On"), Codec::Switch, BUS)
+        .models(models::CLQL_MODELS)
+        .internal(),
+    row("solo", Address::Cue("On"), Codec::Switch, MTRX)
+        .models(models::CLQL_MODELS)
+        .internal(),
+    row("solo", Address::Cue("On"), Codec::Switch, SUB)
+        .models(models::CLQL_MODELS)
+        .internal(),
+    row("solo", Address::Cue("On"), Codec::Switch, DCA)
+        .models(models::CLQL_MODELS)
+        .internal(),
 ];
 
 pub(crate) fn supported(facts: &ModelFacts) -> bool {

@@ -100,11 +100,13 @@ impl MixerDriver for YamahaDriver {
     }
 
     fn metered_strips(&self, family: &StripFamily) -> usize {
-        crate::meters::metered_strips(family)
+        let facts = self.model_facts();
+        crate::meters::metered_strips(family, &facts)
     }
 
     fn input_level(&self, family: &StripFamily) -> bool {
-        crate::meters::input_level(family)
+        let facts = self.model_facts();
+        crate::meters::input_level(family, &facts)
     }
 
     fn meter_taps(&self) -> &'static [&'static str] {

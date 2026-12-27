@@ -27,6 +27,8 @@ pub(crate) const TAP_POST: f32 = 4.0;
 pub enum Address {
     /// Tail below `MIXER:Current/<family path>/`.
     Tail(&'static str),
+    /// Tail below `MIXER:Current/Cue/<family path>/`.
+    Cue(&'static str),
     /// Full wire address.
     Fixed(&'static str),
 }
@@ -647,6 +649,14 @@ fn table(facts: &ModelFacts) -> &'static Table {
                         );
                         Box::leak(text.into_boxed_str())
                     }
+                    Address::Cue(tail) => {
+                        let text = format!(
+                            "MIXER:Current/Cue/{}/{}",
+                            family.address_path(base),
+                            tail
+                        );
+                        Box::leak(text.into_boxed_str())
+                    }
                     Address::Fixed(address) => address,
                 };
                 let item = ResolvedRow {
@@ -770,7 +780,7 @@ pub(crate) fn apply_raw(
     raw: WireValue,
 ) -> Vec<Update> {
     // The address lookup before parsing only knows the address; rows that
-    // share one differ by Y.
+    // share one differ by X or Y.
     let Some(resolved) = resolved_at(facts, resolved.address, x, y) else {
         return Vec::new();
     };

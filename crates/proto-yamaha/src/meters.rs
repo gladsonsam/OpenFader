@@ -1,6 +1,6 @@
 //! Meter levels of the Yamaha mixers. The mixer sends one line per pickoff
 //! and channel group; the last line of each path is kept and read when asked.
-use crate::models::ModelFacts;
+use crate::models::{self, ModelFacts};
 use crate::strips::{self, Family};
 use crate::YamahaDriver;
 use openfader_core::{strip_key, MeterFrame, OutputMeterFrame, OutputMeterSnapshot, StripFamily};
@@ -37,6 +37,7 @@ enum Pickoff {
 pub(crate) struct MeterPath {
     part: Part,
     pickoff: Pickoff,
+    address: &'static str,
 }
 
 impl Part {
@@ -75,63 +76,92 @@ const PARTS: [Part; 7] = [
     Part::Mono,
 ];
 
+const PICKOFFS: [Pickoff; 3] = [Pickoff::Input, Pickoff::PreFader, Pickoff::PostOn];
+
+fn post_only(facts: &ModelFacts) -> bool {
+    facts.model.bit() & models::CLQL_MODELS != 0
+}
+
+fn available(part: Part, pickoff: Pickoff, facts: &ModelFacts) -> bool {
+    if part.count(facts) == 0 {
+        return false;
+    }
+    if post_only(facts) {
+        return matches!(part, Part::Mix | Part::Mtrx) && pickoff == Pickoff::PostOn;
+    }
+    !(part == Part::FxRtnCh && pickoff == Pickoff::Input)
+}
+
+fn mono_root(facts: &ModelFacts) -> &'static str {
+    if facts.mono_path == "St" {
+        "MIXER:Current/St"
+    } else {
+        "MIXER:Current/Mono"
+    }
+}
+
+fn address_for(part: Part, pickoff: Pickoff, facts: &ModelFacts) -> &'static str {
+    match (part, pickoff) {
+        (Part::InCh, Pickoff::Input) => "MIXER:Current/InCh/PreHPF",
+        (Part::InCh, Pickoff::PreFader) => "MIXER:Current/InCh/PreFader",
+        (Part::InCh, Pickoff::PostOn) => "MIXER:Current/InCh/PostOn",
+        (Part::StInCh, Pickoff::Input) => "MIXER:Current/StInCh/PreEQ",
+        (Part::StInCh, Pickoff::PreFader) => "MIXER:Current/StInCh/PreFader",
+        (Part::StInCh, Pickoff::PostOn) => "MIXER:Current/StInCh/PostOn",
+        (Part::FxRtnCh, Pickoff::Input) => "MIXER:Current/FxRtnCh/PreEQ",
+        (Part::FxRtnCh, Pickoff::PreFader) => "MIXER:Current/FxRtnCh/PreFader",
+        (Part::FxRtnCh, Pickoff::PostOn) => "MIXER:Current/FxRtnCh/PostOn",
+        (Part::Mix, Pickoff::Input) => "MIXER:Current/Mix/PreEQ",
+        (Part::Mix, Pickoff::PreFader) => "MIXER:Current/Mix/PreFader",
+        (Part::Mix, Pickoff::PostOn) => "MIXER:Current/Mix/PostOn",
+        (Part::Mtrx, Pickoff::Input) => "MIXER:Current/Mtrx/PreEQ",
+        (Part::Mtrx, Pickoff::PreFader) => "MIXER:Current/Mtrx/PreFader",
+        (Part::Mtrx, Pickoff::PostOn) => "MIXER:Current/Mtrx/PostOn",
+        (Part::St, Pickoff::Input) => "MIXER:Current/St/PreEQ",
+        (Part::St, Pickoff::PreFader) => "MIXER:Current/St/PreFader",
+        (Part::St, Pickoff::PostOn) => "MIXER:Current/St/PostOn",
+        (Part::Mono, Pickoff::Input) => match mono_root(facts) {
+            "MIXER:Current/St" => "MIXER:Current/St/PreEQ",
+            _ => "MIXER:Current/Mono/PreEQ",
+        },
+        (Part::Mono, Pickoff::PreFader) => match mono_root(facts) {
+            "MIXER:Current/St" => "MIXER:Current/St/PreFader",
+            _ => "MIXER:Current/Mono/PreFader",
+        },
+        (Part::Mono, Pickoff::PostOn) => match mono_root(facts) {
+            "MIXER:Current/St" => "MIXER:Current/St/PostOn",
+            _ => "MIXER:Current/Mono/PostOn",
+        },
+    }
+}
+
 impl MeterPath {
-    pub(crate) fn address(self) -> &'static str {
-        match (self.part, self.pickoff) {
-            (Part::InCh, Pickoff::Input) => "MIXER:Current/InCh/PreHPF",
-            (Part::InCh, Pickoff::PreFader) => "MIXER:Current/InCh/PreFader",
-            (Part::InCh, Pickoff::PostOn) => "MIXER:Current/InCh/PostOn",
-            (Part::StInCh, Pickoff::Input) => "MIXER:Current/StInCh/PreEQ",
-            (Part::StInCh, Pickoff::PreFader) => "MIXER:Current/StInCh/PreFader",
-            (Part::StInCh, Pickoff::PostOn) => "MIXER:Current/StInCh/PostOn",
-            (Part::FxRtnCh, Pickoff::Input) => "MIXER:Current/FxRtnCh/PreEQ",
-            (Part::FxRtnCh, Pickoff::PreFader) => "MIXER:Current/FxRtnCh/PreFader",
-            (Part::FxRtnCh, Pickoff::PostOn) => "MIXER:Current/FxRtnCh/PostOn",
-            (Part::Mix, Pickoff::Input) => "MIXER:Current/Mix/PreEQ",
-            (Part::Mix, Pickoff::PreFader) => "MIXER:Current/Mix/PreFader",
-            (Part::Mix, Pickoff::PostOn) => "MIXER:Current/Mix/PostOn",
-            (Part::Mtrx, Pickoff::Input) => "MIXER:Current/Mtrx/PreEQ",
-            (Part::Mtrx, Pickoff::PreFader) => "MIXER:Current/Mtrx/PreFader",
-            (Part::Mtrx, Pickoff::PostOn) => "MIXER:Current/Mtrx/PostOn",
-            (Part::St, Pickoff::Input) => "MIXER:Current/St/PreEQ",
-            (Part::St, Pickoff::PreFader) => "MIXER:Current/St/PreFader",
-            (Part::St, Pickoff::PostOn) => "MIXER:Current/St/PostOn",
-            (Part::Mono, Pickoff::Input) => "MIXER:Current/Mono/PreEQ",
-            (Part::Mono, Pickoff::PreFader) => "MIXER:Current/Mono/PreFader",
-            (Part::Mono, Pickoff::PostOn) => "MIXER:Current/Mono/PostOn",
+    fn new(part: Part, pickoff: Pickoff, facts: &ModelFacts) -> Self {
+        Self {
+            part,
+            pickoff,
+            address: address_for(part, pickoff, facts),
         }
     }
 
-    fn from_address(address: &str) -> Option<Self> {
-        let (part, pickoff) = match address {
-            "MIXER:Current/InCh/PreHPF" => (Part::InCh, Pickoff::Input),
-            "MIXER:Current/InCh/PreFader" => (Part::InCh, Pickoff::PreFader),
-            "MIXER:Current/InCh/PostOn" => (Part::InCh, Pickoff::PostOn),
-            "MIXER:Current/StInCh/PreEQ" => (Part::StInCh, Pickoff::Input),
-            "MIXER:Current/StInCh/PreFader" => (Part::StInCh, Pickoff::PreFader),
-            "MIXER:Current/StInCh/PostOn" => (Part::StInCh, Pickoff::PostOn),
-            "MIXER:Current/FxRtnCh/PreFader" => (Part::FxRtnCh, Pickoff::PreFader),
-            "MIXER:Current/FxRtnCh/PostOn" => (Part::FxRtnCh, Pickoff::PostOn),
-            "MIXER:Current/Mix/PreEQ" => (Part::Mix, Pickoff::Input),
-            "MIXER:Current/Mix/PreFader" => (Part::Mix, Pickoff::PreFader),
-            "MIXER:Current/Mix/PostOn" => (Part::Mix, Pickoff::PostOn),
-            "MIXER:Current/Mtrx/PreEQ" => (Part::Mtrx, Pickoff::Input),
-            "MIXER:Current/Mtrx/PreFader" => (Part::Mtrx, Pickoff::PreFader),
-            "MIXER:Current/Mtrx/PostOn" => (Part::Mtrx, Pickoff::PostOn),
-            "MIXER:Current/St/PreEQ" => (Part::St, Pickoff::Input),
-            "MIXER:Current/St/PreFader" => (Part::St, Pickoff::PreFader),
-            "MIXER:Current/St/PostOn" => (Part::St, Pickoff::PostOn),
-            "MIXER:Current/Mono/PreEQ" => (Part::Mono, Pickoff::Input),
-            "MIXER:Current/Mono/PreFader" => (Part::Mono, Pickoff::PreFader),
-            "MIXER:Current/Mono/PostOn" => (Part::Mono, Pickoff::PostOn),
-            _ => return None,
-        };
-        Some(Self { part, pickoff })
+    pub(crate) fn address(self) -> &'static str {
+        self.address
+    }
+
+    fn from_address(address: &str, facts: &ModelFacts) -> Option<Self> {
+        for part in PARTS {
+            for pickoff in PICKOFFS {
+                let candidate = Self::new(part, pickoff, facts);
+                if candidate.address == address {
+                    return Some(candidate);
+                }
+            }
+        }
+        None
     }
 
     fn exists(self, facts: &ModelFacts) -> bool {
-        self.part.count(facts) > 0
-            && (self.part != Part::FxRtnCh || self.pickoff != Pickoff::Input)
+        available(self.part, self.pickoff, facts)
     }
 
     fn channels(self, facts: &ModelFacts) -> usize {
@@ -139,7 +169,7 @@ impl MeterPath {
     }
 
     pub(crate) fn start_command(self) -> String {
-        format!("mtrstart {} {SAMPLE_INTERVAL_MS}\n", self.address())
+        format!("mtrstart {} {SAMPLE_INTERVAL_MS}\n", self.address)
     }
 }
 
@@ -147,23 +177,11 @@ impl MeterPath {
 pub(crate) fn paths(facts: &ModelFacts) -> Vec<MeterPath> {
     let mut out = Vec::new();
     for part in PARTS {
-        if part.count(facts) == 0 {
-            continue;
+        for pickoff in PICKOFFS {
+            if available(part, pickoff, facts) {
+                out.push(MeterPath::new(part, pickoff, facts));
+            }
         }
-        if part != Part::FxRtnCh {
-            out.push(MeterPath {
-                part,
-                pickoff: Pickoff::Input,
-            });
-        }
-        out.push(MeterPath {
-            part,
-            pickoff: Pickoff::PreFader,
-        });
-        out.push(MeterPath {
-            part,
-            pickoff: Pickoff::PostOn,
-        });
     }
     out
 }
@@ -257,7 +275,7 @@ impl Meters {
         let Ok(address) = std::str::from_utf8(address) else {
             return true;
         };
-        let Some(path) = MeterPath::from_address(address) else {
+        let Some(path) = MeterPath::from_address(address, facts) else {
             return true;
         };
         if !path.exists(facts) {
@@ -307,8 +325,20 @@ impl Meters {
         }
         let mut levels = Vec::with_capacity(strips::strip_count(facts));
         for family in strips::ALL_FAMILIES {
+            let part = Part::from_family(family);
+            let pickoff = part.and_then(|part| {
+                if available(part, Pickoff::PreFader, facts) {
+                    Some(Pickoff::PreFader)
+                } else if available(part, Pickoff::PostOn, facts) {
+                    Some(Pickoff::PostOn)
+                } else {
+                    None
+                }
+            });
             for index in 0..family.count(facts) {
-                let raw = strip_raw(&inner, facts, family, index, Pickoff::PreFader);
+                let raw = pickoff.and_then(|pickoff| {
+                    strip_raw(&inner, facts, family, index, pickoff)
+                });
                 levels.push(raw.map_or(0.0, amplitude));
             }
         }
@@ -320,13 +350,20 @@ impl Meters {
         inner.latest.filter(|at| at.elapsed() <= STALE)?;
         let mut out = Vec::with_capacity(strips::strip_count(facts));
         for family in strips::ALL_FAMILIES {
+            let part = Part::from_family(family);
+            let before_pickoff = match part {
+                Some(Part::FxRtnCh) | None => Pickoff::PreFader,
+                Some(_) => Pickoff::Input,
+            };
+            let before_ok = part.is_some_and(|part| available(part, before_pickoff, facts));
+            let after_ok = part.is_some_and(|part| available(part, Pickoff::PostOn, facts));
             for index in 0..family.count(facts) {
-                let input_pickoff = match Part::from_family(family) {
-                    Some(Part::FxRtnCh) | None => Pickoff::PreFader,
-                    Some(_) => Pickoff::Input,
-                };
-                let before = strip_raw(&inner, facts, family, index, input_pickoff);
-                let after = strip_raw(&inner, facts, family, index, Pickoff::PostOn);
+                let before = before_ok
+                    .then(|| strip_raw(&inner, facts, family, index, before_pickoff))
+                    .flatten();
+                let after = after_ok
+                    .then(|| strip_raw(&inner, facts, family, index, Pickoff::PostOn))
+                    .flatten();
                 out.push(Tap {
                     before: before.map_or(0.0, amplitude),
                     after: after.map_or(0.0, amplitude),
@@ -348,6 +385,7 @@ impl Meters {
         let mut frames = Vec::new();
         if let Some(levels) = part_levels(
             &inner,
+            facts,
             Part::St,
             Pickoff::PostOn,
             0..Part::St.count(facts),
@@ -363,7 +401,9 @@ impl Meters {
                     continue;
                 };
                 let positions = positions.into_iter().map(usize::from);
-                let Some(levels) = part_levels(&inner, part, Pickoff::PostOn, positions) else {
+                let Some(levels) =
+                    part_levels(&inner, facts, part, Pickoff::PostOn, positions)
+                else {
                     continue;
                 };
                 frames.push(frame(
@@ -414,7 +454,7 @@ fn strip_raw(
     pickoff: Pickoff,
 ) -> Option<u8> {
     let part = Part::from_family(family)?;
-    let reading = fresh(inner, MeterPath { part, pickoff })?;
+    let reading = fresh(inner, MeterPath::new(part, pickoff, facts))?;
     let positions = strips::positions_of(family, index, facts)?;
     positions
         .into_iter()
@@ -424,11 +464,12 @@ fn strip_raw(
 
 fn part_levels(
     inner: &Inner,
+    facts: &ModelFacts,
     part: Part,
     pickoff: Pickoff,
     positions: impl Iterator<Item = usize>,
 ) -> Option<Vec<f32>> {
-    let reading = fresh(inner, MeterPath { part, pickoff })?;
+    let reading = fresh(inner, MeterPath::new(part, pickoff, facts))?;
     positions
         .map(|x| reading.values.get(x).copied().map(amplitude))
         .collect()
@@ -448,16 +489,34 @@ pub struct Tap {
     pub after: f32,
 }
 
-pub(crate) fn metered_strips(family: &StripFamily) -> usize {
+pub(crate) fn metered_strips(family: &StripFamily, facts: &ModelFacts) -> usize {
     if family.key == Family::Dca.key() || family.key == Family::FxSnd.key() {
-        0
-    } else {
+        return 0;
+    }
+    let part = strips::ALL_FAMILIES
+        .into_iter()
+        .find(|known| known.key() == family.key)
+        .and_then(Part::from_family);
+    let metered = part.is_some_and(|part| {
+        PICKOFFS
+            .iter()
+            .any(|pickoff| available(part, *pickoff, facts))
+    });
+    if metered {
         family.count
+    } else {
+        0
     }
 }
 
-pub(crate) fn input_level(family: &StripFamily) -> bool {
-    family.key == Family::Ch.key() || family.key == Family::St.key()
+pub(crate) fn input_level(family: &StripFamily, facts: &ModelFacts) -> bool {
+    if family.key == Family::Ch.key() {
+        available(Part::InCh, Pickoff::Input, facts)
+    } else if family.key == Family::St.key() {
+        available(Part::StInCh, Pickoff::Input, facts)
+    } else {
+        false
+    }
 }
 
 fn output_targets(facts: &ModelFacts) -> Vec<String> {
