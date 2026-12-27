@@ -111,6 +111,22 @@ pub static ROWS: &[Row] = &[
     )
     .models(models::DM3)
     .internal(),
+    row(
+        "_mute_group",
+        Address::Fixed("MIXER:Current/MuteMaster/On"),
+        Codec::Switch,
+        &[],
+    )
+    .models(models::CLQL_MODELS)
+    .internal(),
+    row(
+        "_mute_group_name",
+        Address::Fixed("MIXER:Current/MuteMaster/Label/Name"),
+        Codec::Name,
+        &[],
+    )
+    .models(models::CLQL_MODELS)
+    .internal(),
     dca_row!("dca1_assign", 0),
     dca_row!("dca2_assign", 1),
     dca_row!("dca3_assign", 2),

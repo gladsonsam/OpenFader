@@ -458,7 +458,7 @@ const ALL_FAMILIES: &[Family] = &[
     Family::Dca,
 ];
 const PAN_FAMILIES: &[Family] = &[Family::Ch];
-const GNUX_ST_FAMILIES: &[Family] = &[Family::St];
+const ST_FAMILIES: &[Family] = &[Family::St];
 const GAIN_FAMILIES: &[Family] = &[Family::Ch, Family::St];
 const BUS_FAMILIES: &[Family] = &[Family::Bus];
 const LR_FAMILIES: &[Family] = &[
@@ -499,7 +499,7 @@ static BASICS: &[Row] = &[
         "pan",
         Address::Tail("ToSt/Pan"),
         Codec::Pan,
-        GNUX_ST_FAMILIES,
+        ST_FAMILIES,
     )
     .models(models::CLQL_MODELS),
     row(
@@ -585,6 +585,10 @@ static PARTS: &[&[Row]] = &[
     crate::sends::DM3_MIX,
     crate::sends::DM3_FX,
     crate::sends::DM3_MTRX,
+    crate::sends::CLQL_MIX,
+    crate::sends::CL_MIX,
+    crate::sends::CL_MTRX,
+    crate::sends::QL_MTRX,
     crate::outputs::ROWS,
 ];
 
@@ -1144,6 +1148,7 @@ pub fn presentations(facts: &ModelFacts) -> &'static [ParamPresentation] {
                 curve: None,
             }];
             rows.extend_from_slice(crate::sends::PRESENTATIONS);
+            rows.extend_from_slice(crate::sends::extra_presentations(facts));
             rows
         })
         .as_slice()

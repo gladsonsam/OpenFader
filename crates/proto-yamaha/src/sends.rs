@@ -11,6 +11,13 @@ use openfader_core::params::{ParamDefault, ParamKind, ParamScope};
 use openfader_core::{strip_key, StripKind};
 
 const SEND_SOURCES: &[Family] = &[Family::Ch, Family::St, Family::FxRet];
+const CL_SEND_SOURCES: &[Family] = &[Family::Ch, Family::St];
+const CLQL_MTRX_SOURCES: &[Family] = &[
+    Family::Ch,
+    Family::St,
+    Family::Bus,
+    Family::Sub,
+];
 const FX_TF_SOURCES: &[Family] = &[Family::Ch, Family::St];
 const MTRX_TF_SOURCES: &[Family] = &[Family::Bus, Family::Sub];
 const MTRX_DM3_SOURCES: &[Family] = &[
@@ -194,6 +201,74 @@ pub static DM3_MTRX: &[Row] = level_on_tap!(
     10 => YPositions::One(1),
 );
 
+/// CL and QL sends 1-16 to the mixes.
+pub static CLQL_MIX: &[Row] = level_on_tap!(
+    "ToMix",
+    CL_SEND_SOURCES,
+    models::CLQL_MODELS,
+    1 => YPositions::One(0),
+    2 => YPositions::One(1),
+    3 => YPositions::One(2),
+    4 => YPositions::One(3),
+    5 => YPositions::One(4),
+    6 => YPositions::One(5),
+    7 => YPositions::One(6),
+    8 => YPositions::One(7),
+    9 => YPositions::One(8),
+    10 => YPositions::One(9),
+    11 => YPositions::One(10),
+    12 => YPositions::One(11),
+    13 => YPositions::One(12),
+    14 => YPositions::One(13),
+    15 => YPositions::One(14),
+    16 => YPositions::One(15),
+);
+
+/// CL sends 17-24 to the mixes.
+pub static CL_MIX: &[Row] = level_on_tap!(
+    "ToMix",
+    CL_SEND_SOURCES,
+    models::CL_MODELS,
+    17 => YPositions::One(16),
+    18 => YPositions::One(17),
+    19 => YPositions::One(18),
+    20 => YPositions::One(19),
+    21 => YPositions::One(20),
+    22 => YPositions::One(21),
+    23 => YPositions::One(22),
+    24 => YPositions::One(23),
+);
+
+/// CL sends 25-32 and QL sends 17-24 from the inputs, mixes and Mono to the
+/// matrices.
+pub static CL_MTRX: &[Row] = level_on_tap!(
+    "ToMtrx",
+    CLQL_MTRX_SOURCES,
+    models::CL_MODELS,
+    25 => YPositions::One(0),
+    26 => YPositions::One(1),
+    27 => YPositions::One(2),
+    28 => YPositions::One(3),
+    29 => YPositions::One(4),
+    30 => YPositions::One(5),
+    31 => YPositions::One(6),
+    32 => YPositions::One(7),
+);
+
+pub static QL_MTRX: &[Row] = level_on_tap!(
+    "ToMtrx",
+    CLQL_MTRX_SOURCES,
+    models::QL_MODELS,
+    17 => YPositions::One(0),
+    18 => YPositions::One(1),
+    19 => YPositions::One(2),
+    20 => YPositions::One(3),
+    21 => YPositions::One(4),
+    22 => YPositions::One(5),
+    23 => YPositions::One(6),
+    24 => YPositions::One(7),
+);
+
 const TAPS: &[ParamChoice] = &[
     ParamChoice {
         value: TAP_PRE,
@@ -235,6 +310,47 @@ pub static PRESENTATIONS: &[ParamPresentation] = &[
     tap("send15_tap"),
     tap("send16_tap"),
 ];
+
+static CL_EXTRA_PRESENTATIONS: &[ParamPresentation] = &[
+    tap("send17_tap"),
+    tap("send18_tap"),
+    tap("send19_tap"),
+    tap("send20_tap"),
+    tap("send21_tap"),
+    tap("send22_tap"),
+    tap("send23_tap"),
+    tap("send24_tap"),
+    tap("send25_tap"),
+    tap("send26_tap"),
+    tap("send27_tap"),
+    tap("send28_tap"),
+    tap("send29_tap"),
+    tap("send30_tap"),
+    tap("send31_tap"),
+    tap("send32_tap"),
+];
+
+static QL_EXTRA_PRESENTATIONS: &[ParamPresentation] = &[
+    tap("send17_tap"),
+    tap("send18_tap"),
+    tap("send19_tap"),
+    tap("send20_tap"),
+    tap("send21_tap"),
+    tap("send22_tap"),
+    tap("send23_tap"),
+    tap("send24_tap"),
+];
+
+pub fn extra_presentations(facts: &ModelFacts) -> &'static [ParamPresentation] {
+    let bit = facts.model.bit();
+    if bit & models::CL_MODELS != 0 {
+        CL_EXTRA_PRESENTATIONS
+    } else if bit & models::QL_MODELS != 0 {
+        QL_EXTRA_PRESENTATIONS
+    } else {
+        &[]
+    }
+}
 
 const SUB_SCOPES: &[StripKind] = &[
     StripKind::In,
@@ -282,10 +398,91 @@ static DEFS: &[ParamDef] = defs!(
     21 MTRX_SCOPES,
 );
 
-/// Definitions the shared catalogue does not carry (slots 17 to 21).
+const CL_MIX_SCOPES: &[StripKind] = &[StripKind::In, StripKind::Custom("st")];
+const CL_MTRX_SCOPES: &[StripKind] = &[
+    StripKind::In,
+    StripKind::Custom("st"),
+    StripKind::Bus,
+    StripKind::Custom("sub"),
+];
+
+macro_rules! defs_tap {
+    ($scopes:expr; $($send:literal),+ $(,)?) => {
+        &[
+            $(
+                ParamDef {
+                    id: concat!("send", $send, "_level"),
+                    kind: ParamKind::Float,
+                    scope: ParamScope::Channel,
+                    scopes: $scopes,
+                    min: LEVEL_OFF_DB,
+                    max: crate::law::MAX_LEVEL_DB,
+                    unit: "dB",
+                    default: ParamDefault::Float(LEVEL_OFF_DB),
+                    label: concat!("send", $send),
+                },
+                ParamDef {
+                    id: concat!("send", $send, "_on"),
+                    kind: ParamKind::Bool,
+                    scope: ParamScope::Channel,
+                    scopes: $scopes,
+                    min: 0.0,
+                    max: 0.0,
+                    unit: "",
+                    default: ParamDefault::Bool(true),
+                    label: concat!("send", $send, " on"),
+                },
+                ParamDef {
+                    id: concat!("send", $send, "_tap"),
+                    kind: ParamKind::Enum,
+                    scope: ParamScope::Channel,
+                    scopes: $scopes,
+                    min: 0.0,
+                    max: 5.0,
+                    unit: "",
+                    default: ParamDefault::Float(1.0),
+                    label: concat!("send", $send, " tap"),
+                },
+            )+
+        ]
+    };
+}
+
+static CL_MIX_DEFS: &[ParamDef] = defs_tap!(
+    CL_MIX_SCOPES;
+    17, 18, 19, 20, 21, 22, 23, 24,
+);
+
+static CL_MTRX_DEFS: &[ParamDef] = defs_tap!(
+    CL_MTRX_SCOPES;
+    25, 26, 27, 28, 29, 30, 31, 32,
+);
+
+static QL_MTRX_DEFS: &[ParamDef] = defs_tap!(
+    CL_MTRX_SCOPES;
+    17, 18, 19, 20, 21, 22, 23, 24,
+);
+
+/// Definitions the shared catalogue does not carry.
 pub fn defs(facts: &ModelFacts) -> &'static [ParamDef] {
-    if facts.model.bit() & models::TF_MODELS != 0 {
+    use std::sync::OnceLock;
+    static CL_DEFS: OnceLock<Vec<ParamDef>> = OnceLock::new();
+    static QL_DEFS: OnceLock<Vec<ParamDef>> = OnceLock::new();
+    let bit = facts.model.bit();
+    if bit & models::TF_MODELS != 0 {
         DEFS
+    } else if bit & models::CL_MODELS != 0 {
+        CL_DEFS
+            .get_or_init(|| {
+                let mut defs = CL_MIX_DEFS.to_vec();
+                defs.extend_from_slice(CL_MTRX_DEFS);
+                defs
+            })
+            .as_slice()
+    } else if bit & models::QL_MODELS != 0 {
+        QL_DEFS
+            .get_or_init(|| QL_MTRX_DEFS.to_vec())
+            .as_slice()
     } else {
         &[]
     }
@@ -338,18 +535,22 @@ impl YamahaDriver {
             });
         }
         let after_fx = after_mixes - effects;
-        if after_fx <= facts.mono {
-            return Some(Destination {
-                key: strip_key("sub", after_fx),
-                label: "Sub".to_string(),
-                master_key: None,
-                stereo: false,
-            });
-        }
-        let matrix = after_fx - facts.mono;
-        (matrix <= facts.matrices).then(|| Destination {
-            key: strip_key("mtx", matrix),
-            label: format!("Matrix {matrix}"),
+        let after_mono = if facts.mono_send {
+            if after_fx <= facts.mono {
+                return Some(Destination {
+                    key: strip_key("sub", after_fx),
+                    label: facts.mono_label.to_string(),
+                    master_key: None,
+                    stereo: false,
+                });
+            }
+            after_fx - facts.mono
+        } else {
+            after_fx
+        };
+        (after_mono <= facts.matrices).then(|| Destination {
+            key: strip_key("mtx", after_mono),
+            label: format!("Matrix {after_mono}"),
             master_key: None,
             stereo: false,
         })
