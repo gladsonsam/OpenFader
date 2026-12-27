@@ -272,6 +272,8 @@ mixin _AppStorePresets on _AppStoreContext {
       return null;
     }
     if (kind.index > ProcessorPresetKind.compressor.index) return null;
+    // Nothing to offer on a mixer that cannot confirm a recall.
+    if (!engine.inputProcessorGuard) return null;
     final family = _presetFamily(channel)?['key'];
     if (family is! String || family.isEmpty) return null;
     for (final strip in engine.strips) {

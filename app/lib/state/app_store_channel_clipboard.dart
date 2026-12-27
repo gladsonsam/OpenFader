@@ -72,7 +72,8 @@ extension _ChannelClipboard on _AppStorePresets {
   ChannelProcessingTarget? _captureChannelProcessingTarget(
     ChannelNameTarget target,
   ) {
-    if (!_guardedProcessorApplies(target.channel, 'channel_processing')) {
+    if (!engine.channelProcessingGuard ||
+        !_guardedProcessorApplies(target.channel, 'channel_processing')) {
       return null;
     }
     final blocks = <ProcessorPresetTarget>[];
