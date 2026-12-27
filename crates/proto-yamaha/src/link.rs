@@ -10,7 +10,7 @@ use anyhow::{anyhow, bail};
 use openfader_core::{MixerIdentity, MixerInfo, ParamUpdate};
 use openfader_transport::discovery::DiscoveredDevice;
 use openfader_transport::read_only::{Access, Traffic};
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -42,6 +42,8 @@ const START_RETRY: Duration = Duration::from_secs(1);
 const MAX_UNANSWERED: usize = 16;
 /// Meter streams stop after 10 s without a request.
 const METER_EVERY: Duration = Duration::from_secs(8);
+/// Ranks of waiting commands.
+const RANKS: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct StateKey {
@@ -260,7 +262,7 @@ impl Pending {
     }
 
     /// Changes go first, names of scenes last.
-    fn rank(&self) -> u8 {
+    fn rank(&self) -> usize {
         match self {
             Pending::Meter(_) => 1,
             Pending::Get { .. } => 2,
@@ -284,7 +286,10 @@ struct Queued {
 
 #[derive(Default)]
 struct OutboundInner {
-    pending: VecDeque<Queued>,
+    /// What waits, one queue for each rank.
+    pending: [VecDeque<Queued>; RANKS],
+    /// The values that wait to be asked for or changed.
+    waiting: HashSet<StateKey>,
     outstanding: VecDeque<(Instant, Pending)>,
 }
 
@@ -305,13 +310,8 @@ impl Default for Outbound {
 impl Outbound {
     /// Puts a command behind everything of the same or an earlier rank.
     fn insert(inner: &mut OutboundInner, pending: Pending, bytes: Vec<u8>) {
-        let rank = pending.rank();
-        let position = inner
-            .pending
-            .iter()
-            .position(|queued| queued.pending.rank() > rank)
-            .unwrap_or(inner.pending.len());
-        inner.pending.insert(position, Queued { pending, bytes });
+        inner.waiting.extend(pending.key());
+        inner.pending[pending.rank()].push_back(Queued { pending, bytes });
     }
 
     fn queue(&self, pending: Pending, bytes: Vec<u8>) {
@@ -321,11 +321,7 @@ impl Outbound {
 
     fn queue_get(&self, key: StateKey, initial: bool, bytes: Vec<u8>) -> bool {
         let mut inner = self.inner.lock().unwrap();
-        if inner
-            .pending
-            .iter()
-            .any(|queued| queued.pending.key() == Some(key))
-        {
+        if inner.waiting.contains(&key) {
             return false;
         }
         Self::insert(&mut inner, Pending::Get { key, initial }, bytes);
@@ -338,20 +334,16 @@ impl Outbound {
     /// asking for the old one needless.
     fn queue_set(&self, key: StateKey, bytes: Vec<u8>) {
         let mut inner = self.inner.lock().unwrap();
-        let waiting = inner
-            .pending
-            .iter()
-            .position(|queued| queued.pending.key() == Some(key));
-        match waiting {
-            Some(index) if matches!(inner.pending[index].pending, Pending::Set { .. }) => {
-                inner.pending[index].bytes = bytes;
+        let set = Pending::Set { key };
+        let rank = set.rank();
+        let same = |queued: &Queued| queued.pending.key() == Some(key);
+        if let Some(index) = inner.pending[rank].iter().position(same) {
+            inner.pending[rank][index].bytes = bytes;
+        } else {
+            if inner.waiting.contains(&key) {
+                inner.pending.iter_mut().for_each(|queue| queue.retain(|queued| !same(queued)));
             }
-            waiting => {
-                if let Some(index) = waiting {
-                    inner.pending.remove(index);
-                }
-                Self::insert(&mut inner, Pending::Set { key }, bytes);
-            }
+            Self::insert(&mut inner, set, bytes);
         }
         drop(inner);
         self.ready.notify_one();
@@ -360,7 +352,7 @@ impl Outbound {
     fn queue_meter(&self, path: MeterPath, bytes: Vec<u8>) {
         let mut inner = self.inner.lock().unwrap();
         let same = |pending: &Pending| matches!(pending, Pending::Meter(queued) if *queued == path);
-        if inner.pending.iter().any(|queued| same(&queued.pending))
+        if inner.pending.iter().flatten().any(|queued| same(&queued.pending))
             || inner.outstanding.iter().any(|(_, pending)| same(pending))
         {
             return;
@@ -372,10 +364,13 @@ impl Outbound {
 
     fn next_to_send(&self) -> Option<Vec<u8>> {
         let mut inner = self.inner.lock().unwrap();
-        if inner.outstanding.len() >= MAX_UNANSWERED || inner.pending.is_empty() {
+        if inner.outstanding.len() >= MAX_UNANSWERED {
             return None;
         }
-        let queued = inner.pending.pop_front()?;
+        let queued = inner.pending.iter_mut().find_map(VecDeque::pop_front)?;
+        if let Some(key) = queued.pending.key() {
+            inner.waiting.remove(&key);
+        }
         inner.outstanding.push_back((Instant::now(), queued.pending));
         Some(queued.bytes)
     }
@@ -408,7 +403,8 @@ impl Outbound {
     /// value until then is older.
     fn writes(&self, address: &str, x: u16, y: u16) -> bool {
         let inner = self.inner.lock().unwrap();
-        let queued = inner.pending.iter().map(|queued| &queued.pending);
+        // Changes wait in the first rank.
+        let queued = inner.pending[0].iter().map(|queued| &queued.pending);
         let sent = inner.outstanding.iter().map(|(_, pending)| pending);
         queued.chain(sent).any(|pending| match pending {
             Pending::Set { key } => key.address == address && key.x == x && key.y == y,
@@ -433,7 +429,8 @@ impl Outbound {
 
     fn clear(&self) {
         let mut inner = self.inner.lock().unwrap();
-        inner.pending.clear();
+        inner.pending.iter_mut().for_each(VecDeque::clear);
+        inner.waiting.clear();
         inner.outstanding.clear();
     }
 }
