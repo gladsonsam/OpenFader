@@ -55,6 +55,14 @@ pub enum Codec {
     Pan,
     /// Head amp gain in dB, raw 0..64.
     Gain,
+    /// Output EQ frequency in Hz, wire value ten times the Hz.
+    Freq,
+    /// Output EQ gain in dB, wire value a hundred times the dB.
+    EqGain,
+    /// Output EQ Q, wire value a thousand times the Q.
+    EqQ,
+    /// Output EQ type word, read only.
+    EqType,
     /// One word of the model's palette, kept as its index.
     Color,
     /// Printable ASCII name, at most eight characters.
@@ -127,6 +135,39 @@ impl Codec {
                     bail!("yamaha: gain requires a number");
                 };
                 Ok(ParamValue::Float(crate::law::gain_from_raw(*number)?))
+            }
+            Codec::Freq => {
+                let WireValue::Number(number) = raw else {
+                    bail!("yamaha: frequency requires a number");
+                };
+                if !(200..=200000).contains(number) {
+                    bail!("yamaha: frequency {number} out of range 200..200000");
+                }
+                Ok(ParamValue::Float(*number as f32 / 10.0))
+            }
+            Codec::EqGain => {
+                let WireValue::Number(number) = raw else {
+                    bail!("yamaha: output EQ gain requires a number");
+                };
+                if !(-1800..=1800).contains(number) {
+                    bail!("yamaha: output EQ gain {number} out of range -1800..1800");
+                }
+                Ok(ParamValue::Float(*number as f32 / 100.0))
+            }
+            Codec::EqQ => {
+                let WireValue::Number(number) = raw else {
+                    bail!("yamaha: output EQ Q requires a number");
+                };
+                if !(100..=16000).contains(number) {
+                    bail!("yamaha: output EQ Q {number} out of range 100..16000");
+                }
+                Ok(ParamValue::Float(*number as f32 / 1000.0))
+            }
+            Codec::EqType => {
+                let WireValue::Text(word) = raw else {
+                    bail!("yamaha: output EQ type requires a word");
+                };
+                Ok(ParamValue::Text(word.clone()))
             }
             Codec::Color => {
                 let WireValue::Text(word) = raw else {
@@ -209,6 +250,55 @@ impl Codec {
                 };
                 Ok(WireValue::Number(crate::law::gain_to_raw(*db)?))
             }
+            Codec::Freq => {
+                let ParamValue::Float(hz) = value else {
+                    bail!("yamaha: frequency requires a number");
+                };
+                ensure!(hz.is_finite(), "yamaha: frequency is not a number");
+                ensure!(
+                    (20.0..=20000.0).contains(hz),
+                    "yamaha: frequency {hz} out of range 20..20000 Hz"
+                );
+                let raw = (*hz * 10.0).round() as i64;
+                ensure!(
+                    (200..=200000).contains(&raw),
+                    "yamaha: frequency {hz} out of range 20..20000 Hz"
+                );
+                Ok(WireValue::Number(raw))
+            }
+            Codec::EqGain => {
+                let ParamValue::Float(db) = value else {
+                    bail!("yamaha: output EQ gain requires a number");
+                };
+                ensure!(db.is_finite(), "yamaha: output EQ gain is not a number");
+                ensure!(
+                    (-18.0..=18.0).contains(db),
+                    "yamaha: output EQ gain {db} out of range -18..18 dB"
+                );
+                let raw = (*db * 100.0).round() as i64;
+                ensure!(
+                    (-1800..=1800).contains(&raw),
+                    "yamaha: output EQ gain {db} out of range -18..18 dB"
+                );
+                Ok(WireValue::Number(raw))
+            }
+            Codec::EqQ => {
+                let ParamValue::Float(q) = value else {
+                    bail!("yamaha: output EQ Q requires a number");
+                };
+                ensure!(q.is_finite(), "yamaha: output EQ Q is not a number");
+                ensure!(
+                    (0.1..=16.0).contains(q),
+                    "yamaha: output EQ Q {q} out of range 0.1..16"
+                );
+                let raw = (*q * 1000.0).round() as i64;
+                ensure!(
+                    (100..=16000).contains(&raw),
+                    "yamaha: output EQ Q {q} out of range 0.1..16"
+                );
+                Ok(WireValue::Number(raw))
+            }
+            Codec::EqType => bail!("yamaha: output EQ type is read only"),
             Codec::Color => {
                 let ParamValue::Float(index) = value else {
                     bail!("yamaha: colour requires a number");
@@ -240,17 +330,18 @@ impl Codec {
     }
 }
 
-/// One Y or the two sides of a stereo destination.
+/// One Y, the two sides of a stereo destination, or a range of bands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum YPositions {
     One(u16),
     Pair(u16, u16),
+    Range(u16, u16),
 }
 
 impl YPositions {
     pub const fn first(self) -> u16 {
         match self {
-            Self::One(one) | Self::Pair(one, _) => one,
+            Self::One(one) | Self::Pair(one, _) | Self::Range(one, _) => one,
         }
     }
 
@@ -258,15 +349,17 @@ impl YPositions {
         match self {
             Self::One(one) => y == one,
             Self::Pair(first, second) => y == first || y == second,
+            Self::Range(first, last) => first <= y && y <= last,
         }
     }
 
     pub fn each(self) -> impl Iterator<Item = u16> {
-        let (first, second) = match self {
-            Self::One(one) => (one, None),
-            Self::Pair(first, second) => (first, Some(second)),
+        let values: Vec<u16> = match self {
+            Self::One(one) => vec![one],
+            Self::Pair(first, second) => vec![first, second],
+            Self::Range(first, last) => (first..=last).collect(),
         };
-        [Some(first), second].into_iter().flatten()
+        values.into_iter()
     }
 }
 
@@ -445,6 +538,7 @@ static PARTS: &[&[Row]] = &[
     crate::sends::DM3_MIX,
     crate::sends::DM3_FX,
     crate::sends::DM3_MTRX,
+    crate::outputs::ROWS,
 ];
 
 pub fn rows() -> impl Iterator<Item = &'static Row> {
@@ -570,7 +664,7 @@ pub(crate) fn parse_wire_value(
     token: &str,
 ) -> Option<WireValue> {
     match codec {
-        Codec::Name | Codec::Color => Some(WireValue::Text(token.to_string())),
+        Codec::Name | Codec::EqType | Codec::Color => Some(WireValue::Text(token.to_string())),
         _ => token.trim().parse::<i64>().ok().map(WireValue::Number),
     }
 }
@@ -585,7 +679,7 @@ fn valid_position(facts: &ModelFacts, resolved: ResolvedRow, x: u16, y: u16) -> 
     match resolved.row.id {
         "_main_fader" | "_main_mute" | "_main_name" => x < facts.main_positions,
         "_mute_group" | "_mute_group_name" => x < facts.mute_groups,
-        _ => false,
+        _ => crate::outputs::valid_position(facts, resolved.row, x, y),
     }
 }
 
@@ -594,10 +688,23 @@ pub(crate) fn state_key(address: &'static str, x: u16, y: u16) -> StateKey {
 }
 
 /// The mixer state: wire values keyed by address and position.
-#[derive(Default)]
 pub(crate) struct State {
     pub values: HashMap<StateKey, WireValue>,
     pub refused: HashSet<StateKey>,
+    /// Identifies this connection, so revisions cannot be reused after it.
+    pub generation: u64,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 =
+            std::sync::atomic::AtomicU64::new(1);
+        Self {
+            values: HashMap::new(),
+            refused: HashSet::new(),
+            generation: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        }
+    }
 }
 
 const MAX_STATE_VALUES: usize = 32_768;
@@ -785,6 +892,15 @@ pub(crate) fn sync_requests(facts: &ModelFacts, part: SyncPart) -> Vec<SyncReque
                 });
             }
         };
+        if let Some(positions) = crate::outputs::positions(facts, resolved.row) {
+            let ys: Vec<u16> = resolved.row.y.each().collect();
+            for x in positions {
+                for y in ys.iter().copied() {
+                    push(x, y);
+                }
+            }
+            continue;
+        }
         if let Some(family) = resolved.family {
             for index in 0..family.count(facts) {
                 if let Some(x) = strips::first_x(family, index, facts) {

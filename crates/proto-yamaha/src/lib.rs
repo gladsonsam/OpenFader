@@ -2,6 +2,7 @@
 pub mod groups;
 pub mod law;
 pub mod models;
+pub mod outputs;
 pub mod params;
 pub mod sends;
 pub mod strips;
