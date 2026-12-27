@@ -946,6 +946,8 @@ mixin _AppStoreChannel on _AppStoreContext {
         on: true,
         hpfOn: hpfOn,
         hpfF: hpfF,
+        hpfSlope:
+            mixerProviderPolicy(engine.driver).hpfSlope(number('hpf_slope')),
         hpfInResponse: mixerProviderPolicy(engine.driver).hpfInResponse,
         bands: bands);
   }

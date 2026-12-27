@@ -1596,8 +1596,15 @@ class _InputPreampControl extends StatelessWidget {
     final stage = store.inputStageContext(leaf);
     final missingStep = increment == null &&
         (metadata?['step'] != null || leaf == 'provider:return_trim');
-    String readout(double v) =>
-        '${v.toStringAsFixed(increment?.decimals ?? 1)}${unit.isEmpty ? '' : ' $unit'}';
+    String readout(double v) {
+      if (unit == 'Hz' && increment == null) {
+        return v >= 1000
+            ? '${(v / 1000).toStringAsFixed(2)} kHz'
+            : '${v.toStringAsFixed(0)} Hz';
+      }
+      return '${v.toStringAsFixed(increment?.decimals ?? 1)}${unit.isEmpty ? '' : ' $unit'}';
+    }
+
     final enabled =
         store.supports(leaf) &&
         value != null &&

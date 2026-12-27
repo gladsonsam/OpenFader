@@ -191,6 +191,7 @@ class _DynTab extends StatelessWidget {
               nativeDefault: knobMetadata[k.prop]?['default']),
           min: k.min,
           max: k.max,
+          fillFromStart: k.prop == 'thr',
           headed: true,
           oneLine: sideways,
           color: sliderColor(),

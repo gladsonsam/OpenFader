@@ -796,7 +796,9 @@ List<double> eqResponseDb(ChannelEqVm eq) {
     var db = 0.0;
     if (eq.hpfOn && eq.hpfInResponse) {
       db += _highpassDb(eq.hpfF, f);
-      if (eq.hpfSlope == 24) db += _highpassDb(eq.hpfF, f);
+      // A steeper cut is the same filter two or three times.
+      if (eq.hpfSlope >= 24) db += _highpassDb(eq.hpfF, f);
+      if (eq.hpfSlope >= 36) db += _highpassDb(eq.hpfF, f);
     }
     for (final b in eq.bands) {
       if (!b.on) continue;
