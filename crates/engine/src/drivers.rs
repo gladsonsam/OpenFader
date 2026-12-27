@@ -26,6 +26,7 @@ mod registry;
 pub mod routing;
 mod send_destinations;
 mod send_mix;
+mod qu;
 mod sim;
 mod soundcraft_ui;
 mod wing;

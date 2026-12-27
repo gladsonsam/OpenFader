@@ -689,6 +689,12 @@ class SoundcraftUiProviderPolicy extends MixerProviderPolicy {
       };
 }
 
+class QuProviderPolicy extends MixerProviderPolicy {
+  const QuProviderPolicy();
+  @override
+  bool get directMuteGroupSwitches => true;
+}
+
 class SimProviderPolicy extends MixerProviderPolicy {
   const SimProviderPolicy();
   @override
@@ -723,6 +729,7 @@ MixerProviderPolicy mixerProviderPolicy(String driver) => switch (driver) {
       'dl32s' => const Dl32sProviderPolicy(),
       'wing' => const WingProviderPolicy(),
       'soundcraft-ui' => const SoundcraftUiProviderPolicy(),
+      'qu' => const QuProviderPolicy(),
       'sim' => const SimProviderPolicy(),
       _ => const UnsupportedProviderPolicy(),
     };

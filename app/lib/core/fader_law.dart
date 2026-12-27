@@ -220,6 +220,78 @@ const FaderLaw soundcraftUiLaw = FaderLaw(
   topDb: topDb,
 );
 
+// Allen & Heath Qu: straight lines between the protocol's dB points.
+// Raw value 01 is -60 dB; raw 00 is off.
+const List<int> _quRaw = [
+  1,
+  12,
+  16,
+  23,
+  31,
+  39,
+  47,
+  54,
+  63,
+  79,
+  98,
+  114,
+  127,
+];
+const List<double> _quDb = [
+  -60,
+  -45,
+  -40,
+  -35,
+  -30,
+  -25,
+  -20,
+  -15,
+  -10,
+  -5,
+  0,
+  5,
+  10,
+];
+
+double _quToDb(double f) {
+  if (!f.isFinite || f <= 0) return double.negativeInfinity;
+  final va = f.clamp(0.0, 1.0) * 127;
+  if (va <= 1) return -60;
+  for (var i = 1; i < _quRaw.length; i++) {
+    if (va <= _quRaw[i]) {
+      final a = _quRaw[i - 1];
+      final b = _quRaw[i];
+      return _quDb[i - 1] +
+          ((_quDb[i] - _quDb[i - 1]) * (va - a)) / (b - a);
+    }
+  }
+  return topDb;
+}
+
+double _quFromDb(double db) {
+  if (!db.isFinite) return 0;
+  if (db <= -60) return 1 / 127;
+  if (db >= topDb) return 1;
+  for (var i = 1; i < _quDb.length; i++) {
+    if (db <= _quDb[i]) {
+      final va = _quRaw[i - 1] +
+          ((_quRaw[i] - _quRaw[i - 1]) * (db - _quDb[i - 1])) /
+              (_quDb[i] - _quDb[i - 1]);
+      return va / 127;
+    }
+  }
+  return 1;
+}
+
+const FaderLaw quLaw = FaderLaw(
+  id: 'qu',
+  label: 'Allen & Heath Qu',
+  toDb: _quToDb,
+  fromDb: _quFromDb,
+  floorDb: -60,
+  topDb: topDb,
+);
+
 const Map<String, FaderLaw> _laws = {
   'wing': wingLaw,
   'design': designLaw,
@@ -227,6 +299,7 @@ const Map<String, FaderLaw> _laws = {
   'x32': x32Law,
   'dl32s': dl32sLaw,
   'soundcraft-ui': soundcraftUiLaw,
+  'qu': quLaw,
 };
 
 /// Registered provider law, or null when no conversion is known.
