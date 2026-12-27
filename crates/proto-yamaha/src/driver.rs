@@ -298,6 +298,19 @@ impl MixerDriver for YamahaDriver {
     async fn get_solo(&self, strip: StripId) -> anyhow::Result<bool> {
         self.solo_read(strip)
     }
+
+    fn native_library(&self) -> Option<serde_json::Value> {
+        Some(self.library_inventory())
+    }
+
+    async fn native_library_action(
+        &self,
+        action: &serde_json::Value,
+        expected: &serde_json::Value,
+        check: openfader_core::native_library::Check<'_>,
+    ) -> anyhow::Result<serde_json::Value> {
+        self.library_action(action, expected, check).await
+    }
 }
 
 impl YamahaDriver {
