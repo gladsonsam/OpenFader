@@ -790,7 +790,10 @@ mixin _AppStorePoll on _AppStoreContext {
       _syncControlNotes(
           channels: dirty || filled || allTouched ? null : touchedStrips);
     }
+    final fills = filled || _fillWaits;
     if (_gather(_nowMs(), dirty: dirty, filled: filled)) {
+      // A curve that was drawn before its values came has had no edit.
+      if (fills) _noteAllEq();
       notifyListeners();
     } else {
       if (channelRead) _notifyOpenChannel();
