@@ -74,7 +74,7 @@ impl_dyn_driver!(openfader_proto_qu::QuDriver {
 
     // ---- Groups ----
     fn static_extra_rows(&self, _topo: &[StripFamily]) -> Vec<(u16, &'static str)> {
-        let groups = 0..u16::from(self.model_facts().mute_groups);
+        let groups = 0..self.model_facts().mute_groups;
         groups.flat_map(|n| [(n, "_mute_group"), (n, "_mute_group_name")]).collect()
     }
     fn group_assign_caps(&self) -> (bool, bool) { (true, false) }
