@@ -249,7 +249,12 @@ pub(crate) fn write_preamp(
             (id, socket, socket, true)
         }
     };
-    let raw = setting_codec(row.id, is_remote)?.encode(value)?;
+    let mut sent = value.clone();
+    if let (true, "gain", ParamValue::Float(gain)) = (is_remote, row.id, &mut sent) {
+        // The range on screen is the one of a local preamp, which goes lower.
+        *gain = gain.max(REMOTE_GAIN_POINTS[0].1);
+    }
+    let raw = setting_codec(row.id, is_remote)?.encode(&sent)?;
     live.admit_write()?;
     let key = Key { ch, id, vx: key_vx };
     let bytes = crate::midi::nrpn(live.channel(), ch, id, raw, wire_vx);
@@ -257,6 +262,8 @@ pub(crate) fn write_preamp(
     state.values.insert(key, raw);
     let found = params::updates_for_nrpn_key(&state, live.facts, key);
     drop(state);
+    // A gain that was raised is news to the one who wrote it.
+    let written = written.filter(|_| sent == *value);
     params::announce(updates, found, written);
     Ok(())
 }
