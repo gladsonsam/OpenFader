@@ -1098,7 +1098,7 @@ pub fn all_param_defs() -> &'static [ParamDef] {
     static DEFS: OnceLock<Vec<ParamDef>> = OnceLock::new();
     DEFS.get_or_init(|| {
         let mut defs = Vec::new();
-        for facts in models::ALL {
+        for facts in models::ALL.iter().copied() {
             for def in param_defs(facts) {
                 if !defs.iter().any(|known: &ParamDef| known.id == def.id) {
                     defs.push(*def);
