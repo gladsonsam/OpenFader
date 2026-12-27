@@ -54,6 +54,7 @@ impl_dyn_driver!(openfader_proto_yamaha::YamahaDriver {
     fn mutation_state_from_observations(&self) -> bool { true }
     fn needs_hydration(&self) -> bool { true }
     fn load_inflight(&self) -> usize { 64 }
+    fn param_loads_later(&self, param: &str) -> bool { openfader_proto_yamaha::params::loads_later(param) }
 
     // ---- Strips and parameter catalogue ----
     fn scope_restrictions(&self) -> Vec<(&'static str, &'static [StripKind])> {

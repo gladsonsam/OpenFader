@@ -834,12 +834,22 @@ fn derive(facts: &ModelFacts) -> Derived {
     for row in &model_rows {
         push_new(&mut ids, row.row.id);
     }
+    // The engine asks for ranges and scopes once, before it knows the model.
+    let every_row: Vec<ResolvedRow> = models::ALL
+        .iter()
+        .flat_map(|facts| resolved_rows(facts).iter().copied())
+        .filter(|row| row.row.public)
+        .collect();
+    let mut every_id: Vec<&'static str> = Vec::new();
+    for row in &every_row {
+        push_new(&mut every_id, row.row.id);
+    }
     let mut ranges = Vec::new();
     let mut scopes = Vec::new();
     let mut extras = Vec::new();
-    for id in &ids {
+    for id in &every_id {
         let mut range: Option<(f32, f32)> = None;
-        for row in model_rows.iter().filter(|row| row.row.id == *id) {
+        for row in every_row.iter().filter(|row| row.row.id == *id) {
             if let Some(found) = row.row.range {
                 range = Some(match range {
                     Some((min, max)) => (min.min(found.0), max.max(found.1)),
@@ -853,7 +863,7 @@ fn derive(facts: &ModelFacts) -> Derived {
         let mut canonical: Vec<StripKind> = Vec::new();
         let mut custom: Vec<StripKind> = Vec::new();
         let mut families: Vec<&'static str> = Vec::new();
-        let families_here = model_rows
+        let families_here = every_row
             .iter()
             .filter(|row| row.row.id == *id)
             .filter_map(|row| row.family);
@@ -968,6 +978,11 @@ pub fn presentations(facts: &ModelFacts) -> &'static [ParamPresentation] {
             rows
         })
         .as_slice()
+}
+
+/// Whether a parameter still arrives when the connection is ready.
+pub fn loads_later(param: &str) -> bool {
+    rows().any(|row| row.id == param && row.sync == SyncPart::Later)
 }
 
 pub fn applicable_strips(param: &str, facts: &ModelFacts) -> Vec<u16> {
