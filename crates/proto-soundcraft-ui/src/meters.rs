@@ -138,7 +138,8 @@ fn strip_levels(levels: &Levels, facts: &ModelFacts) -> MeterFrame {
 pub(crate) struct Meters {
     last: Mutex<Option<(Instant, Arc<Levels>)>>,
     listeners: tokio::sync::broadcast::Sender<MeterFrame>,
-    generation: u64,
+    /// Counts the connections.
+    pub(crate) generation: u64,
 }
 
 impl Meters {

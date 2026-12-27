@@ -6,6 +6,7 @@ pub mod input;
 pub mod law;
 pub mod meters;
 pub mod models;
+pub mod outputs;
 pub mod params;
 pub mod sends;
 pub mod solo;
