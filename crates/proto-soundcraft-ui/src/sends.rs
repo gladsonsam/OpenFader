@@ -105,11 +105,30 @@ const TAPS: &[ParamChoice] = &[
     },
 ];
 
+const SLOPES: &[ParamChoice] = &[
+    ParamChoice {
+        value: 0.0,
+        label: "12 dB",
+    },
+    ParamChoice {
+        value: 1.0,
+        label: "24 dB",
+    },
+    ParamChoice {
+        value: 2.0,
+        label: "36 dB",
+    },
+];
+
 const fn tap(id: &'static str) -> ParamPresentation {
+    choices(id, TAPS)
+}
+
+const fn choices(id: &'static str, choices: &'static [ParamChoice]) -> ParamPresentation {
     ParamPresentation {
         id,
         when: None,
-        choices: TAPS,
+        choices,
         value_labels: &[],
         limiter_value: None,
         hidden: false,
@@ -132,6 +151,8 @@ pub static PRESENTATIONS: &[ParamPresentation] = &[
     tap("send12_tap"),
     tap("send13_tap"),
     tap("send14_tap"),
+    choices("hpf_slope", SLOPES),
+    choices(crate::eq::LPF_SLOPE, SLOPES),
 ];
 
 pub struct Destination {

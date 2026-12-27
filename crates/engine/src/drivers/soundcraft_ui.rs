@@ -67,6 +67,9 @@ impl_dyn_driver!(openfader_proto_soundcraft_ui::SoundcraftUiDriver {
     fn param_applicable_strips(&self, param: &str) -> Option<Vec<u16>> {
         Some(self.applicable_strips(param))
     }
+    fn param_numeric_default(&self, param: &str) -> Option<f32> {
+        openfader_proto_soundcraft_ui::defaults::numeric_default(param, self.model_facts())
+    }
     fn catalogue_revision(&self) -> u64 { self.patch_revision() }
     fn param_read_only(&self, param: &str) -> bool { param == "source" }
 
@@ -107,12 +110,6 @@ impl_dyn_driver!(openfader_proto_soundcraft_ui::SoundcraftUiDriver {
             dcas: self.model_facts().vca > 0,
             refresh_members: &[],
         }
-    }
-    fn sub_assign_bulk(&self) -> Option<std::collections::HashMap<(u16, u8), bool>> {
-        self.memberships("_sg")
-    }
-    fn mg_assign_bulk(&self) -> Option<std::collections::HashMap<(u16, u8), bool>> {
-        self.memberships("_mg")
     }
 
     // ---- Solo and meters ----

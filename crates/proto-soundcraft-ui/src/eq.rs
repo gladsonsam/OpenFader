@@ -59,7 +59,7 @@ const fn number(
 }
 
 const LPF_FREQ: &str = "soundcraft-ui:lpf_freq";
-const LPF_SLOPE: &str = "soundcraft-ui:lpf_slope";
+pub(crate) const LPF_SLOPE: &str = "soundcraft-ui:lpf_slope";
 const DEESSER_ON: &str = "soundcraft-ui:deesser_on";
 const DEESSER_FREQ: &str = "soundcraft-ui:deesser_freq";
 const DEESSER_THR: &str = "soundcraft-ui:deesser_thr";

@@ -185,23 +185,4 @@ impl SoundcraftUiDriver {
             live.write_value(ACTIVE, &Value::Number(active.into()))
         })
     }
-
-    /// Membership of every strip in every group, for rows such as `_mg1`.
-    pub fn memberships(&self, prefix: &str) -> Option<HashMap<(u16, u8), bool>> {
-        let guard = self.link.read().unwrap();
-        let live = guard.as_ref()?;
-        let state = live.state();
-        let mut found = HashMap::new();
-        for strip in 0..strips::strip_count(live.facts) as u16 {
-            let (family, _) = strips::resolve(StripId(strip), live.facts)?;
-            for row in ROWS.iter().filter(|row| row.applies(family, live.facts)) {
-                let group = row.id.strip_prefix(prefix).and_then(|n| n.parse::<u8>().ok());
-                let value = crate::params::read(row, StripId(strip), live.facts, &state);
-                if let (Some(group), Ok(ParamValue::Bool(member))) = (group, value) {
-                    found.insert((strip, group - 1), member);
-                }
-            }
-        }
-        Some(found)
-    }
 }

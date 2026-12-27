@@ -14,6 +14,7 @@ pub mod solo;
 pub mod strips;
 pub mod wire;
 
+pub mod defaults;
 mod driver;
 mod link;
 
