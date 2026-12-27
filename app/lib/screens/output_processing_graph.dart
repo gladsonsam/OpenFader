@@ -215,7 +215,8 @@ class _GraphPainter extends CustomPainter {
         canvas.drawCircle(point, 5, ink);
         final text = TextPainter(
           text: TextSpan(
-            text: band.id,
+            // Numbered bands carry their number, as their keys do.
+            text: RegExp(r'\d+$').stringMatch(band.id) ?? band.id,
             style: AppDesign.text(color: palette.text, size: AppDesign.caption),
           ),
           textDirection: TextDirection.ltr,
