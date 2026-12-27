@@ -123,6 +123,10 @@ abstract class MixerProviderPolicy {
   int eqNativeType(EqFilterShape shape) => shape.value;
   int sourceSelection(int value) => value;
   int hpfSlope(double? native) => 12;
+
+  /// The shape of an output EQ band that lists no shapes. Without one, the
+  /// curve of an output that has no strip is not drawn.
+  EqFilterShape? get fixedOutputEqShape => null;
   int eqBandCount(double? reported, bool hasSix) =>
       reported != null &&
               reported.isFinite &&
@@ -410,6 +414,8 @@ class X32ProviderPolicy extends MixerProviderPolicy {
 
 class Dl32sProviderPolicy extends MixerProviderPolicy {
   const Dl32sProviderPolicy();
+  @override
+  EqFilterShape? get fixedOutputEqShape => EqFilterShape.bell;
   @override
   bool channelSpectrumTarget(Iterable<DestinationControlVm> controls) => true;
   @override

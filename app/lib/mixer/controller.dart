@@ -1432,8 +1432,9 @@ class MixerController extends ChangeNotifier {
       selected: (personalMix ? _monitorKey : _selectedKey) == 'master',
       master: true,
       meter: store.masterMeter,
-      reduction: strip == null ? null : store.reductionOf(strip.ch),
-      eqStrip: strip?.ch,
+      // -1 stands for a main output that has no strip.
+      reduction: store.reductionOf(strip?.ch ?? -1),
+      eqStrip: strip?.ch ?? -1,
       params: strip == null
           ? const {}
           : _shownParams(strip.ch),
