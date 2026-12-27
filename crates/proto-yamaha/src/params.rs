@@ -554,8 +554,15 @@ pub(crate) fn fixed_row(id: &str, facts: &ModelFacts) -> Option<ResolvedRow> {
 
 fn row_for(id: &str, family: Family, facts: &ModelFacts) -> Option<ResolvedRow> {
     resolved_rows(facts).iter().copied().find(|row| {
-        row.family == Some(family) && row.row.id == id && row.row.public
+        row.family == Some(family) && row.row.id == id && row.row.public && row.leads_somewhere(facts)
     })
+}
+
+impl ResolvedRow {
+    /// Not every firmware has matrices.
+    fn leads_somewhere(&self, facts: &ModelFacts) -> bool {
+        facts.matrices > 0 || !matches!(self.row.address, Address::Tail(tail) if tail.starts_with("ToMtrx/"))
+    }
 }
 
 pub(crate) fn parse_wire_value(
@@ -759,7 +766,7 @@ pub(crate) fn sync_requests(facts: &ModelFacts, part: SyncPart) -> Vec<SyncReque
     let mut out = Vec::new();
     let mut seen = HashSet::new();
     for resolved in resolved_rows(facts).iter().copied() {
-        if resolved.row.sync != part {
+        if resolved.row.sync != part || !resolved.leads_somewhere(facts) {
             continue;
         }
         let y = resolved.row.y.first();
