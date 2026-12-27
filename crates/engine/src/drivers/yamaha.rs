@@ -72,6 +72,33 @@ impl_dyn_driver!(openfader_proto_yamaha::YamahaDriver {
         openfader_proto_yamaha::strips::place(family.key, offset, &facts)
     }
 
+    // ---- Sends ----
+    fn send_destination(&self, slot: u16) -> Option<SendDestination> {
+        self.destination(slot).map(|to| SendDestination {
+            key: to.key,
+            master_key: to.master_key,
+            label: to.label,
+            stereo: to.stereo,
+            allow_self: false,
+        })
+    }
+
+    fn param_recall_group(&self, param: &str) -> Option<&'static str> {
+        let (head, _) = param.split_once('_')?;
+        let slot = head.strip_prefix("send")?.parse::<u16>().ok()?;
+        let to = self.destination(slot)?;
+        if to.key.starts_with("bus/") {
+            return Some("sends_bus");
+        }
+        if to.key.starts_with("fx/") {
+            return Some("sends_fx");
+        }
+        if to.key.starts_with("sub/") || to.key.starts_with("mtx/") {
+            return Some("sends_matrix");
+        }
+        None
+    }
+
     // ---- Groups ----
     fn static_extra_rows(&self, _topo: &[StripFamily]) -> Vec<(u16, &'static str)> {
         let facts = self.model_facts();
