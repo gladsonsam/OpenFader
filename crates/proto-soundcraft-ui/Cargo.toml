@@ -1,0 +1,16 @@
+[package]
+name = "openfader-proto-soundcraft-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+openfader-core = { path = "../core" }
+openfader-transport = { path = "../transport" }
+anyhow = "1"
+futures = "0.3"
+tokio = { version = "1", features = ["sync", "time", "rt", "macros", "net"] }
+tokio-tungstenite = "0.30"
+
+[lints]
+workspace = true

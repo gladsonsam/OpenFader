@@ -1719,6 +1719,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "openfader-proto-soundcraft-ui"
+version = "0.1.7"
+dependencies = [
+ "anyhow",
+ "futures",
+ "openfader-core",
+ "openfader-transport",
+ "tokio",
+ "tokio-tungstenite 0.30.0",
+]
+
+[[package]]
 name = "openfader-proto-wing"
 version = "0.1.7"
 dependencies = [
