@@ -693,6 +693,11 @@ class QuProviderPolicy extends MixerProviderPolicy {
   const QuProviderPolicy();
   @override
   bool get directMuteGroupSwitches => true;
+  // The two middle bands are always bells.
+  @override
+  EqFilterShape? get fixedOutputEqShape => EqFilterShape.bell;
+  @override
+  bool get shelfUsesQ => false;
 }
 
 class SimProviderPolicy extends MixerProviderPolicy {

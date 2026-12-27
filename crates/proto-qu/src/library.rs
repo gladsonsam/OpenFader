@@ -4,7 +4,6 @@ use crate::link::Live;
 use crate::QuDriver;
 use anyhow::{anyhow, bail, ensure};
 use openfader_core::native_library::{receipt, Check};
-use openfader_core::{NativeSnapshotSlot, NativeSnapshots};
 use serde_json::{json, Value};
 use std::time::Duration;
 use tokio::time::{sleep, Instant};
@@ -108,28 +107,6 @@ impl QuDriver {
 
     pub(crate) fn library_inventory(&self) -> Value {
         self.library_view().json()
-    }
-
-    pub(crate) fn library_snapshots(&self) -> NativeSnapshots {
-        let view = self.library_view();
-        let slots = if view.connected {
-            (1..=SCENES)
-                .map(|slot| NativeSnapshotSlot {
-                    slot,
-                    name: scene_name(slot),
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
-        NativeSnapshots {
-            complete: view.connected,
-            error: None,
-            slots,
-            current: view.current,
-            received: view.connected,
-            connected: view.connected,
-        }
     }
 
     pub(crate) async fn library_action(

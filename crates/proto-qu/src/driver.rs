@@ -348,10 +348,6 @@ impl MixerDriver for QuDriver {
     ) -> anyhow::Result<serde_json::Value> {
         self.library_action(action, expected, check).await
     }
-
-    fn native_snapshots(&self) -> Option<openfader_core::NativeSnapshots> {
-        Some(self.library_snapshots())
-    }
 }
 
 impl QuDriver {
