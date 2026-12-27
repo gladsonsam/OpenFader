@@ -693,7 +693,9 @@ class QuProviderPolicy extends MixerProviderPolicy {
   const QuProviderPolicy();
   @override
   bool get directMuteGroupSwitches => true;
-  // The two middle bands are always bells.
+  // The two middle bands are always bells and report no type.
+  @override
+  int? eqPresentationType(int? native) => native ?? EqFilterShape.bell.value;
   @override
   EqFilterShape? get fixedOutputEqShape => EqFilterShape.bell;
   @override
