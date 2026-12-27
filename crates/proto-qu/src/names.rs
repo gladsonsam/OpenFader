@@ -76,6 +76,8 @@ pub(crate) fn write_name(live: &Live, ch: u8, name: &str) -> anyhow::Result<()> 
     let bytes = set_request(live.channel(), ch, name);
     live.queue_write(WriteKey::Name(ch), bytes)?;
     live.state().names.insert(ch, name.to_string());
+    // An answer with the old name may still be on its way.
+    live.queue_write(WriteKey::Request(ch), request(live.channel(), ch))?;
     Ok(())
 }
 

@@ -10,7 +10,7 @@ use anyhow::{anyhow, bail};
 use openfader_core::{MixerIdentity, MixerInfo, ParamUpdate};
 use openfader_transport::discovery::DiscoveredDevice;
 use openfader_transport::read_only::{Access, Traffic};
-use std::collections::HashMap;
+use std::collections::VecDeque;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -46,8 +46,9 @@ pub(crate) enum WriteKey {
     Scene,
 }
 
+/// Messages that wait for the socket, oldest first.
 struct Outbound {
-    pending: Mutex<HashMap<WriteKey, Vec<u8>>>,
+    pending: Mutex<VecDeque<(WriteKey, Vec<u8>)>>,
     ready: Notify,
     closing: Mutex<Option<Vec<u8>>>,
 }
@@ -55,7 +56,7 @@ struct Outbound {
 impl Default for Outbound {
     fn default() -> Self {
         Self {
-            pending: Mutex::new(HashMap::new()),
+            pending: Mutex::new(VecDeque::new()),
             ready: Notify::new(),
             closing: Mutex::new(None),
         }
@@ -63,16 +64,31 @@ impl Default for Outbound {
 }
 
 impl Outbound {
-    fn queue(&self, key: WriteKey, bytes: Vec<u8>) {
-        self.pending.lock().unwrap().insert(key, bytes);
+    /// A newer value takes the place of the one that still waits. Says
+    /// whether there was one.
+    fn queue(&self, key: WriteKey, bytes: Vec<u8>) -> bool {
+        let mut pending = self.pending.lock().unwrap();
+        if let WriteKey::Name(ch) = key {
+            // Ask after the new name is sent, not before.
+            pending.retain(|(waiting, _)| *waiting != WriteKey::Request(ch));
+        }
+        let waiting = pending.iter_mut().find(|(waiting, _)| *waiting == key);
+        let replaced = waiting.is_some();
+        match waiting {
+            Some(message) => message.1 = bytes,
+            None => pending.push_back((key, bytes)),
+        }
+        drop(pending);
         self.ready.notify_one();
+        replaced
     }
 
-    fn take(&self) -> Option<(WriteKey, Vec<u8>)> {
-        let mut pending = self.pending.lock().unwrap();
-        let key = *pending.keys().next()?;
-        let bytes = pending.remove(&key)?;
-        Some((key, bytes))
+    fn take(&self) -> Option<Vec<u8>> {
+        self.pending
+            .lock()
+            .unwrap()
+            .pop_front()
+            .map(|(_, bytes)| bytes)
     }
 
     fn clear(&self) {
@@ -81,7 +97,7 @@ impl Outbound {
 
     /// Drop the changes that a scene is about to replace.
     fn clear_writes(&self) {
-        self.pending.lock().unwrap().retain(|key, _| {
+        self.pending.lock().unwrap().retain(|(key, _)| {
             !matches!(key, WriteKey::State(_) | WriteKey::Mute(_) | WriteKey::Name(_))
         });
     }
@@ -319,12 +335,11 @@ impl Live {
         &self,
         key: WriteKey,
         bytes: Vec<u8>,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<bool> {
         if self.ended.load(Ordering::Acquire) {
             bail!("qu: connection is closed; reconnect first");
         }
-        self.outbound.queue(key, bytes);
-        Ok(())
+        Ok(self.outbound.queue(key, bytes))
     }
 
     pub(crate) fn ended(&self) -> bool {
@@ -341,15 +356,30 @@ impl Live {
         self.admit_write()?;
         let channel = self.channel();
         self.outbound.clear_writes();
-        self.library.lock().unwrap().asked = Some(u32::from(scene) + 1);
         let mut bytes = midi::scene_recall(channel, scene);
         bytes.extend(midi::get_system_state_for(channel));
-        self.queue_write(WriteKey::Scene, bytes)
+        self.ask_state(WriteKey::Scene, bytes, Some(u32::from(scene) + 1))
     }
 
     /// Ask for the whole state on the open connection.
     pub(crate) fn request_state(&self) -> anyhow::Result<()> {
-        self.queue_write(WriteKey::Sync, midi::get_system_state_for(self.channel()))
+        self.ask_state(
+            WriteKey::Sync,
+            midi::get_system_state_for(self.channel()),
+            None,
+        )
+    }
+
+    fn ask_state(
+        &self,
+        key: WriteKey,
+        bytes: Vec<u8>,
+        scene: Option<u32>,
+    ) -> anyhow::Result<()> {
+        // The answer must not arrive before the question is counted.
+        let mut library = self.library.lock().unwrap();
+        self.queue_write(key, bytes)
+            .map(|replaced| library.state_asked(replaced, scene))
     }
 
     /// Stop the meters and close the link normally.
@@ -403,7 +433,7 @@ async fn writer_task(
                     next_keepalive = tokio::time::Instant::now() + KEEPALIVE_EVERY;
                 }
                 _ = outbound.ready.notified() => {
-                    while let Some((_key, bytes)) = outbound.take() {
+                    while let Some(bytes) = outbound.take() {
                         if !send_bytes(&mut sink, &bytes, &traffic).await {
                             break 'write;
                         }
@@ -557,12 +587,15 @@ async fn reader_task(
                                         continue;
                                     }
                                     let slot = u32::from(program) + 1;
-                                    let ours = library.lock().unwrap().scene_recalled(slot);
+                                    let mut library = library.lock().unwrap();
+                                    let ours = library.scene_recalled(slot);
                                     if !ours && ready.load(Ordering::Acquire) {
                                         outbound.clear_writes();
                                         let channel = session.channel.load(Ordering::Acquire);
                                         let request = midi::get_system_state_for(channel);
-                                        outbound.queue(WriteKey::Sync, request);
+                                        let replaced =
+                                            outbound.queue(WriteKey::Sync, request);
+                                        library.state_asked(replaced, None);
                                     }
                                 }
                                 _ => {}

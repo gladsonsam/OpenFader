@@ -20,8 +20,11 @@ fn scene_name(slot: u32) -> String {
 pub(crate) struct Library {
     /// Last scene that was recalled. Unknown until the mixer or the app does.
     pub current: Option<u32>,
-    /// Scene that the app sent and that nothing was heard of yet.
-    pub asked: Option<u32>,
+    /// Scene that the app sent and that nothing was heard of yet, with the
+    /// number of answers up to its own.
+    asked: Option<(u32, u32)>,
+    /// Questions about the whole state without an answer yet.
+    unanswered: u32,
     /// How often a scene was recalled.
     pub loaded: u64,
     /// Changes with everything that the app shows.
@@ -36,15 +39,31 @@ impl Library {
         self.current = Some(slot);
         self.loaded += 1;
         self.revision += 1;
-        self.asked.take() == Some(slot)
+        self.asked.take().is_some_and(|(asked, _)| asked == slot)
+    }
+
+    /// Count a question about the whole state, unless it took the place of one
+    /// that was never sent. The mixer ends every answer with the same mark.
+    pub(crate) fn state_asked(&mut self, replaced: bool, scene: Option<u32>) {
+        if !replaced {
+            self.unanswered += 1;
+        }
+        if let Some(slot) = scene {
+            self.asked = Some((slot, self.unanswered));
+        }
     }
 
     /// A mixer that stays silent about our recall has done it when it answers
     /// the question that was sent after it.
     pub(crate) fn sync_finished(&mut self) {
         self.synced += 1;
-        if let Some(slot) = self.asked {
-            self.scene_recalled(slot);
+        self.unanswered = self.unanswered.saturating_sub(1);
+        if let Some((slot, answers)) = &mut self.asked {
+            *answers = answers.saturating_sub(1);
+            if *answers == 0 {
+                let slot = *slot;
+                self.scene_recalled(slot);
+            }
         }
     }
 }
