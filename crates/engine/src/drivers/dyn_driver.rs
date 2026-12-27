@@ -1153,6 +1153,11 @@ pub trait DynDriver: Send + Sync {
     }
     /// Sparse solo snapshot, preserving the legacy bank for other drivers.
     async fn solo_states(&self, channels: usize) -> anyhow::Result<Vec<(StripId, bool)>> {
+        if let Some(known) = self.solo_bulk() {
+            let mut known: Vec<_> = known.into_iter().collect();
+            known.sort_unstable();
+            return Ok(known.into_iter().map(|(ch, on)| (StripId(ch), on)).collect());
+        }
         Ok(self
             .solo_bank(channels)
             .await?

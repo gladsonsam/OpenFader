@@ -161,7 +161,6 @@ impl_dyn_driver!(openfader_proto_qu::QuDriver {
     fn essentials_extra_ids(&self, _kind: StripKind) -> &'static [&'static str] { &["solo"] }
     fn solo_bulk(&self) -> Option<std::collections::HashMap<u16, bool>> { self.solos() }
     fn live_solo_bank(&self) -> bool { true }
-    fn clear_solo_scope(&self) -> Option<&'static str> { Some("advertised") }
     async fn clear_solo(&self) -> anyhow::Result<()> { self.clear_solos() }
 
     // ---- Meters ----

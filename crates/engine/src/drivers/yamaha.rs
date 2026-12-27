@@ -106,9 +106,6 @@ impl_dyn_driver!(openfader_proto_yamaha::YamahaDriver {
     }
     fn solo_bulk(&self) -> Option<std::collections::HashMap<u16, bool>> { self.solos() }
     fn live_solo_bank(&self) -> bool { self.solo_supported() }
-    fn clear_solo_scope(&self) -> Option<&'static str> {
-        self.solo_supported().then_some("advertised")
-    }
     async fn clear_solo(&self) -> anyhow::Result<()> { self.clear_solos() }
 
     // ---- Meters ----
