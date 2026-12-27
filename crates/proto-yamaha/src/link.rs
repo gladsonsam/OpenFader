@@ -751,7 +751,7 @@ impl Live {
     }
 
     pub(crate) fn request_scene_currents(&self) -> anyhow::Result<()> {
-        for name in self.facts.scene_names {
+        for &name in self.facts.scene_names {
             let bytes = format!("sscurrent_ex {name}\n").into_bytes();
             self.queue(Pending::SceneCurrent { name }, bytes)?;
         }

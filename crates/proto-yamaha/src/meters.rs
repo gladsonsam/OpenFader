@@ -358,12 +358,16 @@ impl Meters {
             let before_ok = part.is_some_and(|part| available(part, before_pickoff, facts));
             let after_ok = part.is_some_and(|part| available(part, Pickoff::PostOn, facts));
             for index in 0..family.count(facts) {
-                let before = before_ok
-                    .then(|| strip_raw(&inner, facts, family, index, before_pickoff))
-                    .flatten();
-                let after = after_ok
-                    .then(|| strip_raw(&inner, facts, family, index, Pickoff::PostOn))
-                    .flatten();
+                let before = if before_ok {
+                    strip_raw(&inner, facts, family, index, before_pickoff)
+                } else {
+                    None
+                };
+                let after = if after_ok {
+                    strip_raw(&inner, facts, family, index, Pickoff::PostOn)
+                } else {
+                    None
+                };
                 out.push(Tap {
                     before: before.map_or(0.0, amplitude),
                     after: after.map_or(0.0, amplitude),
