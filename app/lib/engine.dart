@@ -1260,6 +1260,10 @@ class EngineState {
   /// How many effect slots the mixer has.
   int fxSlotCount = 0;
 
+  /// Some mixers tell their effects as controls and have no slot list.
+  bool get fxAsControls => destinationControls.any(
+      (control) => control.surface == 'fx' && control.id == 'algorithm');
+
   /// A host from before it told its version. It has no optional functions.
   bool _oldHost = false;
 

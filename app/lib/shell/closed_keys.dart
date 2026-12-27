@@ -13,7 +13,7 @@ Set<BarItem>? closedKeys(MixerController mixer, Set<String> blocked) {
     return null;
   }
   return {
-    if (engine.fx.isEmpty && engine.fxSlotCount == 0 ||
+    if (engine.fx.isEmpty && engine.fxSlotCount == 0 && !engine.fxAsControls ||
         policy?.allowMain == false)
       BarItem.effects,
     if (engine.routingCaps['supported'] == false ||

@@ -289,7 +289,7 @@ class _PageWindowShellState extends State<PageWindowShell>
       onEditLayout: _mixer.edit.begin,
       onEditKey: _mixer.edit.beginAtKey,
       unavailable: {
-        if (known && engine.fx.isEmpty)
+        if (known && engine.fx.isEmpty && !engine.fxAsControls)
           BarItem.effects: 'The effects are not read yet.',
       },
       absent: {

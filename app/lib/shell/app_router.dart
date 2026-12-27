@@ -3968,7 +3968,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             BarItem.mixTools,
           ])
             item: 'Connect a mixer first.',
-        if (known && engine.fx.isEmpty)
+        if (known && engine.fx.isEmpty && !engine.fxAsControls)
           BarItem.effects: 'The effects are not read yet.',
         if (known && _talkback == null)
           BarItem.talkback: 'The talkback is not read yet.',

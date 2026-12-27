@@ -286,9 +286,7 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
   bool get stateControlsSupported =>
       _globalAccessAllowed && engine.fxStateControls;
 
-  bool get _nativeRack => engine.destinationControls.any(
-    (control) => control.surface == 'fx' && control.id == 'algorithm',
-  );
+  bool get _nativeRack => engine.fxAsControls;
 
   @override
   List<DestinationControlVm> get destinationControls {
