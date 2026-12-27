@@ -59,6 +59,10 @@ abstract class OutputProcessingStore extends ChangeNotifier
   void cancelOutputPresetRecall();
   Map<String, String> get outputTargets;
   ValueListenable<OutputMeterVm> outputMeterFor(String target);
+
+  /// The summed EQ curve of an output in dB, on the frequencies of the channel
+  /// EQ graph. Null when the mixer does not tell enough to draw it.
+  List<double>? outputEqResponse(String target);
   List<DestinationControlVm> get outputProcessingControls;
   String? get outputProcessingTarget;
   OutputEqSelector? get outputEqSelector;

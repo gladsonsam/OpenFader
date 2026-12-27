@@ -5,16 +5,18 @@ import 'package:material_ui/material_ui.dart';
 import '../core/destination_controls.dart';
 import '../ui/console.dart';
 
-/// Plots reported engineering values. PEQ shows band positions rather than
-/// inventing a response curve from opaque provider filter-shape enums. It fills
-/// the place it is given.
+/// Plots reported engineering values. PEQ shows band positions, and a response
+/// curve only where the store knows the filter shapes. It fills the place it is
+/// given.
 class OutputProcessingGraph extends StatelessWidget {
   final List<DestinationControlVm> controls;
   final String surface;
+  final List<double>? response;
   const OutputProcessingGraph({
     super.key,
     required this.controls,
     required this.surface,
+    this.response,
   });
   @override
   Widget build(BuildContext context) {
@@ -22,7 +24,7 @@ class OutputProcessingGraph extends StatelessWidget {
     final graph = _GraphData.from(controls, surface);
     if (graph == null) return const SizedBox.shrink();
     return CustomPaint(
-      painter: _GraphPainter(graph, palette.display),
+      painter: _GraphPainter(graph, palette.display, response),
       child: const SizedBox.expand(),
     );
   }
@@ -165,7 +167,8 @@ class _GraphData {
 class _GraphPainter extends CustomPainter {
   final _GraphData graph;
   final ConsolePalette palette;
-  _GraphPainter(this.graph, this.palette);
+  final List<double>? response;
+  _GraphPainter(this.graph, this.palette, this.response);
   @override
   void paint(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
@@ -195,6 +198,15 @@ class _GraphPainter extends CustomPainter {
     if (graph.surface == 'output_peq') {
       final logMin = math.log(graph.xMin);
       final logSpan = math.log(graph.xMax) - logMin;
+      if (response case final curve?) {
+        final path = Path();
+        for (var i = 0; i < curve.length; i++) {
+          final x = size.width * i / (curve.length - 1);
+          final y = linearY(curve[i]);
+          i == 0 ? path.moveTo(x, y) : path.lineTo(x, y);
+        }
+        canvas.drawPath(path, ink);
+      }
       for (final band in graph.bands) {
         final point = Offset(
           size.width * ((math.log(band.x) - logMin) / logSpan).clamp(0, 1),
@@ -248,5 +260,7 @@ class _GraphPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _GraphPainter oldDelegate) =>
-      oldDelegate.palette != palette || oldDelegate.graph != graph;
+      oldDelegate.palette != palette ||
+      oldDelegate.graph != graph ||
+      oldDelegate.response != response;
 }

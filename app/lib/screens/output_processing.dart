@@ -551,7 +551,13 @@ class _OutputProcessingPageState extends State<OutputProcessingPage> {
           : null,
       more: more,
       graph: OutputProcessingGraph.draws(controls, surface)
-          ? OutputProcessingGraph(controls: controls, surface: surface)
+          ? OutputProcessingGraph(
+              controls: controls,
+              surface: surface,
+              response: surface == 'output_peq' && target != null
+                  ? store.outputEqResponse(target)
+                  : null,
+            )
           : null,
       panels: [
         if (reductionBelow && target != null)

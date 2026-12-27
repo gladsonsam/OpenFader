@@ -832,6 +832,7 @@ mixin _AppStoreChannel on _AppStoreContext {
   }
 
   List<double>? eqPreviewFor(int channel) {
+    if (channel < 0) return outputEqResponse(masterProcessingTarget);
     final eq = _eqPreviewVm(channel);
     return eq == null ? null : eqResponseDb(eq);
   }
@@ -855,68 +856,18 @@ mixin _AppStoreChannel on _AppStoreContext {
     ];
   }
 
-  /// The EQ of the main output, of a mixer that gives it no strip.
-  ChannelEqVm? _mainEqPreviewVm() {
-    final rows = {
-      for (final control in engine.destinationControls)
-        if (control.target == masterProcessingTarget &&
-            control.surface == 'output_peq')
-          control.id: control,
-    };
-    final policy = mixerProviderPolicy(engine.driver);
-    double? number(String id) => rows[id]?.value;
-    final on = number('eq_on');
-    if (on == null) return null;
-    final bands = <EqBandVm>[];
-    for (var b = 1; on != 0 && rows.containsKey('eq${b}_freq'); b++) {
-      final shape = rows.containsKey('eq${b}_type')
-          ? EqFilterShape.fromValue(
-              policy.eqPresentationType(number('eq${b}_type')?.toInt()))
-          : policy.fixedOutputEqShape;
-      final f = number('eq${b}_freq');
-      final g = number('eq${b}_gain');
-      final q = number('eq${b}_q');
-      if (shape?.hasResponseModel(
-                  cutModel: policy.cutModel, bellModel: _eqBellModel) !=
-              true ||
-          f == null ||
-          f <= 0 ||
-          g == null ||
-          q == null ||
-          q <= 0) {
-        return null;
-      }
-      bands.add(EqBandVm(
-          band: b,
-          name: '',
-          on: true,
-          f: f,
-          g: g,
-          q: q,
-          type: shape!.value,
-          cutModel: policy.cutModel,
-          bellModel: _eqBellModel,
-          shelfModel: policy.shelfModel,
-          shelfUsesQ: policy.shelfUsesQ));
-    }
-    final hpfOn = (number('hpf_on') ?? 0) != 0;
-    final hpfF = number('hpf_freq');
-    final slope = rows['hpf_slope'];
-    final label = slope?.choices
-        .where((choice) => choice.value == slope.value)
-        .firstOrNull
-        ?.label;
-    if (hpfOn && (hpfF == null || hpfF <= 0)) return null;
-    return ChannelEqVm(
-        on: on != 0 || hpfOn,
-        hpfOn: hpfOn,
-        hpfF: hpfF ?? 80,
-        hpfSlope: int.tryParse(label?.split(' ').first ?? '') ?? 12,
-        bands: bands);
-  }
+  @override
+  List<double>? outputEqResponse(String target) =>
+      _outputEq(target)?.response;
+
+  ({ChannelEqVm eq, List<double> response})? _outputEq(String target) =>
+      outputEq(
+          engine.destinationControls.where((c) => c.target == target),
+          mixerProviderPolicy(engine.driver));
 
   ChannelEqVm? _eqPreviewVm(int channel) {
-    if (channel < 0) return _mainEqPreviewVm();
+    // -1 stands for a main output that has no strip.
+    if (channel < 0) return _outputEq(masterProcessingTarget)?.eq;
     Object? value(String leaf) =>
         ps.optimisticValue(_maps, channel, _providerLeaf(engine, leaf));
     double? number(String leaf) {

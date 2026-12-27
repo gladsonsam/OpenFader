@@ -44,6 +44,7 @@ import '../settings/mix_draft_storage.dart';
 import '../core/channel_views.dart';
 import '../core/mixer_provider_policy.dart';
 import '../core/model_names.dart';
+import '../core/output_eq.dart';
 import '../core/output_processing.dart';
 import '../core/output_meters.dart';
 import '../core/output_presets.dart';
