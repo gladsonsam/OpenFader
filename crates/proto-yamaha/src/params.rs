@@ -637,6 +637,8 @@ static PARTS: &[&[Row]] = &[
     crate::sends::DM3_MIX,
     crate::sends::DM3_FX,
     crate::sends::DM3_MTRX,
+    crate::sends::DM7_MIX,
+    crate::sends::DM7_MTRX,
     crate::sends::CLQL_MIX,
     crate::sends::CL_MIX,
     crate::sends::CL_MTRX,

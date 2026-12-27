@@ -26,6 +26,8 @@ const MTRX_DM3_SOURCES: &[Family] = &[
     Family::FxRet,
     Family::Bus,
 ];
+const DM7_MIX_SOURCES: &[Family] = &[Family::Ch];
+const DM7_MTRX_SOURCES: &[Family] = &[Family::Ch, Family::Bus, Family::Sub];
 const PAN_TF_FAMILY: &[Family] = &[Family::Ch];
 
 macro_rules! level_on_tap {
@@ -201,6 +203,80 @@ pub static DM3_MTRX: &[Row] = level_on_tap!(
     10 => YPositions::One(1),
 );
 
+/// DM7 sends 1-48 to the mixes.
+pub static DM7_MIX: &[Row] = level_on_tap!(
+    "ToMix",
+    DM7_MIX_SOURCES,
+    models::DM7_MODELS,
+    1 => YPositions::One(0),
+    2 => YPositions::One(1),
+    3 => YPositions::One(2),
+    4 => YPositions::One(3),
+    5 => YPositions::One(4),
+    6 => YPositions::One(5),
+    7 => YPositions::One(6),
+    8 => YPositions::One(7),
+    9 => YPositions::One(8),
+    10 => YPositions::One(9),
+    11 => YPositions::One(10),
+    12 => YPositions::One(11),
+    13 => YPositions::One(12),
+    14 => YPositions::One(13),
+    15 => YPositions::One(14),
+    16 => YPositions::One(15),
+    17 => YPositions::One(16),
+    18 => YPositions::One(17),
+    19 => YPositions::One(18),
+    20 => YPositions::One(19),
+    21 => YPositions::One(20),
+    22 => YPositions::One(21),
+    23 => YPositions::One(22),
+    24 => YPositions::One(23),
+    25 => YPositions::One(24),
+    26 => YPositions::One(25),
+    27 => YPositions::One(26),
+    28 => YPositions::One(27),
+    29 => YPositions::One(28),
+    30 => YPositions::One(29),
+    31 => YPositions::One(30),
+    32 => YPositions::One(31),
+    33 => YPositions::One(32),
+    34 => YPositions::One(33),
+    35 => YPositions::One(34),
+    36 => YPositions::One(35),
+    37 => YPositions::One(36),
+    38 => YPositions::One(37),
+    39 => YPositions::One(38),
+    40 => YPositions::One(39),
+    41 => YPositions::One(40),
+    42 => YPositions::One(41),
+    43 => YPositions::One(42),
+    44 => YPositions::One(43),
+    45 => YPositions::One(44),
+    46 => YPositions::One(45),
+    47 => YPositions::One(46),
+    48 => YPositions::One(47),
+);
+
+/// DM7 sends 49-60 from the inputs, mixes and Stereo B to the matrices.
+pub static DM7_MTRX: &[Row] = level_on_tap!(
+    "ToMtrx",
+    DM7_MTRX_SOURCES,
+    models::DM7_MODELS,
+    49 => YPositions::One(0),
+    50 => YPositions::One(1),
+    51 => YPositions::One(2),
+    52 => YPositions::One(3),
+    53 => YPositions::One(4),
+    54 => YPositions::One(5),
+    55 => YPositions::One(6),
+    56 => YPositions::One(7),
+    57 => YPositions::One(8),
+    58 => YPositions::One(9),
+    59 => YPositions::One(10),
+    60 => YPositions::One(11),
+);
+
 /// CL and QL sends 1-16 to the mixes.
 pub static CLQL_MIX: &[Row] = level_on_tap!(
     "ToMix",
@@ -341,12 +417,26 @@ static QL_EXTRA_PRESENTATIONS: &[ParamPresentation] = &[
     tap("send24_tap"),
 ];
 
+macro_rules! taps {
+    ($($send:literal),+ $(,)?) => {
+        &[$(tap(concat!("send", $send, "_tap"))),+]
+    };
+}
+
+static DM7_EXTRA_PRESENTATIONS: &[ParamPresentation] = taps!(
+    17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34,
+    35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52,
+    53, 54, 55, 56, 57, 58, 59, 60,
+);
+
 pub fn extra_presentations(facts: &ModelFacts) -> &'static [ParamPresentation] {
     let bit = facts.model.bit();
     if bit & models::CL_MODELS != 0 {
         CL_EXTRA_PRESENTATIONS
     } else if bit & models::QL_MODELS != 0 {
         QL_EXTRA_PRESENTATIONS
+    } else if bit & models::DM7_MODELS != 0 {
+        DM7_EXTRA_PRESENTATIONS
     } else {
         &[]
     }
@@ -463,11 +553,30 @@ static QL_MTRX_DEFS: &[ParamDef] = defs_tap!(
     17, 18, 19, 20, 21, 22, 23, 24,
 );
 
+const DM7_MIX_SCOPES: &[StripKind] = &[StripKind::In];
+const DM7_MTRX_SCOPES: &[StripKind] = &[
+    StripKind::In,
+    StripKind::Bus,
+    StripKind::Custom("sub"),
+];
+
+static DM7_MIX_DEFS: &[ParamDef] = defs_tap!(
+    DM7_MIX_SCOPES;
+    17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34,
+    35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48,
+);
+
+static DM7_MTRX_DEFS: &[ParamDef] = defs_tap!(
+    DM7_MTRX_SCOPES;
+    49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60,
+);
+
 /// Definitions the shared catalogue does not carry.
 pub fn defs(facts: &ModelFacts) -> &'static [ParamDef] {
     use std::sync::OnceLock;
     static CL_DEFS: OnceLock<Vec<ParamDef>> = OnceLock::new();
     static QL_DEFS: OnceLock<Vec<ParamDef>> = OnceLock::new();
+    static DM7_DEFS: OnceLock<Vec<ParamDef>> = OnceLock::new();
     let bit = facts.model.bit();
     if bit & models::TF_MODELS != 0 {
         DEFS
@@ -482,6 +591,14 @@ pub fn defs(facts: &ModelFacts) -> &'static [ParamDef] {
     } else if bit & models::QL_MODELS != 0 {
         QL_DEFS
             .get_or_init(|| QL_MTRX_DEFS.to_vec())
+            .as_slice()
+    } else if bit & models::DM7_MODELS != 0 {
+        DM7_DEFS
+            .get_or_init(|| {
+                let mut defs = DM7_MIX_DEFS.to_vec();
+                defs.extend_from_slice(DM7_MTRX_DEFS);
+                defs
+            })
             .as_slice()
     } else {
         &[]
