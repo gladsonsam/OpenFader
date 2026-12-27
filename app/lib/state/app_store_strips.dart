@@ -42,6 +42,7 @@ abstract interface class _AppStoreStripsContract {
   bool _writeNativeInput(int ch, String field, Object value);
   void _syncSendParamNotes();
   void _noteEq(int ch, String field);
+  void _noteMainEq();
   String _mainMixName(String target);
 }
 
@@ -111,6 +112,16 @@ mixin _AppStoreStrips on _AppStoreContext {
   @override
   ValueListenable<int> eqChangesOf(int ch) =>
       _eqNotes.putIfAbsent(ch, () => ValueNotifier(0));
+  Object? _mainEqSeen;
+
+  /// The EQ of a main output without a strip has no edits of its own to count.
+  @override
+  void _noteMainEq() {
+    if (identical(_mainEqSeen, engine.destinationControls)) return;
+    _mainEqSeen = engine.destinationControls;
+    _eqNotes[-1]?.value++;
+  }
+
   @override
   int eqBandRevision(int band) => _eqRevisions[(_channel, band)] ?? 0;
   @override

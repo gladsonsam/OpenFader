@@ -50,8 +50,6 @@ mixin _AppStoreMeters on _AppStoreContext {
   final Map<String, MeterNote<OutputMeterVm>> _outputMeters = {};
   final _reductions = <int, MeterNote<MeterReduction?>>{};
 
-  Object? _mainEqSeen;
-
   MeterReduction? _reduction(int ch) {
     if (!engine.connected) return null;
     // A main output without a strip reports with the meters of the outputs.
@@ -97,11 +95,7 @@ mixin _AppStoreMeters on _AppStoreContext {
   @override
   void _syncMeters(double nowMs) {
     engine.expireMeterSamples();
-    // The EQ of a main output without a strip has no edits of its own to count.
-    if (!identical(_mainEqSeen, engine.destinationControls)) {
-      _mainEqSeen = engine.destinationControls;
-      _eqNotes[-1]?.value++;
-    }
+    _noteMainEq();
     for (final entry in _reductions.entries) {
       entry.value.value = _reduction(entry.key);
     }
