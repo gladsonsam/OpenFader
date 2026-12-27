@@ -346,7 +346,16 @@ impl Engine {
             .await?
         {
             Some(v) => (v, Some("verified".to_string())),
-            None => (written, Some("accepted".to_string())),
+            None => {
+                // A confirmed value reaches the main by itself.
+                if self.master_strip(0, "_main_fader") == Some(ch) {
+                    out.push(Event::Main {
+                        fader: written.as_f64().map(|v| v as f32),
+                        muted: written.as_bool(),
+                    });
+                }
+                (written, Some("accepted".to_string()))
+            }
         };
         out.push(Event::Param {
             ch,

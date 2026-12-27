@@ -452,6 +452,16 @@ impl Engine {
             let values = cache.get(&ch);
             let pair = values
                 .and_then(|v| Some((v.get("fader")?.as_f64()? as f32, v.get("mute")?.as_bool()?)));
+            // After an unconfirmed write the other value of the main is unknown.
+            if changed && pair.is_none() && master.is_none()
+                && self.master_strip(0, "_main_fader") == Some(ch)
+            {
+                let known = |id: &str| values.and_then(|v| v.get(id));
+                self.broadcast(Event::Main {
+                    fader: known("fader").and_then(|v| v.as_f64()).map(|v| v as f32),
+                    muted: known("mute").and_then(|v| v.as_bool()),
+                });
+            }
             // A master may recover one field at a time. Replay the partial
             // reading, too, for an attach racing the recovery barrier.
             if let Some(event) = master {

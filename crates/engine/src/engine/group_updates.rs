@@ -327,23 +327,42 @@ impl Engine {
         Some((index, field))
     }
 
+    /// The strip that a master command writes on a mixer whose masters are
+    /// strips. Its known value is out of date after the command.
+    fn written_strip(&self, index: u16, field: &str) -> Option<(u16, &'static str)> {
+        let own = ["fader", "mute"]
+            .into_iter()
+            .find(|own| field.starts_with('_') && field.ends_with(own))?;
+        Some((self.master_strip(index, field)?, own))
+    }
+
     /// A read that was sent before this moment may still show the value from
     /// before a write. The control would jump back until the next read.
     pub(super) fn ignore_reads_before(&self, index: u16, field: &str, at: Instant) {
+        let written = self.written_strip(index, field);
         let mut sync = self.sync_state.lock().unwrap();
-        let strip = sync.master_recovery.as_ref().and_then(|m| m.canonical(index, field));
+        let strip = sync
+            .master_recovery
+            .as_ref()
+            .and_then(|m| m.canonical(index, field))
+            .or(written);
         let (index, field) = strip.unwrap_or((index, field));
         let since = sync.unconfirmed.entry((index, field.to_string())).or_insert(at);
         *since = at.max(*since);
     }
 
     pub(super) fn retire_group_observation(&self, index: u16, field: &str, started: Instant) {
+        let written = self.written_strip(index, field);
         let mut sync = self.sync_state.lock().unwrap();
         self.refresh_group_mutes(index, field, true);
         // Recovery coalesces a typed master with its canonical strip.
         // Retire that same observation so attach cannot replay a pre-write
         // fader or mute after a fresh command.
-        let strip = sync.master_recovery.as_ref().and_then(|m| m.canonical(index, field));
+        let strip = sync
+            .master_recovery
+            .as_ref()
+            .and_then(|m| m.canonical(index, field))
+            .or(written);
         let (index, field) = strip.unwrap_or((index, field));
         let key = (index, field.to_string());
         if sync.received.get(&key).is_some_and(|(at, _)| *at > started) {
