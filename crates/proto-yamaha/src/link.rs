@@ -1,0 +1,1231 @@
+//! TCP link, state store, sync, heartbeats, end detection and identification.
+
+use crate::models::{self, ModelFacts};
+use crate::params::{self, State, SyncPart};
+use crate::wire::{self, Incoming, Lines, WireValue};
+use crate::YamahaDriver;
+use anyhow::{anyhow, bail};
+use openfader_core::{MixerIdentity, MixerInfo, ParamUpdate};
+use openfader_transport::discovery::DiscoveredDevice;
+use openfader_transport::read_only::{Access, Traffic};
+use std::collections::VecDeque;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::net::TcpStream;
+use tokio::sync::{broadcast, watch, Notify};
+use tokio::task::JoinHandle;
+
+/// Control port of the Yamaha text protocol.
+pub const PORT: u16 = 49280;
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const SEND_LIMIT: Duration = Duration::from_secs(3);
+const INFO_LIMIT: Duration = Duration::from_secs(5);
+const PROBE_LIMIT: Duration = Duration::from_secs(5);
+const SYNC_LIMIT: Duration = Duration::from_secs(10);
+const HEALTH_SILENCE: Duration = Duration::from_secs(15);
+const IDLE_LINE_EVERY: Duration = Duration::from_secs(5);
+const HEARTBEAT_EVERY: Duration = Duration::from_secs(10);
+const IDENTITY_WAIT: Duration = Duration::from_secs(2);
+const START_ATTEMPTS: u32 = 10;
+const START_RETRY: Duration = Duration::from_secs(1);
+const MAX_UNANSWERED: usize = 16;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct StateKey {
+    pub address: &'static str,
+    pub x: u16,
+    pub y: u16,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InfoField {
+    ProductName,
+    Version,
+    DeviceName,
+}
+
+impl InfoField {
+    fn index(self) -> usize {
+        match self {
+            InfoField::ProductName => 0,
+            InfoField::Version => 1,
+            InfoField::DeviceName => 2,
+        }
+    }
+
+    fn command(self) -> &'static str {
+        match self {
+            InfoField::ProductName => "productname",
+            InfoField::Version => "version",
+            InfoField::DeviceName => "devicename",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ProbeField {
+    Dca,
+    Input40,
+    Gain,
+    Matrices,
+}
+
+impl ProbeField {
+    fn index(self) -> usize {
+        match self {
+            ProbeField::Dca => 0,
+            ProbeField::Input40 => 1,
+            ProbeField::Gain => 2,
+            ProbeField::Matrices => 3,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+enum Pending {
+    Get {
+        key: StateKey,
+        initial: bool,
+    },
+    Set {
+        key: StateKey,
+        sent: WireValue,
+    },
+    Info(InfoField),
+    Probe(ProbeField),
+    RunMode,
+}
+
+impl Pending {
+    fn key(&self) -> Option<StateKey> {
+        match self {
+            Pending::Get { key, .. } | Pending::Set { key, .. } => Some(*key),
+            _ => None,
+        }
+    }
+
+    fn is_get(&self) -> bool {
+        matches!(self, Pending::Get { .. })
+    }
+
+    fn read_only_allowed(&self) -> bool {
+        !matches!(self, Pending::Set { .. })
+    }
+}
+
+struct Queued {
+    pending: Pending,
+    bytes: Vec<u8>,
+}
+
+#[derive(Default)]
+struct OutboundInner {
+    pending: VecDeque<Queued>,
+    outstanding: VecDeque<Pending>,
+}
+
+struct Outbound {
+    inner: Mutex<OutboundInner>,
+    ready: Notify,
+}
+
+impl Default for Outbound {
+    fn default() -> Self {
+        Self {
+            inner: Mutex::new(OutboundInner::default()),
+            ready: Notify::new(),
+        }
+    }
+}
+
+impl Outbound {
+    fn queue_command(&self, pending: Pending, bytes: Vec<u8>) {
+        self.inner
+            .lock()
+            .unwrap()
+            .pending
+            .push_back(Queued { pending, bytes });
+        self.ready.notify_one();
+    }
+
+    fn queue_get(&self, key: StateKey, initial: bool, bytes: Vec<u8>) -> bool {
+        let mut inner = self.inner.lock().unwrap();
+        if inner
+            .pending
+            .iter()
+            .any(|queued| queued.pending.key() == Some(key))
+        {
+            return false;
+        }
+        inner.pending.push_back(Queued {
+            pending: Pending::Get { key, initial },
+            bytes,
+        });
+        drop(inner);
+        self.ready.notify_one();
+        true
+    }
+
+    fn queue_set(&self, key: StateKey, sent: WireValue, bytes: Vec<u8>) -> bool {
+        let mut inner = self.inner.lock().unwrap();
+        if let Some(index) = inner
+            .pending
+            .iter()
+            .position(|queued| queued.pending.key() == Some(key))
+        {
+            inner.pending[index] = Queued {
+                pending: Pending::Set { key, sent },
+                bytes,
+            };
+            drop(inner);
+            self.ready.notify_one();
+            return true;
+        }
+        let position = inner
+            .pending
+            .iter()
+            .position(|queued| queued.pending.is_get())
+            .unwrap_or(inner.pending.len());
+        inner.pending.insert(
+            position,
+            Queued {
+                pending: Pending::Set { key, sent },
+                bytes,
+            },
+        );
+        drop(inner);
+        self.ready.notify_one();
+        false
+    }
+
+    fn next_to_send(&self) -> Option<Vec<u8>> {
+        let mut inner = self.inner.lock().unwrap();
+        if inner.outstanding.len() >= MAX_UNANSWERED || inner.pending.is_empty() {
+            return None;
+        }
+        let queued = inner.pending.pop_front()?;
+        inner.outstanding.push_back(queued.pending);
+        Some(queued.bytes)
+    }
+
+    fn take_heartbeat(&self, pending: Pending) -> bool {
+        let mut inner = self.inner.lock().unwrap();
+        if inner.outstanding.len() >= MAX_UNANSWERED {
+            return false;
+        }
+        inner.outstanding.push_back(pending);
+        true
+    }
+
+    fn pop_outstanding(&self) -> Option<Pending> {
+        self.inner.lock().unwrap().outstanding.pop_front()
+    }
+
+    fn clear(&self) {
+        let mut inner = self.inner.lock().unwrap();
+        inner.pending.clear();
+        inner.outstanding.clear();
+    }
+}
+
+struct Progress {
+    info_done: [bool; 3],
+    productname: Option<String>,
+    version: Option<String>,
+    probes: [Option<bool>; 4],
+    initial_pending: usize,
+    facts: Option<ModelFacts>,
+}
+
+impl Default for Progress {
+    fn default() -> Self {
+        Self {
+            info_done: [false; 3],
+            productname: None,
+            version: None,
+            probes: [None; 4],
+            initial_pending: 0,
+            facts: None,
+        }
+    }
+}
+
+pub(crate) struct Live {
+    pub(crate) facts: ModelFacts,
+    pub(crate) info: MixerInfo,
+    pub(crate) addr: String,
+    store: Arc<Mutex<State>>,
+    progress: Arc<Mutex<Progress>>,
+    last_received: Arc<Mutex<Instant>>,
+    ended: Arc<AtomicBool>,
+    outbound: Arc<Outbound>,
+    read_task: JoinHandle<()>,
+    write_task: Option<JoinHandle<()>>,
+    stop: watch::Sender<bool>,
+    traffic: Arc<Traffic>,
+    access: Access,
+    hold: Arc<AtomicBool>,
+    ready: Arc<AtomicBool>,
+}
+
+impl Drop for Live {
+    fn drop(&mut self) {
+        let _ = self.stop.send(true);
+        self.read_task.abort();
+        if let Some(task) = self.write_task.take() {
+            task.abort();
+        }
+    }
+}
+
+impl Live {
+    pub(crate) async fn open(
+        addr: &str,
+        access: Access,
+        hold: Arc<AtomicBool>,
+        updates: broadcast::Sender<ParamUpdate>,
+    ) -> anyhow::Result<Self> {
+        let authority = normalize_addr(addr)?;
+        let stream = match tokio::time::timeout(
+            CONNECT_TIMEOUT,
+            TcpStream::connect(&authority),
+        )
+        .await
+        {
+            Ok(Ok(stream)) => stream,
+            Ok(Err(error)) => bail!("yamaha: cannot connect to {authority}: {error}"),
+            Err(_) => bail!("yamaha: no answer from {authority}"),
+        };
+        let (mut read_half, mut write_half) = stream.into_split();
+        let traffic = Arc::new(Traffic::default());
+        let carry = handshake(&mut write_half, &mut read_half, &traffic).await?;
+        let store = Arc::new(Mutex::new(State::default()));
+        let progress = Arc::new(Mutex::new(Progress::default()));
+        let last_received = Arc::new(Mutex::new(Instant::now()));
+        let ended = Arc::new(AtomicBool::new(false));
+        let outbound = Arc::new(Outbound::default());
+        let ready = Arc::new(AtomicBool::new(false));
+        let (stop_tx, stop_rx) = watch::channel(false);
+        let write_task = tokio::spawn(writer_task(
+            write_half,
+            outbound.clone(),
+            ended.clone(),
+            stop_rx.clone(),
+            stop_tx.clone(),
+            traffic.clone(),
+        ));
+        let read_task = tokio::spawn(reader_task(
+            read_half,
+            store.clone(),
+            progress.clone(),
+            last_received.clone(),
+            ended.clone(),
+            updates,
+            ready.clone(),
+            stop_rx,
+            stop_tx.clone(),
+            outbound.clone(),
+            carry,
+        ));
+        let mut live = Live {
+            facts: *models::offline(),
+            info: MixerInfo {
+                name: models::display_name(models::offline().name),
+                model: models::offline().name.to_string(),
+                firmware: String::new(),
+                addr: authority.clone(),
+            },
+            addr: authority,
+            store,
+            progress,
+            last_received,
+            ended,
+            outbound,
+            read_task,
+            write_task: Some(write_task),
+            stop: stop_tx,
+            traffic,
+            access,
+            hold,
+            ready,
+        };
+        live.bootstrap().await?;
+        Ok(live)
+    }
+
+    async fn bootstrap(&mut self) -> anyhow::Result<()> {
+        for field in [
+            InfoField::ProductName,
+            InfoField::Version,
+            InfoField::DeviceName,
+        ] {
+            let bytes = wire::devinfo(field.command()).into_bytes();
+            self.queue_command(Pending::Info(field), bytes)?;
+        }
+        self.wait_info(Instant::now() + INFO_LIMIT).await?;
+        let productname = self
+            .progress
+            .lock()
+            .unwrap()
+            .productname
+            .clone()
+            .unwrap_or_default();
+        let mut facts = if let Some(facts) = models::identify(&productname) {
+            *facts
+        } else {
+            self.probe_fallback(&productname).await?
+        };
+        let has_matrices = self
+            .probe(
+                ProbeField::Matrices,
+                "MIXER:Current/Mtrx/Fader/On",
+                0,
+                0,
+            )
+            .await?;
+        if !has_matrices {
+            facts.matrices = 0;
+        }
+        {
+            let mut progress = self.progress.lock().unwrap();
+            progress.facts = Some(facts);
+        }
+        let requests = params::sync_requests(&facts, SyncPart::Ready);
+        self.progress.lock().unwrap().initial_pending = requests.len();
+        for request in requests {
+            let bytes = wire::get(request.resolved.address, request.x, request.y).into_bytes();
+            if !self.queue_get(request.key, true, bytes)? {
+                let mut progress = self.progress.lock().unwrap();
+                progress.initial_pending = progress.initial_pending.saturating_sub(1);
+            }
+        }
+        self.wait_initial(Instant::now() + SYNC_LIMIT).await?;
+        let firmware = self
+            .progress
+            .lock()
+            .unwrap()
+            .version
+            .clone()
+            .unwrap_or_default();
+        self.facts = facts;
+        self.info = MixerInfo {
+            name: models::display_name(facts.name),
+            model: facts.name.to_string(),
+            firmware,
+            addr: self.addr.clone(),
+        };
+        self.ready.store(true, Ordering::Release);
+        for request in params::sync_requests(&facts, SyncPart::Later) {
+            let bytes = wire::get(request.resolved.address, request.x, request.y).into_bytes();
+            self.queue_get(request.key, false, bytes)?;
+        }
+        Ok(())
+    }
+
+    async fn probe_fallback(&self, productname: &str) -> anyhow::Result<ModelFacts> {
+        let tf = self
+            .probe(ProbeField::Dca, "MIXER:Current/DCA/Fader/On", 0, 0)
+            .await?;
+        if tf {
+            let forty = self
+                .probe(ProbeField::Input40, "MIXER:Current/InCh/Fader/On", 39, 0)
+                .await?;
+            return Ok(*models::from_tf_inputs(forty));
+        }
+        let dm3 = self
+            .probe(ProbeField::Gain, "IO:Current/InCh/HAGain", 0, 0)
+            .await?;
+        if dm3 {
+            return Ok(*models::dm3());
+        }
+        bail!(
+            "{}",
+            openfader_core::unsupported_model(models::FAMILY, productname)
+        )
+    }
+
+    async fn probe(
+        &self,
+        field: ProbeField,
+        address: &str,
+        x: u16,
+        y: u16,
+    ) -> anyhow::Result<bool> {
+        let bytes = wire::get(address, x, y).into_bytes();
+        self.queue_command(Pending::Probe(field), bytes)?;
+        let deadline = Instant::now() + PROBE_LIMIT;
+        loop {
+            if let Some(result) = self.progress.lock().unwrap().probes[field.index()] {
+                return Ok(result);
+            }
+            if self.ended.load(Ordering::Acquire) {
+                bail!("yamaha: connection closed before the mixer answered");
+            }
+            if Instant::now() >= deadline {
+                bail!("yamaha: no answer to the mixer probe");
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
+    async fn wait_info(&self, deadline: Instant) -> anyhow::Result<()> {
+        loop {
+            if self.progress.lock().unwrap().info_done.iter().all(|done| *done) {
+                return Ok(());
+            }
+            if self.ended.load(Ordering::Acquire) {
+                bail!("yamaha: connection closed before the mixer answered");
+            }
+            if Instant::now() >= deadline {
+                bail!("yamaha: no answer to devinfo from the mixer");
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
+    async fn wait_initial(&self, deadline: Instant) -> anyhow::Result<()> {
+        loop {
+            if self.progress.lock().unwrap().initial_pending == 0 {
+                return Ok(());
+            }
+            if self.ended.load(Ordering::Acquire) {
+                bail!("yamaha: connection closed before the mixer state arrived");
+            }
+            if Instant::now() >= deadline {
+                bail!("yamaha: initial state did not arrive in time");
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
+    pub(crate) fn state(&self) -> std::sync::MutexGuard<'_, State> {
+        self.store.lock().unwrap()
+    }
+
+    pub(crate) fn admit_write(&self) -> anyhow::Result<()> {
+        if self.hold.load(Ordering::Acquire) {
+            bail!("yamaha: writes are held until the mixer is confirmed");
+        }
+        if self.ended.load(Ordering::Acquire) {
+            bail!("yamaha: connection is closed; reconnect first");
+        }
+        if self.access == Access::ReadOnly {
+            self.traffic.count_refused();
+            bail!("yamaha: this connection only reads the mixer");
+        }
+        Ok(())
+    }
+
+    fn queue_command(&self, pending: Pending, bytes: Vec<u8>) -> anyhow::Result<()> {
+        if self.ended.load(Ordering::Acquire) {
+            bail!("yamaha: connection is closed; reconnect first");
+        }
+        if self.access == Access::ReadOnly && !pending.read_only_allowed() {
+            self.traffic.count_refused();
+            bail!("yamaha: this connection only reads the mixer");
+        }
+        self.outbound.queue_command(pending, bytes);
+        Ok(())
+    }
+
+    fn queue_get(
+        &self,
+        key: StateKey,
+        initial: bool,
+        bytes: Vec<u8>,
+    ) -> anyhow::Result<bool> {
+        if self.ended.load(Ordering::Acquire) {
+            bail!("yamaha: connection is closed; reconnect first");
+        }
+        if self.access == Access::ReadOnly && !wire::read_only_allowed(
+            std::str::from_utf8(&bytes).unwrap_or(""),
+        ) {
+            self.traffic.count_refused();
+            bail!("yamaha: this connection only reads the mixer");
+        }
+        Ok(self.outbound.queue_get(key, initial, bytes))
+    }
+
+    pub(crate) fn queue_set(
+        &self,
+        key: StateKey,
+        sent: WireValue,
+        bytes: Vec<u8>,
+    ) -> anyhow::Result<()> {
+        if self.ended.load(Ordering::Acquire) {
+            bail!("yamaha: connection is closed; reconnect first");
+        }
+        if self.access == Access::ReadOnly {
+            self.traffic.count_refused();
+            bail!("yamaha: this connection only reads the mixer");
+        }
+        self.outbound.queue_set(key, sent, bytes);
+        Ok(())
+    }
+
+    fn ended(&self) -> bool {
+        self.ended.load(Ordering::Acquire)
+    }
+
+    fn silent_for(&self) -> Duration {
+        self.last_received.lock().unwrap().elapsed()
+    }
+
+    pub(crate) async fn close(mut self) {
+        self.ended.store(true, Ordering::Release);
+        let _ = self.stop.send(true);
+        self.read_task.abort();
+        if let Some(task) = self.write_task.take() {
+            let _ = tokio::time::timeout(SEND_LIMIT, task).await;
+        }
+    }
+}
+
+async fn send_bytes<W: AsyncWrite + Unpin>(
+    sink: &mut W,
+    bytes: &[u8],
+    traffic: &Traffic,
+) -> bool {
+    match tokio::time::timeout(SEND_LIMIT, sink.write_all(bytes)).await {
+        Ok(Ok(())) => {
+            traffic.count_sent();
+            true
+        }
+        _ => false,
+    }
+}
+
+async fn writer_task(
+    mut sink: OwnedWriteHalf,
+    outbound: Arc<Outbound>,
+    ended: Arc<AtomicBool>,
+    mut stop_rx: watch::Receiver<bool>,
+    stop: watch::Sender<bool>,
+    traffic: Arc<Traffic>,
+) {
+    let start = tokio::time::Instant::now();
+    let mut next_beat = start + HEARTBEAT_EVERY;
+    let mut next_lf = start + IDLE_LINE_EVERY;
+    'write: loop {
+        loop {
+            let Some(bytes) = outbound.next_to_send() else {
+                break;
+            };
+            if !send_bytes(&mut sink, &bytes, &traffic).await {
+                break 'write;
+            }
+            next_lf = tokio::time::Instant::now() + IDLE_LINE_EVERY;
+        }
+        let now = tokio::time::Instant::now();
+        if now >= next_beat {
+            if outbound.take_heartbeat(Pending::RunMode) {
+                if !send_bytes(
+                    &mut sink,
+                    wire::devstatus_runmode().as_bytes(),
+                    &traffic,
+                )
+                .await
+                {
+                    break 'write;
+                }
+                let now = tokio::time::Instant::now();
+                next_beat = now + HEARTBEAT_EVERY;
+                next_lf = now + IDLE_LINE_EVERY;
+            } else {
+                next_beat = now + HEARTBEAT_EVERY;
+            }
+        }
+        let now = tokio::time::Instant::now();
+        if now >= next_lf {
+            if !send_bytes(&mut sink, b"\n", &traffic).await {
+                break 'write;
+            }
+            next_lf = tokio::time::Instant::now() + IDLE_LINE_EVERY;
+        }
+        let due = next_beat.min(next_lf);
+        tokio::select! {
+            _ = tokio::time::sleep_until(due) => {}
+            _ = outbound.ready.notified() => {}
+            changed = stop_rx.changed() => {
+                if changed.is_err() || *stop_rx.borrow() {
+                    break 'write;
+                }
+            }
+        }
+    }
+    ended.store(true, Ordering::Release);
+    outbound.clear();
+    let _ = stop.send(true);
+    let _ = tokio::time::timeout(SEND_LIMIT, sink.shutdown()).await;
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn reader_task(
+    mut stream: OwnedReadHalf,
+    store: Arc<Mutex<State>>,
+    progress: Arc<Mutex<Progress>>,
+    last_received: Arc<Mutex<Instant>>,
+    ended: Arc<AtomicBool>,
+    updates: broadcast::Sender<ParamUpdate>,
+    ready: Arc<AtomicBool>,
+    mut stop_rx: watch::Receiver<bool>,
+    stop: watch::Sender<bool>,
+    outbound: Arc<Outbound>,
+    initial: Vec<u8>,
+) {
+    let mut lines = Lines::from_pending(initial);
+    let mut buffer = [0_u8; 2048];
+    loop {
+        while let Some(line) = lines.next_line() {
+            *last_received.lock().unwrap() = Instant::now();
+            handle_line(
+                &line,
+                &store,
+                &progress,
+                &updates,
+                &ready,
+                &outbound,
+            );
+        }
+        tokio::select! {
+            changed = stop_rx.changed() => {
+                if changed.is_err() || *stop_rx.borrow() {
+                    break;
+                }
+            }
+            read = stream.read(&mut buffer) => {
+                match read {
+                    Ok(0) | Err(_) => break,
+                    Ok(count) => {
+                        *last_received.lock().unwrap() = Instant::now();
+                        lines.push(&buffer[..count]);
+                    }
+                }
+            }
+        }
+    }
+    ended.store(true, Ordering::Release);
+    outbound.clear();
+    let _ = stop.send(true);
+}
+
+fn state_fields(fields: &[String]) -> Option<(&str, u16, u16, &str)> {
+    if fields.len() < 4 {
+        return None;
+    }
+    let x = fields[1].parse::<u16>().ok()?;
+    let y = fields[2].parse::<u16>().ok()?;
+    Some((fields[0].as_str(), x, y, fields[3].as_str()))
+}
+
+fn resync_all(outbound: &Outbound, facts: &ModelFacts) {
+    for part in [SyncPart::Ready, SyncPart::Later] {
+        for request in params::sync_requests(facts, part) {
+            let bytes =
+                wire::get(request.resolved.address, request.x, request.y).into_bytes();
+            let _ = outbound.queue_get(request.key, false, bytes);
+        }
+    }
+}
+
+fn handle_line(
+    line: &str,
+    store: &Mutex<State>,
+    progress: &Mutex<Progress>,
+    updates: &broadcast::Sender<ParamUpdate>,
+    ready: &AtomicBool,
+    outbound: &Outbound,
+) {
+    let Some(incoming) = wire::parse(line) else {
+        return;
+    };
+    match incoming {
+        Incoming::Answer {
+            action, fields, ..
+        } => {
+            let pending = outbound.pop_outstanding();
+            outbound.ready.notify_one();
+            let Some(pending) = pending else {
+                return;
+            };
+            match (action.as_str(), pending) {
+                ("get", Pending::Probe(field)) => {
+                    progress.lock().unwrap().probes[field.index()] = Some(true);
+                }
+                ("get", Pending::Get { key, initial }) => {
+                    let facts = progress.lock().unwrap().facts;
+                    if let Some(facts) = facts {
+                        if let Some(resolved) =
+                            params::resolved_by_address(&facts, key.address)
+                        {
+                            if let Some(token) = fields.get(3) {
+                                if let Some(raw) = params::parse_wire_value(
+                                    resolved.row.codec,
+                                    token,
+                                ) {
+                                    let found = {
+                                        let mut state = store.lock().unwrap();
+                                        params::apply_raw(
+                                            &mut state,
+                                            &facts,
+                                            resolved,
+                                            key.x,
+                                            key.y,
+                                            raw,
+                                        )
+                                    };
+                                    if ready.load(Ordering::Acquire) {
+                                        params::announce(updates, found);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if initial {
+                        let mut progress = progress.lock().unwrap();
+                        progress.initial_pending =
+                            progress.initial_pending.saturating_sub(1);
+                    }
+                }
+                ("set", Pending::Set { key, sent }) => {
+                    let facts = progress.lock().unwrap().facts;
+                    if let Some(facts) = facts {
+                        if let Some(resolved) =
+                            params::resolved_by_address(&facts, key.address)
+                        {
+                            if let Some(token) = fields.get(3) {
+                                if let Some(raw) = params::parse_wire_value(
+                                    resolved.row.codec,
+                                    token,
+                                ) {
+                                    if raw != sent {
+                                        let found = {
+                                            let mut state = store.lock().unwrap();
+                                            params::apply_raw(
+                                                &mut state,
+                                                &facts,
+                                                resolved,
+                                                key.x,
+                                                key.y,
+                                                raw,
+                                            )
+                                        };
+                                        if ready.load(Ordering::Acquire) {
+                                            params::announce(updates, found);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                ("devinfo", Pending::Info(field)) => {
+                    let mut progress = progress.lock().unwrap();
+                    let name = fields.first().map(String::as_str).unwrap_or("");
+                    match field {
+                        InfoField::ProductName if name == "productname" => {
+                            progress.productname = fields.get(1).cloned();
+                        }
+                        InfoField::Version if name == "version" => {
+                            progress.version = fields.get(1).cloned();
+                        }
+                        _ => {}
+                    }
+                    progress.info_done[field.index()] = true;
+                }
+                ("devstatus", Pending::RunMode) => {}
+                _ => {}
+            }
+        }
+        Incoming::Error { .. } => {
+            let pending = outbound.pop_outstanding();
+            outbound.ready.notify_one();
+            match pending {
+                Some(Pending::Get { key, initial }) => {
+                    params::refuse_key(&mut store.lock().unwrap(), key);
+                    if initial {
+                        let mut progress = progress.lock().unwrap();
+                        progress.initial_pending =
+                            progress.initial_pending.saturating_sub(1);
+                    }
+                }
+                Some(Pending::Set { key, .. }) => {
+                    params::refuse_key(&mut store.lock().unwrap(), key);
+                }
+                Some(Pending::Info(field)) => {
+                    progress.lock().unwrap().info_done[field.index()] = true;
+                }
+                Some(Pending::Probe(field)) => {
+                    progress.lock().unwrap().probes[field.index()] = Some(false);
+                }
+                Some(Pending::RunMode) | None => {}
+            }
+        }
+        Incoming::Notify { action, fields } => match action.as_str() {
+            "set" => {
+                let facts = progress.lock().unwrap().facts;
+                let Some(facts) = facts else {
+                    return;
+                };
+                let Some((address, x, y, token)) = state_fields(&fields) else {
+                    return;
+                };
+                let Some(resolved) = params::resolved_by_address(&facts, address)
+                else {
+                    return;
+                };
+                let Some(raw) = params::parse_wire_value(resolved.row.codec, token)
+                else {
+                    return;
+                };
+                let found = {
+                    let mut state = store.lock().unwrap();
+                    params::apply_raw(&mut state, &facts, resolved, x, y, raw)
+                };
+                if ready.load(Ordering::Acquire) {
+                    params::announce(updates, found);
+                }
+            }
+            "sscurrent_ex" => {
+                let facts = progress.lock().unwrap().facts;
+                if let Some(facts) = facts {
+                    resync_all(outbound, &facts);
+                }
+            }
+            _ => {}
+        },
+    }
+}
+
+async fn handshake(
+    sink: &mut OwnedWriteHalf,
+    source: &mut OwnedReadHalf,
+    traffic: &Traffic,
+) -> anyhow::Result<Vec<u8>> {
+    let mut lines = Lines::new();
+    let mut buffer = [0_u8; 2048];
+    for _ in 0..START_ATTEMPTS {
+        if !send_bytes(sink, wire::devstatus_runmode().as_bytes(), traffic).await {
+            bail!("yamaha: cannot send to the mixer");
+        }
+        let retry_at = tokio::time::Instant::now() + START_RETRY;
+        let mut other = false;
+        loop {
+            while let Some(line) = lines.next_line() {
+                match wire::parse(&line) {
+                    Some(Incoming::Answer {
+                        action, fields, ..
+                    }) if action == "devstatus"
+                        && fields.first().map(String::as_str) == Some("runmode") =>
+                    {
+                        let mode = fields.get(1).map(String::as_str).unwrap_or("");
+                        if mode == "normal" {
+                            return Ok(lines.into_pending());
+                        }
+                        other = true;
+                    }
+                    Some(Incoming::Error { command, .. })
+                        if command == "devstatus" =>
+                    {
+                        other = true;
+                    }
+                    _ => {}
+                }
+            }
+            if other {
+                let now = tokio::time::Instant::now();
+                if now < retry_at {
+                    tokio::time::sleep_until(retry_at).await;
+                }
+                break;
+            }
+            let now = tokio::time::Instant::now();
+            if now >= retry_at {
+                break;
+            }
+            let remaining = retry_at - now;
+            match tokio::time::timeout(remaining, source.read(&mut buffer)).await {
+                Ok(Ok(0)) => bail!("yamaha: connection closed during start"),
+                Ok(Ok(count)) => lines.push(&buffer[..count]),
+                Ok(Err(error)) => bail!("yamaha: cannot read from the mixer: {error}"),
+                Err(_) => break,
+            }
+        }
+    }
+    bail!("yamaha: mixer is busy")
+}
+
+struct ProbeReply {
+    facts: &'static ModelFacts,
+    product: String,
+    version: String,
+}
+
+async fn probe_write<W: AsyncWrite + Unpin>(
+    sink: &mut W,
+    text: &str,
+    deadline: tokio::time::Instant,
+) -> bool {
+    if tokio::time::Instant::now() >= deadline {
+        return false;
+    }
+    matches!(
+        tokio::time::timeout_at(deadline, sink.write_all(text.as_bytes())).await,
+        Ok(Ok(()))
+    )
+}
+
+async fn probe_identity(
+    addr: &str,
+    budget: Duration,
+    want_version: bool,
+) -> anyhow::Result<ProbeReply> {
+    let authority = normalize_addr(addr)?;
+    let deadline = tokio::time::Instant::now() + budget;
+    let mut stream = match tokio::time::timeout_at(deadline, TcpStream::connect(&authority)).await
+    {
+        Ok(Ok(stream)) => stream,
+        Ok(Err(error)) => bail!("yamaha: cannot connect to {authority}: {error}"),
+        Err(_) => bail!("yamaha: no answer from {authority}"),
+    };
+    let mut lines = Lines::new();
+    let mut buffer = [0_u8; 1024];
+    let mut normal = false;
+    let mut sent_product = false;
+    let mut sent_version = false;
+    let mut next_run = tokio::time::Instant::now();
+    let mut product: Option<String> = None;
+    let mut version: Option<String> = None;
+    loop {
+        let now = tokio::time::Instant::now();
+        if now >= deadline {
+            break;
+        }
+        if !normal && now >= next_run {
+            if !probe_write(&mut stream, wire::devstatus_runmode(), deadline).await {
+                break;
+            }
+            next_run = tokio::time::Instant::now() + START_RETRY;
+        }
+        if normal && !sent_product {
+            let command = wire::devinfo("productname");
+            if !probe_write(&mut stream, &command, deadline).await {
+                break;
+            }
+            sent_product = true;
+        }
+        if normal
+            && sent_product
+            && want_version
+            && product.is_some()
+            && !sent_version
+        {
+            let command = wire::devinfo("version");
+            if !probe_write(&mut stream, &command, deadline).await {
+                break;
+            }
+            sent_version = true;
+        }
+        while let Some(line) = lines.next_line() {
+            match wire::parse(&line) {
+                Some(Incoming::Answer {
+                    action, fields, ..
+                }) if action == "devstatus"
+                    && fields.first().map(String::as_str) == Some("runmode") =>
+                {
+                    if fields.get(1).map(String::as_str) == Some("normal") {
+                        normal = true;
+                    }
+                }
+                Some(Incoming::Answer {
+                    action, fields, ..
+                }) if action == "devinfo"
+                    && fields.first().map(String::as_str) == Some("productname") =>
+                {
+                    product = fields.get(1).cloned();
+                }
+                Some(Incoming::Answer {
+                    action, fields, ..
+                }) if action == "devinfo"
+                    && fields.first().map(String::as_str) == Some("version") =>
+                {
+                    version = fields.get(1).cloned();
+                }
+                Some(Incoming::Error { command, .. }) if command == "devinfo" => {
+                    return Err(anyhow!("yamaha: devinfo refused by {authority}"));
+                }
+                _ => {}
+            }
+        }
+        if product.is_some() && (!want_version || version.is_some()) {
+            break;
+        }
+        let now = tokio::time::Instant::now();
+        if now >= deadline {
+            break;
+        }
+        let wake = if normal {
+            deadline
+        } else {
+            next_run.min(deadline)
+        };
+        match tokio::time::timeout_at(wake, stream.read(&mut buffer)).await {
+            Ok(Ok(0)) | Ok(Err(_)) => break,
+            Ok(Ok(count)) => lines.push(&buffer[..count]),
+            Err(_) => continue,
+        }
+    }
+    let product = product.ok_or_else(|| anyhow!("yamaha: no product name from {authority}"))?;
+    let facts = models::identify(&product).ok_or_else(|| {
+        anyhow!(
+            "{}",
+            openfader_core::unsupported_model(models::FAMILY, &product)
+        )
+    })?;
+    Ok(ProbeReply {
+        facts,
+        product,
+        version: version.unwrap_or_default(),
+    })
+}
+
+fn normalize_addr(addr: &str) -> anyhow::Result<String> {
+    let text = addr.trim();
+    if text.is_empty() {
+        bail!("yamaha: empty mixer address");
+    }
+    if text.parse::<SocketAddr>().is_ok() {
+        return Ok(text.to_string());
+    }
+    if let Some((host, port)) = text.rsplit_once(':') {
+        if !host.is_empty() && !host.contains(':') && port.parse::<u16>().is_ok() {
+            return Ok(text.to_string());
+        }
+    }
+    if let Ok(ip) = text.parse::<IpAddr>() {
+        return Ok(SocketAddr::new(ip, PORT).to_string());
+    }
+    Ok(format!("{text}:{PORT}"))
+}
+
+impl YamahaDriver {
+    pub(crate) async fn connect_access(
+        &self,
+        addr: &str,
+        access: Access,
+    ) -> anyhow::Result<Arc<Traffic>> {
+        let _guard = self.lifecycle.lock().await;
+        let previous = self.link.write().unwrap().take();
+        if let Some(previous) = previous {
+            previous.close().await;
+        }
+        let live = Live::open(addr, access, self.hold.clone(), self.updates.clone())
+            .await?;
+        let traffic = live.traffic.clone();
+        *self.link.write().unwrap() = Some(live);
+        Ok(traffic)
+    }
+
+    pub async fn connect_read_only(&self, addr: &str) -> anyhow::Result<Arc<Traffic>> {
+        self.connect_access(addr, Access::ReadOnly).await
+    }
+
+    pub(crate) async fn disconnect_session(&self) -> anyhow::Result<()> {
+        let _guard = self.lifecycle.lock().await;
+        let live = self.link.write().unwrap().take();
+        if let Some(live) = live {
+            live.close().await;
+        }
+        Ok(())
+    }
+
+    pub fn session_identity(&self) -> Option<MixerIdentity> {
+        let guard = self.link.read().unwrap();
+        let live = guard.as_ref()?;
+        Some(MixerIdentity {
+            model: live.facts.name.to_string(),
+            firmware: live.info.firmware.clone(),
+        })
+    }
+
+    pub async fn read_identity(&self) -> anyhow::Result<MixerIdentity> {
+        let (addr, ended, identity) = {
+            let guard = self.link.read().unwrap();
+            let live = guard
+                .as_ref()
+                .ok_or_else(|| anyhow!("yamaha: not connected"))?;
+            (
+                live.addr.clone(),
+                live.ended(),
+                MixerIdentity {
+                    model: live.facts.name.to_string(),
+                    firmware: live.info.firmware.clone(),
+                },
+            )
+        };
+        if !ended {
+            return Ok(identity);
+        }
+        let reply = probe_identity(&addr, IDENTITY_WAIT, true).await?;
+        Ok(MixerIdentity {
+            model: reply.facts.name.to_string(),
+            firmware: reply.version,
+        })
+    }
+
+    pub async fn check_control_health(&self) -> anyhow::Result<()> {
+        let guard = self.link.read().unwrap();
+        let live = guard
+            .as_ref()
+            .ok_or_else(|| anyhow!("yamaha: not connected"))?;
+        if live.ended() {
+            bail!("yamaha: connection is closed");
+        }
+        let silent = live.silent_for();
+        if silent >= HEALTH_SILENCE {
+            bail!(
+                "yamaha: no message from the mixer for {:.1} s",
+                silent.as_secs_f32()
+            );
+        }
+        Ok(())
+    }
+
+    pub async fn identify(&self, ip: IpAddr, budget: Duration) -> Option<DiscoveredDevice> {
+        let addr = SocketAddr::new(ip, PORT);
+        let reply = probe_identity(&addr.to_string(), budget, false).await.ok()?;
+        Some(DiscoveredDevice {
+            driver: "yamaha",
+            addr,
+            model: reply.facts.name.to_string(),
+            raw: reply.product,
+        })
+    }
+
+    pub async fn discover(&self, _budget: Duration) -> Vec<DiscoveredDevice> {
+        Vec::new()
+    }
+
+    pub fn discovered_name(device: &DiscoveredDevice) -> String {
+        models::display_name(&device.model)
+    }
+
+    pub fn connection_ended(&self) -> bool {
+        let guard = self.link.read().unwrap();
+        guard.as_ref().is_some_and(Live::ended)
+    }
+
+    pub fn silent_for(&self) -> Duration {
+        let guard = self.link.read().unwrap();
+        guard.as_ref().map_or(Duration::ZERO, Live::silent_for)
+    }
+
+    pub fn hold_writes(&self, hold: bool) {
+        self.hold.store(hold, Ordering::Release);
+    }
+}

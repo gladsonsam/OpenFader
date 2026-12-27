@@ -1,0 +1,891 @@
+//! Parameter table of the Yamaha mixers.
+//!
+//! Every read, write and incoming state message goes through [`rows`].
+//! Adding a control means adding one row; capabilities, scopes, families and
+//! state updates follow from the rows.
+use crate::link::{Live, StateKey};
+use crate::models::{self, ModelFacts};
+use crate::strips::{self, Family};
+use crate::wire::{self, WireValue};
+use crate::YamahaDriver;
+use anyhow::{anyhow, bail, ensure};
+pub use openfader_core::params::{ParamChoice, ParamDef, ParamKindRange, ParamPresentation};
+use openfader_core::{ParamValue, StripId, StripKind};
+use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
+
+pub(crate) type Update = (StripId, &'static str, ParamValue);
+
+/// How a row travels on the wire.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Address {
+    /// Tail below `MIXER:Current/<family path>/`.
+    Tail(&'static str),
+    /// Full wire address.
+    Fixed(&'static str),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SyncPart {
+    /// Names, levels, switches, colours, pan, main and mute groups.
+    Ready,
+    /// Everything announced after the connection is ready.
+    Later,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Codec {
+    /// Fader position 0..1 on the mixer level scale.
+    Fader,
+    /// Wire 0/1 as a bool.
+    Switch,
+    /// The inverse of Fader/On: true when the channel is muted.
+    Mute,
+    /// Wire -63..63 as percent -100..100.
+    Pan,
+    /// Head amp gain in dB, raw 0..64.
+    Gain,
+    /// One word of the model's palette, kept as its index.
+    Color,
+    /// Printable ASCII name, at most eight characters.
+    Name,
+}
+
+impl Codec {
+    pub(crate) fn decode(
+        &self,
+        raw: &WireValue,
+        facts: &ModelFacts,
+    ) -> anyhow::Result<ParamValue> {
+        match self {
+            Codec::Fader => {
+                let WireValue::Number(number) = raw else {
+                    bail!("yamaha: level requires a number");
+                };
+                Ok(ParamValue::Float(crate::law::raw_to_position(*number)?))
+            }
+            Codec::Switch => {
+                let WireValue::Number(number) = raw else {
+                    bail!("yamaha: switch requires a number");
+                };
+                match *number {
+                    0 => Ok(ParamValue::Bool(false)),
+                    1 => Ok(ParamValue::Bool(true)),
+                    _ => bail!("yamaha: switch value {number} out of range 0..1"),
+                }
+            }
+            Codec::Mute => {
+                let WireValue::Number(number) = raw else {
+                    bail!("yamaha: switch requires a number");
+                };
+                match *number {
+                    0 => Ok(ParamValue::Bool(true)),
+                    1 => Ok(ParamValue::Bool(false)),
+                    _ => bail!("yamaha: switch value {number} out of range 0..1"),
+                }
+            }
+            Codec::Pan => {
+                let WireValue::Number(number) = raw else {
+                    bail!("yamaha: pan requires a number");
+                };
+                Ok(ParamValue::Float(crate::law::pan_from_raw(*number)?))
+            }
+            Codec::Gain => {
+                let WireValue::Number(number) = raw else {
+                    bail!("yamaha: gain requires a number");
+                };
+                Ok(ParamValue::Float(crate::law::gain_from_raw(*number)?))
+            }
+            Codec::Color => {
+                let WireValue::Text(word) = raw else {
+                    bail!("yamaha: colour requires a word");
+                };
+                let index = facts
+                    .color_index(word)
+                    .unwrap_or_else(|| facts.off_index());
+                Ok(ParamValue::Float(index as f32))
+            }
+            Codec::Name => {
+                let WireValue::Text(name) = raw else {
+                    bail!("yamaha: name requires text");
+                };
+                Ok(ParamValue::Text(name.clone()))
+            }
+        }
+    }
+
+    pub(crate) fn encode(
+        &self,
+        value: &ParamValue,
+        facts: &ModelFacts,
+    ) -> anyhow::Result<WireValue> {
+        match self {
+            Codec::Fader => {
+                let ParamValue::Float(position) = value else {
+                    bail!("yamaha: fader requires a number");
+                };
+                Ok(WireValue::Number(crate::law::position_to_raw(*position)?))
+            }
+            Codec::Switch => {
+                let ParamValue::Bool(on) = value else {
+                    bail!("yamaha: switch requires a boolean");
+                };
+                Ok(WireValue::Number(if *on { 1 } else { 0 }))
+            }
+            Codec::Mute => {
+                let ParamValue::Bool(muted) = value else {
+                    bail!("yamaha: mute requires a boolean");
+                };
+                Ok(WireValue::Number(if *muted { 0 } else { 1 }))
+            }
+            Codec::Pan => {
+                let ParamValue::Float(pan) = value else {
+                    bail!("yamaha: pan requires a number");
+                };
+                Ok(WireValue::Number(crate::law::pan_to_raw(*pan)?))
+            }
+            Codec::Gain => {
+                let ParamValue::Float(db) = value else {
+                    bail!("yamaha: gain requires a number");
+                };
+                Ok(WireValue::Number(crate::law::gain_to_raw(*db)?))
+            }
+            Codec::Color => {
+                let ParamValue::Float(index) = value else {
+                    bail!("yamaha: colour requires a number");
+                };
+                ensure!(
+                    index.is_finite() && index.fract().abs() < 1e-4,
+                    "yamaha: colour {index} is not a whole swatch"
+                );
+                let index = *index as i64;
+                let Some(swatch) = usize::try_from(index)
+                    .ok()
+                    .and_then(|index| facts.colors.get(index))
+                else {
+                    bail!("yamaha: colour {index} is not on this model");
+                };
+                Ok(WireValue::Text(swatch.word.to_string()))
+            }
+            Codec::Name => {
+                let ParamValue::Text(name) = value else {
+                    bail!("yamaha: name requires text");
+                };
+                ensure!(
+                    wire::valid_name(name),
+                    "yamaha: name may have at most 8 printable ASCII characters"
+                );
+                Ok(WireValue::Text(name.clone()))
+            }
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct Row {
+    pub id: &'static str,
+    pub address: Address,
+    pub codec: Codec,
+    pub families: &'static [Family],
+    /// Bit mask of models from [`crate::models`].
+    pub models: u8,
+    /// Whether the row is advertised as a parameter of its own.
+    pub public: bool,
+    /// Real range, where it differs from the shared catalogue.
+    pub range: Option<(f32, f32)>,
+    pub sync: SyncPart,
+}
+
+pub const fn row(
+    id: &'static str,
+    address: Address,
+    codec: Codec,
+    families: &'static [Family],
+) -> Row {
+    Row {
+        id,
+        address,
+        codec,
+        families,
+        models: models::ALL_MODELS,
+        public: true,
+        range: None,
+        sync: SyncPart::Ready,
+    }
+}
+
+impl Row {
+    pub const fn models(mut self, models: u8) -> Self {
+        self.models = models;
+        self
+    }
+
+    pub const fn internal(mut self) -> Self {
+        self.public = false;
+        self
+    }
+
+    pub const fn range(mut self, min: f32, max: f32) -> Self {
+        self.range = Some((min, max));
+        self
+    }
+
+    pub const fn later(mut self) -> Self {
+        self.sync = SyncPart::Later;
+        self
+    }
+}
+
+const ALL_FAMILIES: &[Family] = &[
+    Family::Ch,
+    Family::St,
+    Family::FxRet,
+    Family::Bus,
+    Family::Sub,
+    Family::FxSnd,
+    Family::Mtx,
+    Family::Dca,
+];
+const PAN_FAMILIES: &[Family] = &[Family::Ch];
+const BUS_FAMILIES: &[Family] = &[Family::Bus];
+const LR_FAMILIES: &[Family] = &[
+    Family::Ch,
+    Family::St,
+    Family::FxRet,
+    Family::Bus,
+];
+const CHANNEL_FAMILIES: &[Family] = &[Family::Ch];
+
+static BASICS: &[Row] = &[
+    row(
+        "fader",
+        Address::Tail("Fader/Level"),
+        Codec::Fader,
+        ALL_FAMILIES,
+    ),
+    row(
+        "mute",
+        Address::Tail("Fader/On"),
+        Codec::Mute,
+        ALL_FAMILIES,
+    ),
+    row(
+        "name",
+        Address::Tail("Label/Name"),
+        Codec::Name,
+        ALL_FAMILIES,
+    ),
+    row(
+        "color",
+        Address::Tail("Label/Color"),
+        Codec::Color,
+        ALL_FAMILIES,
+    ),
+    row("pan", Address::Tail("ToSt/Pan"), Codec::Pan, PAN_FAMILIES),
+    row(
+        "pan",
+        Address::Tail("ToSt/Pan"),
+        Codec::Pan,
+        BUS_FAMILIES,
+    )
+    .models(models::DM3),
+    row(
+        "lr_assign",
+        Address::Tail("ToSt/On"),
+        Codec::Switch,
+        LR_FAMILIES,
+    )
+    .models(models::DM3)
+    .later(),
+    row(
+        "gain",
+        Address::Fixed("IO:Current/InCh/HAGain"),
+        Codec::Gain,
+        CHANNEL_FAMILIES,
+    )
+    .models(models::DM3)
+    .range(0.0, 64.0)
+    .later(),
+    row(
+        "phantom",
+        Address::Fixed("IO:Current/InCh/48VOn"),
+        Codec::Switch,
+        CHANNEL_FAMILIES,
+    )
+    .models(models::DM3)
+    .later(),
+    row(
+        "_main_fader",
+        Address::Fixed("MIXER:Current/St/Fader/Level"),
+        Codec::Fader,
+        &[],
+    )
+    .internal(),
+    row(
+        "_main_mute",
+        Address::Fixed("MIXER:Current/St/Fader/On"),
+        Codec::Mute,
+        &[],
+    )
+    .internal(),
+    row(
+        "_main_name",
+        Address::Fixed("MIXER:Current/St/Label/Name"),
+        Codec::Name,
+        &[],
+    )
+    .internal(),
+];
+
+static PARTS: &[&[Row]] = &[BASICS, crate::groups::ROWS];
+
+pub fn rows() -> impl Iterator<Item = &'static Row> {
+    PARTS.iter().copied().flatten()
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ResolvedRow {
+    pub row: &'static Row,
+    pub family: Option<Family>,
+    pub address: &'static str,
+}
+
+struct Table {
+    resolved: Vec<ResolvedRow>,
+}
+
+fn base_facts(index: usize) -> &'static ModelFacts {
+    models::ALL[index]
+}
+
+fn table(facts: &ModelFacts) -> &'static Table {
+    static TABLES: [OnceLock<Table>; 5] = [const { OnceLock::new() }; 5];
+    TABLES[facts.model.index()].get_or_init(|| {
+        let base = base_facts(facts.model.index());
+        let mut resolved = Vec::new();
+        for row in rows() {
+            if row.models & base.model.bit() == 0 {
+                continue;
+            }
+            if row.families.is_empty() {
+                if let Address::Fixed(address) = row.address {
+                    resolved.push(ResolvedRow {
+                        row,
+                        family: None,
+                        address,
+                    });
+                }
+                continue;
+            }
+            for family in row.families.iter().copied() {
+                if family.count(base) == 0 {
+                    continue;
+                }
+                let address: &'static str = match row.address {
+                    Address::Tail(tail) => {
+                        let text = format!(
+                            "MIXER:Current/{}/{}",
+                            family.address_path(),
+                            tail
+                        );
+                        Box::leak(text.into_boxed_str())
+                    }
+                    Address::Fixed(address) => address,
+                };
+                resolved.push(ResolvedRow {
+                    row,
+                    family: Some(family),
+                    address,
+                });
+            }
+        }
+        Table { resolved }
+    })
+}
+
+fn resolved_rows(facts: &ModelFacts) -> &'static [ResolvedRow] {
+    &table(facts).resolved
+}
+
+pub(crate) fn resolved_by_address(
+    facts: &ModelFacts,
+    address: &str,
+) -> Option<ResolvedRow> {
+    resolved_rows(facts)
+        .iter()
+        .copied()
+        .find(|row| row.address == address)
+}
+
+pub(crate) fn fixed_row(id: &str, facts: &ModelFacts) -> Option<ResolvedRow> {
+    resolved_rows(facts)
+        .iter()
+        .copied()
+        .find(|row| row.family.is_none() && row.row.id == id)
+}
+
+fn row_for(id: &str, family: Family, facts: &ModelFacts) -> Option<ResolvedRow> {
+    resolved_rows(facts).iter().copied().find(|row| {
+        row.family == Some(family) && row.row.id == id && row.row.public
+    })
+}
+
+pub(crate) fn parse_wire_value(
+    codec: Codec,
+    token: &str,
+) -> Option<WireValue> {
+    match codec {
+        Codec::Name | Codec::Color => Some(WireValue::Text(token.to_string())),
+        _ => token.trim().parse::<i64>().ok().map(WireValue::Number),
+    }
+}
+
+fn valid_position(facts: &ModelFacts, resolved: ResolvedRow, x: u16, y: u16) -> bool {
+    if y != 0 {
+        return false;
+    }
+    if let Some(family) = resolved.family {
+        return usize::from(x) < family.positions(facts);
+    }
+    match resolved.row.id {
+        "_main_fader" | "_main_mute" | "_main_name" => x < facts.main_positions,
+        "_mute_group" | "_mute_group_name" => x < facts.mute_groups,
+        _ => false,
+    }
+}
+
+pub(crate) fn state_key(address: &'static str, x: u16, y: u16) -> StateKey {
+    StateKey { address, x, y }
+}
+
+/// The mixer state: wire values keyed by address and position.
+#[derive(Default)]
+pub(crate) struct State {
+    pub values: HashMap<StateKey, WireValue>,
+    pub refused: HashSet<StateKey>,
+}
+
+const MAX_STATE_VALUES: usize = 32_768;
+
+pub(crate) fn apply_raw(
+    state: &mut State,
+    facts: &ModelFacts,
+    resolved: ResolvedRow,
+    x: u16,
+    y: u16,
+    raw: WireValue,
+) -> Vec<Update> {
+    if !valid_position(facts, resolved, x, y) {
+        return Vec::new();
+    }
+    let key = StateKey {
+        address: resolved.address,
+        x,
+        y,
+    };
+    if state.refused.contains(&key) {
+        return Vec::new();
+    }
+    let Ok(value) = resolved.row.codec.decode(&raw, facts) else {
+        return Vec::new();
+    };
+    if state.values.get(&key) == Some(&raw) {
+        return Vec::new();
+    }
+    if state.values.len() >= MAX_STATE_VALUES && !state.values.contains_key(&key) {
+        return Vec::new();
+    }
+    state.values.insert(key, raw);
+    updates_for(facts, resolved, x, value)
+}
+
+fn updates_for(
+    facts: &ModelFacts,
+    resolved: ResolvedRow,
+    x: u16,
+    value: ParamValue,
+) -> Vec<Update> {
+    if let Some(family) = resolved.family {
+        if let Some(strip) = strips::strip_of_x(family, x, facts) {
+            return vec![(strip, resolved.row.id, value)];
+        }
+        return Vec::new();
+    }
+    match resolved.row.id {
+        "_main_fader" | "_main_mute" | "_main_name" => {
+            vec![(StripId(0), resolved.row.id, value)]
+        }
+        "_mute_group" | "_mute_group_name" if x < facts.mute_groups => {
+            vec![(StripId(x), resolved.row.id, value)]
+        }
+        _ => Vec::new(),
+    }
+}
+
+pub(crate) fn refuse_key(state: &mut State, key: StateKey) {
+    state.values.remove(&key);
+    state.refused.insert(key);
+}
+
+pub(crate) fn announce(
+    updates: &tokio::sync::broadcast::Sender<openfader_core::ParamUpdate>,
+    found: Vec<Update>,
+) {
+    let now = std::time::Instant::now();
+    for (strip, param, value) in found {
+        let _ = updates.send(openfader_core::ParamUpdate {
+            received_at: now,
+            strip,
+            param: param.to_string(),
+            value,
+        });
+    }
+}
+
+pub(crate) fn read_raw(
+    state: &State,
+    row: &Row,
+    facts: &ModelFacts,
+    key: StateKey,
+) -> anyhow::Result<ParamValue> {
+    if state.refused.contains(&key) {
+        bail!("yamaha: {} is not on this mixer", row.id);
+    }
+    let raw = state
+        .values
+        .get(&key)
+        .ok_or_else(|| anyhow!("yamaha: {} not reported", row.id))?;
+    row.codec.decode(raw, facts)
+}
+
+fn lookup(
+    id: &str,
+    strip: StripId,
+    facts: &ModelFacts,
+) -> anyhow::Result<(ResolvedRow, Vec<u16>)> {
+    let (family, index) = strips::resolve(strip, facts)
+        .ok_or_else(|| anyhow!("yamaha: strip {} does not exist on this model", strip.0))?;
+    let resolved = row_for(id, family, facts)
+        .ok_or_else(|| anyhow!("yamaha: {id} is not available on this strip"))?;
+    let positions = strips::positions_of(family, index, facts)
+        .ok_or_else(|| anyhow!("yamaha: strip {} has no channel", strip.0))?;
+    Ok((resolved, positions))
+}
+
+pub(crate) fn write_resolved(
+    resolved: ResolvedRow,
+    positions: &[u16],
+    value: &ParamValue,
+    live: &Live,
+) -> anyhow::Result<()> {
+    let raw = resolved.row.codec.encode(value, &live.facts)?;
+    let keys: Vec<StateKey> = positions
+        .iter()
+        .map(|x| StateKey {
+            address: resolved.address,
+            x: *x,
+            y: 0,
+        })
+        .collect();
+    let mut state = live.state();
+    if keys.iter().any(|key| state.refused.contains(key)) {
+        bail!("yamaha: {} is not on this mixer", resolved.row.id);
+    }
+    live.admit_write()?;
+    for key in &keys {
+        let bytes = wire::set_value(&resolved.address, key.x, key.y, &raw).into_bytes();
+        live.queue_set(*key, raw.clone(), bytes)?;
+    }
+    for key in keys {
+        state.values.insert(key, raw.clone());
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct SyncRequest {
+    pub resolved: ResolvedRow,
+    pub key: StateKey,
+    pub x: u16,
+    pub y: u16,
+}
+
+pub(crate) fn sync_requests(facts: &ModelFacts, part: SyncPart) -> Vec<SyncRequest> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for resolved in resolved_rows(facts).iter().copied() {
+        if resolved.row.sync != part {
+            continue;
+        }
+        let mut push = |x: u16, y: u16| {
+            let key = StateKey {
+                address: resolved.address,
+                x,
+                y,
+            };
+            if seen.insert(key) {
+                out.push(SyncRequest {
+                    resolved,
+                    key,
+                    x,
+                    y,
+                });
+            }
+        };
+        if let Some(family) = resolved.family {
+            for index in 0..family.count(facts) {
+                if let Some(x) = strips::first_x(family, index, facts) {
+                    push(x, 0);
+                }
+            }
+            continue;
+        }
+        match resolved.row.id {
+            "_main_fader" | "_main_mute" | "_main_name" => push(0, 0),
+            "_mute_group" | "_mute_group_name" => {
+                for group in 0..facts.mute_groups {
+                    push(group, 0);
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+struct Derived {
+    capabilities: Vec<&'static str>,
+    ranges: Vec<(&'static str, f32, f32)>,
+    scopes: Vec<(&'static str, &'static [StripKind])>,
+    extras: Vec<(&'static str, &'static [&'static str])>,
+}
+
+fn leak<T>(items: Vec<T>) -> &'static [T] {
+    Box::leak(items.into_boxed_slice())
+}
+
+fn push_new<T: PartialEq>(items: &mut Vec<T>, item: T) {
+    if !items.contains(&item) {
+        items.push(item);
+    }
+}
+
+fn derive(facts: &ModelFacts) -> Derived {
+    let base = base_facts(facts.model.index());
+    let model_rows: Vec<ResolvedRow> = resolved_rows(base)
+        .iter()
+        .copied()
+        .filter(|row| row.row.public)
+        .collect();
+    let mut ids: Vec<&'static str> = Vec::new();
+    for row in &model_rows {
+        push_new(&mut ids, row.row.id);
+    }
+    let mut ranges = Vec::new();
+    let mut scopes = Vec::new();
+    let mut extras = Vec::new();
+    for id in &ids {
+        let mut range: Option<(f32, f32)> = None;
+        for row in model_rows.iter().filter(|row| row.row.id == *id) {
+            if let Some(found) = row.row.range {
+                range = Some(match range {
+                    Some((min, max)) => (min.min(found.0), max.max(found.1)),
+                    None => found,
+                });
+            }
+        }
+        if let Some((min, max)) = range {
+            ranges.push((*id, min, max));
+        }
+        let mut canonical: Vec<StripKind> = Vec::new();
+        let mut custom: Vec<StripKind> = Vec::new();
+        let mut families: Vec<&'static str> = Vec::new();
+        let families_here = model_rows
+            .iter()
+            .filter(|row| row.row.id == *id)
+            .filter_map(|row| row.family);
+        for family in families_here {
+            match family.kind() {
+                kind @ StripKind::Custom(_) => {
+                    push_new(&mut custom, kind);
+                    push_new(&mut families, family.key());
+                }
+                kind => push_new(&mut canonical, kind),
+            }
+        }
+        scopes.push((
+            *id,
+            leak(if canonical.is_empty() {
+                custom
+            } else {
+                canonical
+            }),
+        ));
+        if !families.is_empty() {
+            extras.push((*id, leak(families)));
+        }
+    }
+    Derived {
+        capabilities: ids,
+        ranges,
+        scopes,
+        extras,
+    }
+}
+
+fn derived(facts: &ModelFacts) -> &'static Derived {
+    static DERIVED: [OnceLock<Derived>; 5] = [const { OnceLock::new() }; 5];
+    DERIVED[facts.model.index()].get_or_init(|| derive(facts))
+}
+
+pub fn capabilities(facts: &ModelFacts) -> &'static [&'static str] {
+    &derived(facts).capabilities
+}
+
+pub fn param_defs(_facts: &ModelFacts) -> &'static [ParamDef] {
+    &[]
+}
+
+pub fn range_overrides(facts: &ModelFacts) -> &'static [(&'static str, f32, f32)] {
+    &derived(facts).ranges
+}
+
+pub fn kind_ranges(_facts: &ModelFacts) -> &'static [ParamKindRange] {
+    &[]
+}
+
+pub fn scope_restrictions(facts: &ModelFacts) -> Vec<(&'static str, &'static [StripKind])> {
+    derived(facts).scopes.clone()
+}
+
+pub fn extra_param_families(
+    id: &str,
+    facts: &ModelFacts,
+) -> &'static [&'static str] {
+    derived(facts)
+        .extras
+        .iter()
+        .find(|(key, _)| *key == id)
+        .map_or(&[], |(_, families)| *families)
+}
+
+pub fn swatches(facts: &ModelFacts) -> &'static [openfader_core::params::ParamSwatch] {
+    static SWATCHES: [OnceLock<Vec<openfader_core::params::ParamSwatch>>; 5] =
+        [const { OnceLock::new() }; 5];
+    SWATCHES[facts.model.index()]
+        .get_or_init(|| {
+            facts
+                .colors
+                .iter()
+                .enumerate()
+                .map(|(index, color)| openfader_core::params::ParamSwatch {
+                    value: index as f32,
+                    label: color.word,
+                    rgb: color.rgb,
+                })
+                .collect()
+        })
+        .as_slice()
+}
+
+pub fn presentations(facts: &ModelFacts) -> &'static [ParamPresentation] {
+    static PRESENTATIONS: [OnceLock<Vec<ParamPresentation>>; 5] =
+        [const { OnceLock::new() }; 5];
+    PRESENTATIONS[facts.model.index()]
+        .get_or_init(|| {
+            let choices: Vec<ParamChoice> = facts
+                .colors
+                .iter()
+                .enumerate()
+                .map(|(index, color)| ParamChoice {
+                    value: index as f32,
+                    label: color.word,
+                })
+                .collect();
+            vec![ParamPresentation {
+                id: "color",
+                when: None,
+                choices: leak(choices),
+                value_labels: &[],
+                limiter_value: None,
+                hidden: false,
+                curve: None,
+            }]
+        })
+        .as_slice()
+}
+
+pub fn applicable_strips(param: &str, facts: &ModelFacts) -> Vec<u16> {
+    applicable_strips_with_state(param, facts, None)
+}
+
+fn applicable_strips_with_state(
+    param: &str,
+    facts: &ModelFacts,
+    state: Option<&State>,
+) -> Vec<u16> {
+    (0..strips::strip_count(facts))
+        .filter_map(|index| {
+            let strip = StripId(index as u16);
+            let (family, family_index) = strips::resolve(strip, facts)?;
+            let resolved = row_for(param, family, facts)?;
+            let x = strips::first_x(family, family_index, facts)?;
+            let key = StateKey {
+                address: resolved.address,
+                x,
+                y: 0,
+            };
+            if state.is_some_and(|state| state.refused.contains(&key)) {
+                return None;
+            }
+            Some(strip.0)
+        })
+        .collect()
+}
+
+impl YamahaDriver {
+    pub fn applicable_strips(&self, param: &str) -> Vec<u16> {
+        let guard = self.link.read().unwrap();
+        let (facts, state) = match guard.as_ref() {
+            Some(live) => (live.facts, Some(live.state())),
+            None => (*self.planned, None),
+        };
+        let state = state.as_deref();
+        applicable_strips_with_state(param, &facts, state)
+    }
+
+    pub(crate) fn param_read(
+        &self,
+        strip: StripId,
+        param: &str,
+    ) -> anyhow::Result<ParamValue> {
+        let guard = self.link.read().unwrap();
+        let live = guard
+            .as_ref()
+            .ok_or_else(|| anyhow!("yamaha: not connected"))?;
+        let facts = live.facts;
+        let (resolved, positions) = lookup(param, strip, &facts)?;
+        let key = StateKey {
+            address: resolved.address,
+            x: positions[0],
+            y: 0,
+        };
+        let state = live.state();
+        read_raw(&state, resolved.row, &facts, key)
+    }
+
+    pub(crate) fn param_write(
+        &self,
+        strip: StripId,
+        param: &str,
+        value: ParamValue,
+    ) -> anyhow::Result<()> {
+        let guard = self.link.read().unwrap();
+        let live = guard
+            .as_ref()
+            .ok_or_else(|| anyhow!("yamaha: not connected"))?;
+        let facts = live.facts;
+        let (resolved, positions) = lookup(param, strip, &facts)?;
+        write_resolved(resolved, &positions, &value, live)
+    }
+}
