@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// When a slot got another effect. Reading the same effect again is no change.
+const FX_TYPE_CHANGED: &str = "_fx_type_changed";
+
 /// The type or a value of an effect, sent as part of the whole rack.
 fn is_fx_id(param: &str) -> bool {
     param == "_fx_type" || param.starts_with("_fx_par")
@@ -372,17 +375,20 @@ impl Engine {
                 if row.fx_type != name {
                     row.fx_type = name;
                     row.params.clear();
+                    let changed = (ch, FX_TYPE_CHANGED.to_string());
+                    sync.received.insert(changed, (received, revision));
                     self.fx_refill_requested.store(true, Ordering::Release);
                     true
                 } else {
                     false
                 }
             } else {
-                let type_received = sync
+                let type_changed = sync
                     .received
-                    .get(&(ch, "_fx_type".to_string()))
+                    .get(&(ch, FX_TYPE_CHANGED.to_string()))
                     .map(|(at, _)| *at);
-                if type_received.is_some_and(|at| at > received) {
+                // It belongs to the effect that was there before.
+                if type_changed.is_some_and(|at| at > received) {
                     return;
                 }
                 let name = param.trim_start_matches("_fx_").to_string();
