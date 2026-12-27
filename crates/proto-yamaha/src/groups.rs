@@ -25,6 +25,13 @@ const DCA_SCOPES: &[StripKind] = &[
     StripKind::Custom("sub"),
 ];
 
+const DM7_DCA_SCOPES: &[StripKind] = &[
+    StripKind::In,
+    StripKind::Bus,
+    StripKind::Mtx,
+    StripKind::Custom("sub"),
+];
+
 macro_rules! dca_row {
     ($id:literal, $group:literal) => {
         row(
@@ -39,6 +46,20 @@ macro_rules! dca_row {
     };
 }
 
+macro_rules! dm7_dca_row {
+    ($id:literal, $group:literal) => {
+        row(
+            $id,
+            Address::Tail("DCA/Assign"),
+            Codec::Switch,
+            DCA_FAMILIES,
+        )
+        .models(models::DM7_MODELS)
+        .y(YPositions::One($group))
+        .later()
+    };
+}
+
 macro_rules! dca_def {
     ($id:literal, $label:literal) => {
         ParamDef {
@@ -46,6 +67,22 @@ macro_rules! dca_def {
             kind: ParamKind::Bool,
             scope: ParamScope::Channel,
             scopes: DCA_SCOPES,
+            min: 0.0,
+            max: 0.0,
+            unit: "",
+            default: ParamDefault::Bool(false),
+            label: $label,
+        }
+    };
+}
+
+macro_rules! dm7_dca_def {
+    ($id:literal, $label:literal) => {
+        ParamDef {
+            id: $id,
+            kind: ParamKind::Bool,
+            scope: ParamScope::Channel,
+            scopes: DM7_DCA_SCOPES,
             min: 0.0,
             max: 0.0,
             unit: "",
@@ -70,9 +107,34 @@ static DCA_DEFS: &[ParamDef] = &[
     dca_def!("dca16_assign", "DCA 16"),
 ];
 
+static DM7_DCA_DEFS: &[ParamDef] = &[
+    dm7_dca_def!("dca5_assign", "DCA 5"),
+    dm7_dca_def!("dca6_assign", "DCA 6"),
+    dm7_dca_def!("dca7_assign", "DCA 7"),
+    dm7_dca_def!("dca8_assign", "DCA 8"),
+    dm7_dca_def!("dca9_assign", "DCA 9"),
+    dm7_dca_def!("dca10_assign", "DCA 10"),
+    dm7_dca_def!("dca11_assign", "DCA 11"),
+    dm7_dca_def!("dca12_assign", "DCA 12"),
+    dm7_dca_def!("dca13_assign", "DCA 13"),
+    dm7_dca_def!("dca14_assign", "DCA 14"),
+    dm7_dca_def!("dca15_assign", "DCA 15"),
+    dm7_dca_def!("dca16_assign", "DCA 16"),
+    dm7_dca_def!("dca17_assign", "DCA 17"),
+    dm7_dca_def!("dca18_assign", "DCA 18"),
+    dm7_dca_def!("dca19_assign", "DCA 19"),
+    dm7_dca_def!("dca20_assign", "DCA 20"),
+    dm7_dca_def!("dca21_assign", "DCA 21"),
+    dm7_dca_def!("dca22_assign", "DCA 22"),
+    dm7_dca_def!("dca23_assign", "DCA 23"),
+    dm7_dca_def!("dca24_assign", "DCA 24"),
+];
+
 pub fn defs(facts: &ModelFacts) -> &'static [ParamDef] {
     if facts.model.bit() & models::CLQL_MODELS != 0 {
         DCA_DEFS
+    } else if facts.model.bit() & models::DM7_MODELS != 0 {
+        DM7_DCA_DEFS
     } else {
         &[]
     }
@@ -127,6 +189,22 @@ pub static ROWS: &[Row] = &[
     )
     .models(models::CLQL_MODELS)
     .internal(),
+    row(
+        "_mute_group",
+        Address::MuteGroup("On"),
+        Codec::Switch,
+        &[],
+    )
+    .models(models::DM7_MODELS)
+    .internal(),
+    row(
+        "_mute_group_name",
+        Address::MuteGroup("Label/Name"),
+        Codec::Name,
+        &[],
+    )
+    .models(models::DM7_MODELS)
+    .internal(),
     dca_row!("dca1_assign", 0),
     dca_row!("dca2_assign", 1),
     dca_row!("dca3_assign", 2),
@@ -143,6 +221,30 @@ pub static ROWS: &[Row] = &[
     dca_row!("dca14_assign", 13),
     dca_row!("dca15_assign", 14),
     dca_row!("dca16_assign", 15),
+    dm7_dca_row!("dca1_assign", 0),
+    dm7_dca_row!("dca2_assign", 1),
+    dm7_dca_row!("dca3_assign", 2),
+    dm7_dca_row!("dca4_assign", 3),
+    dm7_dca_row!("dca5_assign", 4),
+    dm7_dca_row!("dca6_assign", 5),
+    dm7_dca_row!("dca7_assign", 6),
+    dm7_dca_row!("dca8_assign", 7),
+    dm7_dca_row!("dca9_assign", 8),
+    dm7_dca_row!("dca10_assign", 9),
+    dm7_dca_row!("dca11_assign", 10),
+    dm7_dca_row!("dca12_assign", 11),
+    dm7_dca_row!("dca13_assign", 12),
+    dm7_dca_row!("dca14_assign", 13),
+    dm7_dca_row!("dca15_assign", 14),
+    dm7_dca_row!("dca16_assign", 15),
+    dm7_dca_row!("dca17_assign", 16),
+    dm7_dca_row!("dca18_assign", 17),
+    dm7_dca_row!("dca19_assign", 18),
+    dm7_dca_row!("dca20_assign", 19),
+    dm7_dca_row!("dca21_assign", 20),
+    dm7_dca_row!("dca22_assign", 21),
+    dm7_dca_row!("dca23_assign", 22),
+    dm7_dca_row!("dca24_assign", 23),
 ];
 
 fn check_group(group: u8, facts: &ModelFacts) -> anyhow::Result<()> {

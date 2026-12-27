@@ -85,6 +85,21 @@ pub static ROWS: &[Row] = &[
     row("solo", Address::Cue("On"), Codec::Switch, DCA)
         .models(models::CLQL_MODELS)
         .internal(),
+    row("solo", Address::Cue("On"), Codec::Switch, CH)
+        .models(models::DM7_MODELS)
+        .internal(),
+    row("solo", Address::Cue("On"), Codec::Switch, BUS)
+        .models(models::DM7_MODELS)
+        .internal(),
+    row("solo", Address::Cue("On"), Codec::Switch, MTRX)
+        .models(models::DM7_MODELS)
+        .internal(),
+    row("solo", Address::Cue("On"), Codec::Switch, SUB)
+        .models(models::DM7_MODELS)
+        .internal(),
+    row("solo", Address::Cue("On"), Codec::Switch, DCA)
+        .models(models::DM7_MODELS)
+        .internal(),
 ];
 
 pub(crate) fn supported(facts: &ModelFacts) -> bool {

@@ -31,6 +31,8 @@ pub enum Address {
     Cue(&'static str),
     /// Full wire address.
     Fixed(&'static str),
+    /// Tail below `MIXER:Current/<mute group path>/`.
+    MuteGroup(&'static str),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,6 +61,8 @@ pub enum Codec {
     Gain,
     /// Head amp gain in dB, wire value a hundred times the dB.
     Gain100,
+    /// Head amp gain in whole dB, wire value the same whole dB.
+    GainDb,
     /// Output EQ frequency in Hz, wire value ten times the Hz.
     Freq,
     /// Output EQ gain in dB, wire value a hundred times the dB.
@@ -148,6 +152,15 @@ impl Codec {
                     bail!("yamaha: gain {number} out of range -600..6600");
                 }
                 Ok(ParamValue::Float(*number as f32 / 100.0))
+            }
+            Codec::GainDb => {
+                let WireValue::Number(number) = raw else {
+                    bail!("yamaha: gain requires a number");
+                };
+                if !(-6..=66).contains(number) {
+                    bail!("yamaha: gain {number} out of range -6..66");
+                }
+                Ok(ParamValue::Float(*number as f32))
             }
             Codec::Freq => {
                 let WireValue::Number(number) = raw else {
@@ -273,6 +286,17 @@ impl Codec {
                     "yamaha: gain {db} out of range -6..66 dB"
                 );
                 Ok(WireValue::Number((*db * 100.0).round() as i64))
+            }
+            Codec::GainDb => {
+                let ParamValue::Float(db) = value else {
+                    bail!("yamaha: gain requires a number");
+                };
+                ensure!(db.is_finite(), "yamaha: gain is not a number");
+                ensure!(
+                    (-6.0..=66.0).contains(db),
+                    "yamaha: gain {db} out of range -6..66 dB"
+                );
+                Ok(WireValue::Number(db.round() as i64))
             }
             Codec::Freq => {
                 let ParamValue::Float(hz) = value else {
@@ -464,6 +488,7 @@ const PAN_FAMILIES: &[Family] = &[Family::Ch];
 const ST_FAMILIES: &[Family] = &[Family::St];
 const GAIN_FAMILIES: &[Family] = &[Family::Ch, Family::St];
 const BUS_FAMILIES: &[Family] = &[Family::Bus];
+const DM7_LR_FAMILIES: &[Family] = &[Family::Ch, Family::Bus];
 const LR_FAMILIES: &[Family] = &[
     Family::Ch,
     Family::St,
@@ -520,12 +545,27 @@ static BASICS: &[Row] = &[
     )
     .models(models::CLQL_MODELS),
     row(
+        "pan",
+        Address::Tail("ToSt/Pan"),
+        Codec::Pan,
+        BUS_FAMILIES,
+    )
+    .models(models::DM7_MODELS),
+    row(
         "lr_assign",
         Address::Tail("ToSt/On"),
         Codec::Switch,
         LR_FAMILIES,
     )
     .models(models::DM3)
+    .later(),
+    row(
+        "lr_assign",
+        Address::Tail("ToSt/On"),
+        Codec::Switch,
+        DM7_LR_FAMILIES,
+    )
+    .models(models::DM7_MODELS)
     .later(),
     row(
         "gain",
@@ -543,6 +583,15 @@ static BASICS: &[Row] = &[
         GAIN_FAMILIES,
     )
     .models(models::CLQL_MODELS)
+    .range(-6.0, 66.0)
+    .later(),
+    row(
+        "gain",
+        Address::Tail("Port/HA/Gain"),
+        Codec::GainDb,
+        CHANNEL_FAMILIES,
+    )
+    .models(models::DM7_MODELS)
     .range(-6.0, 66.0)
     .later(),
     row(
@@ -626,15 +675,21 @@ fn table(facts: &ModelFacts) -> &'static Table {
                 continue;
             }
             if row.families.is_empty() {
-                if let Address::Fixed(address) = row.address {
-                    let item = ResolvedRow {
-                        row,
-                        family: None,
-                        address,
-                    };
-                    resolved.push(item);
-                    by_address.entry(address).or_default().push(item);
-                }
+                let address: &'static str = match row.address {
+                    Address::Fixed(address) => address,
+                    Address::MuteGroup(tail) => Box::leak(
+                        format!("MIXER:Current/{}/{}", base.mute_group_path, tail)
+                            .into_boxed_str(),
+                    ),
+                    _ => continue,
+                };
+                let item = ResolvedRow {
+                    row,
+                    family: None,
+                    address,
+                };
+                resolved.push(item);
+                by_address.entry(address).or_default().push(item);
                 continue;
             }
             for family in row.families.iter().copied() {
@@ -659,6 +714,14 @@ fn table(facts: &ModelFacts) -> &'static Table {
                         Box::leak(text.into_boxed_str())
                     }
                     Address::Fixed(address) => address,
+                    Address::MuteGroup(tail) => {
+                        let text = format!(
+                            "MIXER:Current/{}/{}",
+                            base.mute_group_path,
+                            tail
+                        );
+                        Box::leak(text.into_boxed_str())
+                    }
                 };
                 let item = ResolvedRow {
                     row,
