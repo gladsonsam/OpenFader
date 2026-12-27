@@ -59,7 +59,11 @@ impl MixerDriver for YamahaDriver {
     }
 
     fn param_defs(&self) -> &'static [ParamDef] {
-        params::param_defs(&self.model_facts())
+        if self.offline_planned {
+            params::param_defs(&self.model_facts())
+        } else {
+            params::all_param_defs()
+        }
     }
 
     fn param_range_overrides(&self) -> &'static [(&'static str, f32, f32)] {

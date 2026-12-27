@@ -1092,6 +1092,24 @@ pub fn param_defs(facts: &ModelFacts) -> &'static [ParamDef] {
         .as_slice()
 }
 
+/// Definitions for every model, for the engine registry built before the
+/// connected model is known.
+pub fn all_param_defs() -> &'static [ParamDef] {
+    static DEFS: OnceLock<Vec<ParamDef>> = OnceLock::new();
+    DEFS.get_or_init(|| {
+        let mut defs = Vec::new();
+        for facts in models::ALL {
+            for def in param_defs(facts) {
+                if !defs.iter().any(|known: &ParamDef| known.id == def.id) {
+                    defs.push(*def);
+                }
+            }
+        }
+        defs
+    })
+    .as_slice()
+}
+
 pub fn range_overrides(facts: &ModelFacts) -> &'static [(&'static str, f32, f32)] {
     &derived(facts).ranges
 }

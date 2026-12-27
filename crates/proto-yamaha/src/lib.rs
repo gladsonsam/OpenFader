@@ -26,6 +26,7 @@ pub const PORT: u16 = link::PORT;
 pub struct YamahaDriver {
     link: RwLock<Option<Live>>,
     planned: &'static models::ModelFacts,
+    offline_planned: bool,
     lifecycle: tokio::sync::Mutex<()>,
     updates: broadcast::Sender<ParamUpdate>,
     hold: Arc<AtomicBool>,
@@ -42,6 +43,7 @@ impl YamahaDriver {
         Self {
             link: RwLock::new(None),
             planned: models::offline(),
+            offline_planned: false,
             lifecycle: tokio::sync::Mutex::new(()),
             updates: broadcast::channel(8192).0,
             hold: Arc::new(AtomicBool::new(false)),
@@ -53,6 +55,7 @@ impl YamahaDriver {
         let facts = models::facts(model)?;
         Some(Self {
             planned: facts,
+            offline_planned: true,
             ..Self::new()
         })
     }
