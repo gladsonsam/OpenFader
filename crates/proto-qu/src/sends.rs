@@ -1,0 +1,165 @@
+//! Sends to the mixes and the effects.
+
+use crate::models::{ALL_MODELS, QU24, QU32, QUPAC, QUSB};
+use crate::params::{row, Codec, Row, Vx, Wire};
+use crate::strips::Family;
+use crate::QuDriver;
+use openfader_core::params::{ParamChoice, ParamPresentation};
+use openfader_core::strip_key;
+
+const TO_SEND: &[Family] = &[Family::Ch, Family::St, Family::FxRet, Family::Grp];
+const TO_PAN: &[Family] = &[Family::Ch, Family::St, Family::FxRet];
+const FX4: u8 = QU24 | QU32 | QUPAC | QUSB;
+
+const PRE: f32 = 3.0;
+const POST: f32 = 4.0;
+const TAP: Codec = Codec::Choice(&[(0, POST), (1, PRE)]);
+
+macro_rules! table {
+    ($($send:literal $vx:literal $models:expr;)* pan $($pan:literal $pvx:literal;)*) => {
+        &[
+            $(
+                row(
+                    concat!("send", $send, "_level"),
+                    Wire::Nrpn {
+                        id: 0x20,
+                        vx: Vx::Keyed($vx),
+                    },
+                    Codec::Level,
+                    TO_SEND,
+                )
+                .models($models),
+                row(
+                    concat!("send", $send, "_on"),
+                    Wire::Nrpn {
+                        id: 0x55,
+                        vx: Vx::Keyed($vx),
+                    },
+                    Codec::Switch,
+                    TO_SEND,
+                )
+                .models($models),
+                row(
+                    concat!("send", $send, "_tap"),
+                    Wire::Nrpn {
+                        id: 0x50,
+                        vx: Vx::Keyed($vx),
+                    },
+                    TAP,
+                    TO_SEND,
+                )
+                .models($models),
+            )*
+            $(
+                row(
+                    concat!("send", $pan, "_pan"),
+                    Wire::Nrpn {
+                        id: 0x16,
+                        vx: Vx::Keyed($pvx),
+                    },
+                    Codec::Pan,
+                    TO_PAN,
+                ),
+            )*
+        ]
+    };
+}
+
+pub static ROWS: &[Row] = table! {
+    1 0x00 ALL_MODELS;
+    2 0x01 ALL_MODELS;
+    3 0x02 ALL_MODELS;
+    4 0x03 ALL_MODELS;
+    5 0x04 ALL_MODELS;
+    6 0x05 ALL_MODELS;
+    7 0x06 ALL_MODELS;
+    8 0x10 ALL_MODELS;
+    9 0x11 ALL_MODELS;
+    10 0x12 FX4;
+    11 0x13 FX4;
+    pan
+    5 0x04;
+    6 0x05;
+    7 0x06;
+};
+
+const TAPS: &[ParamChoice] = &[
+    ParamChoice {
+        value: PRE,
+        label: "Pre fader",
+    },
+    ParamChoice {
+        value: POST,
+        label: "Post fader",
+    },
+];
+
+const fn tap(id: &'static str) -> ParamPresentation {
+    ParamPresentation {
+        id,
+        when: None,
+        choices: TAPS,
+        value_labels: &[],
+        limiter_value: None,
+        hidden: false,
+        curve: None,
+    }
+}
+
+pub static PRESENTATIONS: &[ParamPresentation] = &[
+    tap("send1_tap"),
+    tap("send2_tap"),
+    tap("send3_tap"),
+    tap("send4_tap"),
+    tap("send5_tap"),
+    tap("send6_tap"),
+    tap("send7_tap"),
+    tap("send8_tap"),
+    tap("send9_tap"),
+    tap("send10_tap"),
+    tap("send11_tap"),
+];
+
+pub struct Destination {
+    pub key: String,
+    pub label: String,
+    pub master_key: Option<String>,
+    pub stereo: bool,
+}
+
+impl QuDriver {
+    /// Where the send with this number, from 1, goes.
+    pub fn destination(&self, send: u16) -> Option<Destination> {
+        let facts = self.model_facts();
+        let mixes = facts.mono_mixes + facts.stereo_mixes;
+        if send == 0 {
+            return None;
+        }
+        if send <= mixes {
+            let stereo = send > facts.mono_mixes;
+            let label = if stereo {
+                let pair = send - facts.mono_mixes - 1;
+                let first = facts.mono_mixes + 1 + 2 * pair;
+                format!("Mix {first}-{}", first + 1)
+            } else {
+                format!("Mix {send}")
+            };
+            return Some(Destination {
+                key: strip_key("bus", send),
+                label,
+                master_key: None,
+                stereo,
+            });
+        }
+        let effect = send - mixes;
+        if effect > facts.fx_sends {
+            return None;
+        }
+        Some(Destination {
+            key: strip_key("fx", effect),
+            label: format!("FX {effect}"),
+            master_key: Some(strip_key("fxsnd", effect)),
+            stereo: false,
+        })
+    }
+}

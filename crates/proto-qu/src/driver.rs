@@ -67,6 +67,10 @@ impl MixerDriver for QuDriver {
         params::kind_ranges(self.model_facts())
     }
 
+    fn param_presentations(&self) -> &'static [openfader_core::params::ParamPresentation] {
+        crate::sends::PRESENTATIONS
+    }
+
     fn meter_taps(&self) -> &'static [&'static str] {
         &[]
     }
@@ -182,6 +186,19 @@ impl MixerDriver for QuDriver {
     async fn get_subgroup_mute(&self, group: u8) -> anyhow::Result<bool> {
         let strip = self.family_strip(Family::Grp, group)?;
         self.get_mute(strip).await
+    }
+
+    async fn set_subgroup_assign(
+        &self,
+        ch: StripId,
+        group: u8,
+        member: bool,
+    ) -> anyhow::Result<()> {
+        self.subgroup_assign_write(ch, group, member)
+    }
+
+    async fn get_subgroup_assign(&self, ch: StripId, group: u8) -> anyhow::Result<bool> {
+        self.subgroup_assign_read(ch, group)
     }
 
     async fn set_main_fader(&self, value: f32) -> anyhow::Result<()> {

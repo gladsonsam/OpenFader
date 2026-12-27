@@ -72,12 +72,23 @@ impl_dyn_driver!(openfader_proto_qu::QuDriver {
         })
     }
 
+    // ---- Sends ----
+    fn send_destination(&self, slot: u16) -> Option<SendDestination> {
+        self.destination(slot).map(|to| SendDestination {
+            key: to.key,
+            master_key: to.master_key,
+            label: to.label,
+            stereo: to.stereo,
+            allow_self: false,
+        })
+    }
+
     // ---- Groups ----
     fn static_extra_rows(&self, _topo: &[StripFamily]) -> Vec<(u16, &'static str)> {
         let groups = 0..self.model_facts().mute_groups;
         groups.flat_map(|n| [(n, "_mute_group"), (n, "_mute_group_name")]).collect()
     }
-    fn group_assign_caps(&self) -> (bool, bool) { (true, false) }
+    fn group_assign_caps(&self) -> (bool, bool) { (true, self.model_facts().groups > 0) }
     fn group_mute_policy(&self) -> GroupMutePolicy {
         GroupMutePolicy {
             mute_groups: true,

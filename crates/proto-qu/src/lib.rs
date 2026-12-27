@@ -5,6 +5,7 @@ pub mod midi;
 pub mod models;
 pub mod names;
 pub mod params;
+pub mod sends;
 pub mod solo;
 pub mod strips;
 

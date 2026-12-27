@@ -300,7 +300,12 @@ static BASICS: &[Row] = &[
     ),
 ];
 
-static PARTS: &[&[Row]] = &[BASICS, crate::groups::ROWS, crate::solo::ROWS];
+static PARTS: &[&[Row]] = &[
+    BASICS,
+    crate::groups::ROWS,
+    crate::sends::ROWS,
+    crate::solo::ROWS,
+];
 
 pub fn rows() -> impl Iterator<Item = &'static Row> {
     PARTS.iter().copied().flatten()

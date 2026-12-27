@@ -1,6 +1,6 @@
-//! DCA and mute group assignments and mute group masters.
+//! DCA, mute group and subgroup assignments and mute group masters.
 
-use crate::models::ModelFacts;
+use crate::models::{ModelFacts, QU24, QU32, QUPAC, QUSB};
 use crate::params::{self, row, Codec, Row, Vx, Wire};
 use crate::strips::{self, Family};
 use crate::QuDriver;
@@ -15,6 +15,8 @@ const ASSIGN_FAMILIES: &[Family] = &[
     Family::Bus,
     Family::Grp,
 ];
+const TO_GROUP: &[Family] = &[Family::Ch, Family::St, Family::FxRet];
+const GROUP_MODELS: u8 = QU24 | QU32 | QUPAC | QUSB;
 
 const fn dca(id: &'static str, group: u8) -> Row {
     row(
@@ -41,6 +43,20 @@ const fn mute_group(id: &'static str, group: u8) -> Row {
     .internal()
 }
 
+const fn subgroup(id: &'static str, group: u8) -> Row {
+    row(
+        id,
+        Wire::Nrpn {
+            id: 0x55,
+            vx: Vx::Keyed(0x08 + group),
+        },
+        Codec::Switch,
+        TO_GROUP,
+    )
+    .models(GROUP_MODELS)
+    .internal()
+}
+
 pub static ROWS: &[Row] = &[
     dca("dca1_assign", 0),
     dca("dca2_assign", 1),
@@ -50,12 +66,24 @@ pub static ROWS: &[Row] = &[
     mute_group("_mg2", 1),
     mute_group("_mg3", 2),
     mute_group("_mg4", 3),
+    subgroup("_sg1", 0),
+    subgroup("_sg2", 1),
+    subgroup("_sg3", 2),
+    subgroup("_sg4", 3),
 ];
 
 fn check_group(group: u8, facts: &ModelFacts) -> anyhow::Result<()> {
     ensure!(
         u16::from(group) < facts.mute_groups,
         "qu: mute group {group} out of range"
+    );
+    Ok(())
+}
+
+fn check_subgroup(group: u8, facts: &ModelFacts) -> anyhow::Result<()> {
+    ensure!(
+        u16::from(group) < facts.groups,
+        "qu: subgroup {group} out of range"
     );
     Ok(())
 }
@@ -141,6 +169,47 @@ impl QuDriver {
         let facts = live.facts;
         check_group(group, facts)?;
         let id = format!("_mg{}", group + 1);
+        let (row, wire_ch) = params::lookup(&id, ch, facts)?;
+        params::write_row(
+            row,
+            wire_ch,
+            &ParamValue::Bool(member),
+            live,
+            &self.updates,
+            Some((ch, row.id)),
+        )
+    }
+
+    pub(crate) fn subgroup_assign_read(
+        &self,
+        ch: StripId,
+        group: u8,
+    ) -> anyhow::Result<bool> {
+        let guard = self.link.read().unwrap();
+        let live = guard
+            .as_ref()
+            .ok_or_else(|| anyhow!("qu: not connected"))?;
+        let facts = live.facts;
+        check_subgroup(group, facts)?;
+        let id = format!("_sg{}", group + 1);
+        let (row, wire_ch) = params::lookup(&id, ch, facts)?;
+        let state = live.state();
+        boolean(params::read_row(row, wire_ch, &state)?)
+    }
+
+    pub(crate) fn subgroup_assign_write(
+        &self,
+        ch: StripId,
+        group: u8,
+        member: bool,
+    ) -> anyhow::Result<()> {
+        let guard = self.link.read().unwrap();
+        let live = guard
+            .as_ref()
+            .ok_or_else(|| anyhow!("qu: not connected"))?;
+        let facts = live.facts;
+        check_subgroup(group, facts)?;
+        let id = format!("_sg{}", group + 1);
         let (row, wire_ch) = params::lookup(&id, ch, facts)?;
         params::write_row(
             row,
