@@ -55,6 +55,8 @@ pub enum Codec {
     Pan,
     /// Head amp gain in dB, raw 0..64.
     Gain,
+    /// Head amp gain in dB, wire value a hundred times the dB.
+    Gain100,
     /// Output EQ frequency in Hz, wire value ten times the Hz.
     Freq,
     /// Output EQ gain in dB, wire value a hundred times the dB.
@@ -135,6 +137,15 @@ impl Codec {
                     bail!("yamaha: gain requires a number");
                 };
                 Ok(ParamValue::Float(crate::law::gain_from_raw(*number)?))
+            }
+            Codec::Gain100 => {
+                let WireValue::Number(number) = raw else {
+                    bail!("yamaha: gain requires a number");
+                };
+                if !(-600..=6600).contains(number) {
+                    bail!("yamaha: gain {number} out of range -600..6600");
+                }
+                Ok(ParamValue::Float(*number as f32 / 100.0))
             }
             Codec::Freq => {
                 let WireValue::Number(number) = raw else {
@@ -249,6 +260,17 @@ impl Codec {
                     bail!("yamaha: gain requires a number");
                 };
                 Ok(WireValue::Number(crate::law::gain_to_raw(*db)?))
+            }
+            Codec::Gain100 => {
+                let ParamValue::Float(db) = value else {
+                    bail!("yamaha: gain requires a number");
+                };
+                ensure!(db.is_finite(), "yamaha: gain is not a number");
+                ensure!(
+                    (-6.0..=66.0).contains(db),
+                    "yamaha: gain {db} out of range -6..66 dB"
+                );
+                Ok(WireValue::Number((*db * 100.0).round() as i64))
             }
             Codec::Freq => {
                 let ParamValue::Float(hz) = value else {
@@ -436,6 +458,8 @@ const ALL_FAMILIES: &[Family] = &[
     Family::Dca,
 ];
 const PAN_FAMILIES: &[Family] = &[Family::Ch];
+const GNUX_ST_FAMILIES: &[Family] = &[Family::St];
+const GAIN_FAMILIES: &[Family] = &[Family::Ch, Family::St];
 const BUS_FAMILIES: &[Family] = &[Family::Bus];
 const LR_FAMILIES: &[Family] = &[
     Family::Ch,
@@ -475,9 +499,23 @@ static BASICS: &[Row] = &[
         "pan",
         Address::Tail("ToSt/Pan"),
         Codec::Pan,
+        GNUX_ST_FAMILIES,
+    )
+    .models(models::CLQL_MODELS),
+    row(
+        "pan",
+        Address::Tail("ToSt/Pan"),
+        Codec::Pan,
         BUS_FAMILIES,
     )
     .models(models::DM3),
+    row(
+        "pan",
+        Address::Tail("ToSt/Pan"),
+        Codec::Pan,
+        BUS_FAMILIES,
+    )
+    .models(models::CLQL_MODELS),
     row(
         "lr_assign",
         Address::Tail("ToSt/On"),
@@ -494,6 +532,15 @@ static BASICS: &[Row] = &[
     )
     .models(models::DM3)
     .range(0.0, 64.0)
+    .later(),
+    row(
+        "gain",
+        Address::Tail("Port/HA/Gain"),
+        Codec::Gain100,
+        GAIN_FAMILIES,
+    )
+    .models(models::CLQL_MODELS)
+    .range(-6.0, 66.0)
     .later(),
     row(
         "phantom",
@@ -591,7 +638,7 @@ fn table(facts: &ModelFacts) -> &'static Table {
                     Address::Tail(tail) => {
                         let text = format!(
                             "MIXER:Current/{}/{}",
-                            family.address_path(),
+                            family.address_path(base),
                             tail
                         );
                         Box::leak(text.into_boxed_str())
@@ -629,6 +676,7 @@ pub(crate) fn resolved_by_address(
 fn resolved_at(
     facts: &ModelFacts,
     address: &str,
+    x: u16,
     y: u16,
 ) -> Option<ResolvedRow> {
     table(facts)
@@ -636,7 +684,7 @@ fn resolved_at(
         .get(address)?
         .iter()
         .copied()
-        .find(|row| row.row.y.contains(y))
+        .find(|row| valid_position(facts, *row, x, y))
 }
 
 pub(crate) fn fixed_row(id: &str, facts: &ModelFacts) -> Option<ResolvedRow> {
@@ -674,7 +722,7 @@ fn valid_position(facts: &ModelFacts, resolved: ResolvedRow, x: u16, y: u16) -> 
         return false;
     }
     if let Some(family) = resolved.family {
-        return usize::from(x) < family.positions(facts);
+        return strips::owns_x(family, x, facts);
     }
     match resolved.row.id {
         "_main_fader" | "_main_mute" | "_main_name" => x < facts.main_positions,
@@ -719,12 +767,9 @@ pub(crate) fn apply_raw(
 ) -> Vec<Update> {
     // The address lookup before parsing only knows the address; rows that
     // share one differ by Y.
-    let Some(resolved) = resolved_at(facts, resolved.address, y) else {
+    let Some(resolved) = resolved_at(facts, resolved.address, x, y) else {
         return Vec::new();
     };
-    if !valid_position(facts, resolved, x, y) {
-        return Vec::new();
-    }
     let key = StateKey {
         address: resolved.address,
         x,
@@ -1022,7 +1067,15 @@ pub fn capabilities(facts: &ModelFacts) -> &'static [&'static str] {
 }
 
 pub fn param_defs(facts: &ModelFacts) -> &'static [ParamDef] {
-    crate::sends::defs(facts)
+    static DEFS: [OnceLock<Vec<ParamDef>>; models::COUNT] =
+        [const { OnceLock::new() }; models::COUNT];
+    DEFS[facts.model.index()]
+        .get_or_init(|| {
+            let mut defs = crate::sends::defs(facts).to_vec();
+            defs.extend_from_slice(crate::groups::defs(facts));
+            defs
+        })
+        .as_slice()
 }
 
 pub fn range_overrides(facts: &ModelFacts) -> &'static [(&'static str, f32, f32)] {

@@ -93,16 +93,30 @@ impl Family {
     }
 
     /// Address root below `MIXER:Current/`.
-    pub const fn address_path(self) -> &'static str {
+    pub fn address_path(self, facts: &ModelFacts) -> &'static str {
         match self {
             Family::Ch => "InCh",
             Family::St => "StInCh",
             Family::FxRet => "FxRtnCh",
             Family::Bus => "Mix",
-            Family::Sub => "Mono",
+            Family::Sub => facts.mono_path,
             Family::FxSnd => "Fx",
             Family::Mtx => "Mtrx",
             Family::Dca => "DCA",
+        }
+    }
+
+    pub fn label_for(self, facts: &ModelFacts) -> &'static str {
+        match self {
+            Family::Sub => facts.mono_label,
+            _ => self.label(),
+        }
+    }
+
+    pub fn name_prefix_for(self, facts: &ModelFacts) -> &'static str {
+        match self {
+            Family::Sub => facts.mono_label,
+            _ => self.name_prefix(),
         }
     }
 
@@ -154,10 +168,10 @@ pub fn topology(facts: &ModelFacts) -> Vec<StripFamily> {
         out.push(StripFamily {
             key: family.key(),
             kind: family.kind(),
-            label: family.label(),
+            label: family.label_for(facts),
             first,
             count,
-            name_prefix: family.name_prefix(),
+            name_prefix: family.name_prefix_for(facts),
             color_default: family.color_default(),
         });
         first += count;
@@ -189,6 +203,9 @@ pub fn positions_of(family: Family, index: usize, facts: &ModelFacts) -> Option<
     if index >= family.count(facts) {
         return None;
     }
+    if family == Family::Sub {
+        return Some(vec![facts.mono_x]);
+    }
     let positions = match family {
         Family::St | Family::FxRet => {
             let first = u16::try_from(index.checked_mul(2)?).ok()?;
@@ -216,6 +233,15 @@ pub fn positions_of(family: Family, index: usize, facts: &ModelFacts) -> Option<
         })
 }
 
+/// Whether a wire X position belongs to this family on this model.
+pub fn owns_x(family: Family, x: u16, facts: &ModelFacts) -> bool {
+    if family == Family::Sub {
+        facts.mono > 0 && x == facts.mono_x
+    } else {
+        usize::from(x) < family.positions(facts)
+    }
+}
+
 /// First wire X position of one strip.
 pub fn first_x(family: Family, index: usize, facts: &ModelFacts) -> Option<u16> {
     positions_of(family, index, facts).and_then(|positions| positions.first().copied())
@@ -223,6 +249,11 @@ pub fn first_x(family: Family, index: usize, facts: &ModelFacts) -> Option<u16> 
 
 /// Global strip that owns one wire X position.
 pub fn strip_of_x(family: Family, x: u16, facts: &ModelFacts) -> Option<StripId> {
+    if family == Family::Sub {
+        return (facts.mono > 0 && x == facts.mono_x)
+            .then(|| strip_of(family, 0, facts))
+            .flatten();
+    }
     if usize::from(x) >= family.positions(facts) {
         return None;
     }
@@ -244,6 +275,9 @@ pub fn strip_of_x(family: Family, x: u16, facts: &ModelFacts) -> Option<StripId>
 /// What the desk prints on a strip: TF mixes are Aux groups, DM3 mixes are
 /// numbered mixes, and stereo mixes name both channels.
 pub fn place(family: &str, offset: usize, facts: &ModelFacts) -> Option<String> {
+    if family == Family::Sub.key() && facts.mono > 0 && facts.mono_x != 0 {
+        return Some(facts.mono_label.to_string());
+    }
     if family != Family::Bus.key() {
         return None;
     }

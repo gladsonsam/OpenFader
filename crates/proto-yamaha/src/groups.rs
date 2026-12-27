@@ -2,10 +2,81 @@
 
 use crate::link::StateKey;
 use crate::models::{self, ModelFacts};
-use crate::params::{self, row, Address, Codec, Row};
+use crate::params::{self, row, Address, Codec, ParamDef, Row, YPositions};
+use crate::strips::Family;
 use crate::YamahaDriver;
 use anyhow::{anyhow, ensure};
-use openfader_core::ParamValue;
+use openfader_core::params::{ParamDefault, ParamKind, ParamScope};
+use openfader_core::{ParamValue, StripKind};
+
+const DCA_FAMILIES: &[Family] = &[
+    Family::Ch,
+    Family::St,
+    Family::Bus,
+    Family::Mtx,
+    Family::Sub,
+];
+
+const DCA_SCOPES: &[StripKind] = &[
+    StripKind::In,
+    StripKind::Custom("st"),
+    StripKind::Bus,
+    StripKind::Mtx,
+    StripKind::Custom("sub"),
+];
+
+macro_rules! dca_row {
+    ($id:literal, $group:literal) => {
+        row(
+            $id,
+            Address::Tail("DCA/Assign"),
+            Codec::Switch,
+            DCA_FAMILIES,
+        )
+        .models(models::CLQL_MODELS)
+        .y(YPositions::One($group))
+        .later()
+    };
+}
+
+macro_rules! dca_def {
+    ($id:literal, $label:literal) => {
+        ParamDef {
+            id: $id,
+            kind: ParamKind::Bool,
+            scope: ParamScope::Channel,
+            scopes: DCA_SCOPES,
+            min: 0.0,
+            max: 0.0,
+            unit: "",
+            default: ParamDefault::Bool(false),
+            label: $label,
+        }
+    };
+}
+
+static DCA_DEFS: &[ParamDef] = &[
+    dca_def!("dca5_assign", "DCA 5"),
+    dca_def!("dca6_assign", "DCA 6"),
+    dca_def!("dca7_assign", "DCA 7"),
+    dca_def!("dca8_assign", "DCA 8"),
+    dca_def!("dca9_assign", "DCA 9"),
+    dca_def!("dca10_assign", "DCA 10"),
+    dca_def!("dca11_assign", "DCA 11"),
+    dca_def!("dca12_assign", "DCA 12"),
+    dca_def!("dca13_assign", "DCA 13"),
+    dca_def!("dca14_assign", "DCA 14"),
+    dca_def!("dca15_assign", "DCA 15"),
+    dca_def!("dca16_assign", "DCA 16"),
+];
+
+pub fn defs(facts: &ModelFacts) -> &'static [ParamDef] {
+    if facts.model.bit() & models::CLQL_MODELS != 0 {
+        DCA_DEFS
+    } else {
+        &[]
+    }
+}
 
 pub static ROWS: &[Row] = &[
     row(
@@ -40,6 +111,22 @@ pub static ROWS: &[Row] = &[
     )
     .models(models::DM3)
     .internal(),
+    dca_row!("dca1_assign", 0),
+    dca_row!("dca2_assign", 1),
+    dca_row!("dca3_assign", 2),
+    dca_row!("dca4_assign", 3),
+    dca_row!("dca5_assign", 4),
+    dca_row!("dca6_assign", 5),
+    dca_row!("dca7_assign", 6),
+    dca_row!("dca8_assign", 7),
+    dca_row!("dca9_assign", 8),
+    dca_row!("dca10_assign", 9),
+    dca_row!("dca11_assign", 10),
+    dca_row!("dca12_assign", 11),
+    dca_row!("dca13_assign", 12),
+    dca_row!("dca14_assign", 13),
+    dca_row!("dca15_assign", 14),
+    dca_row!("dca16_assign", 15),
 ];
 
 fn check_group(group: u8, facts: &ModelFacts) -> anyhow::Result<()> {
