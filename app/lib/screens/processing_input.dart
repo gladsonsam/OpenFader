@@ -1176,6 +1176,8 @@ class _InputTab extends StatelessWidget {
     }
     final small =
         MediaQuery.sizeOf(context).width < AppDesign.settingsSidebarBreakpoint;
+    // A menu alone does not take half of the page.
+    final beside = preamp != null || groups != null || setup.isNotEmpty;
     // Both halves keep the height of the page. Each scrolls by itself.
     return SizedBox(
       height: height,
@@ -1183,7 +1185,7 @@ class _InputTab extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: AppDesign.spaceMd,
         children: [
-          if (!empty)
+          if (beside)
             Expanded(
               // A small page still needs a bar with a number at the left.
               flex: small ? 9 : 5,
@@ -1194,7 +1196,10 @@ class _InputTab extends StatelessWidget {
             ),
           Expanded(
             flex: small ? 11 : 8,
-            child: _InputHalf(top: sends(height)),
+            child: _InputHalf(
+              top: sends(height),
+              bottom: beside ? null : setupRow,
+            ),
           ),
         ],
       ),
