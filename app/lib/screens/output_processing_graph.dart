@@ -221,7 +221,15 @@ class _GraphPainter extends CustomPainter {
           ),
           textDirection: TextDirection.ltr,
         )..layout();
-        text.paint(canvas, point + const Offset(7, -8));
+        // Beside the point, on the side that has room.
+        final right = point.dx + 7;
+        text.paint(
+          canvas,
+          Offset(
+            right + text.width <= size.width ? right : point.dx - 7 - text.width,
+            (point.dy - 8).clamp(0, size.height - text.height),
+          ),
+        );
       }
     } else if (graph.surface == 'output_geq') {
       final width = size.width / graph.bands.length;
