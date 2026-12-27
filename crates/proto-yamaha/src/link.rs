@@ -216,7 +216,7 @@ impl Pending {
             Pending::SceneInfo { command, .. }
             | Pending::SceneCurrent { command, .. }
             | Pending::SceneRecall { command, .. }
-            | Pending::SceneStore { command, .. } => command,
+            | Pending::SceneStore { command, .. } => *command,
         }
     }
 
@@ -1202,12 +1202,7 @@ impl Shared {
                 let message = "The mixer refused the scene store.";
                 self.library.lock().unwrap().store_refused(message);
             }
-            Some(
-                Pending::SceneCurrent { .. }
-                | Pending::ScpMode
-                | Pending::RunMode,
-            )
-            | None => {}
+            Some(Pending::SceneCurrent { .. } | Pending::ScpMode | Pending::RunMode) | None => {}
         }
     }
 }

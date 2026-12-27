@@ -65,15 +65,21 @@ pub enum Codec {
     GainDb,
     /// Output EQ frequency in Hz, wire value ten times the Hz.
     Freq,
+    /// High-pass frequency in Hz, wire value ten times the Hz.
+    HpfFreq,
     /// Output EQ gain in dB, wire value a hundred times the dB.
     EqGain,
     /// Output EQ Q, wire value a thousand times the Q.
     EqQ,
     /// Output EQ type word, read only.
     EqType,
+    /// Low shelving switch as the low-shelf or bell type.
+    LowShelfType,
+    /// High shelving switch as the bell or high-shelf type.
+    HighShelfType,
     /// One word of the model's palette, kept as its index.
     Color,
-    /// Printable ASCII name, at most eight characters.
+    /// Printable ASCII name within the model's limit.
     Name,
 }
 
@@ -189,11 +195,40 @@ impl Codec {
                 }
                 Ok(ParamValue::Float(*number as f32 / 1000.0))
             }
+            Codec::HpfFreq => {
+                let WireValue::Number(number) = raw else {
+                    bail!("yamaha: frequency requires a number");
+                };
+                if !(200..=20000).contains(number) {
+                    bail!("yamaha: high-pass frequency {number} out of range 200..20000");
+                }
+                Ok(ParamValue::Float(*number as f32 / 10.0))
+            }
             Codec::EqType => {
                 let WireValue::Text(word) = raw else {
                     bail!("yamaha: output EQ type requires a word");
                 };
                 Ok(ParamValue::Text(word.clone()))
+            }
+            Codec::LowShelfType => {
+                let WireValue::Number(number) = raw else {
+                    bail!("yamaha: EQ type requires a number");
+                };
+                match *number {
+                    0 => Ok(ParamValue::Float(2.0)),
+                    1 => Ok(ParamValue::Float(1.0)),
+                    _ => bail!("yamaha: EQ type value {number} out of range 0..1"),
+                }
+            }
+            Codec::HighShelfType => {
+                let WireValue::Number(number) = raw else {
+                    bail!("yamaha: EQ type requires a number");
+                };
+                match *number {
+                    0 => Ok(ParamValue::Float(2.0)),
+                    1 => Ok(ParamValue::Float(4.0)),
+                    _ => bail!("yamaha: EQ type value {number} out of range 0..1"),
+                }
             }
             Codec::Color => {
                 let WireValue::Text(word) = raw else {
@@ -346,7 +381,55 @@ impl Codec {
                 );
                 Ok(WireValue::Number(raw))
             }
+            Codec::HpfFreq => {
+                let ParamValue::Float(hz) = value else {
+                    bail!("yamaha: frequency requires a number");
+                };
+                ensure!(hz.is_finite(), "yamaha: frequency is not a number");
+                ensure!(
+                    (20.0..=2000.0).contains(hz),
+                    "yamaha: high-pass frequency {hz} out of range 20..2000 Hz"
+                );
+                let raw = (*hz * 10.0).round() as i64;
+                ensure!(
+                    (200..=20000).contains(&raw),
+                    "yamaha: high-pass frequency {hz} out of range 20..2000 Hz"
+                );
+                Ok(WireValue::Number(raw))
+            }
             Codec::EqType => bail!("yamaha: output EQ type is read only"),
+            Codec::LowShelfType => {
+                let ParamValue::Float(kind) = value else {
+                    bail!("yamaha: EQ type requires a number");
+                };
+                ensure!(
+                    kind.is_finite(),
+                    "yamaha: EQ type is not a number"
+                );
+                if (*kind - 1.0).abs() < 1e-4 {
+                    Ok(WireValue::Number(1))
+                } else if (*kind - 2.0).abs() < 1e-4 {
+                    Ok(WireValue::Number(0))
+                } else {
+                    bail!("yamaha: low shelf type {kind} is not low shelf or bell")
+                }
+            }
+            Codec::HighShelfType => {
+                let ParamValue::Float(kind) = value else {
+                    bail!("yamaha: EQ type requires a number");
+                };
+                ensure!(
+                    kind.is_finite(),
+                    "yamaha: EQ type is not a number"
+                );
+                if (*kind - 4.0).abs() < 1e-4 {
+                    Ok(WireValue::Number(1))
+                } else if (*kind - 2.0).abs() < 1e-4 {
+                    Ok(WireValue::Number(0))
+                } else {
+                    bail!("yamaha: high shelf type {kind} is not high shelf or bell")
+                }
+            }
             Codec::Color => {
                 let ParamValue::Float(index) = value else {
                     bail!("yamaha: colour requires a number");
@@ -643,6 +726,7 @@ static PARTS: &[&[Row]] = &[
     crate::sends::CL_MIX,
     crate::sends::CL_MTRX,
     crate::sends::QL_MTRX,
+    crate::eq::ROWS,
     crate::outputs::ROWS,
 ];
 
@@ -835,7 +919,7 @@ impl Default for State {
     }
 }
 
-const MAX_STATE_VALUES: usize = 32_768;
+const MAX_STATE_VALUES: usize = 65_536;
 
 pub(crate) fn apply_raw(
     state: &mut State,
@@ -1153,6 +1237,7 @@ pub fn param_defs(facts: &ModelFacts) -> &'static [ParamDef] {
         .get_or_init(|| {
             let mut defs = crate::sends::defs(facts).to_vec();
             defs.extend_from_slice(crate::groups::defs(facts));
+            defs.extend_from_slice(crate::eq::defs(facts));
             defs
         })
         .as_slice()
@@ -1243,6 +1328,7 @@ pub fn presentations(facts: &ModelFacts) -> &'static [ParamPresentation] {
             }];
             rows.extend_from_slice(crate::sends::PRESENTATIONS);
             rows.extend_from_slice(crate::sends::extra_presentations(facts));
+            rows.extend_from_slice(crate::eq::presentations(facts));
             rows
         })
         .as_slice()

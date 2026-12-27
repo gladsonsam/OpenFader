@@ -706,6 +706,22 @@ class YamahaProviderPolicy extends MixerProviderPolicy {
   const YamahaProviderPolicy();
   @override
   bool get directMuteGroupSwitches => true;
+  @override
+  bool isDspField(String leaf) =>
+      RegExp(r'^yamaha:lpf_').hasMatch(leaf);
+  @override
+  bool isProviderDspRange(String leaf) => leaf == 'yamaha:lpf_freq';
+  @override
+  String parameterLeaf(String leaf) => leaf.startsWith('provider:')
+      ? 'yamaha:${switch (leaf.substring('provider:'.length)) {
+          'hcf_on' => 'lpf_on',
+          'hcf_freq' => 'lpf_freq',
+          final own => own,
+        }}'
+      : leaf;
+  // The two middle bands are always bells and report no type.
+  @override
+  int? eqPresentationType(int? native) => native ?? EqFilterShape.bell.value;
 }
 
 class SimProviderPolicy extends MixerProviderPolicy {

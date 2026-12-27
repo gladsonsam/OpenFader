@@ -13,7 +13,7 @@ use openfader_core::{strip_key, ParamValue};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 const BANDS: YPositions = YPositions::Range(0, 3);
-const BAND_COUNT: u16 = 4;
+const DM7_BANDS: YPositions = YPositions::Range(0, 7);
 const PEQ_SURFACE: &str = "output_peq";
 
 pub static ROWS: &[Row] = &[
@@ -151,6 +151,117 @@ pub static ROWS: &[Row] = &[
     .internal()
     .y(BANDS)
     .later(),
+    row(
+        "_mix_eq_on",
+        Address::Fixed("MIXER:Current/Mix/PEQ/On"),
+        Codec::Switch,
+        &[],
+    )
+    .models(models::DM7_MODELS)
+    .internal()
+    .later(),
+    row(
+        "_mix_hpf_on",
+        Address::Fixed("MIXER:Current/Mix/HPF/On"),
+        Codec::Switch,
+        &[],
+    )
+    .models(models::DM7_MODELS)
+    .internal()
+    .later(),
+    row(
+        "_mix_lpf_on",
+        Address::Fixed("MIXER:Current/Mix/LPF/On"),
+        Codec::Switch,
+        &[],
+    )
+    .models(models::DM7_MODELS)
+    .internal()
+    .later(),
+    row(
+        "_mix_hpf_freq",
+        Address::Fixed("MIXER:Current/Mix/HPF/Freq"),
+        Codec::HpfFreq,
+        &[],
+    )
+    .models(models::DM7_MODELS)
+    .internal()
+    .later(),
+    row(
+        "_mix_lpf_freq",
+        Address::Fixed("MIXER:Current/Mix/LPF/Freq"),
+        Codec::Freq,
+        &[],
+    )
+    .models(models::DM7_MODELS)
+    .internal()
+    .later(),
+    row(
+        "_mix_eq_freq",
+        Address::Fixed("MIXER:Current/Mix/PEQ/Band/Freq"),
+        Codec::Freq,
+        &[],
+    )
+    .models(models::DM7_MODELS)
+    .internal()
+    .y(DM7_BANDS)
+    .later(),
+    row(
+        "_mix_eq_gain",
+        Address::Fixed("MIXER:Current/Mix/PEQ/Band/Gain"),
+        Codec::EqGain,
+        &[],
+    )
+    .models(models::DM7_MODELS)
+    .internal()
+    .y(DM7_BANDS)
+    .later(),
+    row(
+        "_mix_eq_q",
+        Address::Fixed("MIXER:Current/Mix/PEQ/Band/Q"),
+        Codec::EqQ,
+        &[],
+    )
+    .models(models::DM7_MODELS)
+    .internal()
+    .y(DM7_BANDS)
+    .later(),
+    row(
+        "_mtx_hpf_on",
+        Address::Fixed("MIXER:Current/Mtrx/HPF/On"),
+        Codec::Switch,
+        &[],
+    )
+    .models(models::DM7_MODELS)
+    .internal()
+    .later(),
+    row(
+        "_mtx_lpf_on",
+        Address::Fixed("MIXER:Current/Mtrx/LPF/On"),
+        Codec::Switch,
+        &[],
+    )
+    .models(models::DM7_MODELS)
+    .internal()
+    .later(),
+    row(
+        "_mtx_hpf_freq",
+        Address::Fixed("MIXER:Current/Mtrx/HPF/Freq"),
+        Codec::HpfFreq,
+        &[],
+    )
+    .models(models::DM7_MODELS)
+    .internal()
+    .later(),
+    row(
+        "_mtx_lpf_freq",
+        Address::Fixed("MIXER:Current/Mtrx/LPF/Freq"),
+        Codec::Freq,
+        &[],
+    )
+    .models(models::DM7_MODELS)
+    .internal()
+    .later(),
 ];
 
 fn x_count(facts: &ModelFacts, row: &Row) -> Option<u16> {
@@ -191,6 +302,8 @@ struct RowIds {
     eq_on: &'static str,
     hpf_on: &'static str,
     lpf_on: &'static str,
+    hpf_freq: &'static str,
+    lpf_freq: &'static str,
     freq: &'static str,
     gain: &'static str,
     q: &'static str,
@@ -202,6 +315,8 @@ static MIX_ROWS: RowIds = RowIds {
     eq_on: "_mix_eq_on",
     hpf_on: "_mix_hpf_on",
     lpf_on: "_mix_lpf_on",
+    hpf_freq: "_mix_hpf_freq",
+    lpf_freq: "_mix_lpf_freq",
     freq: "_mix_eq_freq",
     gain: "_mix_eq_gain",
     q: "_mix_eq_q",
@@ -213,6 +328,8 @@ static MTX_ROWS: RowIds = RowIds {
     eq_on: "_mtx_eq_on",
     hpf_on: "_mtx_hpf_on",
     lpf_on: "_mtx_lpf_on",
+    hpf_freq: "_mtx_hpf_freq",
+    lpf_freq: "_mtx_lpf_freq",
     freq: "_mtx_eq_freq",
     gain: "_mtx_eq_gain",
     q: "_mtx_eq_q",
@@ -488,7 +605,9 @@ fn controls(facts: &ModelFacts, state: &State, generation: u64) -> Vec<Destinati
         {
             out.push(row);
         }
-        for band in 1..=BAND_COUNT {
+        let band_count = params::fixed_row(ids.freq, facts)
+            .map_or(0, |resolved| resolved.row.y.each().len() as u16);
+        for band in 1..=band_count {
             let y = band - 1;
             let freq = RangeShape {
                 min: 20.0,
@@ -551,9 +670,43 @@ fn controls(facts: &ModelFacts, state: &State, generation: u64) -> Vec<Destinati
         {
             out.push(row);
         }
+        let hpf_freq = RangeShape {
+            min: 20.0,
+            max: 2000.0,
+            unit: "Hz",
+            decimals: 1,
+        };
+        if let Some(row) = params::fixed_row(ids.hpf_freq, facts).and_then(|resolved| {
+            output.numeric(
+                resolved,
+                "hpf_freq".to_string(),
+                "High-pass frequency".to_string(),
+                0,
+                hpf_freq,
+            )
+        }) {
+            out.push(row);
+        }
         if let Some(row) = params::fixed_row(ids.lpf_on, facts)
             .and_then(|resolved| output.switch(resolved, "lpf_on", "Low-pass filter"))
         {
+            out.push(row);
+        }
+        let lpf_freq = RangeShape {
+            min: 20.0,
+            max: 20000.0,
+            unit: "Hz",
+            decimals: 1,
+        };
+        if let Some(row) = params::fixed_row(ids.lpf_freq, facts).and_then(|resolved| {
+            output.numeric(
+                resolved,
+                "lpf_freq".to_string(),
+                "Low-pass frequency".to_string(),
+                0,
+                lpf_freq,
+            )
+        }) {
             out.push(row);
         }
     }
@@ -570,6 +723,8 @@ fn locate(
         "eq_on" => (ids.eq_on, 0),
         "hpf_on" => (ids.hpf_on, 0),
         "lpf_on" => (ids.lpf_on, 0),
+        "hpf_freq" => (ids.hpf_freq, 0),
+        "lpf_freq" => (ids.lpf_freq, 0),
         _ => {
             let rest = control
                 .strip_prefix("eq")
@@ -580,10 +735,7 @@ fn locate(
             let band: u16 = band
                 .parse()
                 .map_err(|_| anyhow!("yamaha: no output control {control}"))?;
-            ensure!(
-                (1..=BAND_COUNT).contains(&band),
-                "yamaha: no output control {control}"
-            );
+            ensure!(band >= 1, "yamaha: no output control {control}");
             let y = band - 1;
             let row_id = match field {
                 "freq" => ids.freq,
@@ -597,6 +749,10 @@ fn locate(
     };
     let resolved = params::fixed_row(row_id, facts)
         .ok_or_else(|| anyhow!("yamaha: {control} is not available on this mixer"))?;
+    ensure!(
+        resolved.row.y.contains(y),
+        "yamaha: no output control {control}"
+    );
     Ok((resolved, y))
 }
 
