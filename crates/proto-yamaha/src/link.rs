@@ -1,5 +1,6 @@
 //! TCP link, state store, sync, heartbeats, end detection and identification.
 
+use crate::meters::{self, MeterPath, Meters};
 use crate::models::{self, ModelFacts};
 use crate::params::{self, State, SyncPart};
 use crate::wire::{self, Incoming, Lines};
@@ -38,6 +39,8 @@ const IDENTITY_WAIT: Duration = Duration::from_secs(2);
 const START_ATTEMPTS: u32 = 10;
 const START_RETRY: Duration = Duration::from_secs(1);
 const MAX_UNANSWERED: usize = 16;
+/// Meter streams stop after 10 s without a request.
+const METER_EVERY: Duration = Duration::from_secs(8);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct StateKey {
@@ -110,6 +113,7 @@ enum Pending {
     },
     Info(InfoField),
     Probe(ProbeField),
+    Meter(MeterPath),
     RunMode,
 }
 
@@ -126,6 +130,7 @@ impl Pending {
             Pending::Get { .. } | Pending::Probe(_) => "get",
             Pending::Set { .. } => "set",
             Pending::Info(_) => "devinfo",
+            Pending::Meter(_) => "mtrstart",
             Pending::RunMode => "devstatus",
         }
     }
@@ -141,12 +146,19 @@ impl Pending {
                 }
                 Pending::Probe(field) => at(field.place().0, field.place().1),
                 Pending::Info(field) => word(0) == field.command(),
+                Pending::Meter(path) => fields
+                    .first()
+                    .is_none_or(|field| field.as_str() == path.address()),
                 Pending::RunMode => true,
             }
     }
 
     fn is_get(&self) -> bool {
         matches!(self, Pending::Get { .. })
+    }
+
+    fn waits_in_line(&self) -> bool {
+        matches!(self, Pending::Get { .. } | Pending::Meter(_))
     }
 
     fn read_only_allowed(&self) -> bool {
@@ -225,12 +237,36 @@ impl Outbound {
         let position = inner
             .pending
             .iter()
-            .position(|queued| queued.pending.is_get())
+            .position(|queued| queued.pending.waits_in_line())
             .unwrap_or(inner.pending.len());
         inner.pending.insert(
             position,
             Queued {
                 pending: Pending::Set { key },
+                bytes,
+            },
+        );
+        drop(inner);
+        self.ready.notify_one();
+    }
+
+    fn queue_meter(&self, path: MeterPath, bytes: Vec<u8>) {
+        let mut inner = self.inner.lock().unwrap();
+        let same = |pending: &Pending| matches!(pending, Pending::Meter(queued) if *queued == path);
+        if inner.pending.iter().any(|queued| same(&queued.pending))
+            || inner.outstanding.iter().any(|(_, pending)| same(pending))
+        {
+            return;
+        }
+        let position = inner
+            .pending
+            .iter()
+            .position(|queued| queued.pending.is_get())
+            .unwrap_or(inner.pending.len());
+        inner.pending.insert(
+            position,
+            Queued {
+                pending: Pending::Meter(path),
                 bytes,
             },
         );
@@ -336,6 +372,7 @@ pub(crate) struct Live {
     access: Access,
     hold: Arc<AtomicBool>,
     ready: Arc<AtomicBool>,
+    pub(crate) meters: Arc<Meters>,
 }
 
 impl Drop for Live {
@@ -375,6 +412,7 @@ impl Live {
         let ended = Arc::new(AtomicBool::new(false));
         let outbound = Arc::new(Outbound::default());
         let ready = Arc::new(AtomicBool::new(false));
+        let meters = Arc::new(Meters::new());
         let (stop_tx, stop_rx) = watch::channel(false);
         let write_task = tokio::spawn(writer_task(
             write_half,
@@ -385,6 +423,8 @@ impl Live {
             stop_rx.clone(),
             stop_tx.clone(),
             traffic.clone(),
+            ready.clone(),
+            meters.clone(),
         ));
         let read_task = tokio::spawn(reader_task(
             read_half,
@@ -397,6 +437,7 @@ impl Live {
             stop_rx,
             stop_tx.clone(),
             outbound.clone(),
+            meters.clone(),
             carry,
         ));
         let mut live = Live {
@@ -420,6 +461,7 @@ impl Live {
             access,
             hold,
             ready,
+            meters,
         };
         live.bootstrap().await?;
         Ok(live)
@@ -482,6 +524,7 @@ impl Live {
             addr: self.addr.clone(),
         };
         self.ready.store(true, Ordering::Release);
+        self.outbound.ready.notify_one();
         for request in params::sync_requests(&facts, SyncPart::Later) {
             let bytes = wire::get(request.resolved.address, request.x, request.y).into_bytes();
             self.queue_get(request.key, false, bytes)?;
@@ -676,9 +719,26 @@ async fn writer_task(
     mut stop_rx: watch::Receiver<bool>,
     stop: watch::Sender<bool>,
     traffic: Arc<Traffic>,
+    ready: Arc<AtomicBool>,
+    meters: Arc<Meters>,
 ) {
     let mut last_sent = Instant::now();
+    let mut last_meter_request: Option<Instant> = None;
     'write: loop {
+        if ready.load(Ordering::Acquire)
+            && last_meter_request.is_none_or(|at| at.elapsed() >= METER_EVERY)
+        {
+            let facts = { progress.lock().unwrap().facts };
+            if let Some(facts) = facts {
+                for path in meters::paths(&facts) {
+                    if meters.refused(path) {
+                        continue;
+                    }
+                    outbound.queue_meter(path, path.start_command().into_bytes());
+                }
+                last_meter_request = Some(Instant::now());
+            }
+        }
         while let Some(bytes) = outbound.next_to_send() {
             if !send_bytes(&mut sink, &bytes, &traffic).await {
                 break 'write;
@@ -723,6 +783,7 @@ async fn reader_task(
     mut stop_rx: watch::Receiver<bool>,
     stop: watch::Sender<bool>,
     outbound: Arc<Outbound>,
+    meters: Arc<Meters>,
     initial: Vec<u8>,
 ) {
     let mut lines = Lines::from_pending(initial);
@@ -737,6 +798,7 @@ async fn reader_task(
                 &updates,
                 &ready,
                 &outbound,
+                &meters,
             );
         }
         tokio::select! {
@@ -787,7 +849,12 @@ fn handle_line(
     updates: &broadcast::Sender<ParamUpdate>,
     ready: &AtomicBool,
     outbound: &Outbound,
+    meters: &Meters,
 ) {
+    let facts = { progress.lock().unwrap().facts };
+    if meters.accept_line(line, facts.as_ref()) {
+        return;
+    }
     let take_value = |fields: &[String]| {
         let facts = progress.lock().unwrap().facts;
         let (Some(facts), Some((address, x, y, token))) = (facts, state_fields(fields)) else {
@@ -852,6 +919,7 @@ fn handle_line(
                 Some(Pending::Probe(field)) => {
                     progress.lock().unwrap().probes[field.index()] = Some(false);
                 }
+                Some(Pending::Meter(path)) => meters.refuse(path),
                 Some(Pending::RunMode) | None => {}
             }
         }

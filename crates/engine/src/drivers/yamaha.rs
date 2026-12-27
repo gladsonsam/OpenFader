@@ -100,6 +100,37 @@ impl_dyn_driver!(openfader_proto_yamaha::YamahaDriver {
         None
     }
 
+    // ---- Solo ----
+    fn essentials_extra_ids(&self, _kind: StripKind) -> &'static [&'static str] {
+        if self.solo_supported() { &["solo"] } else { &[] }
+    }
+    fn solo_bulk(&self) -> Option<std::collections::HashMap<u16, bool>> { self.solos() }
+    fn live_solo_bank(&self) -> bool { self.solo_supported() }
+    fn clear_solo_scope(&self) -> Option<&'static str> {
+        self.solo_supported().then_some("advertised")
+    }
+    async fn clear_solo(&self) -> anyhow::Result<()> { self.clear_solos() }
+
+    // ---- Meters ----
+    fn poll_taps(&self) -> Option<Vec<TapLevels>> {
+        let taps = self.meter_taps()?.into_iter();
+        Some(taps.map(|tap| TapLevels {
+            input: tap.before,
+            post: tap.after,
+            gr_gate_db: None,
+            gr_comp_db: None,
+        }).collect())
+    }
+    fn fx_return_meters(&self) -> std::collections::BTreeMap<u8, FxReturnMeter> {
+        let meter = |slot| FxReturnMeter {
+            key: openfader_core::strip_key("fxret", u16::from(slot)),
+            label: format!("FX Return {slot}"),
+            level: None,
+        };
+        let levels = self.effect_levels().into_iter();
+        levels.map(|(slot, level)| (slot, FxReturnMeter { level, ..meter(slot) })).collect()
+    }
+
     // ---- Groups ----
     fn static_extra_rows(&self, _topo: &[StripFamily]) -> Vec<(u16, &'static str)> {
         let facts = self.model_facts();

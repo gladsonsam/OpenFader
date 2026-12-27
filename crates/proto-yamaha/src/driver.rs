@@ -5,7 +5,8 @@ use crate::strips::{self, Family};
 use crate::{law, YamahaDriver};
 use anyhow::{anyhow, bail, ensure};
 use openfader_core::{
-    validate_fader, MixerDriver, MixerInfo, ParamUpdate, ParamValue, StripFamily, StripId,
+    validate_fader, MeterFrame, MixerDriver, MixerInfo, ParamUpdate, ParamValue, StripFamily,
+    StripId,
 };
 use tokio::sync::broadcast;
 
@@ -98,8 +99,34 @@ impl MixerDriver for YamahaDriver {
         })
     }
 
+    fn metered_strips(&self, family: &StripFamily) -> usize {
+        crate::meters::metered_strips(family)
+    }
+
+    fn input_level(&self, family: &StripFamily) -> bool {
+        crate::meters::input_level(family)
+    }
+
     fn meter_taps(&self) -> &'static [&'static str] {
-        &[]
+        crate::meters::TAPS
+    }
+
+    fn poll_meters(&self) -> MeterFrame {
+        self.meter_frame()
+    }
+
+    fn telemetry_timestamps(
+        &self,
+    ) -> Option<(Option<std::time::Instant>, Option<std::time::Instant>)> {
+        self.metered_at().map(|at| (Some(at), Some(at)))
+    }
+
+    fn output_meter_targets(&self) -> Vec<String> {
+        self.output_targets()
+    }
+
+    fn poll_output_meters(&self) -> Option<openfader_core::OutputMeterSnapshot> {
+        Some(self.output_levels())
     }
 
     fn bus_count(&self) -> u8 {
@@ -262,6 +289,14 @@ impl MixerDriver for YamahaDriver {
         expected: f32,
     ) -> anyhow::Result<()> {
         self.write_output_control(target, control, value, expected, None)
+    }
+
+    async fn set_solo(&self, strip: StripId, soloed: bool) -> anyhow::Result<()> {
+        self.solo_write(strip, soloed)
+    }
+
+    async fn get_solo(&self, strip: StripId) -> anyhow::Result<bool> {
+        self.solo_read(strip)
     }
 }
 

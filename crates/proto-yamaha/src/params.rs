@@ -529,6 +529,7 @@ static BASICS: &[Row] = &[
 static PARTS: &[&[Row]] = &[
     BASICS,
     crate::groups::ROWS,
+    crate::solo::ROWS,
     crate::sends::TF_MIX,
     crate::sends::TF_MIX_PAN,
     crate::sends::TF_FX,
@@ -645,9 +646,9 @@ pub(crate) fn fixed_row(id: &str, facts: &ModelFacts) -> Option<ResolvedRow> {
         .find(|row| row.family.is_none() && row.row.id == id)
 }
 
-fn row_for(id: &str, family: Family, facts: &ModelFacts) -> Option<ResolvedRow> {
+pub(crate) fn row_for(id: &str, family: Family, facts: &ModelFacts) -> Option<ResolvedRow> {
     resolved_rows(facts).iter().copied().find(|row| {
-        row.family == Some(family) && row.row.id == id && row.row.public && row.leads_somewhere(facts)
+        row.family == Some(family) && row.row.id == id && row.leads_somewhere(facts)
     })
 }
 
@@ -814,7 +815,7 @@ pub(crate) fn read_raw(
     row.codec.decode(raw, facts)
 }
 
-fn lookup(
+pub(crate) fn lookup(
     id: &str,
     strip: StripId,
     facts: &ModelFacts,

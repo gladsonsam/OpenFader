@@ -1,10 +1,12 @@
 //! Yamaha TF and DM3 mixer driver. Text protocol over TCP.
 pub mod groups;
 pub mod law;
+pub mod meters;
 pub mod models;
 pub mod outputs;
 pub mod params;
 pub mod sends;
+pub mod solo;
 pub mod strips;
 pub mod wire;
 
