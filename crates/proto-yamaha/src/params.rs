@@ -345,8 +345,9 @@ impl Codec {
                     bail!("yamaha: name requires text");
                 };
                 ensure!(
-                    wire::valid_name(name),
-                    "yamaha: name may have at most 8 printable ASCII characters"
+                    wire::valid_name(name, usize::from(facts.name_chars)),
+                    "yamaha: name may have at most {} printable ASCII characters",
+                    facts.name_chars
                 );
                 Ok(WireValue::Text(name.clone()))
             }

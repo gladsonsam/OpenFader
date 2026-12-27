@@ -78,6 +78,8 @@ impl InfoField {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ProbeField {
     Clql,
+    Dm7,
+    Input119,
     Input71,
     Input63,
     Input47,
@@ -92,20 +94,24 @@ impl ProbeField {
     fn index(self) -> usize {
         match self {
             ProbeField::Clql => 0,
-            ProbeField::Input71 => 1,
-            ProbeField::Input63 => 2,
-            ProbeField::Input47 => 3,
-            ProbeField::Mix23 => 4,
-            ProbeField::Dca => 5,
-            ProbeField::Input40 => 6,
-            ProbeField::Gain => 7,
-            ProbeField::Matrices => 8,
+            ProbeField::Dm7 => 1,
+            ProbeField::Input119 => 2,
+            ProbeField::Input71 => 3,
+            ProbeField::Input63 => 4,
+            ProbeField::Input47 => 5,
+            ProbeField::Mix23 => 6,
+            ProbeField::Dca => 7,
+            ProbeField::Input40 => 8,
+            ProbeField::Gain => 9,
+            ProbeField::Matrices => 10,
         }
     }
 
     fn place(self) -> (&'static str, u16) {
         match self {
             ProbeField::Clql => ("MIXER:Current/MuteMaster/On", 7),
+            ProbeField::Dm7 => ("MIXER:Current/MuteGrpCtrl/On", 11),
+            ProbeField::Input119 => ("MIXER:Current/InCh/Fader/Level", 119),
             ProbeField::Input71 => ("MIXER:Current/InCh/Fader/Level", 71),
             ProbeField::Input63 => ("MIXER:Current/InCh/Fader/Level", 63),
             ProbeField::Input47 => ("MIXER:Current/InCh/Fader/Level", 47),
@@ -410,7 +416,7 @@ struct Progress {
     info_done: [bool; 3],
     productname: Option<String>,
     version: Option<String>,
-    probes: [Option<bool>; 9],
+    probes: [Option<bool>; 11],
     initial_pending: usize,
     facts: Option<ModelFacts>,
 }
@@ -605,6 +611,11 @@ impl Live {
             return Ok(*models::from_clql_probe(
                 input_71, input_63, input_47, mix_23,
             ));
+        }
+        let dm7 = self.probe(ProbeField::Dm7).await?;
+        if dm7 {
+            let inputs_119 = self.probe(ProbeField::Input119).await?;
+            return Ok(*models::from_dm7_inputs(inputs_119));
         }
         let tf = self
             .probe(ProbeField::Dca)

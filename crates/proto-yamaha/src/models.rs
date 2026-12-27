@@ -18,12 +18,15 @@ pub const CL3: u16 = 64;
 pub const CL5: u16 = 128;
 pub const QL1: u16 = 256;
 pub const QL5: u16 = 512;
+pub const DM7: u16 = 1024;
+pub const DM7COMPACT: u16 = 2048;
 pub const TF_MODELS: u16 = TF1 | TF3 | TF5 | TFRACK;
 pub const CL_MODELS: u16 = CL1 | CL3 | CL5;
 pub const QL_MODELS: u16 = QL1 | QL5;
 pub const CLQL_MODELS: u16 = CL_MODELS | QL_MODELS;
-pub const ALL_MODELS: u16 = TF_MODELS | DM3 | CLQL_MODELS;
-pub const COUNT: usize = 10;
+pub const DM7_MODELS: u16 = DM7 | DM7COMPACT;
+pub const ALL_MODELS: u16 = TF_MODELS | DM3 | CLQL_MODELS | DM7_MODELS;
+pub const COUNT: usize = 12;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -38,6 +41,8 @@ pub enum Model {
     Cl5,
     Ql1,
     Ql5,
+    Dm7,
+    Dm7Compact,
 }
 
 impl Model {
@@ -53,6 +58,8 @@ impl Model {
             Model::Cl5 => CL5,
             Model::Ql1 => QL1,
             Model::Ql5 => QL5,
+            Model::Dm7 => DM7,
+            Model::Dm7Compact => DM7COMPACT,
         }
     }
 
@@ -73,6 +80,15 @@ pub struct SceneRef {
 pub struct ColorSwatch {
     pub word: &'static str,
     pub rgb: Option<u32>,
+}
+
+/// How a meter byte turns into dB.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MeterScale {
+    /// Two hex digits, dB = value - 126, 127 counts as 0 dB.
+    Standard,
+    /// Two hex digits on the wider scale of the DM7.
+    Wide,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,14 +114,31 @@ pub struct ModelFacts {
     pub mono_path: &'static str,
     /// X position of the mono master inside [`Self::mono_path`].
     pub mono_x: u16,
+    /// Number of wire positions of the mono master strip.
+    pub mono_positions: u16,
     /// Name shown for the mono master strip.
     pub mono_label: &'static str,
     /// Whether a send can go to the mono master.
     pub mono_send: bool,
+    /// Address family of the mute group controls below `MIXER:Current/`.
+    pub mute_group_path: &'static str,
     /// Scene bank names in order. One name is a single list.
     pub scene_names: &'static [&'static str],
     /// Places in one scene bank.
     pub scenes_per_bank: u16,
+    /// First scene number in a bank; whole numbers when [`Self::scene_text`].
+    pub scene_start: u16,
+    /// Scene numbers are text such as `1.00`.
+    pub scene_text: bool,
+    /// Command names for the scene operations.
+    pub scene_current: &'static str,
+    pub scene_info: &'static str,
+    pub scene_recall: &'static str,
+    pub scene_store: &'static str,
+    /// Longest strip name that may be written.
+    pub name_chars: u16,
+    /// Scale of the meter bytes.
+    pub meter_scale: MeterScale,
 }
 
 static TF_COLORS: [ColorSwatch; 9] = [
@@ -256,10 +289,20 @@ static TF1_FACTS: ModelFacts = ModelFacts {
     mix_prefix: "Aux",
     mono_path: "Mono",
     mono_x: 0,
+    mono_positions: 1,
     mono_label: "Sub",
     mono_send: true,
+    mute_group_path: "MuteMaster",
     scene_names: &BANKED_SCENES,
     scenes_per_bank: 100,
+    scene_start: 0,
+    scene_text: false,
+    scene_current: "sscurrent_ex",
+    scene_info: "ssinfo_ex",
+    scene_recall: "ssrecall_ex",
+    scene_store: "ssupdate_ex",
+    name_chars: 8,
+    meter_scale: MeterScale::Standard,
 };
 
 static TF3_FACTS: ModelFacts = ModelFacts {
@@ -282,10 +325,20 @@ static TF3_FACTS: ModelFacts = ModelFacts {
     mix_prefix: "Aux",
     mono_path: "Mono",
     mono_x: 0,
+    mono_positions: 1,
     mono_label: "Sub",
     mono_send: true,
+    mute_group_path: "MuteMaster",
     scene_names: &BANKED_SCENES,
     scenes_per_bank: 100,
+    scene_start: 0,
+    scene_text: false,
+    scene_current: "sscurrent_ex",
+    scene_info: "ssinfo_ex",
+    scene_recall: "ssrecall_ex",
+    scene_store: "ssupdate_ex",
+    name_chars: 8,
+    meter_scale: MeterScale::Standard,
 };
 
 static TF5_FACTS: ModelFacts = ModelFacts {
@@ -308,10 +361,20 @@ static TF5_FACTS: ModelFacts = ModelFacts {
     mix_prefix: "Aux",
     mono_path: "Mono",
     mono_x: 0,
+    mono_positions: 1,
     mono_label: "Sub",
     mono_send: true,
+    mute_group_path: "MuteMaster",
     scene_names: &BANKED_SCENES,
     scenes_per_bank: 100,
+    scene_start: 0,
+    scene_text: false,
+    scene_current: "sscurrent_ex",
+    scene_info: "ssinfo_ex",
+    scene_recall: "ssrecall_ex",
+    scene_store: "ssupdate_ex",
+    name_chars: 8,
+    meter_scale: MeterScale::Standard,
 };
 
 static TFRACK_FACTS: ModelFacts = ModelFacts {
@@ -334,10 +397,20 @@ static TFRACK_FACTS: ModelFacts = ModelFacts {
     mix_prefix: "Aux",
     mono_path: "Mono",
     mono_x: 0,
+    mono_positions: 1,
     mono_label: "Sub",
     mono_send: true,
+    mute_group_path: "MuteMaster",
     scene_names: &BANKED_SCENES,
     scenes_per_bank: 100,
+    scene_start: 0,
+    scene_text: false,
+    scene_current: "sscurrent_ex",
+    scene_info: "ssinfo_ex",
+    scene_recall: "ssrecall_ex",
+    scene_store: "ssupdate_ex",
+    name_chars: 8,
+    meter_scale: MeterScale::Standard,
 };
 
 static DM3_FACTS: ModelFacts = ModelFacts {
@@ -360,10 +433,20 @@ static DM3_FACTS: ModelFacts = ModelFacts {
     mix_prefix: "Mix",
     mono_path: "Mono",
     mono_x: 0,
+    mono_positions: 1,
     mono_label: "Sub",
     mono_send: false,
+    mute_group_path: "MuteGrpCtrl",
     scene_names: &BANKED_SCENES,
     scenes_per_bank: 100,
+    scene_start: 0,
+    scene_text: false,
+    scene_current: "sscurrent_ex",
+    scene_info: "ssinfo_ex",
+    scene_recall: "ssrecall_ex",
+    scene_store: "ssupdate_ex",
+    name_chars: 8,
+    meter_scale: MeterScale::Standard,
 };
 
 static CL1_FACTS: ModelFacts = ModelFacts {
@@ -386,10 +469,20 @@ static CL1_FACTS: ModelFacts = ModelFacts {
     mix_prefix: "Mix",
     mono_path: "St",
     mono_x: 2,
+    mono_positions: 1,
     mono_label: "Mono",
     mono_send: false,
+    mute_group_path: "MuteMaster",
     scene_names: &SINGLE_SCENE,
     scenes_per_bank: 301,
+    scene_start: 0,
+    scene_text: false,
+    scene_current: "sscurrent_ex",
+    scene_info: "ssinfo_ex",
+    scene_recall: "ssrecall_ex",
+    scene_store: "ssupdate_ex",
+    name_chars: 8,
+    meter_scale: MeterScale::Standard,
 };
 
 static CL3_FACTS: ModelFacts = ModelFacts {
@@ -412,10 +505,20 @@ static CL3_FACTS: ModelFacts = ModelFacts {
     mix_prefix: "Mix",
     mono_path: "St",
     mono_x: 2,
+    mono_positions: 1,
     mono_label: "Mono",
     mono_send: false,
+    mute_group_path: "MuteMaster",
     scene_names: &SINGLE_SCENE,
     scenes_per_bank: 301,
+    scene_start: 0,
+    scene_text: false,
+    scene_current: "sscurrent_ex",
+    scene_info: "ssinfo_ex",
+    scene_recall: "ssrecall_ex",
+    scene_store: "ssupdate_ex",
+    name_chars: 8,
+    meter_scale: MeterScale::Standard,
 };
 
 static CL5_FACTS: ModelFacts = ModelFacts {
@@ -438,10 +541,20 @@ static CL5_FACTS: ModelFacts = ModelFacts {
     mix_prefix: "Mix",
     mono_path: "St",
     mono_x: 2,
+    mono_positions: 1,
     mono_label: "Mono",
     mono_send: false,
+    mute_group_path: "MuteMaster",
     scene_names: &SINGLE_SCENE,
     scenes_per_bank: 301,
+    scene_start: 0,
+    scene_text: false,
+    scene_current: "sscurrent_ex",
+    scene_info: "ssinfo_ex",
+    scene_recall: "ssrecall_ex",
+    scene_store: "ssupdate_ex",
+    name_chars: 8,
+    meter_scale: MeterScale::Standard,
 };
 
 static QL1_FACTS: ModelFacts = ModelFacts {
@@ -464,10 +577,20 @@ static QL1_FACTS: ModelFacts = ModelFacts {
     mix_prefix: "Mix",
     mono_path: "St",
     mono_x: 2,
+    mono_positions: 1,
     mono_label: "Mono",
     mono_send: false,
+    mute_group_path: "MuteMaster",
     scene_names: &SINGLE_SCENE,
     scenes_per_bank: 301,
+    scene_start: 0,
+    scene_text: false,
+    scene_current: "sscurrent_ex",
+    scene_info: "ssinfo_ex",
+    scene_recall: "ssrecall_ex",
+    scene_store: "ssupdate_ex",
+    name_chars: 8,
+    meter_scale: MeterScale::Standard,
 };
 
 static QL5_FACTS: ModelFacts = ModelFacts {
@@ -490,10 +613,92 @@ static QL5_FACTS: ModelFacts = ModelFacts {
     mix_prefix: "Mix",
     mono_path: "St",
     mono_x: 2,
+    mono_positions: 1,
     mono_label: "Mono",
     mono_send: false,
+    mute_group_path: "MuteMaster",
     scene_names: &SINGLE_SCENE,
     scenes_per_bank: 301,
+    scene_start: 0,
+    scene_text: false,
+    scene_current: "sscurrent_ex",
+    scene_info: "ssinfo_ex",
+    scene_recall: "ssrecall_ex",
+    scene_store: "ssupdate_ex",
+    name_chars: 8,
+    meter_scale: MeterScale::Standard,
+};
+
+static DM7_FACTS: ModelFacts = ModelFacts {
+    model: Model::Dm7,
+    name: "dm7",
+    label: "DM7",
+    brand: "Yamaha",
+    inputs: 120,
+    stereo_positions: 0,
+    fx_returns: 0,
+    mono_mixes: 48,
+    stereo_mixes: 0,
+    fx_sends: 0,
+    matrices: 12,
+    mono: 1,
+    main_positions: 2,
+    dcas: 24,
+    mute_groups: 12,
+    colors: &CLQL_COLORS,
+    mix_prefix: "Mix",
+    mono_path: "St",
+    mono_x: 2,
+    mono_positions: 2,
+    mono_label: "Stereo B",
+    mono_send: false,
+    mute_group_path: "MuteGrpCtrl",
+    scene_names: &BANKED_SCENES,
+    scenes_per_bank: 500,
+    scene_start: 1,
+    scene_text: true,
+    scene_current: "sscurrentt_ex",
+    scene_info: "ssinfot_ex",
+    scene_recall: "ssrecallt_ex",
+    scene_store: "ssupdatet_ex",
+    name_chars: 64,
+    meter_scale: MeterScale::Wide,
+};
+
+static DM7COMPACT_FACTS: ModelFacts = ModelFacts {
+    model: Model::Dm7Compact,
+    name: "dm7compact",
+    label: "DM7 Compact",
+    brand: "Yamaha",
+    inputs: 72,
+    stereo_positions: 0,
+    fx_returns: 0,
+    mono_mixes: 48,
+    stereo_mixes: 0,
+    fx_sends: 0,
+    matrices: 12,
+    mono: 1,
+    main_positions: 2,
+    dcas: 24,
+    mute_groups: 12,
+    colors: &CLQL_COLORS,
+    mix_prefix: "Mix",
+    mono_path: "St",
+    mono_x: 2,
+    mono_positions: 2,
+    mono_label: "Stereo B",
+    mono_send: false,
+    mute_group_path: "MuteGrpCtrl",
+    scene_names: &BANKED_SCENES,
+    scenes_per_bank: 500,
+    scene_start: 1,
+    scene_text: true,
+    scene_current: "sscurrentt_ex",
+    scene_info: "ssinfot_ex",
+    scene_recall: "ssrecallt_ex",
+    scene_store: "ssupdatet_ex",
+    name_chars: 64,
+    meter_scale: MeterScale::Wide,
 };
 
 /// Every model, in the order people choose from.
@@ -508,6 +713,8 @@ pub static ALL: [&ModelFacts; COUNT] = [
     &CL5_FACTS,
     &QL1_FACTS,
     &QL5_FACTS,
+    &DM7_FACTS,
+    &DM7COMPACT_FACTS,
 ];
 
 /// Facts for the model string that our own interfaces use.
@@ -527,6 +734,13 @@ pub fn identify(productname: &str) -> Option<&'static ModelFacts> {
         .filter(|c| c.is_ascii_alphanumeric())
         .map(|c| c.to_ascii_uppercase())
         .collect();
+    if normalized.contains("DM7") {
+        return Some(if normalized.contains("COMPACT") {
+            &DM7COMPACT_FACTS
+        } else {
+            &DM7_FACTS
+        });
+    }
     let candidates: [(&str, &'static ModelFacts); 10] = [
         ("TFRACK", &TFRACK_FACTS),
         ("DM3", &DM3_FACTS),
@@ -576,6 +790,15 @@ pub fn from_clql_probe(
         &CL1_FACTS
     } else {
         &QL1_FACTS
+    }
+}
+
+/// The DM7 named by the probe answer about its last input.
+pub fn from_dm7_inputs(inputs_119: bool) -> &'static ModelFacts {
+    if inputs_119 {
+        &DM7_FACTS
+    } else {
+        &DM7COMPACT_FACTS
     }
 }
 
@@ -629,19 +852,42 @@ impl ModelFacts {
         }
         Some(SceneRef {
             bank: u8::try_from(slot / self.scenes_per_bank).ok()?,
-            number: slot % self.scenes_per_bank,
+            number: self.scene_start.checked_add(slot % self.scenes_per_bank)?,
         })
     }
 
     pub fn scene_slot(&self, scene: SceneRef) -> Option<u16> {
+        let offset = scene.number.checked_sub(self.scene_start)?;
         if usize::from(scene.bank) >= self.scene_names.len()
-            || scene.number >= self.scenes_per_bank
+            || offset >= self.scenes_per_bank
         {
             return None;
         }
         u16::from(scene.bank)
             .checked_mul(self.scenes_per_bank)?
-            .checked_add(scene.number)
+            .checked_add(offset)
+    }
+
+    /// Scene number as the wire carries it.
+    pub fn scene_number_text(&self, number: u16) -> String {
+        if self.scene_text {
+            format!("\"{number}.00\"")
+        } else {
+            number.to_string()
+        }
+    }
+
+    /// Parse the number field of a scene answer or notice.
+    pub fn parse_scene_number(&self, token: &str) -> Option<u16> {
+        if self.scene_text {
+            let whole = token.strip_suffix(".00")?;
+            if whole.is_empty() || !whole.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            whole.parse::<u16>().ok()
+        } else {
+            token.parse::<u16>().ok()
+        }
     }
 
     pub fn scene_target(&self, bank: u8) -> Option<&'static str> {
@@ -652,7 +898,8 @@ impl ModelFacts {
     pub fn scene_from_fields(&self, fields: &[String]) -> Option<SceneRef> {
         let name = fields.first()?.as_str();
         let bank = u8::try_from(self.scene_names.iter().position(|known| *known == name)?).ok()?;
-        let number = fields.get(1)?.parse::<u16>().ok()?;
-        (number < self.scenes_per_bank).then_some(SceneRef { bank, number })
+        let number = self.parse_scene_number(fields.get(1)?)?;
+        let offset = number.checked_sub(self.scene_start)?;
+        (offset < self.scenes_per_bank).then_some(SceneRef { bank, number })
     }
 }

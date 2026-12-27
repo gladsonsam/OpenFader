@@ -160,9 +160,9 @@ pub fn quote(text: &str) -> String {
     out
 }
 
-/// Printable ASCII, at most eight characters.
-pub fn valid_name(name: &str) -> bool {
-    name.len() <= MAX_NAME_CHARS && name.bytes().all(|b| (0x20..=0x7E).contains(&b))
+/// Printable ASCII, at most the given number of characters.
+pub fn valid_name(name: &str, max: usize) -> bool {
+    name.len() <= max && name.bytes().all(|b| (0x20..=0x7E).contains(&b))
 }
 
 pub fn get(address: &str, x: u16, y: u16) -> String {

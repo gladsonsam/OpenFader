@@ -97,7 +97,7 @@ impl MixerDriver for YamahaDriver {
         param: &str,
     ) -> Option<openfader_core::params::ParamTextRules> {
         (param == "name").then_some(openfader_core::params::ParamTextRules {
-            max_utf8_bytes: Some(8),
+            max_utf8_bytes: Some(usize::from(self.model_facts().name_chars)),
             allow_empty: true,
             allow_edge_whitespace: true,
         })

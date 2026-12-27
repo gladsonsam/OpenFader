@@ -204,7 +204,11 @@ pub fn positions_of(family: Family, index: usize, facts: &ModelFacts) -> Option<
         return None;
     }
     if family == Family::Sub {
-        return Some(vec![facts.mono_x]);
+        if facts.mono == 0 || facts.mono_positions == 0 {
+            return None;
+        }
+        let end = facts.mono_x.checked_add(facts.mono_positions)?;
+        return Some((facts.mono_x..end).collect());
     }
     let positions = match family {
         Family::St | Family::FxRet => {
@@ -236,7 +240,9 @@ pub fn positions_of(family: Family, index: usize, facts: &ModelFacts) -> Option<
 /// Whether a wire X position belongs to this family on this model.
 pub fn owns_x(family: Family, x: u16, facts: &ModelFacts) -> bool {
     if family == Family::Sub {
-        facts.mono > 0 && x == facts.mono_x
+        facts.mono > 0
+            && x >= facts.mono_x
+            && usize::from(x - facts.mono_x) < usize::from(facts.mono_positions)
     } else {
         usize::from(x) < family.positions(facts)
     }
@@ -250,7 +256,7 @@ pub fn first_x(family: Family, index: usize, facts: &ModelFacts) -> Option<u16> 
 /// Global strip that owns one wire X position.
 pub fn strip_of_x(family: Family, x: u16, facts: &ModelFacts) -> Option<StripId> {
     if family == Family::Sub {
-        return (facts.mono > 0 && x == facts.mono_x)
+        return owns_x(family, x, facts)
             .then(|| strip_of(family, 0, facts))
             .flatten();
     }
