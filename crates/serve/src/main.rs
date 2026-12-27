@@ -14,7 +14,7 @@ mod desktop;
 use openfader_serve::ServeOptions;
 
 const HELP: &str = "\
-Usage: openfader-serve [--port PORT] [--bind ADDR] [--driver sim|xair|x32|dl32s|wing]
+Usage: openfader-serve [--port PORT] [--bind ADDR] [--driver sim|xair|x32|dl32s|wing|soundcraft-ui]
                      [--preset generic|demo|xr18|dl32s|studio] [--addr IP] [--static-dir DIR]
                      [--data-dir DIR] [--recordings DIR] [--poll-inflight N]
 
@@ -24,7 +24,8 @@ Options:
   --bind <addr>    bind address (default 127.0.0.1, this computer only).
                    Whoever reaches it needs no password: 0.0.0.0 opens it to
                    the whole network
-  --driver <name>  sim (default), xair, x32, dl32s, wing
+  --driver <name>  sim (default), xair, x32, dl32s, wing,
+                   soundcraft-ui
   --preset <name>  sim desk preset: generic (default), demo, xr18, dl32s, studio
                    (hardware drivers ignore it)
   --addr <ip>      hardware mixer address (sim ignores it)
