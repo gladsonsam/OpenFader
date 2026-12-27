@@ -192,6 +192,7 @@ fn locate<'a>(
             Block::StereoMixes { first, count } if family == Family::Bus => {
                 pick(slice, first, count, index, STEREO_MIX_WORDS)
             }
+            Block::MainMix if family == Family::Main && index == 0 => Some(slice),
             Block::Groups { first, count } if family == Family::Grp => {
                 pick(slice, first, count, index, STEREO_MIX_WORDS)
             }
@@ -373,9 +374,10 @@ fn reading(packet: &Packet, facts: &ModelFacts, family: Family, index: usize) ->
         Block::MonoInputs { .. } => mono_input_reading(slice),
         Block::StereoInputs { .. } => stereo_input_reading(slice),
         Block::MonoMixes { .. } => mono_mix_reading(slice),
-        Block::StereoMixes { .. } | Block::Groups { .. } | Block::Matrices { .. } => {
-            stereo_mix_reading(slice)
-        }
+        Block::StereoMixes { .. }
+        | Block::MainMix
+        | Block::Groups { .. }
+        | Block::Matrices { .. } => stereo_mix_reading(slice),
         Block::FxReturns { .. } => fx_reading(slice),
         _ => return None,
     })
@@ -394,7 +396,10 @@ fn fx_post_levels(packet: &Packet, facts: &ModelFacts, index: usize) -> Option<[
 }
 
 fn has_reduction(family: Family) -> bool {
-    matches!(family, Family::Ch | Family::St | Family::Bus | Family::Grp | Family::Mtx)
+    matches!(
+        family,
+        Family::Ch | Family::St | Family::Bus | Family::Grp | Family::Mtx | Family::Main
+    )
 }
 
 fn metered(facts: &ModelFacts) -> impl Iterator<Item = (Family, usize)> + '_ {
