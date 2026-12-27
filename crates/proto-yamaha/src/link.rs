@@ -28,8 +28,10 @@ const INFO_LIMIT: Duration = Duration::from_secs(5);
 const PROBE_LIMIT: Duration = Duration::from_secs(5);
 const SYNC_LIMIT: Duration = Duration::from_secs(10);
 const HEALTH_SILENCE: Duration = Duration::from_secs(15);
-const IDLE_LINE_EVERY: Duration = Duration::from_secs(5);
-const HEARTBEAT_EVERY: Duration = Duration::from_secs(10);
+/// A quiet mixer is asked whether it is still there.
+const ASK_AFTER_SILENCE: Duration = Duration::from_millis(400);
+/// It also hears from us while it talks all the time.
+const ASK_AFTER_LAST_SENT: Duration = Duration::from_secs(5);
 /// An answer that takes longer is not expected any more.
 const ANSWER_LIMIT: Duration = Duration::from_secs(5);
 const IDENTITY_WAIT: Duration = Duration::from_secs(2);
@@ -246,12 +248,16 @@ impl Outbound {
         Some(queued.bytes)
     }
 
-    fn take_heartbeat(&self, pending: Pending) -> bool {
+    /// Books the question whether the mixer is there, one at a time.
+    fn ask_presence(&self) -> bool {
         let mut inner = self.inner.lock().unwrap();
-        if inner.outstanding.len() >= MAX_UNANSWERED {
+        let asked = |(_, pending): &(Instant, Pending)| matches!(pending, Pending::RunMode);
+        if inner.outstanding.len() >= MAX_UNANSWERED || inner.outstanding.iter().any(asked) {
             return false;
         }
-        inner.outstanding.push_back((Instant::now(), pending));
+        inner
+            .outstanding
+            .push_back((Instant::now(), Pending::RunMode));
         true
     }
 
@@ -298,6 +304,7 @@ impl Outbound {
     }
 }
 
+#[derive(Default)]
 struct Progress {
     info_done: [bool; 3],
     productname: Option<String>,
@@ -310,19 +317,6 @@ struct Progress {
 impl Progress {
     fn arrived(&mut self, count: usize) {
         self.initial_pending = self.initial_pending.saturating_sub(count);
-    }
-}
-
-impl Default for Progress {
-    fn default() -> Self {
-        Self {
-            info_done: [false; 3],
-            productname: None,
-            version: None,
-            probes: [None; 4],
-            initial_pending: 0,
-            facts: None,
-        }
     }
 }
 
@@ -386,6 +380,7 @@ impl Live {
             write_half,
             outbound.clone(),
             progress.clone(),
+            last_received.clone(),
             ended.clone(),
             stop_rx.clone(),
             stop_tx.clone(),
@@ -671,61 +666,37 @@ async fn send_bytes<W: AsyncWrite + Unpin>(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn writer_task(
     mut sink: OwnedWriteHalf,
     outbound: Arc<Outbound>,
     progress: Arc<Mutex<Progress>>,
+    last_received: Arc<Mutex<Instant>>,
     ended: Arc<AtomicBool>,
     mut stop_rx: watch::Receiver<bool>,
     stop: watch::Sender<bool>,
     traffic: Arc<Traffic>,
 ) {
-    let start = tokio::time::Instant::now();
-    let mut next_beat = start + HEARTBEAT_EVERY;
-    let mut next_lf = start + IDLE_LINE_EVERY;
+    let mut last_sent = Instant::now();
     'write: loop {
-        loop {
-            let Some(bytes) = outbound.next_to_send() else {
-                break;
-            };
+        while let Some(bytes) = outbound.next_to_send() {
             if !send_bytes(&mut sink, &bytes, &traffic).await {
                 break 'write;
             }
-            next_lf = tokio::time::Instant::now() + IDLE_LINE_EVERY;
+            last_sent = Instant::now();
         }
         let missed = outbound.expire();
         progress.lock().unwrap().arrived(missed);
-        let now = tokio::time::Instant::now();
-        if now >= next_beat {
-            if outbound.take_heartbeat(Pending::RunMode) {
-                if !send_bytes(
-                    &mut sink,
-                    wire::devstatus_runmode().as_bytes(),
-                    &traffic,
-                )
-                .await
-                {
-                    break 'write;
-                }
-                let now = tokio::time::Instant::now();
-                next_beat = now + HEARTBEAT_EVERY;
-                next_lf = now + IDLE_LINE_EVERY;
-            } else {
-                next_beat = now + HEARTBEAT_EVERY;
-            }
-        }
-        let now = tokio::time::Instant::now();
-        if now >= next_lf {
-            if !send_bytes(&mut sink, b"\n", &traffic).await {
+        let quiet = last_received.lock().unwrap().elapsed();
+        let due = quiet >= ASK_AFTER_SILENCE || last_sent.elapsed() >= ASK_AFTER_LAST_SENT;
+        if due && outbound.ask_presence() {
+            if !send_bytes(&mut sink, wire::devstatus_runmode().as_bytes(), &traffic).await {
                 break 'write;
             }
-            next_lf = tokio::time::Instant::now() + IDLE_LINE_EVERY;
+            last_sent = Instant::now();
         }
-        let due = next_beat
-            .min(next_lf)
-            .min(tokio::time::Instant::now() + ANSWER_LIMIT);
         tokio::select! {
-            _ = tokio::time::sleep_until(due) => {}
+            _ = tokio::time::sleep(ASK_AFTER_SILENCE / 2) => {}
             _ = outbound.ready.notified() => {}
             changed = stop_rx.changed() => {
                 if changed.is_err() || *stop_rx.borrow() {
