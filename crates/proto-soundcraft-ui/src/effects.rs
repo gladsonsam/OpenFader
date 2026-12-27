@@ -381,7 +381,7 @@ impl SoundcraftUiDriver {
             live.write_value(&format!("{root}.{field}"), &Value::Number(*value))?;
         }
         for (field, _) in fields {
-            self.announce(live, &format!("{root}.{field}"));
+            self.announce(live, &format!("{root}.{field}"), None);
         }
         Ok(())
     }

@@ -232,6 +232,7 @@ impl Engine {
                 let mut output_layout = output_levels::OutputLayout::default();
                 let mut output_clients = 0;
                 let mut parameter_labels_last = None;
+                let mut catalogue_last = None;
                 let mut group_mutes_last = None;
                 let mut output_routes_last = None;
                 let mut last_level_sample = None;
@@ -615,6 +616,7 @@ impl Engine {
                         let driver = engine.active_driver();
                         let view = engine.drv(&driver).native_snapshots();
                         let labels = engine.drv(&driver).param_label_overrides();
+                        let revision = engine.drv(&driver).catalogue_revision();
                         let sampled = Instant::now();
                         let destination_controls = engine.drv(&driver).destination_controls();
                         let output_routes = engine.output_routing_fingerprint(&driver);
@@ -668,6 +670,18 @@ impl Engine {
                                 });
                                 parameter_labels_last = Some(labels_key);
                                 if has_labels && !sent {
+                                    engine.broadcast(engine.caps_message());
+                                }
+                            }
+                            let catalogue = (generation, driver.clone(), revision);
+                            if catalogue_last.as_ref() != Some(&catalogue) {
+                                let same_session = catalogue_last.as_ref().is_some_and(
+                                    |last: &(u64, String, u64)| {
+                                        last.0 == generation && last.1 == driver
+                                    },
+                                );
+                                catalogue_last = Some(catalogue);
+                                if same_session {
                                     engine.broadcast(engine.caps_message());
                                 }
                             }

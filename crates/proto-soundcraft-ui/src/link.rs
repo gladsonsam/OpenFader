@@ -434,6 +434,7 @@ fn updates_for_key(
     state: &HashMap<String, Value>,
 ) -> anyhow::Result<Vec<Update>> {
     let mut found = crate::effects::updates_for_key(key, facts, state);
+    found.extend(crate::groups::updates_for_key(key, facts, state));
     for (strip, param, value) in params::updates_for_key(key, facts, state)? {
         found.push((strip, param.to_string(), value));
     }
@@ -623,9 +624,10 @@ impl SoundcraftUiDriver {
 
     /// The mixer does not send our own changes back. This tells the app what
     /// else changed with them.
-    pub(crate) fn announce(&self, live: &Live, key: &str) {
+    pub(crate) fn announce(&self, live: &Live, key: &str, written: Option<(StripId, &str)>) {
         let found = updates_for_key(key, live.facts, &live.state());
-        if let Ok(found) = found {
+        if let Ok(mut found) = found {
+            found.retain(|(strip, param, _)| Some((*strip, param.as_str())) != written);
             publish(&self.updates, found);
         }
     }

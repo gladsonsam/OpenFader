@@ -65,8 +65,56 @@ impl_dyn_driver!(openfader_proto_soundcraft_ui::SoundcraftUiDriver {
         openfader_proto_soundcraft_ui::params::extra_param_families(id, self.model_facts())
     }
     fn param_applicable_strips(&self, param: &str) -> Option<Vec<u16>> {
-        Some(openfader_proto_soundcraft_ui::params::applicable_strips(param, self.model_facts()))
+        Some(self.applicable_strips(param))
     }
+    fn catalogue_revision(&self) -> u64 { self.patch_revision() }
+    fn param_read_only(&self, param: &str) -> bool { param == "source" }
+
+    // ---- Parameter reads and writes ----
+    fn param_write_context(&self, param: &str) -> &'static [&'static str] {
+        // The preamp that a strip reaches follows from its source.
+        if matches!(param, "gain" | "phantom") && self.model_facts().patched { &["source"] } else { &[] }
+    }
+    fn param_dependents(&self, param: &str) -> &'static [&'static str] {
+        if param == "source" { &["gain", "phantom"] } else { &[] }
+    }
+    fn guarded_preamp_writes(&self) -> bool { true }
+    async fn set_param_guarded_checked(&self, strip: StripId, param: &str, value: ParamValue, expected: &BTreeMap<String, ParamValue>, check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync)) -> anyhow::Result<()> {
+        check(&self.affected(strip, param))?;
+        self.set_param_guarded(strip, param, value, expected).await
+    }
+
+    // ---- Sends ----
+    fn send_destination(&self, slot: u16) -> Option<SendDestination> {
+        self.destination(slot).map(|to| SendDestination {
+            key: to.key,
+            master_key: to.master_key,
+            label: to.label,
+            stereo: to.stereo,
+            allow_self: false,
+        })
+    }
+
+    // ---- Groups ----
+    fn static_extra_rows(&self, _topo: &[StripFamily]) -> Vec<(u16, &'static str)> {
+        let groups = 0..u16::from(self.model_facts().mute_groups);
+        groups.flat_map(|n| [(n, "_mute_group"), (n, "_mute_group_name")]).collect()
+    }
+    fn group_assign_caps(&self) -> (bool, bool) { (true, true) }
+    fn group_mute_policy(&self) -> GroupMutePolicy {
+        GroupMutePolicy {
+            mute_groups: true,
+            dcas: self.model_facts().vca > 0,
+            refresh_members: &[],
+        }
+    }
+    fn sub_assign_bulk(&self) -> Option<std::collections::HashMap<(u16, u8), bool>> {
+        self.memberships("_sg")
+    }
+    fn mg_assign_bulk(&self) -> Option<std::collections::HashMap<(u16, u8), bool>> {
+        self.memberships("_mg")
+    }
+
     // ---- Solo and meters ----
     fn essentials_extra_ids(&self, _kind: StripKind) -> &'static [&'static str] { &["solo"] }
     fn solo_bulk(&self) -> Option<std::collections::HashMap<u16, bool>> { self.solos() }

@@ -2,6 +2,7 @@
 pub mod dynamics;
 pub mod effects;
 pub mod eq;
+pub mod groups;
 pub mod input;
 pub mod law;
 pub mod meters;

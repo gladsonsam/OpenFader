@@ -8,12 +8,20 @@ use openfader_core::{
     validate_fader, MeterFrame, MixerDriver, MixerInfo, ParamUpdate, ParamValue, StripFamily,
     StripId,
 };
+use std::hash::{DefaultHasher, Hash, Hasher};
 use tokio::sync::broadcast;
 
 fn param_float(value: ParamValue) -> anyhow::Result<f32> {
     match value {
         ParamValue::Float(value) => Ok(value),
         _ => bail!("soundcraft-ui: expected number"),
+    }
+}
+
+fn param_bool(value: ParamValue) -> anyhow::Result<bool> {
+    match value {
+        ParamValue::Bool(value) => Ok(value),
+        _ => bail!("soundcraft-ui: expected a switch"),
     }
 }
 
@@ -48,6 +56,18 @@ impl MixerDriver for SoundcraftUiDriver {
 
     fn param_range_overrides(&self) -> &'static [(&'static str, f32, f32)] {
         params::range_overrides(self.model_facts())
+    }
+
+    fn param_kind_ranges(&self) -> &'static [openfader_core::params::ParamKindRange] {
+        params::kind_ranges(self.model_facts())
+    }
+
+    fn param_presentations(&self) -> &'static [openfader_core::params::ParamPresentation] {
+        crate::sends::PRESENTATIONS
+    }
+
+    fn mute_group_count(&self) -> u8 {
+        self.model_facts().mute_groups
     }
 
     fn bus_count(&self) -> u8 {
@@ -85,8 +105,8 @@ impl MixerDriver for SoundcraftUiDriver {
         let live = guard
             .as_ref()
             .ok_or_else(|| anyhow!("soundcraft-ui: not connected"))?;
-        let (row, _) = params::lookup(param, strip, live.facts)?;
         let state = live.state();
+        let (row, _) = params::lookup(param, strip, live.facts, &state)?;
         params::read(row, strip, live.facts, &state)
     }
 
@@ -108,12 +128,36 @@ impl MixerDriver for SoundcraftUiDriver {
         let live = guard
             .as_ref()
             .ok_or_else(|| anyhow!("soundcraft-ui: not connected"))?;
-        let (row, key) = params::lookup(param, strip, live.facts)?;
-        let raw = row
-            .codec
-            .encode(&value)
-            .map_err(|error| error.context(format!("soundcraft-ui: {param}")))?;
-        live.write_value(&key, &raw)
+        let (row, key, raw, companion) = {
+            let state = live.state();
+            let (row, key) = params::lookup(param, strip, live.facts, &state)?;
+            let on = matches!(value, ParamValue::Bool(true));
+            if row.at_socket {
+                let root = key.trim_end_matches(row.suffix).trim_end_matches('.');
+                crate::input::check_preamp(row.id, root, on, &state)?;
+            }
+            let current = state.get(&key);
+            let current =
+                current.ok_or_else(|| anyhow!("soundcraft-ui: {key} not reported by the mixer"))?;
+            let raw = row
+                .codec
+                .encode_over(&value, current)
+                .map_err(|error| error.context(format!("soundcraft-ui: {param}")))?;
+            let companion = row.companion.filter(|_| on).and_then(|(suffix, wanted)| {
+                let key = strips::key(strip, suffix, live.facts)?;
+                let wanted = Value::Number(if wanted { 1.0 } else { 0.0 });
+                (state.get(&key) != Some(&wanted)).then_some((key, wanted))
+            });
+            (row, key, raw, companion)
+        };
+        live.write_value(&key, &raw)?;
+        if let Some((key, wanted)) = companion {
+            live.write_value(&key, &wanted)?;
+        }
+        if row.is_shared() {
+            self.announce(live, &key, Some((strip, param)));
+        }
+        Ok(())
     }
 
     async fn set_fader(&self, strip: StripId, value: f32) -> anyhow::Result<()> {
@@ -130,10 +174,7 @@ impl MixerDriver for SoundcraftUiDriver {
     }
 
     async fn get_mute(&self, strip: StripId) -> anyhow::Result<bool> {
-        match self.get_param(strip, "mute").await? {
-            ParamValue::Bool(value) => Ok(value),
-            _ => bail!("soundcraft-ui: invalid mute"),
-        }
+        param_bool(self.get_param(strip, "mute").await?)
     }
 
     async fn set_name(&self, strip: StripId, name: &str) -> anyhow::Result<()> {
@@ -186,6 +227,50 @@ impl MixerDriver for SoundcraftUiDriver {
     async fn get_subgroup_mute(&self, group: u8) -> anyhow::Result<bool> {
         let strip = self.family_strip(Family::Sub, group)?;
         self.get_mute(strip).await
+    }
+
+    async fn control_members(&self, strip: StripId, param: &str) -> anyhow::Result<Vec<StripId>> {
+        Ok(self.affected(strip, param))
+    }
+
+    async fn set_subgroup_assign(
+        &self,
+        ch: StripId,
+        group: u8,
+        member: bool,
+    ) -> anyhow::Result<()> {
+        let param = format!("_sg{}", group + 1);
+        self.set_param(ch, &param, ParamValue::Bool(member)).await
+    }
+
+    async fn get_subgroup_assign(&self, ch: StripId, group: u8) -> anyhow::Result<bool> {
+        param_bool(self.get_param(ch, &format!("_sg{}", group + 1)).await?)
+    }
+
+    async fn set_mute_group(&self, group: u8, muted: bool) -> anyhow::Result<()> {
+        self.write_mute_group(group, muted)
+    }
+
+    async fn get_mute_group(&self, group: u8) -> anyhow::Result<bool> {
+        self.mute_group(group)
+    }
+
+    async fn get_mute_group_name(&self, group: u8) -> anyhow::Result<String> {
+        self.mute_group_name(group)
+    }
+
+    async fn set_mute_group_assign(
+        &self,
+        ch: StripId,
+        group: u8,
+        member: bool,
+    ) -> anyhow::Result<()> {
+        let param = format!("_mg{}", group + 1);
+        self.set_param(ch, &param, ParamValue::Bool(member)).await
+    }
+
+    async fn get_mute_group_assign(&self, ch: StripId, group: u8) -> anyhow::Result<bool> {
+        param_bool(self.get_param(ch, &format!("_mg{}", group + 1)).await?)
     }
 
     async fn set_main_fader(&self, value: f32) -> anyhow::Result<()> {
@@ -316,5 +401,34 @@ impl SoundcraftUiDriver {
         let facts = self.model_facts();
         strips::strip_of(family, usize::from(index), facts)
             .ok_or_else(|| anyhow!("soundcraft-ui: {} {index} out of range", family.label()))
+    }
+}
+
+impl SoundcraftUiDriver {
+    pub fn applicable_strips(&self, param: &str) -> Vec<u16> {
+        let guard = self.link.read().unwrap();
+        let state = guard.as_ref().map(|live| live.state());
+        params::applicable_strips(param, self.model_facts(), state.as_deref())
+    }
+
+    /// Another number when an input plays something else or two auxes are linked.
+    pub fn patch_revision(&self) -> u64 {
+        let guard = self.link.read().unwrap();
+        let Some(live) = guard.as_ref() else {
+            return 0;
+        };
+        let state = live.state();
+        let mut hasher = DefaultHasher::new();
+        for index in 0..live.facts.inputs {
+            if let Some(Value::Text(source)) = state.get(&format!("i.{index}.src")) {
+                source.hash(&mut hasher);
+            }
+        }
+        for index in 0..live.facts.aux {
+            if let Some(Value::Number(side)) = state.get(&format!("a.{index}.stereoIndex")) {
+                side.to_bits().hash(&mut hasher);
+            }
+        }
+        hasher.finish()
     }
 }

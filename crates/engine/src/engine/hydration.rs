@@ -929,8 +929,17 @@ impl Engine {
         let cache = self.param_cache.read().unwrap();
         let dropped = self.param_dropped.read().unwrap();
         let mut queue = self.focus_queue.write().unwrap();
+        let provider = self.drv(&driver);
+        // The mixer may have no such setting on this strip as it is patched now.
+        let absent = |ch: u16, id: &str| {
+            let strips = provider.param_applicable_strips(id);
+            strips.is_some_and(|strips| !strips.contains(&ch))
+        };
         let mut missing = 0;
         for (ch, id) in list {
+            if !cache.get(&ch).is_some_and(|v| v.contains_key(id)) && absent(ch, id) {
+                continue;
+            }
             if id != "solo" && !cache.get(&ch).is_some_and(|v| v.contains_key(id)) {
                 missing += 1;
             }

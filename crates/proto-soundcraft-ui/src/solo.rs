@@ -53,7 +53,7 @@ impl SoundcraftUiDriver {
         let key = strips::key(strip, KEY, live.facts)
             .ok_or_else(|| anyhow!("soundcraft-ui: strip {} does not exist", strip.0))?;
         live.write_value(&key, &Codec::Switch.encode(&ParamValue::Bool(on))?)?;
-        self.announce(live, &key);
+        self.announce(live, &key, None);
         Ok(())
     }
 

@@ -48,6 +48,8 @@ pub struct ModelFacts {
     pub lpf: bool,
     pub multitrack: bool,
     pub master_dim: bool,
+    /// Any input can play any socket. The preamp belongs to the socket then.
+    pub patched: bool,
     /// Gain law bounds in dB.
     pub gain_min_db: f32,
     pub gain_max_db: f32,
@@ -72,6 +74,7 @@ static UI12_FACTS: ModelFacts = ModelFacts {
     lpf: false,
     multitrack: false,
     master_dim: false,
+    patched: false,
     gain_min_db: -40.0,
     gain_max_db: 50.0,
 };
@@ -95,6 +98,7 @@ static UI16_FACTS: ModelFacts = ModelFacts {
     lpf: false,
     multitrack: false,
     master_dim: false,
+    patched: false,
     gain_min_db: -40.0,
     gain_max_db: 50.0,
 };
@@ -118,6 +122,7 @@ static UI24_FACTS: ModelFacts = ModelFacts {
     lpf: true,
     multitrack: true,
     master_dim: true,
+    patched: true,
     gain_min_db: -6.0,
     gain_max_db: 57.0,
 };

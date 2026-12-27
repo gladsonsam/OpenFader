@@ -94,15 +94,8 @@ fn delay(id: &str, label: &'static str, key: String) -> Control {
         id: id.to_string(),
         label,
         surface: "output_delay",
-        codec: Codec::Funcs {
-            decode: |value| match value {
-                Value::Number(seconds) => Ok(ParamValue::Float(law::delay_ms(*seconds as f32))),
-                Value::Text(_) => bail!("soundcraft-ui: expected number"),
-            },
-            encode: |value| match value {
-                ParamValue::Float(ms) => Ok(Value::Number(f64::from(law::delay_seconds(*ms)?))),
-                _ => bail!("soundcraft-ui: expected number"),
-            },
+        codec: Codec::Delay {
+            max: LONGEST_DELAY_MS,
         },
         shape: Shape::Range(0.0, LONGEST_DELAY_MS, "ms", 1),
         keys: vec![key],

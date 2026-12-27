@@ -81,20 +81,6 @@ pub fn gain_position(db: f32, min_db: f32, max_db: f32) -> anyhow::Result<f32> {
     Ok((db - min_db) / (max_db - min_db))
 }
 
-/// Delay stored seconds to milliseconds.
-pub fn delay_ms(seconds: f32) -> f32 {
-    seconds * 1000.0
-}
-
-/// Delay milliseconds to stored seconds. The caller checks the strip maximum.
-pub fn delay_seconds(ms: f32) -> anyhow::Result<f32> {
-    anyhow::ensure!(
-        ms.is_finite() && (0.0..=500.0).contains(&ms),
-        "soundcraft-ui: delay {ms} ms out of range"
-    );
-    Ok(ms / 1000.0)
-}
-
 /// EQ and filter frequency in Hz for a position 0..1.
 pub fn frequency(position: f64) -> f64 {
     20.0 * 1102.5_f64.powf(position)

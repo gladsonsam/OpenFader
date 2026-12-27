@@ -6,10 +6,12 @@
 use crate::models::{self, ModelFacts};
 use crate::strips::{self, Family, Root};
 use crate::wire::Value;
-pub use openfader_core::params::ParamDef;
+pub use openfader_core::params::{ParamDef, ParamKindRange};
 use openfader_core::{ParamValue, StripId, StripKind};
 use std::collections::HashMap;
 use std::sync::OnceLock;
+
+pub(crate) type State = HashMap<String, Value>;
 
 pub type DecodeFn = fn(&Value) -> anyhow::Result<ParamValue>;
 pub type EncodeFn = fn(&ParamValue) -> anyhow::Result<Value>;
@@ -34,6 +36,12 @@ pub enum Codec {
     Ratio,
     /// Whole numbers from 0 to `max`.
     Step { max: u8 },
+    /// Milliseconds, which the mixer keeps in seconds.
+    Delay { max: f32 },
+    /// Whether the one group of this strip is this one. -1 is no group.
+    Member { number: u8 },
+    /// One of the switches that share a number.
+    Bit { bit: u8 },
     /// Text value as stored.
     Text,
     /// Arbitrary wire conversion pair.
@@ -88,6 +96,23 @@ impl Codec {
                     "soundcraft-ui: {step} out of range 0..{max}"
                 );
                 Ok(ParamValue::Float(step as f32))
+            }
+            Codec::Delay { max } => {
+                let ms = number(value)? as f32 * 1000.0;
+                anyhow::ensure!(
+                    (0.0..=*max).contains(&ms),
+                    "soundcraft-ui: delay of {ms} ms out of range 0..{max}"
+                );
+                Ok(ParamValue::Float(ms))
+            }
+            Codec::Member { number: own } => Ok(ParamValue::Bool(number(value)? == f64::from(*own))),
+            Codec::Bit { bit } => {
+                let bits = number(value)?;
+                anyhow::ensure!(
+                    bits.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(&bits),
+                    "soundcraft-ui: {bits} out of range"
+                );
+                Ok(ParamValue::Bool(bits as u32 & (1 << bit) != 0))
             }
             Codec::Text => match value {
                 Value::Text(text) => Ok(ParamValue::Text(text.clone())),
@@ -171,6 +196,12 @@ impl Codec {
                 );
                 Ok(Value::Number(step))
             }
+            Codec::Delay { max } => {
+                Ok(Value::Number(float_in(value, 0.0, *max)? / 1000.0))
+            }
+            Codec::Member { .. } | Codec::Bit { .. } => {
+                anyhow::bail!("soundcraft-ui: the value of the other groups is needed")
+            }
             Codec::Text => {
                 let ParamValue::Text(text) = value else {
                     anyhow::bail!("soundcraft-ui: expected text");
@@ -179,6 +210,23 @@ impl Codec {
             }
             Codec::Funcs { encode, .. } => encode(value),
         }
+    }
+
+    /// As [`encode`](Self::encode), for a number that holds more than this.
+    pub fn encode_over(&self, value: &ParamValue, current: &Value) -> anyhow::Result<Value> {
+        let on = match (self, value) {
+            (Codec::Member { .. } | Codec::Bit { .. }, ParamValue::Bool(on)) => *on,
+            _ => return self.encode(value),
+        };
+        if self.decode(current)? == *value {
+            return Ok(current.clone());
+        }
+        Ok(Value::Number(match self {
+            Codec::Bit { bit } if on => number(current)? + f64::from(1_u32 << bit),
+            Codec::Bit { bit } => number(current)? - f64::from(1_u32 << bit),
+            Codec::Member { number } if on => (*number).into(),
+            _ => -1.0,
+        }))
     }
 }
 
@@ -234,6 +282,11 @@ fn pan_encode(value: &ParamValue) -> anyhow::Result<Value> {
     Ok(Value::Number(crate::law::pan_to_position(*pan)?))
 }
 
+pub(crate) const PAN: Codec = Codec::Funcs {
+    decode: pan_decode,
+    encode: pan_encode,
+};
+
 pub struct Row {
     pub id: &'static str,
     /// Key suffix after the strip root, such as `mix` or `mute`.
@@ -242,8 +295,10 @@ pub struct Row {
     pub families: &'static [Family],
     /// Bit mask of models from [`crate::models`].
     pub models: u8,
-    /// A second switch that must be on as well for this one to be on.
-    pub needs: Option<&'static str>,
+    /// A second switch, and how it must be for this one to have an effect.
+    pub companion: Option<(&'static str, bool)>,
+    /// Kept with the preamp and not with the strip.
+    pub at_socket: bool,
     /// Real range, where it differs from the shared catalogue.
     pub range: Option<(f32, f32)>,
     /// Definition for a provider-owned id not in the canonical catalogue.
@@ -262,7 +317,8 @@ pub const fn row(
         codec,
         families,
         models: models::ALL_MODELS,
-        needs: None,
+        companion: None,
+        at_socket: false,
         range: None,
         def: None,
     }
@@ -274,8 +330,13 @@ impl Row {
         self
     }
 
-    pub const fn needs(mut self, suffix: &'static str) -> Self {
-        self.needs = Some(suffix);
+    pub const fn companion(mut self, suffix: &'static str, on: bool) -> Self {
+        self.companion = Some((suffix, on));
+        self
+    }
+
+    pub const fn at_socket(mut self) -> Self {
+        self.at_socket = true;
         self
     }
 
@@ -289,7 +350,12 @@ impl Row {
         self
     }
 
-    fn applies(&self, family: Family, facts: &ModelFacts) -> bool {
+    /// Whether other settings can change with this one.
+    pub(crate) fn is_shared(&self) -> bool {
+        self.at_socket || matches!(self.codec, Codec::Member { .. } | Codec::Bit { .. })
+    }
+
+    pub(crate) fn applies(&self, family: Family, facts: &ModelFacts) -> bool {
         self.families.contains(&family) && self.models & facts.model.bit() != 0
     }
 }
@@ -316,7 +382,10 @@ const PAN_FAMILIES: &[Family] = &[
 static PARTS: &[&[Row]] = &[
     BASICS,
     crate::input::ROWS,
-    crate::sends::ROWS,
+    crate::sends::AUX,
+    crate::sends::AUX_PAN,
+    crate::sends::EFFECTS,
+    crate::groups::ROWS,
     crate::eq::ROWS,
     crate::dynamics::ROWS,
 ];
@@ -327,17 +396,10 @@ pub fn rows() -> impl Iterator<Item = &'static Row> {
 
 static BASICS: &[Row] = &[
     row("fader", "mix", Codec::Position, ALL_FAMILIES),
-    row("mute", "mute", Codec::Switch, ALL_FAMILIES),
+    // A strip that was opened by hand is heard in spite of every mute.
+    row("mute", "mute", Codec::Switch, ALL_FAMILIES).companion("forceunmute", false),
     row("name", "name", Codec::Text, ALL_FAMILIES),
-    row(
-        "pan",
-        "pan",
-        Codec::Funcs {
-            decode: pan_decode,
-            encode: pan_encode,
-        },
-        PAN_FAMILIES,
-    ),
+    row("pan", "pan", PAN, PAN_FAMILIES),
 ];
 
 pub fn row_for(id: &str, family: Family, facts: &ModelFacts) -> Option<&'static Row> {
@@ -349,14 +411,28 @@ pub fn lookup(
     id: &str,
     strip: StripId,
     facts: &ModelFacts,
+    state: &State,
 ) -> anyhow::Result<(&'static Row, String)> {
     let (family, _) = strips::resolve(strip, facts)
         .ok_or_else(|| anyhow::anyhow!("soundcraft-ui: strip {} does not exist", strip.0))?;
     let row = row_for(id, family, facts)
         .ok_or_else(|| anyhow::anyhow!("soundcraft-ui: {id} is not available on this strip"))?;
-    let key = strips::key(strip, row.suffix, facts)
-        .ok_or_else(|| anyhow::anyhow!("soundcraft-ui: strip {} has no key", strip.0))?;
-    Ok((row, key))
+    Ok((row, wire_key(row, row.suffix, strip, facts, state)?))
+}
+
+fn wire_key(
+    row: &Row,
+    suffix: &str,
+    strip: StripId,
+    facts: &ModelFacts,
+    state: &State,
+) -> anyhow::Result<String> {
+    if row.at_socket {
+        let (root, _) = crate::input::socket(strip, facts, state)?;
+        return Ok(format!("{root}.{suffix}"));
+    }
+    strips::key(strip, suffix, facts)
+        .ok_or_else(|| anyhow::anyhow!("soundcraft-ui: strip {} has no key", strip.0))
 }
 
 /// Value of one row on one strip, from what the mixer reported.
@@ -364,21 +440,21 @@ pub fn read(
     row: &Row,
     strip: StripId,
     facts: &ModelFacts,
-    store: &HashMap<String, Value>,
+    state: &State,
 ) -> anyhow::Result<ParamValue> {
     let raw = |suffix: &str| {
-        let key = strips::key(strip, suffix, facts)
-            .ok_or_else(|| anyhow::anyhow!("soundcraft-ui: strip {} has no key", strip.0))?;
-        store
-            .get(&key)
-            .ok_or_else(|| anyhow::anyhow!("soundcraft-ui: {key} not reported"))
+        let key = wire_key(row, suffix, strip, facts, state)?;
+        let value = state.get(&key);
+        value.ok_or_else(|| anyhow::anyhow!("soundcraft-ui: {key} not reported"))
     };
     let value = row
         .codec
         .decode(raw(row.suffix)?)
         .map_err(|error| error.context(format!("soundcraft-ui: {}", row.suffix)))?;
-    match (row.needs, value) {
-        (Some(other), ParamValue::Bool(on)) => Ok(ParamValue::Bool(on && switch(raw(other)?)?)),
+    match (row.companion, value) {
+        (Some((other, wanted)), ParamValue::Bool(on)) => {
+            Ok(ParamValue::Bool(on && switch(raw(other)?)? == wanted))
+        }
         (_, value) => Ok(value),
     }
 }
@@ -398,10 +474,18 @@ fn master_param(family: Family, id: &str) -> Option<&'static str> {
 pub fn updates_for_key(
     key: &str,
     facts: &ModelFacts,
-    store: &HashMap<String, Value>,
+    state: &State,
 ) -> anyhow::Result<Vec<(StripId, &'static str, ParamValue)>> {
     let Some((root, suffix)) = strips::parse(key, facts) else {
-        return Ok(Vec::new());
+        let players = match key.rsplit_once('.') {
+            Some((_, suffix)) if facts.patched => Some((suffix, crate::input::players(key, facts, state))),
+            _ => None,
+        };
+        let updates = players.into_iter().flat_map(|(suffix, players)| {
+            let players = players.into_iter();
+            players.flat_map(move |strip| preamp_updates(strip, Some(suffix), facts, state))
+        });
+        return Ok(updates.collect());
     };
     let Root::Strip {
         strip,
@@ -410,7 +494,7 @@ pub fn updates_for_key(
     } = root
     else {
         return Ok(match suffix {
-            "mix" => match store.get(key) {
+            "mix" => match state.get(key) {
                 Some(value) => vec![(StripId(0), "_main_fader", Codec::Position.decode(value)?)],
                 None => Vec::new(),
             },
@@ -419,21 +503,46 @@ pub fn updates_for_key(
     };
     // One key can stand for more than one parameter.
     let mut updates = Vec::new();
-    let concerned = |row: &&Row| row.suffix == suffix || row.needs == Some(suffix);
-    for row in rows().filter(concerned).filter(|row| row.applies(family, facts)) {
-        let value = read(row, strip, facts, store)?;
+    let concerned = |row: &&Row| {
+        let suffixes = [Some(row.suffix), row.companion.map(|(other, _)| other)];
+        let moved = row.at_socket && facts.patched;
+        row.applies(family, facts) && !moved && suffixes.contains(&Some(suffix))
+    };
+    for row in rows().filter(concerned) {
+        let value = read(row, strip, facts, state)?;
         if let Some(id) = master_param(family, row.id) {
             updates.push((StripId(index as u16), id, value.clone()));
         }
         updates.push((strip, row.id, value));
     }
+    if suffix == "src" {
+        updates.extend(preamp_updates(strip, None, facts, state));
+    }
     Ok(updates)
+}
+
+/// Settings of the preamp that this input plays, all or one of them.
+fn preamp_updates<'a>(
+    strip: StripId,
+    suffix: Option<&'a str>,
+    facts: &'a ModelFacts,
+    state: &'a State,
+) -> impl Iterator<Item = (StripId, &'static str, ParamValue)> + 'a {
+    let concerned = move |row: &&'static Row| {
+        row.at_socket
+            && row.applies(Family::Ch, facts)
+            && suffix.is_none_or(|suffix| row.suffix == suffix)
+            && crate::input::has_socket(row.id, strip, facts, state)
+    };
+    let value = move |row: &'static Row| Some((strip, row.id, read(row, strip, facts, state).ok()?));
+    rows().filter(concerned).filter_map(value)
 }
 
 struct Derived {
     capabilities: Vec<&'static str>,
     defs: Vec<ParamDef>,
     ranges: Vec<(&'static str, f32, f32)>,
+    kind_ranges: Vec<ParamKindRange>,
     scopes: Vec<(&'static str, &'static [StripKind])>,
     extras: Vec<(&'static str, &'static [&'static str])>,
 }
@@ -449,19 +558,33 @@ fn push_new<T: PartialEq>(items: &mut Vec<T>, item: T) {
 }
 
 fn derive(facts: &ModelFacts) -> Derived {
-    let own = || rows().filter(|row| row.models & facts.model.bit() != 0);
+    // Names with a line in front are only between the driver and the engine.
+    let own = || {
+        rows().filter(|row| row.models & facts.model.bit() != 0 && !row.id.starts_with('_'))
+    };
     let mut ids: Vec<&'static str> = Vec::new();
     for row in own() {
         push_new(&mut ids, row.id);
     }
     let mut defs: Vec<ParamDef> = Vec::new();
     let mut ranges = Vec::new();
+    let mut kind_ranges = Vec::new();
     let mut scopes = Vec::new();
     let mut extras = Vec::new();
     for id in &ids {
         defs.extend(own().filter(|row| row.id == *id).find_map(|row| row.def));
         if let Some((min, max)) = own().filter(|row| row.id == *id).find_map(|row| row.range) {
-            ranges.push((*id, min, max));
+            // The engine keeps one range for the family of mixers. A model with
+            // a smaller one says so for every kind of strip.
+            let widest = widest(id, (min, max));
+            ranges.push((*id, widest.0, widest.1));
+            if widest != (min, max) {
+                let mut kinds = Vec::new();
+                for family in own().filter(|row| row.id == *id).flat_map(|row| row.families) {
+                    push_new(&mut kinds, family.kind());
+                }
+                kind_ranges.extend(kinds.into_iter().map(|kind| ParamKindRange { id, kind, min, max }));
+            }
         }
         let mut canonical: Vec<StripKind> = Vec::new();
         let mut custom: Vec<StripKind> = Vec::new();
@@ -484,9 +607,16 @@ fn derive(facts: &ModelFacts) -> Derived {
         capabilities: ids,
         defs,
         ranges,
+        kind_ranges,
         scopes,
         extras,
     }
+}
+
+/// Range that holds a parameter on every model.
+fn widest(id: &str, own: (f32, f32)) -> (f32, f32) {
+    let ranges = rows().filter(|row| row.id == id).filter_map(|row| row.range);
+    ranges.fold(own, |all, range| (all.0.min(range.0), all.1.max(range.1)))
 }
 
 fn derived(facts: &ModelFacts) -> &'static Derived {
@@ -507,6 +637,10 @@ pub fn range_overrides(facts: &ModelFacts) -> &'static [(&'static str, f32, f32)
     &derived(facts).ranges
 }
 
+pub fn kind_ranges(facts: &ModelFacts) -> &'static [ParamKindRange] {
+    &derived(facts).kind_ranges
+}
+
 pub fn scope_restrictions(facts: &ModelFacts) -> Vec<(&'static str, &'static [StripKind])> {
     derived(facts).scopes.clone()
 }
@@ -519,12 +653,17 @@ pub fn extra_param_families(id: &str, facts: &ModelFacts) -> &'static [&'static 
         .map_or(&[], |(_, families)| *families)
 }
 
-/// Strips of the current model that have this parameter.
-pub fn applicable_strips(id: &str, facts: &ModelFacts) -> Vec<u16> {
-    (0..strips::strip_count(facts) as u16)
-        .filter(|strip| {
-            strips::resolve(StripId(*strip), facts)
-                .is_some_and(|(family, _)| row_for(id, family, facts).is_some())
+/// Strips of the current model that have this parameter. Without a state,
+/// every input counts as one with a preamp.
+pub fn applicable_strips(id: &str, facts: &ModelFacts, state: Option<&State>) -> Vec<u16> {
+    let has = |strip: &u16| {
+        let strip = StripId(*strip);
+        let family = strips::resolve(strip, facts).map(|(family, _)| family);
+        let row = family.and_then(|family| row_for(id, family, facts));
+        row.is_some_and(|row| {
+            let state = state.filter(|_| row.at_socket);
+            state.is_none_or(|state| crate::input::has_socket(id, strip, facts, state))
         })
-        .collect()
+    };
+    (0..strips::strip_count(facts) as u16).filter(has).collect()
 }

@@ -28,7 +28,7 @@ pub static ROWS: &[Row] = &[
     // The small models have only the threshold of the gate.
     row("gate_thr", "gate.thresh", THRESHOLD, DYNAMICS).range(-90.0, 6.0),
     row("gate_on", "gate.bypass", Codec::InvertedSwitch, DYNAMICS)
-        .needs("gate.enabled")
+        .companion("gate.enabled", true)
         .models(UI24),
     // The mixer stores the depth, from -60 to 0 dB.
     row(
