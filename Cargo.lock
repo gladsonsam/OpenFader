@@ -1724,6 +1724,7 @@ name = "openfader-proto-soundcraft-ui"
 version = "0.1.7"
 dependencies = [
  "anyhow",
+ "base64 0.23.1",
  "futures",
  "openfader-core",
  "openfader-transport",

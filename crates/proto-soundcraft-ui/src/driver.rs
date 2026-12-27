@@ -209,8 +209,64 @@ impl MixerDriver for SoundcraftUiDriver {
         }
     }
 
+    async fn set_solo(&self, strip: StripId, soloed: bool) -> anyhow::Result<()> {
+        self.write_solo(strip, soloed)
+    }
+
+    async fn get_solo(&self, strip: StripId) -> anyhow::Result<bool> {
+        self.solo(strip)
+    }
+
+    async fn get_fx_param(&self, slot: u8, param: u8) -> anyhow::Result<f32> {
+        self.effect_setting(slot, param)
+    }
+
+    async fn set_fx_param(&self, slot: u8, param: u8, value: f32) -> anyhow::Result<()> {
+        self.set_effect_setting(slot, param, value)
+    }
+
+    fn metered_strips(&self, family: &StripFamily) -> usize {
+        crate::meters::metered_strips(family)
+    }
+
+    fn input_level(&self, family: &StripFamily) -> bool {
+        crate::meters::input_level(family)
+    }
+
+    fn meter_taps(&self) -> &'static [&'static str] {
+        crate::meters::TAPS
+    }
+
     fn poll_meters(&self) -> MeterFrame {
-        MeterFrame::silent(self.channel_count())
+        self.meter_frame()
+    }
+
+    async fn subscribe_meters(
+        &self,
+    ) -> anyhow::Result<tokio::sync::broadcast::Receiver<MeterFrame>> {
+        self.listen_to_meters()
+    }
+
+    fn telemetry_timestamps(
+        &self,
+    ) -> Option<(Option<std::time::Instant>, Option<std::time::Instant>)> {
+        self.metered_at().map(|at| (Some(at), Some(at)))
+    }
+
+    fn output_meter_targets(&self) -> Vec<String> {
+        self.output_targets()
+    }
+
+    fn poll_output_meters(&self) -> Option<openfader_core::OutputMeterSnapshot> {
+        Some(self.output_levels())
+    }
+
+    fn poll_dynamics_meters(&self) -> Option<Vec<openfader_core::DynamicsMeterFrame>> {
+        Some(self.compressor_levels())
+    }
+
+    fn dynamics_meter_channels(&self) -> Option<Vec<u16>> {
+        Some(self.compressor_channels())
     }
 }
 

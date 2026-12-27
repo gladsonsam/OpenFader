@@ -1,11 +1,14 @@
 //! Soundcraft Ui12, Ui16 and Ui24R driver. Text state over WebSocket.
 pub mod dynamics;
+pub mod effects;
 pub mod eq;
 pub mod input;
 pub mod law;
+pub mod meters;
 pub mod models;
 pub mod params;
 pub mod sends;
+pub mod solo;
 pub mod strips;
 pub mod wire;
 

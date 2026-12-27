@@ -1,4 +1,5 @@
 //! WebSocket link, state store, keep-alive, end detection and identification.
+use crate::meters::{Levels, Meters};
 use crate::models::{self, ModelFacts};
 use crate::params;
 use crate::strips;
@@ -6,7 +7,7 @@ use crate::wire::{self, Line, Value};
 use crate::SoundcraftUiDriver;
 use anyhow::{anyhow, bail, Context};
 use futures::{SinkExt, StreamExt};
-use openfader_core::{MixerIdentity, MixerInfo, ParamUpdate};
+use openfader_core::{MixerIdentity, MixerInfo, ParamUpdate, ParamValue, StripId};
 use openfader_transport::discovery::DiscoveredDevice;
 use openfader_transport::read_only::{Access, Traffic};
 use std::collections::HashMap;
@@ -65,6 +66,7 @@ pub(crate) struct Live {
     hold: Arc<AtomicBool>,
     state_changed: Arc<Mutex<Option<Instant>>>,
     ready: Arc<AtomicBool>,
+    pub(crate) meters: Arc<Meters>,
 }
 
 impl Drop for Live {
@@ -89,6 +91,7 @@ impl Live {
         let store = Arc::new(Mutex::new(HashMap::new()));
         let last_received = Arc::new(Mutex::new(now));
         let state_changed = Arc::new(Mutex::new(None));
+        let meters = Arc::new(Meters::new());
         let ended = Arc::new(AtomicBool::new(false));
         let ready = Arc::new(AtomicBool::new(false));
         let (out_tx, out_rx) = mpsc::channel(WAITING_CHANGES);
@@ -115,6 +118,7 @@ impl Live {
             writer.clone(),
             updates,
             ready.clone(),
+            meters.clone(),
             stats.clone(),
             stop_tx.clone(),
         ));
@@ -140,6 +144,7 @@ impl Live {
             hold,
             state_changed,
             ready,
+            meters,
         };
         let facts = live.wait_ready().await?;
         let firmware = live
@@ -338,6 +343,7 @@ async fn reader_task(
     writer: Arc<Mutex<Option<mpsc::Sender<Outbound>>>>,
     updates: broadcast::Sender<ParamUpdate>,
     ready: Arc<AtomicBool>,
+    meters: Arc<Meters>,
     stats: Arc<Stats>,
     stop: watch::Sender<bool>,
 ) {
@@ -366,6 +372,15 @@ async fn reader_task(
                     if line.is_empty() {
                         continue;
                     }
+                    if let Some(payload) = line.strip_prefix("VU2^") {
+                        match Levels::parse(payload) {
+                            Some(levels) => meters.receive(levels, known_facts(&store)),
+                            None => {
+                                stats.parse_errors.fetch_add(1, Ordering::Relaxed);
+                            }
+                        }
+                        continue;
+                    }
                     match wire::parse_line(line) {
                         Line::State { key, value } => {
                             let news = ready.load(Ordering::Acquire).then_some(&updates);
@@ -392,6 +407,42 @@ async fn reader_task(
     let _ = stop.send(true);
 }
 
+type Update = (StripId, String, ParamValue);
+
+fn publish(updates: &broadcast::Sender<ParamUpdate>, found: Vec<Update>) {
+    for (strip, param, value) in found {
+        let _ = updates.send(ParamUpdate {
+            received_at: Instant::now(),
+            strip,
+            param,
+            value,
+        });
+    }
+}
+
+fn known_facts(store: &Mutex<HashMap<String, Value>>) -> Option<&'static ModelFacts> {
+    match store.lock().unwrap().get("model") {
+        Some(Value::Text(model)) => models::facts(model),
+        _ => None,
+    }
+}
+
+/// Everything that a change of this key means for the app.
+fn updates_for_key(
+    key: &str,
+    facts: &ModelFacts,
+    state: &HashMap<String, Value>,
+) -> anyhow::Result<Vec<Update>> {
+    let mut found = crate::effects::updates_for_key(key, facts, state);
+    for (strip, param, value) in params::updates_for_key(key, facts, state)? {
+        found.push((strip, param.to_string(), value));
+    }
+    let solo = state.get(key);
+    let solo = solo.and_then(|value| crate::solo::update_for_key(key, value, facts));
+    found.extend(solo.map(|(strip, value)| (strip, "solo".to_string(), value)));
+    Ok(found)
+}
+
 fn handle_state(
     store: &Arc<Mutex<HashMap<String, Value>>>,
     state_changed: &Arc<Mutex<Option<Instant>>>,
@@ -410,7 +461,7 @@ fn handle_state(
         // The first state is read as a whole once it is complete.
         match (map.get("model"), updates) {
             (Some(Value::Text(model)), Some(_)) => {
-                models::facts(model).map(|facts| params::updates_for_key(&key, facts, &map))
+                models::facts(model).map(|facts| updates_for_key(&key, facts, &map))
             }
             _ => None,
         }
@@ -420,16 +471,7 @@ fn handle_state(
         return;
     };
     match found {
-        Ok(found) => {
-            for (strip, param, value) in found {
-                let _ = updates.send(ParamUpdate {
-                    received_at: Instant::now(),
-                    strip,
-                    param: param.to_string(),
-                    value,
-                });
-            }
-        }
+        Ok(found) => publish(updates, found),
         Err(_) => {
             stats.parse_errors.fetch_add(1, Ordering::Relaxed);
         }
@@ -577,6 +619,15 @@ impl SoundcraftUiDriver {
         let traffic = live.traffic.clone();
         *self.link.write().unwrap() = Some(live);
         Ok(traffic)
+    }
+
+    /// The mixer does not send our own changes back. This tells the app what
+    /// else changed with them.
+    pub(crate) fn announce(&self, live: &Live, key: &str) {
+        let found = updates_for_key(key, live.facts, &live.state());
+        if let Ok(found) = found {
+            publish(&self.updates, found);
+        }
     }
 
     pub async fn connect_read_only(&self, addr: &str) -> anyhow::Result<Arc<Traffic>> {

@@ -1,5 +1,7 @@
 //! Soundcraft Ui capability projection into the shared engine contracts.
 use super::*;
+use openfader_proto_soundcraft_ui::effects;
+use openfader_proto_soundcraft_ui::models::ModelFacts;
 
 impl_dyn_driver!(openfader_proto_soundcraft_ui::SoundcraftUiDriver {
     // ---- Identity and connection ----
@@ -65,4 +67,95 @@ impl_dyn_driver!(openfader_proto_soundcraft_ui::SoundcraftUiDriver {
     fn param_applicable_strips(&self, param: &str) -> Option<Vec<u16>> {
         Some(openfader_proto_soundcraft_ui::params::applicable_strips(param, self.model_facts()))
     }
+    // ---- Solo and meters ----
+    fn essentials_extra_ids(&self, _kind: StripKind) -> &'static [&'static str] { &["solo"] }
+    fn solo_bulk(&self) -> Option<std::collections::HashMap<u16, bool>> { self.solos() }
+    fn live_solo_bank(&self) -> bool { true }
+    async fn clear_solo(&self) -> anyhow::Result<()> { self.clear_solos() }
+    fn poll_taps(&self) -> Option<Vec<TapLevels>> {
+        let taps = self.meter_taps()?.into_iter();
+        Some(taps.map(|tap| TapLevels {
+            input: tap.before,
+            post: tap.after,
+            gr_gate_db: None,
+            gr_comp_db: tap.reduction_db,
+        }).collect())
+    }
+    fn fx_return_meters(&self) -> std::collections::BTreeMap<u8, FxReturnMeter> {
+        let meter = |slot| FxReturnMeter {
+            key: openfader_core::strip_key("fxret", u16::from(slot)),
+            label: format!("FX Return {slot}"),
+            level: None,
+        };
+        let levels = self.effect_levels().into_iter();
+        levels.map(|(slot, level)| (slot, FxReturnMeter { level, ..meter(slot) })).collect()
+    }
+
+    // ---- Effects ----
+    fn fx_flavor(&self) -> FxFlavor { FxFlavor::Numbered }
+    fn fx_slot_count(&self) -> usize { usize::from(self.model_facts().fx) }
+    fn fx_return_strips(&self, slot: u8) -> Vec<String> {
+        vec![openfader_core::strip_key("fxret", u16::from(slot))]
+    }
+    fn fx_type_caps(&self) -> Vec<crate::protocol::FxTypeCaps> {
+        effects::EFFECTS.iter().map(|effect| effect_caps(effect, self.model_facts())).collect()
+    }
+    fn fx_type_name(&self, index: u8) -> Option<&'static str> {
+        effects::effect(index, None, self.model_facts()).map(|effect| effect.label)
+    }
+    fn fx_type_name_for_slot(&self, slot: u8, index: u8) -> Option<&'static str> {
+        effects::effect(index, Some(slot), self.model_facts()).map(|effect| effect.label)
+    }
+    fn fx_type_param_count(&self, index: u8) -> Option<usize> {
+        let facts = self.model_facts();
+        effects::effect(index, None, facts).map(|effect| effect.settings(facts).count())
+    }
+    fn fx_type_index_of(&self, name: &str) -> Option<u8> { effects::index_of(name) }
+    fn fx_type_index_for_slot(&self, slot: u8, name: &str) -> Option<u8> {
+        let index = effects::index_of(name)?;
+        effects::effect(index, Some(slot), self.model_facts()).map(|_| index)
+    }
+    async fn fx_type_index(&self, slot: u8) -> Option<u8> { self.effect_index(slot).ok() }
+    async fn fx_set_type(&self, slot: u8, name: &str) -> anyhow::Result<()> {
+        self.set_effect(slot, name)
+    }
+    async fn fx_set_param(&self, slot: u8, id: &str, value: f32) -> anyhow::Result<()> {
+        self.set_effect_setting_by_id(slot, id, value)
+    }
 });
+
+fn effect_caps(effect: &effects::Effect, facts: &ModelFacts) -> crate::protocol::FxTypeCaps {
+    let id = |place: Option<usize>| place.map(effects::setting_id);
+    let params = effect.settings(facts).enumerate().map(|(place, setting)| {
+        let last = setting.choices.len().saturating_sub(1) as f32;
+        let choices = setting.choices.iter().enumerate();
+        crate::protocol::FxParamCaps {
+            bank: None,
+            position: None,
+            choices: choices
+                .map(|(n, label)| crate::protocol::FxChoiceCaps {
+                    value: n as f32 / last,
+                    label: label.to_string(),
+                })
+                .collect(),
+            id: effects::setting_id(place),
+            label: setting.label.to_string(),
+            native_label: setting.native.map(str::to_string),
+            unit: setting.unit.to_string(),
+            min: setting.min,
+            max: setting.max,
+            default: setting.default,
+            scale: setting.scale.to_string(),
+            whole: setting.whole,
+        }
+    });
+    crate::protocol::FxTypeCaps {
+        number: None,
+        slots: effect.slots(facts).to_vec(),
+        id: effect.id.to_string(),
+        label: effect.label.to_string(),
+        params: params.collect(),
+        tap_target: id(effect.tap(facts)),
+        switches: id(effect.switch(facts)).into_iter().collect(),
+    }
+}
