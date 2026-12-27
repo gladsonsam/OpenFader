@@ -1,5 +1,7 @@
 //! TCP link, state store, keep-alive, end detection and identification.
 
+use crate::library::Library;
+use crate::meters::Meters;
 use crate::midi::{self, Message};
 use crate::models::{self, ModelFacts};
 use crate::params::{self, Key, State};
@@ -10,7 +12,7 @@ use openfader_transport::discovery::DiscoveredDevice;
 use openfader_transport::read_only::{Access, Traffic};
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -39,11 +41,15 @@ pub(crate) enum WriteKey {
     Mute(u8),
     Name(u8),
     Request(u8),
+    Meter,
+    Sync,
+    Scene,
 }
 
 struct Outbound {
     pending: Mutex<HashMap<WriteKey, Vec<u8>>>,
     ready: Notify,
+    closing: Mutex<Option<Vec<u8>>>,
 }
 
 impl Default for Outbound {
@@ -51,6 +57,7 @@ impl Default for Outbound {
         Self {
             pending: Mutex::new(HashMap::new()),
             ready: Notify::new(),
+            closing: Mutex::new(None),
         }
     }
 }
@@ -71,6 +78,22 @@ impl Outbound {
     fn clear(&self) {
         self.pending.lock().unwrap().clear();
     }
+
+    /// Drop the changes that a scene is about to replace.
+    fn clear_writes(&self) {
+        self.pending.lock().unwrap().retain(|key, _| {
+            !matches!(key, WriteKey::State(_) | WriteKey::Mute(_) | WriteKey::Name(_))
+        });
+    }
+
+    fn begin_close(&self, bytes: Option<Vec<u8>>) {
+        self.pending.lock().unwrap().clear();
+        *self.closing.lock().unwrap() = bytes;
+    }
+
+    fn take_closing(&self) -> Option<Vec<u8>> {
+        self.closing.lock().unwrap().take()
+    }
 }
 
 struct Session {
@@ -81,11 +104,7 @@ struct Session {
     end_sync: AtomicBool,
 }
 
-/// Tells one connection from the next.
-static CONNECTIONS: AtomicU64 = AtomicU64::new(1);
-
 pub(crate) struct Live {
-    pub(crate) generation: u64,
     pub(crate) facts: &'static ModelFacts,
     pub(crate) info: MixerInfo,
     pub(crate) addr: String,
@@ -95,19 +114,23 @@ pub(crate) struct Live {
     ended: Arc<AtomicBool>,
     outbound: Arc<Outbound>,
     read_task: JoinHandle<()>,
-    write_task: JoinHandle<()>,
+    write_task: Option<JoinHandle<()>>,
     stop: watch::Sender<bool>,
     traffic: Arc<Traffic>,
     access: Access,
     hold: Arc<AtomicBool>,
     ready: Arc<AtomicBool>,
+    pub(crate) meters: Arc<Meters>,
+    pub(crate) library: Arc<Mutex<Library>>,
 }
 
 impl Drop for Live {
     fn drop(&mut self) {
         let _ = self.stop.send(true);
         self.read_task.abort();
-        self.write_task.abort();
+        if let Some(task) = self.write_task.take() {
+            task.abort();
+        }
     }
 }
 
@@ -151,6 +174,8 @@ impl Live {
         let ended = Arc::new(AtomicBool::new(false));
         let outbound = Arc::new(Outbound::default());
         let ready = Arc::new(AtomicBool::new(false));
+        let meters = Arc::new(Meters::new());
+        let library = Arc::new(Mutex::new(Library::default()));
         let (stop_tx, stop_rx) = watch::channel(false);
         let write_task = tokio::spawn(writer_task(
             write_half,
@@ -170,10 +195,12 @@ impl Live {
             ready.clone(),
             stop_rx,
             stop_tx.clone(),
+            outbound.clone(),
+            meters.clone(),
+            library.clone(),
         ));
 
         let mut live = Live {
-            generation: CONNECTIONS.fetch_add(1, Ordering::AcqRel),
             facts: models::offline(),
             info: MixerInfo {
                 name: models::display_name(models::offline().name),
@@ -188,12 +215,14 @@ impl Live {
             ended,
             outbound,
             read_task,
-            write_task,
+            write_task: Some(write_task),
             stop: stop_tx,
             traffic,
             access,
             hold,
             ready,
+            meters,
+            library,
         };
         live.wait_ready().await?;
         let facts = live
@@ -211,6 +240,7 @@ impl Live {
             addr: live.addr.clone(),
         };
         live.ready.store(true, Ordering::Release);
+        live.queue_write(WriteKey::Meter, midi::meter_request(live.channel(), true))?;
         Ok(live)
     }
 
@@ -304,6 +334,40 @@ impl Live {
     pub(crate) fn silent_for(&self) -> Duration {
         self.last_received.lock().unwrap().elapsed()
     }
+
+    /// Recall a scene, then ask for the whole state. Changes that still wait
+    /// belong to the old scene and are dropped.
+    pub(crate) fn recall_scene(&self, scene: u8) -> anyhow::Result<()> {
+        self.admit_write()?;
+        let channel = self.channel();
+        self.outbound.clear_writes();
+        self.library.lock().unwrap().asked = Some(u32::from(scene) + 1);
+        let mut bytes = midi::scene_recall(channel, scene);
+        bytes.extend(midi::get_system_state_for(channel));
+        self.queue_write(WriteKey::Scene, bytes)
+    }
+
+    /// Ask for the whole state on the open connection.
+    pub(crate) fn request_state(&self) -> anyhow::Result<()> {
+        self.queue_write(WriteKey::Sync, midi::get_system_state_for(self.channel()))
+    }
+
+    /// Stop the meters and close the link normally.
+    pub(crate) async fn close(mut self) {
+        let meter_off = if self.session.facts.get().is_some()
+            && !self.ended.load(Ordering::Acquire)
+        {
+            Some(midi::meter_request(self.channel(), false))
+        } else {
+            None
+        };
+        self.outbound.begin_close(meter_off);
+        let _ = self.stop.send(true);
+        self.read_task.abort();
+        if let Some(task) = self.write_task.take() {
+            let _ = tokio::time::timeout(SEND_LIMIT, task).await;
+        }
+    }
 }
 
 async fn send_bytes(
@@ -354,6 +418,9 @@ async fn writer_task(
             }
         }
     }
+    if let Some(bytes) = outbound.take_closing() {
+        let _ = send_bytes(&mut sink, &bytes, &traffic).await;
+    }
     ended.store(true, Ordering::Release);
     outbound.clear();
     let _ = stop.send(true);
@@ -371,12 +438,17 @@ async fn reader_task(
     ready: Arc<AtomicBool>,
     mut stop_rx: watch::Receiver<bool>,
     stop: watch::Sender<bool>,
+    outbound: Arc<Outbound>,
+    meters: Arc<Meters>,
+    library: Arc<Mutex<Library>>,
 ) {
     let mut parser = midi::Parser::new();
     let mut buffer = [0_u8; 2048];
     let mut nrpn_ch = 0_u8;
     let mut nrpn_id = 0_u8;
     let mut nrpn_va = 0_u8;
+    let mut bank_msb = 0_u8;
+    let mut bank_lsb = 0_u8;
     let mut keep = true;
     while keep {
         tokio::select! {
@@ -393,12 +465,20 @@ async fn reader_task(
                         for message in parser.push(&buffer[..count]) {
                             match message {
                                 Message::SysEx(bytes) => {
+                                    if midi::is_meters(&bytes) {
+                                        if let Some(facts) = session.facts.get() {
+                                            meters.receive(&bytes, facts);
+                                        }
+                                        continue;
+                                    }
                                     if !handle_sysex(
                                         &bytes,
                                         &store,
                                         &session,
                                         &updates,
                                         &ready,
+                                        &outbound,
+                                        &library,
                                     ) {
                                         keep = false;
                                         break;
@@ -438,6 +518,8 @@ async fn reader_task(
                                         continue;
                                     }
                                     match controller {
+                                        0x00 => bank_msb = value,
+                                        0x20 => bank_lsb = value,
                                         0x63 => nrpn_ch = value,
                                         0x62 => nrpn_id = value,
                                         0x06 => nrpn_va = value,
@@ -465,6 +547,24 @@ async fn reader_task(
                                         _ => {}
                                     }
                                 }
+                                Message::ProgramChange { channel, program } => {
+                                    if session.facts.get().is_none()
+                                        || channel != session.channel.load(Ordering::Acquire)
+                                    {
+                                        continue;
+                                    }
+                                    if bank_msb != 0 || bank_lsb != 0 || program >= 100 {
+                                        continue;
+                                    }
+                                    let slot = u32::from(program) + 1;
+                                    let ours = library.lock().unwrap().scene_recalled(slot);
+                                    if !ours && ready.load(Ordering::Acquire) {
+                                        outbound.clear_writes();
+                                        let channel = session.channel.load(Ordering::Acquire);
+                                        let request = midi::get_system_state_for(channel);
+                                        outbound.queue(WriteKey::Sync, request);
+                                    }
+                                }
                                 _ => {}
                             }
                         }
@@ -483,6 +583,8 @@ fn handle_sysex(
     session: &Session,
     updates: &broadcast::Sender<ParamUpdate>,
     ready: &AtomicBool,
+    outbound: &Outbound,
+    library: &Mutex<Library>,
 ) -> bool {
     if let Some(reply) = midi::parse_identity(message) {
         let Some(facts) = models::from_box_id(reply.box_id) else {
@@ -504,7 +606,16 @@ fn handle_sysex(
         let is_end = session.facts.get().is_some()
             && channel == session.channel.load(Ordering::Acquire);
         if is_end {
+            library.lock().unwrap().sync_finished();
             session.end_sync.store(true, Ordering::Release);
+            if ready.load(Ordering::Acquire) {
+                // The state comes without names, and a scene changes them.
+                for ch in session.facts.get().map_or(Vec::new(), |facts| {
+                    crate::names::channels(facts).into_iter().collect()
+                }) {
+                    outbound.queue(WriteKey::Request(ch), crate::names::request(channel, ch));
+                }
+            }
         }
         return true;
     }
@@ -514,7 +625,9 @@ fn handle_sysex(
         };
         let found = {
             let mut state = store.lock().unwrap();
-            state.names.insert(ch, name.clone());
+            if state.names.insert(ch, name.clone()).as_ref() == Some(&name) {
+                return true;
+            }
             crate::names::updates_for_name(facts, ch, &name)
         };
         if ready.load(Ordering::Acquire) {
@@ -603,7 +716,10 @@ impl QuDriver {
         access: Access,
     ) -> anyhow::Result<Arc<Traffic>> {
         let _guard = self.lifecycle.lock().await;
-        *self.link.write().unwrap() = None;
+        let previous = self.link.write().unwrap().take();
+        if let Some(previous) = previous {
+            previous.close().await;
+        }
         let live = Live::open(addr, access, self.hold.clone(), self.updates.clone())
             .await?;
         let traffic = live.traffic.clone();
@@ -620,7 +736,10 @@ impl QuDriver {
 
     pub(crate) async fn disconnect_session(&self) -> anyhow::Result<()> {
         let _guard = self.lifecycle.lock().await;
-        *self.link.write().unwrap() = None;
+        let live = self.link.write().unwrap().take();
+        if let Some(live) = live {
+            live.close().await;
+        }
         Ok(())
     }
 

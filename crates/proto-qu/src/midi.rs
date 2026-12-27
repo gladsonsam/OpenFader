@@ -169,6 +169,28 @@ pub fn get_system_state() -> Vec<u8> {
     sysex(0x7F, &[0x10, 0x01])
 }
 
+/// Request the system state on the channel of an open session.
+pub fn get_system_state_for(midi_channel: u8) -> Vec<u8> {
+    sysex(midi_channel & 0x0F, &[0x10, 0x01])
+}
+
+/// Ask for the meter stream to start or stop.
+pub fn meter_request(midi_channel: u8, on: bool) -> Vec<u8> {
+    sysex(midi_channel & 0x0F, &[0x12, u8::from(on)])
+}
+
+/// Whether a SysEx message carries the levels of the meters.
+pub fn is_meters(message: &[u8]) -> bool {
+    sysex_parts(message).is_some_and(|(_, body)| body.first() == Some(&0x13))
+}
+
+/// Recall one scene, `scene` being the zero-based program number.
+pub fn scene_recall(midi_channel: u8, scene: u8) -> Vec<u8> {
+    let bank = 0xB0 | (midi_channel & 0x0F);
+    let program = 0xC0 | (midi_channel & 0x0F);
+    vec![bank, 0x00, 0x00, bank, 0x20, 0x00, program, scene & 0x7F]
+}
+
 /// Build a SysEx message with the Qu header and a channel byte.
 pub fn sysex(channel_byte: u8, body: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(HEADER.len() + body.len() + 2);

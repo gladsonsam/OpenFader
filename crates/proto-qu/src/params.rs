@@ -531,7 +531,9 @@ pub(crate) fn apply_nrpn(
     if !state.values.contains_key(&key) && state.values.len() >= MAX_STATE_VALUES {
         return Vec::new();
     }
-    state.values.insert(key, raw);
+    if state.values.insert(key, raw) == Some(raw) {
+        return Vec::new();
+    }
     updates_for_nrpn_key(state, facts, key)
 }
 
@@ -541,7 +543,9 @@ pub(crate) fn apply_mute(
     ch: u8,
     on: bool,
 ) -> Vec<Update> {
-    state.mutes.insert(ch, on);
+    if state.mutes.insert(ch, on) == Some(on) {
+        return Vec::new();
+    }
     updates_for_mute(state, facts, ch)
 }
 

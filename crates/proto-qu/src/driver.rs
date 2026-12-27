@@ -5,7 +5,8 @@ use crate::strips::{self, Family};
 use crate::{law, QuDriver};
 use anyhow::{anyhow, bail, ensure};
 use openfader_core::{
-    validate_fader, MixerDriver, MixerInfo, ParamUpdate, ParamValue, StripFamily, StripId,
+    validate_fader, MeterFrame, MixerDriver, MixerInfo, ParamUpdate, ParamValue, StripFamily,
+    StripId,
 };
 use tokio::sync::broadcast;
 
@@ -71,8 +72,48 @@ impl MixerDriver for QuDriver {
         params::presentations()
     }
 
+    fn metered_strips(&self, family: &StripFamily) -> usize {
+        crate::meters::metered_strips(family)
+    }
+
+    fn input_level(&self, family: &StripFamily) -> bool {
+        crate::meters::input_level(family)
+    }
+
     fn meter_taps(&self) -> &'static [&'static str] {
-        &[]
+        crate::meters::TAPS
+    }
+
+    fn poll_meters(&self) -> MeterFrame {
+        self.meter_frame()
+    }
+
+    async fn subscribe_meters(
+        &self,
+    ) -> anyhow::Result<tokio::sync::broadcast::Receiver<MeterFrame>> {
+        self.listen_to_meters()
+    }
+
+    fn telemetry_timestamps(
+        &self,
+    ) -> Option<(Option<std::time::Instant>, Option<std::time::Instant>)> {
+        self.metered_at().map(|at| (Some(at), Some(at)))
+    }
+
+    fn output_meter_targets(&self) -> Vec<String> {
+        self.output_targets()
+    }
+
+    fn poll_output_meters(&self) -> Option<openfader_core::OutputMeterSnapshot> {
+        Some(self.output_levels())
+    }
+
+    fn poll_dynamics_meters(&self) -> Option<Vec<openfader_core::DynamicsMeterFrame>> {
+        Some(self.compressor_levels())
+    }
+
+    fn dynamics_meter_channels(&self) -> Option<Vec<u16>> {
+        Some(self.compressor_channels())
     }
 
     fn bus_count(&self) -> u8 {
@@ -293,6 +334,23 @@ impl MixerDriver for QuDriver {
 
     async fn get_solo(&self, strip: StripId) -> anyhow::Result<bool> {
         self.solo_read(strip)
+    }
+
+    fn native_library(&self) -> Option<serde_json::Value> {
+        Some(self.library_inventory())
+    }
+
+    async fn native_library_action(
+        &self,
+        action: &serde_json::Value,
+        expected: &serde_json::Value,
+        check: openfader_core::native_library::Check<'_>,
+    ) -> anyhow::Result<serde_json::Value> {
+        self.library_action(action, expected, check).await
+    }
+
+    fn native_snapshots(&self) -> Option<openfader_core::NativeSnapshots> {
+        Some(self.library_snapshots())
     }
 }
 

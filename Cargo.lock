@@ -1727,6 +1727,7 @@ dependencies = [
  "anyhow",
  "openfader-core",
  "openfader-transport",
+ "serde_json",
  "tokio",
 ]
 

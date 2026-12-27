@@ -304,7 +304,7 @@ fn write(
     let raw = control.encode(value)?;
     if let Some(snapshot) = snapshot {
         let block = output.controls.iter().filter(|c| c.surface == control.surface);
-        let block: Vec<_> = block.map(|c| c.row(output, &state, live.generation)).collect();
+        let block: Vec<_> = block.map(|c| c.row(output, &state, live.meters.generation)).collect();
         ensure!(
             snapshot.len() == block.len() && snapshot.iter().all(|row| block.contains(row)),
             "Output processor changed; reopen the control"
@@ -332,7 +332,7 @@ impl QuDriver {
         let state = live.state();
         let mut rows = Vec::new();
         for output in outputs(live.facts, &state) {
-            rows.extend(output.controls.iter().map(|c| c.row(&output, &state, live.generation)));
+            rows.extend(output.controls.iter().map(|c| c.row(&output, &state, live.meters.generation)));
         }
         rows
     }

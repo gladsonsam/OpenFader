@@ -129,4 +129,24 @@ impl_dyn_driver!(openfader_proto_qu::QuDriver {
     fn live_solo_bank(&self) -> bool { true }
     fn clear_solo_scope(&self) -> Option<&'static str> { Some("advertised") }
     async fn clear_solo(&self) -> anyhow::Result<()> { self.clear_solos() }
+
+    // ---- Meters ----
+    fn poll_taps(&self) -> Option<Vec<TapLevels>> {
+        let taps = self.meter_taps()?.into_iter();
+        Some(taps.map(|tap| TapLevels {
+            input: tap.before,
+            post: tap.after,
+            gr_gate_db: tap.gate_reduction_db,
+            gr_comp_db: tap.comp_reduction_db,
+        }).collect())
+    }
+    fn fx_return_meters(&self) -> std::collections::BTreeMap<u8, FxReturnMeter> {
+        let meter = |slot| FxReturnMeter {
+            key: openfader_core::strip_key("fxret", u16::from(slot)),
+            label: format!("FX Return {slot}"),
+            level: None,
+        };
+        let levels = self.effect_levels().into_iter();
+        levels.map(|(slot, level)| (slot, FxReturnMeter { level, ..meter(slot) })).collect()
+    }
 });
