@@ -1,4 +1,5 @@
 use super::*;
+use futures::FutureExt;
 
 pub(super) fn master_field(param: &str) -> Option<(&str, &str)> {
     let (family, field) = param.strip_prefix('_')?.rsplit_once('_')?;
@@ -9,6 +10,8 @@ pub(super) fn master_field(param: &str) -> Option<(&str, &str)> {
 impl Engine {
     /// Called under the connection barrier. Only desk-observed cache values
     /// participate. Command echoes never prove membership or a master mute.
+    /// A mixer that does not return our own changes has no other proof, so
+    /// there the driver says what was sent.
     pub(super) fn group_mute_sources(&self) -> Vec<crate::protocol::GroupMuteSources> {
         let driver = self.active_drv();
         let policy = driver.group_mute_policy();
@@ -17,12 +20,15 @@ impl Engine {
         }
         let topology = driver.topology();
         let cache = self.param_cache.read().unwrap();
-        let active = |ch, field: &str| {
-            cache
-                .get(&ch)
-                .and_then(|v| v.get(field))
-                .and_then(Value::as_bool)
-                == Some(true)
+        let name = driver.name();
+        let sent = !driver.readback_confirms_writes();
+        let active = |ch, field: &str| match cache.get(&ch).and_then(|v| v.get(field)) {
+            Some(value) => value.as_bool() == Some(true),
+            None if sent => matches!(
+                self.read_param(name, StripId(ch), field).now_or_never(),
+                Some(Ok(ParamValue::Bool(true)))
+            ),
+            None => false,
         };
         let groups = (0..driver.mute_group_count())
             .filter(|&group| policy.mute_groups && active(u16::from(group), "_mute_group"))
