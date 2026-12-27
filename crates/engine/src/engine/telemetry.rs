@@ -29,9 +29,12 @@ impl Engine {
             if !supported.contains(&"gr_gate") && !supported.contains(&"gr_comp") {
                 return None;
             }
-            return taps
-                .get(ch)
-                .and_then(|t| Some((t.gr_gate_db?, t.gr_comp_db?)));
+            // A mixer can report one of the two.
+            let tap = taps.get(ch)?;
+            if tap.gr_gate_db.is_none() && tap.gr_comp_db.is_none() {
+                return None;
+            }
+            return Some((tap.gr_gate_db.unwrap_or(0.0), tap.gr_comp_db.unwrap_or(0.0)));
         }
         if !drv.dyn_gr() {
             return None;

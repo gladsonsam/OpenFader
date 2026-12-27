@@ -97,7 +97,9 @@ struct Reading {
 
 impl Reading {
     fn reduction_db(&self) -> f32 {
-        let level = f64::from((self.flag & 0x7f) << 1) * STEP;
+        // Seven bits are left of this level. Its highest one is its lowest too.
+        let level = (self.flag << 1) | ((self.flag >> 6) & 1);
+        let level = f64::from(level) * STEP;
         let reduction = RANGE_DB * (1.0 - level);
         if reduction < LEAST_REDUCTION_DB {
             0.0
