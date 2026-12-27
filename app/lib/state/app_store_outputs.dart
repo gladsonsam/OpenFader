@@ -10,6 +10,9 @@ abstract interface class _AppStoreOutputsContract {
   int get _outputLockRevision;
   void _observeOutputProcessingContext();
   OutputEqSelector? _outputEqFor(String target);
+
+  /// Whether this strip has sends or groups.
+  bool _stripRoutes(int ch);
 }
 
 mixin _AppStoreOutputs on _AppStoreContext {
@@ -71,6 +74,16 @@ mixin _AppStoreOutputs on _AppStoreContext {
   @override
   Map<String, String> get outputTargets {
     final names = <String, String>{};
+    // Without controls of its own, the main output still has its sends here.
+    final main = engine.strips
+        .where((strip) => strip.key == _primaryMainTarget)
+        .firstOrNull;
+    if (main != null &&
+        accessTargetAllowed(main.key) &&
+        _stripRoutes(main.ch) &&
+        !outputProcessingControls.any((c) => c.target == main.key)) {
+      names[main.key] = engine.stripName(main);
+    }
     for (final control in outputProcessingControls) {
       if (!accessTargetAllowed(control.target)) continue;
       names.putIfAbsent(control.target, () {
@@ -165,6 +178,12 @@ mixin _AppStoreOutputs on _AppStoreContext {
   }
 
 
+  /// Whether the output page shows the strip of the main output.
+  bool get mainOutputOpen =>
+      _outputProcessingTarget == stripKey && _isMain(_channel);
+
+  bool _isMain(int ch) => _presetFamily(ch)?['kind'] == 'main';
+
   @override
   void openOutputProcessing(String target) {
     final canonical = _canonicalOutput(target, 'processing');
@@ -178,8 +197,9 @@ mixin _AppStoreOutputs on _AppStoreContext {
     _forgetReviewed(settled: true);
     final strip = engine.strips.where((s) => s.key == target).singleOrNull;
     final needsStrip = strip != null &&
-        _stripParamApplies(strip.ch, 'eq_on') &&
-        _outputEqFor(target) != null;
+        (_isMain(strip.ch) ||
+            _stripParamApplies(strip.ch, 'eq_on') &&
+                _outputEqFor(target) != null);
     if (_outputProcessingTarget == target &&
         (!needsStrip || strip.ch == _channel)) {
       return;

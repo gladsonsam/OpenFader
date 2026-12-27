@@ -279,6 +279,11 @@ class AppStore extends _AppStoreContext
         _AppStoreOutputPresets,
         _AppStoreFxPresets
     implements MixerStore, MetersStore, ChannelStore, OutputProcessingStore {
+  @override
+  bool _stripRoutes(int ch) =>
+      stripHasGroups(ch) ||
+      stripSends.any((send) => stripHasSend(ch, send.key));
+
   AppStore(this._api, this._clientId)
     : _coalescer = WriteCoalescer(TimerCoalescerClock()) {
     _blockedAccess = PrefsService.instance.blockedAccess;

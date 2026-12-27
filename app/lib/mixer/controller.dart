@@ -1888,11 +1888,14 @@ class MixerController extends ChangeNotifier {
     notifyListeners();
   }
 
-  bool get canOpenMasterProcessing => store.outputProcessingControls.any(
-    (control) =>
-        control.target == store.masterProcessingTarget &&
-        store.destinationControlIsCurrent(control),
-  );
+  bool get canOpenMasterProcessing {
+    final own = store.outputProcessingControls.where(
+      (control) => control.target == store.masterProcessingTarget,
+    );
+    return own.isEmpty
+        ? store.outputTargets.containsKey(store.masterProcessingTarget)
+        : own.any(store.destinationControlIsCurrent);
+  }
 
   String get masterProcessingUnavailableReason {
     if (!store.accessFamilyAllowed(AccessFamily.masterDsp) ||

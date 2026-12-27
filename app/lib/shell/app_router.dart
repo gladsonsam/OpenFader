@@ -4092,6 +4092,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                 tab: store.tab,
                 asked: _outputsAsked,
                 onTab: store.setTab,
+                withRoutes: () => store.mainOutputOpen,
                 stripStore: store,
                 controlFocus: _channelFocus,
                 store: store,

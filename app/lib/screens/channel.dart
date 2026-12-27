@@ -783,8 +783,18 @@ class StripProcessorPanel extends StatelessWidget {
   /// As in [ChannelPage].
   final List<NamedStrips> Function()? strips;
 
+  /// Under the part of the strip, which leaves it this height.
+  final Widget? after;
+  final double afterHeight;
+
+  /// Whether the input part has sends or groups of this strip.
+  static bool hasRoutes(ChannelStore store) =>
+      _InputGroups.exists(store) || store.sends.isNotEmpty;
+
   const StripProcessorPanel({
     super.key,
+    this.after,
+    this.afterHeight = 0,
     this.eqMore = const [],
     this.besideStrip = false,
     this.strips,
@@ -838,7 +848,19 @@ class StripProcessorPanel extends StatelessWidget {
                 AppDesign.spaceMd - (besideStrip ? AppDesign.spaceXs : 0),
                 AppDesign.spaceMd,
               ),
-              child: tabContent(viewport.maxHeight),
+              child: switch (after) {
+                null => tabContent(viewport.maxHeight),
+                final after => Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: AppDesign.spaceMd,
+                  children: [
+                    tabContent(
+                      viewport.maxHeight - AppDesign.spaceMd - afterHeight,
+                    ),
+                    after,
+                  ],
+                ),
+              },
             ),
           ),
         ),

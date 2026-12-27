@@ -1013,6 +1013,8 @@ class _MixerPageState extends State<MixerPage> {
       widget.bar ??
       BarActions(onNavigate: widget.onNavigate);
 
+  void _openPage() => widget.onNavigate(MixerDestination.channel);
+
   @override
   Widget build(BuildContext context) => Listener(
     onPointerDown: (event) => widget.controller.touch(event.pointer, true),
@@ -1423,7 +1425,7 @@ class _MixerPageState extends State<MixerPage> {
                                 return controller
                                     .masterProcessingUnavailableReason;
                               }
-                              widget.onNavigate(MixerDestination.channel);
+                              _openPage();
                               return null;
                             }
                           : null,
@@ -1435,7 +1437,11 @@ class _MixerPageState extends State<MixerPage> {
                       onOpenAt: !widget.personalMix && ch.master
                           ? (anchor) => controller.gainOnFaders
                                 ? controller.endGain()
-                                : showMixerBuses(anchor, controller)
+                                : showMixerBuses(
+                                    anchor,
+                                    controller,
+                                    onOutput: _openPage,
+                                  )
                           : null,
                       onOpen: () {
                         if (widget.personalMix) return;
@@ -1444,7 +1450,11 @@ class _MixerPageState extends State<MixerPage> {
                         }
                         controller.select(ch);
                         if (ch.master) {
-                          showMixerBuses(context, controller);
+                          showMixerBuses(
+                            context,
+                            controller,
+                            onOutput: _openPage,
+                          );
                         } else {
                           widget.onNavigate(MixerDestination.channel);
                         }

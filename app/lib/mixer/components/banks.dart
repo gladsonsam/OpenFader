@@ -5,6 +5,7 @@ import '../../core/mix_copy.dart';
 import '../../core/local_group.dart' show LocalGroupMenu;
 import '../../core/monitor_group.dart';
 import '../../core/send_tap_batch.dart';
+import '../../screens/channel.dart' show ChannelTab;
 import '../../ui/console.dart';
 import '../../widgets/group_channels.dart';
 import 'package:material_ui/material_ui.dart';
@@ -244,8 +245,9 @@ Future<void> _showMixTools(
   if (copy != null) store.closeMixCopy(copy);
 }
 
-Future<void> showMixerBuses(
-    BuildContext context, MixerController controller) async {
+/// Chooses the mix on the faders. [onOutput] shows the page of its output.
+Future<void> showMixerBuses(BuildContext context, MixerController controller,
+    {VoidCallback? onOutput}) async {
   final store = controller.store;
   final epoch = store.connectionEpoch;
   final short = AppDesign.landscapePhone(MediaQuery.sizeOf(context));
@@ -267,6 +269,15 @@ Future<void> showMixerBuses(
     final rows = store.busRows;
     // Not another mix.
     final more = ConsoleMoreKey(actions: [
+      if (onOutput != null && controller.canOpenMasterProcessing)
+        ConsoleMoreAction(
+            'Output',
+            Icons.output,
+            (_) => open(panel, () async {
+                  if (controller.openMasterProcessing(ChannelTab.input)) {
+                    onOutput();
+                  }
+                })),
       if (store.gainFadersAvailable)
         ConsoleMoreAction('Gain', Icons.mic_none,
             (_) => open(panel, () => showGainFaders(context, controller))),

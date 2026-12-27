@@ -35,6 +35,9 @@ class OutputProcessingPage extends StatefulWidget {
 
   /// Tells which part was opened here.
   final ValueChanged<ChannelTab>? onTab;
+
+  /// The main output has no page of its own. Its sends and groups are here.
+  final bool Function()? withRoutes;
   const OutputProcessingPage({
     super.key,
     required this.store,
@@ -44,6 +47,7 @@ class OutputProcessingPage extends StatefulWidget {
     this.tab,
     this.asked = 0,
     this.onTab,
+    this.withRoutes,
   });
 
   @override
@@ -256,6 +260,13 @@ class _OutputProcessingPageState extends State<OutputProcessingPage> {
               strip!.paramApplies('comp_on') &&
               !surfaces.contains('output_comp');
           if (stripCompressor) surfaces.add('output_comp');
+          final routes = strip != null &&
+              strip.stripKey == target &&
+              widget.withRoutes?.call() == true &&
+              StripProcessorPanel.hasRoutes(strip);
+          if (routes && !surfaces.contains('output_controls')) {
+            surfaces.add('output_controls');
+          }
           final labels = {
             'output_peq': 'Parametric',
             'output_geq': selector == null ? 'Graphic EQ' : 'EQ',
@@ -343,6 +354,23 @@ class _OutputProcessingPageState extends State<OutputProcessingPage> {
                     onFocus: (focus) => widget.controlFocus?.value = focus,
                   );
                 }
+                Widget controls() => ConsoleSections(children: [
+                      ConsoleSectionBody(children: [
+                        for (final control in processor) tile(control),
+                      ]),
+                    ]);
+                if (routes && surface == 'output_controls') {
+                  return StripProcessorPanel(
+                    key: ValueKey((strip.connectionEpoch, target, 'routes')),
+                    store: strip,
+                    selectedTab: ChannelTab.input,
+                    after: processor.isEmpty ? null : controls(),
+                    afterHeight: AppDesign.panelPadding.vertical +
+                        (AppDesign.touchTarget + AppDesign.spaceSm) *
+                            processor.length,
+                    onFocus: (focus) => widget.controlFocus?.value = focus,
+                  );
+                }
                 if (processor.isEmpty) {
                   return Center(
                     child: Text(
@@ -379,11 +407,7 @@ class _OutputProcessingPageState extends State<OutputProcessingPage> {
                         )
                       : own
                       ? _processor(surface, title, processor, actions)
-                      : ConsoleSections(children: [
-                          ConsoleSectionBody(children: [
-                            for (final control in processor) tile(control),
-                          ]),
-                        ]),
+                      : controls(),
                 );
               }
 
