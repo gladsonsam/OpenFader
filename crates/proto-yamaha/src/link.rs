@@ -2,7 +2,7 @@
 
 use crate::models::{self, ModelFacts};
 use crate::params::{self, State, SyncPart};
-use crate::wire::{self, Incoming, Lines, WireValue};
+use crate::wire::{self, Incoming, Lines};
 use crate::YamahaDriver;
 use anyhow::{anyhow, bail};
 use openfader_core::{MixerIdentity, MixerInfo, ParamUpdate};
@@ -30,6 +30,8 @@ const SYNC_LIMIT: Duration = Duration::from_secs(10);
 const HEALTH_SILENCE: Duration = Duration::from_secs(15);
 const IDLE_LINE_EVERY: Duration = Duration::from_secs(5);
 const HEARTBEAT_EVERY: Duration = Duration::from_secs(10);
+/// An answer that takes longer is not expected any more.
+const ANSWER_LIMIT: Duration = Duration::from_secs(5);
 const IDENTITY_WAIT: Duration = Duration::from_secs(2);
 const START_ATTEMPTS: u32 = 10;
 const START_RETRY: Duration = Duration::from_secs(1);
@@ -84,6 +86,15 @@ impl ProbeField {
             ProbeField::Matrices => 3,
         }
     }
+
+    fn place(self) -> (&'static str, u16) {
+        match self {
+            ProbeField::Dca => ("MIXER:Current/DCA/Fader/On", 0),
+            ProbeField::Input40 => ("MIXER:Current/InCh/Fader/On", 39),
+            ProbeField::Gain => ("IO:Current/InCh/HAGain", 0),
+            ProbeField::Matrices => ("MIXER:Current/Mtrx/Fader/On", 0),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -94,7 +105,6 @@ enum Pending {
     },
     Set {
         key: StateKey,
-        sent: WireValue,
     },
     Info(InfoField),
     Probe(ProbeField),
@@ -107,6 +117,30 @@ impl Pending {
             Pending::Get { key, .. } | Pending::Set { key, .. } => Some(*key),
             _ => None,
         }
+    }
+
+    fn command(&self) -> &'static str {
+        match self {
+            Pending::Get { .. } | Pending::Probe(_) => "get",
+            Pending::Set { .. } => "set",
+            Pending::Info(_) => "devinfo",
+            Pending::RunMode => "devstatus",
+        }
+    }
+
+    /// Whether an answer with these words belongs to this command.
+    fn answered_by(&self, action: &str, fields: &[String]) -> bool {
+        let word = |n: usize| fields.get(n).map_or("", String::as_str);
+        let at = |address: &str, x: u16| word(0) == address && word(1).parse() == Ok(x);
+        action == self.command()
+            && match self {
+                Pending::Get { key, .. } | Pending::Set { key } => {
+                    at(key.address, key.x) && word(2).parse() == Ok(key.y)
+                }
+                Pending::Probe(field) => at(field.place().0, field.place().1),
+                Pending::Info(field) => word(0) == field.command(),
+                Pending::RunMode => true,
+            }
     }
 
     fn is_get(&self) -> bool {
@@ -126,7 +160,7 @@ struct Queued {
 #[derive(Default)]
 struct OutboundInner {
     pending: VecDeque<Queued>,
-    outstanding: VecDeque<Pending>,
+    outstanding: VecDeque<(Instant, Pending)>,
 }
 
 struct Outbound {
@@ -171,7 +205,7 @@ impl Outbound {
         true
     }
 
-    fn queue_set(&self, key: StateKey, sent: WireValue, bytes: Vec<u8>) -> bool {
+    fn queue_set(&self, key: StateKey, bytes: Vec<u8>) {
         let mut inner = self.inner.lock().unwrap();
         if let Some(index) = inner
             .pending
@@ -179,12 +213,12 @@ impl Outbound {
             .position(|queued| queued.pending.key() == Some(key))
         {
             inner.pending[index] = Queued {
-                pending: Pending::Set { key, sent },
+                pending: Pending::Set { key },
                 bytes,
             };
             drop(inner);
             self.ready.notify_one();
-            return true;
+            return;
         }
         let position = inner
             .pending
@@ -194,13 +228,12 @@ impl Outbound {
         inner.pending.insert(
             position,
             Queued {
-                pending: Pending::Set { key, sent },
+                pending: Pending::Set { key },
                 bytes,
             },
         );
         drop(inner);
         self.ready.notify_one();
-        false
     }
 
     fn next_to_send(&self) -> Option<Vec<u8>> {
@@ -209,7 +242,7 @@ impl Outbound {
             return None;
         }
         let queued = inner.pending.pop_front()?;
-        inner.outstanding.push_back(queued.pending);
+        inner.outstanding.push_back((Instant::now(), queued.pending));
         Some(queued.bytes)
     }
 
@@ -218,12 +251,44 @@ impl Outbound {
         if inner.outstanding.len() >= MAX_UNANSWERED {
             return false;
         }
-        inner.outstanding.push_back(pending);
+        inner.outstanding.push_back((Instant::now(), pending));
         true
     }
 
-    fn pop_outstanding(&self) -> Option<Pending> {
-        self.inner.lock().unwrap().outstanding.pop_front()
+    /// Takes the command that a line answers. An error only names the command,
+    /// so there it is the oldest one.
+    fn take_answered(&self, belongs: impl Fn(&Pending) -> bool) -> Option<Pending> {
+        let mut inner = self.inner.lock().unwrap();
+        let found = inner
+            .outstanding
+            .iter()
+            .position(|(_, pending)| belongs(pending))?;
+        inner.outstanding.remove(found).map(|(_, pending)| pending)
+    }
+
+    /// Whether a change of ours is on its way. What the mixer says about the
+    /// value until then is older.
+    fn writes(&self, address: &str, x: u16, y: u16) -> bool {
+        let inner = self.inner.lock().unwrap();
+        let queued = inner.pending.iter().map(|queued| &queued.pending);
+        let sent = inner.outstanding.iter().map(|(_, pending)| pending);
+        queued.chain(sent).any(|pending| match pending {
+            Pending::Set { key } => key.address == address && key.x == x && key.y == y,
+            _ => false,
+        })
+    }
+
+    /// Gives up on answers that did not come. Returns how many of them the
+    /// connection waits for.
+    fn expire(&self) -> usize {
+        let mut inner = self.inner.lock().unwrap();
+        let mut initial = 0;
+        inner.outstanding.retain(|(at, pending)| {
+            let keep = at.elapsed() < ANSWER_LIMIT;
+            initial += usize::from(!keep && matches!(pending, Pending::Get { initial: true, .. }));
+            keep
+        });
+        initial
     }
 
     fn clear(&self) {
@@ -240,6 +305,12 @@ struct Progress {
     probes: [Option<bool>; 4],
     initial_pending: usize,
     facts: Option<ModelFacts>,
+}
+
+impl Progress {
+    fn arrived(&mut self, count: usize) {
+        self.initial_pending = self.initial_pending.saturating_sub(count);
+    }
 }
 
 impl Default for Progress {
@@ -314,6 +385,7 @@ impl Live {
         let write_task = tokio::spawn(writer_task(
             write_half,
             outbound.clone(),
+            progress.clone(),
             ended.clone(),
             stop_rx.clone(),
             stop_tx.clone(),
@@ -381,12 +453,7 @@ impl Live {
             self.probe_fallback(&productname).await?
         };
         let has_matrices = self
-            .probe(
-                ProbeField::Matrices,
-                "MIXER:Current/Mtrx/Fader/On",
-                0,
-                0,
-            )
+            .probe(ProbeField::Matrices)
             .await?;
         if !has_matrices {
             facts.matrices = 0;
@@ -401,10 +468,10 @@ impl Live {
             let bytes = wire::get(request.resolved.address, request.x, request.y).into_bytes();
             if !self.queue_get(request.key, true, bytes)? {
                 let mut progress = self.progress.lock().unwrap();
-                progress.initial_pending = progress.initial_pending.saturating_sub(1);
+                progress.arrived(1);
             }
         }
-        self.wait_initial(Instant::now() + SYNC_LIMIT).await?;
+        self.wait_initial().await?;
         let firmware = self
             .progress
             .lock()
@@ -429,16 +496,16 @@ impl Live {
 
     async fn probe_fallback(&self, productname: &str) -> anyhow::Result<ModelFacts> {
         let tf = self
-            .probe(ProbeField::Dca, "MIXER:Current/DCA/Fader/On", 0, 0)
+            .probe(ProbeField::Dca)
             .await?;
         if tf {
             let forty = self
-                .probe(ProbeField::Input40, "MIXER:Current/InCh/Fader/On", 39, 0)
+                .probe(ProbeField::Input40)
                 .await?;
             return Ok(*models::from_tf_inputs(forty));
         }
         let dm3 = self
-            .probe(ProbeField::Gain, "IO:Current/InCh/HAGain", 0, 0)
+            .probe(ProbeField::Gain)
             .await?;
         if dm3 {
             return Ok(*models::dm3());
@@ -452,11 +519,9 @@ impl Live {
     async fn probe(
         &self,
         field: ProbeField,
-        address: &str,
-        x: u16,
-        y: u16,
     ) -> anyhow::Result<bool> {
-        let bytes = wire::get(address, x, y).into_bytes();
+        let (address, x) = field.place();
+        let bytes = wire::get(address, x, 0).into_bytes();
         self.queue_command(Pending::Probe(field), bytes)?;
         let deadline = Instant::now() + PROBE_LIMIT;
         loop {
@@ -467,7 +532,7 @@ impl Live {
                 bail!("yamaha: connection closed before the mixer answered");
             }
             if Instant::now() >= deadline {
-                bail!("yamaha: no answer to the mixer probe");
+                return Ok(false);
             }
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
@@ -482,16 +547,23 @@ impl Live {
                 bail!("yamaha: connection closed before the mixer answered");
             }
             if Instant::now() >= deadline {
-                bail!("yamaha: no answer to devinfo from the mixer");
+                return Ok(());
             }
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     }
 
-    async fn wait_initial(&self, deadline: Instant) -> anyhow::Result<()> {
+    async fn wait_initial(&self) -> anyhow::Result<()> {
+        let mut before = usize::MAX;
+        let mut deadline = Instant::now() + SYNC_LIMIT;
         loop {
-            if self.progress.lock().unwrap().initial_pending == 0 {
+            let left = self.progress.lock().unwrap().initial_pending;
+            if left == 0 {
                 return Ok(());
+            }
+            if left < before {
+                before = left;
+                deadline = Instant::now() + SYNC_LIMIT;
             }
             if self.ended.load(Ordering::Acquire) {
                 bail!("yamaha: connection closed before the mixer state arrived");
@@ -554,7 +626,6 @@ impl Live {
     pub(crate) fn queue_set(
         &self,
         key: StateKey,
-        sent: WireValue,
         bytes: Vec<u8>,
     ) -> anyhow::Result<()> {
         if self.ended.load(Ordering::Acquire) {
@@ -564,7 +635,7 @@ impl Live {
             self.traffic.count_refused();
             bail!("yamaha: this connection only reads the mixer");
         }
-        self.outbound.queue_set(key, sent, bytes);
+        self.outbound.queue_set(key, bytes);
         Ok(())
     }
 
@@ -603,6 +674,7 @@ async fn send_bytes<W: AsyncWrite + Unpin>(
 async fn writer_task(
     mut sink: OwnedWriteHalf,
     outbound: Arc<Outbound>,
+    progress: Arc<Mutex<Progress>>,
     ended: Arc<AtomicBool>,
     mut stop_rx: watch::Receiver<bool>,
     stop: watch::Sender<bool>,
@@ -621,6 +693,8 @@ async fn writer_task(
             }
             next_lf = tokio::time::Instant::now() + IDLE_LINE_EVERY;
         }
+        let missed = outbound.expire();
+        progress.lock().unwrap().arrived(missed);
         let now = tokio::time::Instant::now();
         if now >= next_beat {
             if outbound.take_heartbeat(Pending::RunMode) {
@@ -647,7 +721,9 @@ async fn writer_task(
             }
             next_lf = tokio::time::Instant::now() + IDLE_LINE_EVERY;
         }
-        let due = next_beat.min(next_lf);
+        let due = next_beat
+            .min(next_lf)
+            .min(tokio::time::Instant::now() + ANSWER_LIMIT);
         tokio::select! {
             _ = tokio::time::sleep_until(due) => {}
             _ = outbound.ready.notified() => {}
@@ -741,121 +817,63 @@ fn handle_line(
     ready: &AtomicBool,
     outbound: &Outbound,
 ) {
-    let Some(incoming) = wire::parse(line) else {
-        return;
-    };
-    match incoming {
-        Incoming::Answer {
-            action, fields, ..
-        } => {
-            let pending = outbound.pop_outstanding();
-            outbound.ready.notify_one();
-            let Some(pending) = pending else {
+    let take_value = |fields: &[String]| {
+        let facts = progress.lock().unwrap().facts;
+        let (Some(facts), Some((address, x, y, token))) = (facts, state_fields(fields)) else {
+            return;
+        };
+        let Some(resolved) = params::resolved_by_address(&facts, address) else {
+            return;
+        };
+        let Some(raw) = params::parse_wire_value(resolved.row.codec, token) else {
+            return;
+        };
+        let found = {
+            let mut state = store.lock().unwrap();
+            if outbound.writes(address, x, y) {
                 return;
-            };
-            match (action.as_str(), pending) {
-                ("get", Pending::Probe(field)) => {
-                    progress.lock().unwrap().probes[field.index()] = Some(true);
-                }
-                ("get", Pending::Get { key, initial }) => {
-                    let facts = progress.lock().unwrap().facts;
-                    if let Some(facts) = facts {
-                        if let Some(resolved) =
-                            params::resolved_by_address(&facts, key.address)
-                        {
-                            if let Some(token) = fields.get(3) {
-                                if let Some(raw) = params::parse_wire_value(
-                                    resolved.row.codec,
-                                    token,
-                                ) {
-                                    let found = {
-                                        let mut state = store.lock().unwrap();
-                                        params::apply_raw(
-                                            &mut state,
-                                            &facts,
-                                            resolved,
-                                            key.x,
-                                            key.y,
-                                            raw,
-                                        )
-                                    };
-                                    if ready.load(Ordering::Acquire) {
-                                        params::announce(updates, found);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if initial {
-                        let mut progress = progress.lock().unwrap();
-                        progress.initial_pending =
-                            progress.initial_pending.saturating_sub(1);
-                    }
-                }
-                ("set", Pending::Set { key, sent }) => {
-                    let facts = progress.lock().unwrap().facts;
-                    if let Some(facts) = facts {
-                        if let Some(resolved) =
-                            params::resolved_by_address(&facts, key.address)
-                        {
-                            if let Some(token) = fields.get(3) {
-                                if let Some(raw) = params::parse_wire_value(
-                                    resolved.row.codec,
-                                    token,
-                                ) {
-                                    if raw != sent {
-                                        let found = {
-                                            let mut state = store.lock().unwrap();
-                                            params::apply_raw(
-                                                &mut state,
-                                                &facts,
-                                                resolved,
-                                                key.x,
-                                                key.y,
-                                                raw,
-                                            )
-                                        };
-                                        if ready.load(Ordering::Acquire) {
-                                            params::announce(updates, found);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                ("devinfo", Pending::Info(field)) => {
-                    let mut progress = progress.lock().unwrap();
-                    let name = fields.first().map(String::as_str).unwrap_or("");
+            }
+            params::apply_raw(&mut state, &facts, resolved, x, y, raw)
+        };
+        if ready.load(Ordering::Acquire) {
+            params::announce(updates, found);
+        }
+    };
+    match wire::parse(line) {
+        Some(Incoming::Answer { action, fields }) => {
+            let pending = outbound.take_answered(|pending| pending.answered_by(&action, &fields));
+            outbound.ready.notify_one();
+            if matches!(action.as_str(), "get" | "set") {
+                take_value(&fields);
+            }
+            let mut progress = progress.lock().unwrap();
+            match pending {
+                Some(Pending::Get { initial: true, .. }) => progress.arrived(1),
+                Some(Pending::Probe(field)) => progress.probes[field.index()] = Some(true),
+                Some(Pending::Info(field)) => {
+                    let text = fields.get(1).cloned();
                     match field {
-                        InfoField::ProductName if name == "productname" => {
-                            progress.productname = fields.get(1).cloned();
-                        }
-                        InfoField::Version if name == "version" => {
-                            progress.version = fields.get(1).cloned();
-                        }
-                        _ => {}
+                        InfoField::ProductName => progress.productname = text,
+                        InfoField::Version => progress.version = text,
+                        InfoField::DeviceName => {}
                     }
                     progress.info_done[field.index()] = true;
                 }
-                ("devstatus", Pending::RunMode) => {}
                 _ => {}
             }
         }
-        Incoming::Error { .. } => {
-            let pending = outbound.pop_outstanding();
+        Some(Incoming::Error { command }) => {
+            let pending = outbound.take_answered(|pending| pending.command() == command);
             outbound.ready.notify_one();
             match pending {
                 Some(Pending::Get { key, initial }) => {
                     params::refuse_key(&mut store.lock().unwrap(), key);
-                    if initial {
-                        let mut progress = progress.lock().unwrap();
-                        progress.initial_pending =
-                            progress.initial_pending.saturating_sub(1);
-                    }
+                    progress.lock().unwrap().arrived(usize::from(initial));
                 }
-                Some(Pending::Set { key, .. }) => {
-                    params::refuse_key(&mut store.lock().unwrap(), key);
+                // The mixer kept its own value.
+                Some(Pending::Set { key }) => {
+                    let bytes = wire::get(key.address, key.x, key.y).into_bytes();
+                    outbound.queue_get(key, false, bytes);
                 }
                 Some(Pending::Info(field)) => {
                     progress.lock().unwrap().info_done[field.index()] = true;
@@ -866,31 +884,8 @@ fn handle_line(
                 Some(Pending::RunMode) | None => {}
             }
         }
-        Incoming::Notify { action, fields } => match action.as_str() {
-            "set" => {
-                let facts = progress.lock().unwrap().facts;
-                let Some(facts) = facts else {
-                    return;
-                };
-                let Some((address, x, y, token)) = state_fields(&fields) else {
-                    return;
-                };
-                let Some(resolved) = params::resolved_by_address(&facts, address)
-                else {
-                    return;
-                };
-                let Some(raw) = params::parse_wire_value(resolved.row.codec, token)
-                else {
-                    return;
-                };
-                let found = {
-                    let mut state = store.lock().unwrap();
-                    params::apply_raw(&mut state, &facts, resolved, x, y, raw)
-                };
-                if ready.load(Ordering::Acquire) {
-                    params::announce(updates, found);
-                }
-            }
+        Some(Incoming::Notify { action, fields }) => match action.as_str() {
+            "set" => take_value(&fields),
             "sscurrent_ex" => {
                 let facts = progress.lock().unwrap().facts;
                 if let Some(facts) = facts {
@@ -899,6 +894,7 @@ fn handle_line(
             }
             _ => {}
         },
+        None => {}
     }
 }
 
@@ -929,7 +925,7 @@ async fn handshake(
                         }
                         other = true;
                     }
-                    Some(Incoming::Error { command, .. })
+                    Some(Incoming::Error { command })
                         if command == "devstatus" =>
                     {
                         other = true;
@@ -1056,7 +1052,7 @@ async fn probe_identity(
                 {
                     version = fields.get(1).cloned();
                 }
-                Some(Incoming::Error { command, .. }) if command == "devinfo" => {
+                Some(Incoming::Error { command }) if command == "devinfo" => {
                     return Err(anyhow!("yamaha: devinfo refused by {authority}"));
                 }
                 _ => {}

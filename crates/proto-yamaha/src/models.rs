@@ -89,11 +89,11 @@ static TF_COLORS: [ColorSwatch; 9] = [
     },
     ColorSwatch {
         word: "SkyBlue",
-        rgb: Some(0x00ffff),
+        rgb: Some(0x40b0ff),
     },
     ColorSwatch {
         word: "Pink",
-        rgb: Some(0xff00ff),
+        rgb: Some(0xff70b0),
     },
     ColorSwatch {
         word: "Red",
@@ -124,7 +124,7 @@ static DM3_COLORS: [ColorSwatch; 11] = [
     },
     ColorSwatch {
         word: "Pink",
-        rgb: Some(0xff00ff),
+        rgb: Some(0xff70b0),
     },
     ColorSwatch {
         word: "Purple",
@@ -136,7 +136,7 @@ static DM3_COLORS: [ColorSwatch; 11] = [
     },
     ColorSwatch {
         word: "SkyBlue",
-        rgb: Some(0x00ffff),
+        rgb: Some(0x40b0ff),
     },
     ColorSwatch {
         word: "Yellow",

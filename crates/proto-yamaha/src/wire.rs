@@ -16,13 +16,11 @@ pub enum WireValue {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Incoming {
     Answer {
-        modified: bool,
         action: String,
         fields: Vec<String>,
     },
     Error {
         command: String,
-        code: String,
     },
     Notify {
         action: String,
@@ -133,7 +131,6 @@ pub fn parse(line: &str) -> Option<Incoming> {
     let head = tokens[0].to_ascii_lowercase();
     match head.as_str() {
         "ok" | "okm" => Some(Incoming::Answer {
-            modified: head == "okm",
             action: tokens[1].clone(),
             fields: tokens[2..].to_vec(),
         }),
@@ -142,8 +139,7 @@ pub fn parse(line: &str) -> Option<Incoming> {
             fields: tokens[2..].to_vec(),
         }),
         "error" => Some(Incoming::Error {
-            command: tokens.get(1).cloned().unwrap_or_default(),
-            code: tokens.get(2).cloned().unwrap_or_default(),
+            command: tokens[1].clone(),
         }),
         _ => None,
     }

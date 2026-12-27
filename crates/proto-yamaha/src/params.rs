@@ -483,9 +483,6 @@ pub(crate) fn apply_raw(
         x,
         y,
     };
-    if state.refused.contains(&key) {
-        return Vec::new();
-    }
     let Ok(value) = resolved.row.codec.decode(&raw, facts) else {
         return Vec::new();
     };
@@ -495,6 +492,7 @@ pub(crate) fn apply_raw(
     if state.values.len() >= MAX_STATE_VALUES && !state.values.contains_key(&key) {
         return Vec::new();
     }
+    state.refused.remove(&key);
     state.values.insert(key, raw);
     updates_for(facts, resolved, x, value)
 }
@@ -506,13 +504,18 @@ fn updates_for(
     value: ParamValue,
 ) -> Vec<Update> {
     if let Some(family) = resolved.family {
-        if let Some(strip) = strips::strip_of_x(family, x, facts) {
-            return vec![(strip, resolved.row.id, value)];
-        }
-        return Vec::new();
+        // The first side speaks for a stereo strip.
+        let strip = strips::strip_of_x(family, x, facts).filter(|strip| {
+            strips::resolve(*strip, facts)
+                .is_some_and(|(family, index)| strips::first_x(family, index, facts) == Some(x))
+        });
+        return strip
+            .map(|strip| (strip, resolved.row.id, value))
+            .into_iter()
+            .collect();
     }
     match resolved.row.id {
-        "_main_fader" | "_main_mute" | "_main_name" => {
+        "_main_fader" | "_main_mute" | "_main_name" if x == 0 => {
             vec![(StripId(0), resolved.row.id, value)]
         }
         "_mute_group" | "_mute_group_name" if x < facts.mute_groups => {
@@ -522,9 +525,11 @@ fn updates_for(
     }
 }
 
+/// A value that was there before stays: the mixer may only be busy.
 pub(crate) fn refuse_key(state: &mut State, key: StateKey) {
-    state.values.remove(&key);
-    state.refused.insert(key);
+    if !state.values.contains_key(&key) {
+        state.refused.insert(key);
+    }
 }
 
 pub(crate) fn announce(
@@ -593,8 +598,8 @@ pub(crate) fn write_resolved(
     }
     live.admit_write()?;
     for key in &keys {
-        let bytes = wire::set_value(&resolved.address, key.x, key.y, &raw).into_bytes();
-        live.queue_set(*key, raw.clone(), bytes)?;
+        let bytes = wire::set_value(resolved.address, key.x, key.y, &raw).into_bytes();
+        live.queue_set(*key, bytes)?;
     }
     for key in keys {
         state.values.insert(key, raw.clone());
