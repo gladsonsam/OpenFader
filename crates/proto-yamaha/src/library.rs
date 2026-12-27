@@ -89,7 +89,7 @@ impl Library {
     }
 
     fn complete_names(&self) -> bool {
-        self.names.iter().all(Option::is_some)
+        !self.names.is_empty() && self.names.iter().all(Option::is_some)
     }
 
     /// Takes the next scene place whose name is asked in the background.

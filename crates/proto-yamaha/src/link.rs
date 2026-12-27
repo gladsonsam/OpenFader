@@ -222,7 +222,7 @@ impl Pending {
                     number,
                     banks,
                     ..
-                } => scene_answer_matches(fields, *name, *number, *banks),
+                } => scene_answer_matches(fields, name, *number, banks),
             }
     }
 
