@@ -1,8 +1,8 @@
 //! Parameter table for the Soundcraft Ui.
 //!
-//! Every read, write and incoming state key goes through [`TABLE`]. Adding a
-//! control means adding one row; capabilities, scopes, extra families and
-//! provider definitions follow from the table.
+//! Every read, write and incoming state key goes through [`rows`]. Adding a
+//! control means adding one row to the part it belongs to; capabilities,
+//! scopes, extra families and provider definitions follow from the rows.
 use crate::models::{self, ModelFacts};
 use crate::strips::{self, Family, Root};
 use crate::wire::Value;
@@ -170,8 +170,48 @@ pub struct Row {
     pub families: &'static [Family],
     /// Bit mask of models from [`crate::models`].
     pub models: u8,
+    /// Real range, where it differs from the shared catalogue.
+    pub range: Option<(f32, f32)>,
     /// Definition for a provider-owned id not in the canonical catalogue.
     pub def: Option<ParamDef>,
+}
+
+pub const fn row(
+    id: &'static str,
+    suffix: &'static str,
+    codec: Codec,
+    families: &'static [Family],
+) -> Row {
+    Row {
+        id,
+        suffix,
+        codec,
+        families,
+        models: models::ALL_MODELS,
+        range: None,
+        def: None,
+    }
+}
+
+impl Row {
+    pub const fn models(mut self, models: u8) -> Self {
+        self.models = models;
+        self
+    }
+
+    pub const fn range(mut self, min: f32, max: f32) -> Self {
+        self.range = Some((min, max));
+        self
+    }
+
+    pub const fn def(mut self, def: ParamDef) -> Self {
+        self.def = Some(def);
+        self
+    }
+
+    fn applies(&self, family: Family, facts: &ModelFacts) -> bool {
+        self.families.contains(&family) && self.models & facts.model.bit() != 0
+    }
 }
 
 const ALL_FAMILIES: &[Family] = &[
@@ -192,51 +232,36 @@ const PAN_FAMILIES: &[Family] = &[
     Family::Bus,
 ];
 
-/// The one parameter table of this driver.
-pub static TABLE: &[Row] = &[
-    Row {
-        id: "fader",
-        suffix: "mix",
-        codec: Codec::Position,
-        families: ALL_FAMILIES,
-        models: models::ALL_MODELS,
-        def: None,
-    },
-    Row {
-        id: "mute",
-        suffix: "mute",
-        codec: Codec::Switch,
-        families: ALL_FAMILIES,
-        models: models::ALL_MODELS,
-        def: None,
-    },
-    Row {
-        id: "name",
-        suffix: "name",
-        codec: Codec::Text,
-        families: ALL_FAMILIES,
-        models: models::ALL_MODELS,
-        def: None,
-    },
-    Row {
-        id: "pan",
-        suffix: "pan",
-        codec: Codec::Funcs {
+/// All parameters of this driver, one part per area of the mixer.
+static PARTS: &[&[Row]] = &[
+    BASICS,
+    crate::input::ROWS,
+    crate::sends::ROWS,
+    crate::eq::ROWS,
+    crate::dynamics::ROWS,
+];
+
+pub fn rows() -> impl Iterator<Item = &'static Row> {
+    PARTS.iter().copied().flatten()
+}
+
+static BASICS: &[Row] = &[
+    row("fader", "mix", Codec::Position, ALL_FAMILIES),
+    row("mute", "mute", Codec::Switch, ALL_FAMILIES),
+    row("name", "name", Codec::Text, ALL_FAMILIES),
+    row(
+        "pan",
+        "pan",
+        Codec::Funcs {
             decode: pan_decode,
             encode: pan_encode,
         },
-        families: PAN_FAMILIES,
-        models: models::ALL_MODELS,
-        def: None,
-    },
+        PAN_FAMILIES,
+    ),
 ];
 
 pub fn row_for(id: &str, family: Family, facts: &ModelFacts) -> Option<&'static Row> {
-    TABLE.iter().find(|row| {
-        row.id == id
-            && row.families.contains(&family)
-            && row.models & facts.model.bit() != 0
-    })
+    rows().find(|row| row.id == id && row.applies(family, facts))
 }
 
 /// Row and wire key for one strip parameter on the current model.
@@ -285,17 +310,14 @@ pub fn updates_for_key(
             _ => Vec::new(),
         });
     };
-    let Some(row) = TABLE.iter().find(|row| {
-        row.suffix == suffix
-            && row.families.contains(&family)
-            && row.models & facts.model.bit() != 0
-    }) else {
-        return Ok(Vec::new());
-    };
-    let value = row.codec.decode(value)?;
-    let mut updates = vec![(strip, row.id, value.clone())];
-    if let Some(id) = master_param(family, row.id) {
-        updates.push((StripId(index as u16), id, value));
+    // One key can stand for more than one parameter.
+    let mut updates = Vec::new();
+    for row in rows().filter(|row| row.suffix == suffix && row.applies(family, facts)) {
+        let value = row.codec.decode(value)?;
+        if let Some(id) = master_param(family, row.id) {
+            updates.push((StripId(index as u16), id, value.clone()));
+        }
+        updates.push((strip, row.id, value));
     }
     Ok(updates)
 }
@@ -303,6 +325,7 @@ pub fn updates_for_key(
 struct Derived {
     capabilities: Vec<&'static str>,
     defs: Vec<ParamDef>,
+    ranges: Vec<(&'static str, f32, f32)>,
     scopes: Vec<(&'static str, &'static [StripKind])>,
     extras: Vec<(&'static str, &'static [&'static str])>,
 }
@@ -311,83 +334,89 @@ fn leak<T>(items: Vec<T>) -> &'static [T] {
     Box::leak(items.into_boxed_slice())
 }
 
-fn derived() -> &'static Derived {
-    static DERIVED: OnceLock<Derived> = OnceLock::new();
-    DERIVED.get_or_init(|| {
-        let mut ids: Vec<&'static str> = Vec::new();
-        for row in TABLE {
-            if !ids.contains(&row.id) {
-                ids.push(row.id);
-            }
+fn push_new<T: PartialEq>(items: &mut Vec<T>, item: T) {
+    if !items.contains(&item) {
+        items.push(item);
+    }
+}
+
+fn derive(facts: &ModelFacts) -> Derived {
+    let own = || rows().filter(|row| row.models & facts.model.bit() != 0);
+    let mut ids: Vec<&'static str> = Vec::new();
+    for row in own() {
+        push_new(&mut ids, row.id);
+    }
+    let mut defs: Vec<ParamDef> = Vec::new();
+    let mut ranges = Vec::new();
+    let mut scopes = Vec::new();
+    let mut extras = Vec::new();
+    for id in &ids {
+        defs.extend(own().filter(|row| row.id == *id).find_map(|row| row.def));
+        if let Some((min, max)) = own().filter(|row| row.id == *id).find_map(|row| row.range) {
+            ranges.push((*id, min, max));
         }
-        let mut defs = Vec::new();
-        let mut seen_defs: Vec<&'static str> = Vec::new();
-        for row in TABLE {
-            if let Some(def) = row.def {
-                if !seen_defs.contains(&def.id) {
-                    seen_defs.push(def.id);
-                    defs.push(def);
+        let mut canonical: Vec<StripKind> = Vec::new();
+        let mut custom: Vec<StripKind> = Vec::new();
+        let mut families: Vec<&'static str> = Vec::new();
+        for family in own().filter(|row| row.id == *id).flat_map(|row| row.families) {
+            match family.kind() {
+                kind @ StripKind::Custom(_) => {
+                    push_new(&mut custom, kind);
+                    push_new(&mut families, family.key());
                 }
+                kind => push_new(&mut canonical, kind),
             }
         }
-        let mut scopes = Vec::new();
-        let mut extras = Vec::new();
-        for id in &ids {
-            let mut kinds: Vec<StripKind> = Vec::new();
-            let mut canonical: Vec<StripKind> = Vec::new();
-            let mut families: Vec<&'static str> = Vec::new();
-            for row in TABLE.iter().filter(|row| row.id == *id) {
-                for family in row.families {
-                    let kind = family.kind();
-                    if !kinds.contains(&kind) {
-                        kinds.push(kind);
-                    }
-                    if !matches!(kind, StripKind::Custom(_)) && !canonical.contains(&kind) {
-                        canonical.push(kind);
-                    }
-                    if matches!(kind, StripKind::Custom(_)) && !families.contains(&family.key()) {
-                        families.push(family.key());
-                    }
-                }
-            }
-            let restricted = if canonical.is_empty() {
-                kinds
-            } else {
-                canonical
-            };
-            if !restricted.is_empty() {
-                scopes.push((*id, leak(restricted)));
-            }
-            if !families.is_empty() {
-                extras.push((*id, leak(families)));
-            }
+        scopes.push((*id, leak(if canonical.is_empty() { custom } else { canonical })));
+        if !families.is_empty() {
+            extras.push((*id, leak(families)));
         }
-        Derived {
-            capabilities: ids,
-            defs,
-            scopes,
-            extras,
-        }
-    })
+    }
+    Derived {
+        capabilities: ids,
+        defs,
+        ranges,
+        scopes,
+        extras,
+    }
 }
 
-pub fn capabilities() -> &'static [&'static str] {
-    &derived().capabilities
+fn derived(facts: &ModelFacts) -> &'static Derived {
+    static DERIVED: [OnceLock<Derived>; models::ALL.len()] =
+        [const { OnceLock::new() }; models::ALL.len()];
+    DERIVED[facts.model as usize].get_or_init(|| derive(facts))
 }
 
-pub fn param_defs() -> &'static [ParamDef] {
-    &derived().defs
+pub fn capabilities(facts: &ModelFacts) -> &'static [&'static str] {
+    &derived(facts).capabilities
 }
 
-pub fn scope_restrictions() -> Vec<(&'static str, &'static [StripKind])> {
-    derived().scopes.clone()
+pub fn param_defs(facts: &ModelFacts) -> &'static [ParamDef] {
+    &derived(facts).defs
 }
 
-pub fn extra_param_families(id: &str) -> &'static [&'static str] {
-    derived()
+pub fn range_overrides(facts: &ModelFacts) -> &'static [(&'static str, f32, f32)] {
+    &derived(facts).ranges
+}
+
+pub fn scope_restrictions(facts: &ModelFacts) -> Vec<(&'static str, &'static [StripKind])> {
+    derived(facts).scopes.clone()
+}
+
+pub fn extra_param_families(id: &str, facts: &ModelFacts) -> &'static [&'static str] {
+    derived(facts)
         .extras
         .iter()
         .find(|(key, _)| *key == id)
         .map_or(&[], |(_, families)| *families)
 }
 
+/// Strips of the current model that have this parameter.
+pub fn applicable_strips(id: &str, facts: &ModelFacts) -> Vec<u16> {
+    (0..strips::strip_count(facts) as u16)
+        .filter(|strip| {
+            strips::resolve(StripId(*strip), facts)
+                .is_some_and(|(family, _)| row_for(id, family, facts).is_some())
+        })
+        .collect()
+}

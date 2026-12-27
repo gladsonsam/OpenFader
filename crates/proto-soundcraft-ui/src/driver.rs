@@ -39,11 +39,15 @@ impl MixerDriver for SoundcraftUiDriver {
     }
 
     fn capabilities(&self) -> &'static [&'static str] {
-        params::capabilities()
+        params::capabilities(self.model_facts())
     }
 
     fn param_defs(&self) -> &'static [ParamDef] {
-        params::param_defs()
+        params::param_defs(self.model_facts())
+    }
+
+    fn param_range_overrides(&self) -> &'static [(&'static str, f32, f32)] {
+        params::range_overrides(self.model_facts())
     }
 
     fn bus_count(&self) -> u8 {

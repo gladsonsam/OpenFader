@@ -56,9 +56,12 @@ impl_dyn_driver!(openfader_proto_soundcraft_ui::SoundcraftUiDriver {
 
     // ---- Strips and parameter catalogue ----
     fn scope_restrictions(&self) -> Vec<(&'static str, &'static [StripKind])> {
-        openfader_proto_soundcraft_ui::params::scope_restrictions()
+        openfader_proto_soundcraft_ui::params::scope_restrictions(self.model_facts())
     }
     fn extra_param_families(&self, id: &str) -> &'static [&'static str] {
-        openfader_proto_soundcraft_ui::params::extra_param_families(id)
+        openfader_proto_soundcraft_ui::params::extra_param_families(id, self.model_facts())
+    }
+    fn param_applicable_strips(&self, param: &str) -> Option<Vec<u16>> {
+        Some(openfader_proto_soundcraft_ui::params::applicable_strips(param, self.model_facts()))
     }
 });
