@@ -32,16 +32,39 @@ const SOURCE: Codec = Codec::Funcs {
             let socket = source.strip_prefix(SOCKET).and_then(|n| n.parse::<u16>().ok());
             Ok(ParamValue::Text(match (socket, source.as_str()) {
                 (Some(index), _) => format!("Input {}", index + 1),
-                (_, "li.0") => "Line L".into(),
-                (_, "li.1") => "Line R".into(),
-                (_, "none") => "None".into(),
-                (_, other) => other.to_string(),
+                (_, other) => source_name(other).unwrap_or_else(|| other.to_string()),
             }))
         }
         Value::Number(_) => bail!("soundcraft-ui: expected text"),
     },
     encode: |_| bail!("soundcraft-ui: the source of an input is read only"),
 };
+
+/// Every other place an input can play from.
+fn source_name(source: &str) -> Option<String> {
+    if matches!(source, "" | "none") {
+        return Some("None".into());
+    }
+    let (kind, number) = source.split_once('.')?;
+    let number: u16 = number.parse().ok()?;
+    let side = |name: &str| format!("{name} {}", if number == 0 { "L" } else { "R" });
+    let count = |name: &str| format!("{name} {}", number + 1);
+    Some(match kind {
+        "li" if number < 2 => side("Line"),
+        "li" => count("Line"),
+        "pl" => side("Player"),
+        "m" => side("Main"),
+        "hp" => {
+            let side = if number.is_multiple_of(2) { "L" } else { "R" };
+            format!("Phones {} {side}", number / 2 + 1)
+        }
+        "a" => count("Aux"),
+        "cs" => count("Cascade"),
+        "ua" => count("USB"),
+        "ub" => count("DAW"),
+        _ => return None,
+    })
+}
 
 pub static ROWS: &[Row] = &[
     row("polarity", "invert", Codec::Switch, INPUTS).reach(Reach::Own),
@@ -119,12 +142,16 @@ pub(crate) fn check_preamp(id: &str, root: &str, on: bool, state: &State) -> any
         matches!(value, Some(Value::Number(number)) if *number != 0.0)
     };
     ensure!(
-        id == HI_Z || !is_on("disablegain"),
+        !is_on("disablegain"),
         "The preamp of this input is switched off on the mixer"
     );
     ensure!(
         id != "phantom" || !on || !is_on("hiz"),
         "Switch Hi-Z off before phantom power"
+    );
+    ensure!(
+        id != HI_Z || !on || !is_on("phantom"),
+        "Switch phantom power off before Hi-Z"
     );
     Ok(())
 }
@@ -148,7 +175,7 @@ impl SoundcraftUiDriver {
                     }
                 }
             }
-            Err(_) if param == "solo" || crate::outputs::is_paired(param) => {
+            Err(_) if matches!(param, "solo" | "assign") || crate::outputs::is_paired(param) => {
                 reached.extend(stereo::partner(strip, live.facts, &state));
             }
             Err(_) => {}

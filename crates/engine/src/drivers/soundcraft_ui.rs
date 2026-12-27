@@ -76,10 +76,10 @@ impl_dyn_driver!(openfader_proto_soundcraft_ui::SoundcraftUiDriver {
     // ---- Parameter reads and writes ----
     fn param_write_context(&self, param: &str) -> &'static [&'static str] {
         // The preamp that a strip reaches follows from its source.
-        if matches!(param, "gain" | "phantom") && self.model_facts().patched { &["source"] } else { &[] }
+        if matches!(param, "gain" | "phantom" | "soundcraft-ui:hiz") && self.model_facts().patched { &["source"] } else { &[] }
     }
     fn param_dependents(&self, param: &str) -> &'static [&'static str] {
-        if param == "source" { &["gain", "phantom"] } else { &[] }
+        if param == "source" { &["gain", "phantom", "soundcraft-ui:hiz"] } else { &[] }
     }
     fn guarded_preamp_writes(&self) -> bool { true }
     fn guarded_link_writes(&self) -> bool { true }
