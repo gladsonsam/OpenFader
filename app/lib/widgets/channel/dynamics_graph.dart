@@ -19,22 +19,22 @@ class DynCurvePainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final lo = dyn.lo;
-    double px(double v) => (v - lo) / -lo * size.width;
-    double py(double v) => size.height - (v - lo) / -lo * size.height;
+    final lo = dyn.lo, hi = dyn.hi;
+    double px(double v) => (v - lo) / (hi - lo) * size.width;
+    double py(double v) => size.height - (v - lo) / (hi - lo) * size.height;
 
     // Grid every 10 dB.
     final grid = Paint()
       ..color = palette.linePanel
       ..strokeWidth = 1;
-    for (var v = lo + 10; v < 0; v += 10) {
+    for (var v = lo + 10; v < hi; v += 10) {
       canvas.drawLine(Offset(px(v), 0), Offset(px(v), size.height), grid);
       canvas.drawLine(Offset(0, py(v)), Offset(size.width, py(v)), grid);
     }
     // Unity diagonal.
     canvas.drawLine(
         Offset(px(lo), py(lo)),
-        Offset(px(0), py(0)),
+        Offset(px(hi), py(hi)),
         Paint()
           ..color = palette.lineCtl
           ..strokeWidth = 1);
@@ -44,7 +44,7 @@ class DynCurvePainter extends CustomPainter {
       final curve = Path();
       final fill = Path();
       for (var i = 0; i < pts.length; i++) {
-        final o = Offset(px(pts[i].$1), py(pts[i].$2.clamp(lo, 0)));
+        final o = Offset(px(pts[i].$1), py(pts[i].$2.clamp(lo, hi)));
         if (i == 0) {
           curve.moveTo(o.dx, o.dy);
           fill.moveTo(o.dx, size.height);
@@ -67,7 +67,7 @@ class DynCurvePainter extends CustomPainter {
     }
     // The selected-control bar owns the numeric threshold readout.
     if (dyn.thr.isFinite) {
-      final x = px(dyn.thr.clamp(lo, 0));
+      final x = px(dyn.thr.clamp(lo, hi));
       canvas.drawLine(
           Offset(x, 0),
           Offset(x, size.height),
@@ -77,8 +77,8 @@ class DynCurvePainter extends CustomPainter {
     }
     // NaN denotes unavailable; a measured silent level parks at the floor.
     if (levelDb == null || !levelDb!.isNaN) {
-      final lv = (levelDb ?? lo).clamp(lo, 0.0);
-      final dot = Offset(px(lv), py(dynOut(dyn, lv).clamp(lo, 0)));
+      final lv = (levelDb ?? lo).clamp(lo, hi);
+      final dot = Offset(px(lv), py(dynOut(dyn, lv).clamp(lo, hi)));
       canvas.drawCircle(dot, 6, Paint()..color = color);
       canvas.drawCircle(
           dot,
@@ -133,8 +133,8 @@ class _U4DynGraphState extends State<U4DynGraph> {
     if (_pointers.length != 1 || size.isEmpty) return;
     final delta = event.localPosition - previous;
     if (delta.dx != 0) {
-      _threshold = (_threshold + delta.dx / size.width * -widget.dyn.lo)
-          .clamp(widget.dyn.lo, 0.0);
+      _threshold = (_threshold + delta.dx / size.width * (widget.dyn.hi - widget.dyn.lo))
+          .clamp(widget.dyn.lo, widget.dyn.hi);
       widget.onThreshold(_threshold);
     }
   }

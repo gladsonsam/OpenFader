@@ -738,7 +738,11 @@ class _DynamicsGeometry {
   final bool compact;
   /// Whether the mixer measures this processor.
   final bool metered;
-  const _DynamicsGeometry(this.size, this.compact, this.metered);
+  /// The level at the top; the scale goes 80 dB down from there.
+  final double ceiling;
+  const _DynamicsGeometry(this.size, this.compact, this.metered, this.ceiling);
+  double get floor => ceiling - 80;
+  double part(double db) => ((db - floor) / 80).clamp(0.0, 1.0);
   double get handleRadius => graphNodeBaseRadius(compact: compact);
   double get labelWidth => compact ? 24 : 32;
   double get meterWidth => compact ? 24 : 32;
@@ -756,8 +760,8 @@ class _DynamicsGeometry {
   /// meters.
   bool get hasPlot => width >= AppDesign.touchTarget * 1.5;
   double get height => math.max(1, size.height - top - bottomPad);
-  double x(double db) => left + (db.clamp(-80, 0) + 80) / 80 * width;
-  double y(double db) => top - db.clamp(-80, 0) / 80 * height;
+  double x(double db) => left + part(db) * width;
+  double y(double db) => top + (1 - part(db)) * height;
   double get scaleX => left + width + handleRadius + AppDesign.spaceXs + labelWidth / 2;
   double get labelY => top + height + handleRadius + AppDesign.spaceSm + AppDesign.spaceXs;
   double meterX(int i) =>
@@ -766,9 +770,9 @@ class _DynamicsGeometry {
   Offset anchor(ChannelDynVm d, String prop) => switch (prop) {
         'thr' =>
           Offset(x(d.thr), y(d.thr + (d.kind == DynKind.comp ? d.makeup : 0))),
-        'ratio' => Offset(x(0), y(compOut(d, 0))),
+        'ratio' => Offset(x(ceiling), y(compOut(d, ceiling))),
         'range' => Offset(x(d.thr), y(d.thr - d.range)),
-        _ => Offset(x(-80), y(-80 + d.makeup)),
+        _ => Offset(x(floor), y(floor + d.makeup)),
       };
   // Keep nearby controls independently readable and touchable. Drags use deltas,
   // so moving the handle away from its curve point does not change its value.
@@ -794,7 +798,7 @@ class _DynamicsGeometry {
         if (d.kind == DynKind.gate &&
             d.steppedGate &&
             d.ranges['range'] != null &&
-            d.thr - d.range >= -80 &&
+            d.thr - d.range >= floor &&
             d.range / 80 * height >= 44)
           'range',
         if (d.ranges['thr'] != null) 'thr',
@@ -908,7 +912,8 @@ class _DynamicsGraphState extends State<_DynamicsGraph> {
   @override
   Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
         final size = box.biggest;
-        final geom = _DynamicsGeometry(size, widget.compact, widget.metered);
+        final geom = _DynamicsGeometry(
+            size, widget.compact, widget.metered, widget.dyn.hi);
         final preview = _preview;
         final shown = preview == null
             ? widget.dyn
@@ -1056,7 +1061,7 @@ class _DynamicsPainter extends CustomPainter {
       : super(repaint: held);
   @override
   void paint(Canvas canvas, Size size) {
-    final g = _DynamicsGeometry(size, compact, metered);
+    final g = _DynamicsGeometry(size, compact, metered, dyn.hi);
     final font = compact ? 10.0 : 14.0;
     void text(String value, Offset at, {Color? color}) {
       final t = TextPainter(
@@ -1075,29 +1080,40 @@ class _DynamicsPainter extends CustomPainter {
 
   void _paintPlot(Canvas canvas, _DynamicsGeometry g,
       void Function(String, Offset) text, double font) {
-    for (var db = -80.0; db <= 0; db += 10) {
+    final ticks = [
+      for (var db = (g.floor / 10).ceil() * 10; db <= g.ceiling; db += 10) db
+    ];
+    for (final tick in ticks) {
+      final db = tick.toDouble();
       canvas.drawLine(Offset(g.x(db), g.top), Offset(g.x(db), g.top + g.height),
           Paint()..color = palette.linePanel);
       canvas.drawLine(
           Offset(g.left, g.y(db)),
           Offset(g.left + g.width, g.y(db)),
           Paint()..color = palette.linePanel);
-      if (g.height / 8 >= (compact ? 14 : 18) || db % 20 == 0) {
-        text('${db.toInt()}', Offset(g.scaleX, g.y(db)));
+      if (g.height / 8 >= (compact ? 14 : 18) || tick % 20 == 0) {
+        text('$tick', Offset(g.scaleX, g.y(db)));
       }
     }
     paintAxisLabels(
         canvas,
         [
-          for (final db in const [-80, 0, -40, -20, -60, -10, -30, -50, -70])
+          // The first ones are kept when not all of them fit.
+          for (final db in {
+            ticks.first,
+            0,
+            for (final step in const [40, 20])
+              ...ticks.where((tick) => tick % step == 0),
+            ...ticks.reversed,
+          })
             (db == 0 ? '0 dB' : '$db', g.x(db.toDouble())),
         ],
         centreY: g.labelY,
         style: AppDesign.type(font,
             color: palette.mutedText, weight: FontWeight.w500));
     canvas.drawLine(
-        Offset(g.x(-80), g.y(-80)),
-        Offset(g.x(0), g.y(0)),
+        Offset(g.x(g.floor), g.y(g.floor)),
+        Offset(g.x(g.ceiling), g.y(g.ceiling)),
         Paint()
           ..color = palette.panShape
           ..strokeWidth = 1.5);
@@ -1109,12 +1125,12 @@ class _DynamicsPainter extends CustomPainter {
         curve.lineTo(g.x(point.$1), g.y(point.$2));
       }
     } else if (dyn.kind == DynKind.gate) {
-      curve.moveTo(g.x(dyn.thr), g.y((dyn.thr - dyn.range).clamp(-80, 0)));
+      curve.moveTo(g.x(dyn.thr), g.y(dyn.thr - dyn.range));
       curve.lineTo(g.x(dyn.thr), g.y(dyn.thr));
-      curve.lineTo(g.x(0), g.y(0));
+      curve.lineTo(g.x(g.ceiling), g.y(g.ceiling));
     } else {
       for (var i = 0; i <= 160; i++) {
-        final x = -80 + i / 2;
+        final x = g.floor + i / 2;
         if (i == 0) {
           curve.moveTo(g.x(x), g.y(compOut(dyn, x)));
         } else {
@@ -1123,12 +1139,12 @@ class _DynamicsPainter extends CustomPainter {
       }
     }
     final fill = Path.from(curve)
-      ..lineTo(g.x(0), g.y(-80))
+      ..lineTo(g.x(g.ceiling), g.y(g.floor))
       ..lineTo(
           dyn.kind == DynKind.gate && !dyn.hasGateCurve
               ? g.x(dyn.thr)
-              : g.x(-80),
-          g.y(-80))
+              : g.x(g.floor),
+          g.y(g.floor))
       ..close();
     canvas.drawPath(fill, Paint()..color = palette.dynamicsFill);
     canvas.drawPath(
@@ -1191,7 +1207,7 @@ class _DynamicsPainter extends CustomPainter {
       if (value != null && value.isFinite) {
         final n = i == 1
             ? (-value / 20).clamp(0.0, 1.0)
-            : ((value + 80) / 80).clamp(0.0, 1.0);
+            : g.part(value);
         canvas.drawRect(
             i == 1
                 ? Rect.fromLTWH(x, g.top, w, g.height * n)

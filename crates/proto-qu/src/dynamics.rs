@@ -1,17 +1,16 @@
 //! Gate and compressor rows.
 
 use crate::law;
-use crate::params::{row, Codec, ParamDef, Row, Vx, Wire};
+use crate::params::{row, Codec, Row, Vx, Wire};
 use crate::strips::Family;
-use openfader_core::params::{
-    ParamChoice, ParamDefault, ParamKind, ParamPresentation, ParamScope, SCOPES_DYN,
-};
+use openfader_core::params::{ParamChoice, ParamPresentation};
 
 const GATE_FAMILIES: &[Family] = &[Family::Ch, Family::St];
 const COMP_FAMILIES: &[Family] = &[Family::Ch, Family::St, Family::Grp];
 
-pub const COMP_TYPE: &str = "qu:comp_type";
-pub const COMP_SOFT_KNEE: &str = "qu:comp_soft_knee";
+/// How the compressor works: "Type" on the mixer.
+const COMP_MODE: &str = "comp_mode";
+const COMP_KNEE: &str = "comp_knee";
 
 const GATE_THR_POINTS: &[(f32, f32)] = &[(0.0, -72.0), (127.0, 18.0)];
 const GATE_DEPTH_POINTS: &[(f32, f32)] = &[(0.0, 0.0), (127.0, 60.0)];
@@ -43,14 +42,29 @@ const fn type_label(index: usize) -> ParamChoice {
     }
 }
 
+const COMP_KNEES: &[(u8, f32)] = &[(0, 0.0), (1, 1.0)];
+const COMP_KNEE_LABELS: &[ParamChoice] = &[
+    ParamChoice { value: 0.0, label: "Hard" },
+    ParamChoice { value: 1.0, label: "Soft" },
+];
+
 const COMP_TYPE_LABELS: &[ParamChoice] =
     &[type_label(0), type_label(1), type_label(2), type_label(3)];
 
 pub static PRESENTATIONS: &[ParamPresentation] = &[
     ParamPresentation {
-        id: COMP_TYPE,
+        id: COMP_MODE,
         when: None,
         choices: COMP_TYPE_LABELS,
+        value_labels: &[],
+        limiter_value: None,
+        hidden: false,
+        curve: None,
+    },
+    ParamPresentation {
+        id: COMP_KNEE,
+        when: None,
+        choices: COMP_KNEE_LABELS,
         value_labels: &[],
         limiter_value: None,
         hidden: false,
@@ -136,7 +150,7 @@ pub static ROWS: &[Row] = &[
         COMP_FAMILIES,
     ),
     row(
-        COMP_TYPE,
+        COMP_MODE,
         Wire::Nrpn {
             id: 0x61,
             vx: Vx::Fixed(0x07),
@@ -144,40 +158,19 @@ pub static ROWS: &[Row] = &[
         Codec::Choice(COMP_TYPES),
         COMP_FAMILIES,
     )
-    .range(0.0, 3.0)
-    .def(ParamDef {
-        id: COMP_TYPE,
-        kind: ParamKind::Enum,
-        scope: ParamScope::Channel,
-        scopes: SCOPES_DYN,
-        min: 0.0,
-        max: 3.0,
-        unit: "",
-        default: ParamDefault::Float(0.0),
-        label: "comp type",
-    }),
+    .range(0.0, 3.0),
     comp_time("comp_att", 0x62, 0.3, 300.0),
     comp_time("comp_rel", 0x63, 100.0, 2000.0),
     row(
-        COMP_SOFT_KNEE,
+        COMP_KNEE,
         Wire::Nrpn {
             id: 0x64,
             vx: Vx::Fixed(0x07),
         },
-        Codec::Switch,
+        Codec::Choice(COMP_KNEES),
         COMP_FAMILIES,
     )
-    .def(ParamDef {
-        id: COMP_SOFT_KNEE,
-        kind: ParamKind::Bool,
-        scope: ParamScope::Channel,
-        scopes: SCOPES_DYN,
-        min: 0.0,
-        max: 0.0,
-        unit: "",
-        default: ParamDefault::Bool(false),
-        label: "soft knee",
-    }),
+    .range(0.0, 1.0),
     row(
         "comp_ratio",
         Wire::Nrpn {

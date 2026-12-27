@@ -932,6 +932,13 @@ class ChannelDynVm {
         _ => kind == DynKind.gate ? -80 : -60,
       };
 
+  /// Top end of the graph. Some mixers count from their working level and
+  /// offer thresholds above 0 dB.
+  double get hi => switch (ranges['thr']) {
+        [..., final high] when high > 0 => high,
+        _ => 0,
+      };
+
   // Only a provider's transfer model can give a mode these semantics.
   // The numeric mode itself has different meanings on different mixers.
   int? get expansionRatio => switch (responseCurve) {
@@ -979,7 +986,7 @@ double gateOut(ChannelDynVm p, double x) {
   if (p.expansionRatio case final ratio?) {
     return math.max(x - p.range, p.thr + (x - p.thr) * ratio);
   }
-  final floor = (p.thr - p.range).clamp(p.lo, 0.0);
+  final floor = (p.thr - p.range).clamp(p.lo, p.hi);
   final t = ((x - p.lo) / (p.thr - p.lo)).clamp(0.0, 1.0);
   return (floor + (p.thr - floor) * t * t).clamp(p.lo, x);
 }
@@ -1006,14 +1013,14 @@ double dynOut(ChannelDynVm p, double x) =>
 /// Transfer curve in dB. Verified step responses preserve the threshold jump;
 /// other responses use the existing 81-sample curve.
 List<(double, double)> dynCurve(ChannelDynVm p) {
-  final lo = p.lo;
+  final lo = p.lo, hi = p.hi;
   if (p.kind == DynKind.gate && p.responseCurve == 'duck_attenuation') {
     return [
       (lo, lo),
       (p.thr, p.thr),
       (p.thr, math.max(lo, p.thr - p.range)),
-      if (p.thr - p.range < lo) (math.min(0.0, lo + p.range), lo),
-      (0, -p.range),
+      if (p.thr - p.range < lo) (math.min(hi, lo + p.range), lo),
+      (hi, hi - p.range),
     ];
   }
   if (p.kind == DynKind.gate && p.expansionRatio != null) {
@@ -1024,7 +1031,7 @@ List<(double, double)> dynCurve(ChannelDynVm p) {
       (start, lo),
       if (knee > start) (knee, knee - p.range),
       (p.thr, p.thr),
-      (0, 0),
+      (hi, hi),
     ];
   }
   if (p.kind == DynKind.gate && p.responseCurve == 'gate_attenuation') {
@@ -1033,13 +1040,13 @@ List<(double, double)> dynCurve(ChannelDynVm p) {
       if (start < p.thr) ...[(start, lo), (p.thr, p.thr - p.range)] else
         (p.thr, lo),
       (p.thr, p.thr),
-      (0, 0),
+      (hi, hi),
     ];
   }
   final pts = <(double, double)>[];
   for (var i = 0; i <= 80; i++) {
-    final x = lo + (-lo) * i / 80;
-    final y = dynOut(p, x).clamp(lo - 4, 4.0);
+    final x = lo + (hi - lo) * i / 80;
+    final y = dynOut(p, x).clamp(lo - 4, hi + 4);
     pts.add((x, y));
   }
   return pts;

@@ -309,7 +309,8 @@ pub struct MeterFrame {
 }
 
 /// Measured processor telemetry, independent of fader/input meter taps.
-/// Reduction is positive dB; input/output are measured dBFS, never inferred.
+/// Reduction is positive dB; input/output are measured in the dB of the
+/// processor's own threshold, never inferred.
 /// Each absent reading is unavailable, including processors a strip does not own.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DynamicsMeterFrame {

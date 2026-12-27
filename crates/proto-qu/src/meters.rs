@@ -21,15 +21,21 @@ const MONO_MIX_WORDS: usize = 10;
 const STEREO_MIX_WORDS: usize = 20;
 const MONITOR_WORDS: usize = 78;
 const FX_WORDS: usize = 18;
+/// The mixer counts from its working level. It clips this far above it.
+const FULL_SCALE_DB: f32 = 18.0;
 
 /// Field positions inside one block side, as listed by the protocol.
 mod field {
     pub const INPUT_POST_PREAMP: usize = 0;
+    pub const INPUT_POST_COMPRESSOR: usize = 2;
+    pub const INPUT_GATE_KEY: usize = 4;
+    pub const INPUT_COMP_KEY: usize = 5;
     pub const INPUT_GATE_GR: usize = 7;
     pub const INPUT_COMP_GR: usize = 8;
 
     pub const MIX_POST_COMPRESSOR: usize = 4;
     pub const MIX_POST_FADER: usize = 5;
+    pub const MIX_COMP_KEY: usize = 7;
     pub const MIX_COMP_GR: usize = 8;
 
     pub const FX_POST_PEQ_L: usize = 7;
@@ -227,7 +233,11 @@ fn word_db(word: u16) -> f32 {
 }
 
 fn amplitude(word: u16) -> f32 {
-    10.0_f32.powf(word_db(word).min(0.0) / 20.0)
+    10.0_f32.powf((word_db(word) - FULL_SCALE_DB).min(0.0) / 20.0)
+}
+
+fn louder(left: &[u16], right: &[u16], index: usize) -> f32 {
+    word_db(at(left, index).max(at(right, index)))
 }
 
 fn reduction(word: u16) -> f32 {
@@ -237,6 +247,10 @@ fn reduction(word: u16) -> f32 {
 #[derive(Clone, Copy)]
 struct Reading {
     before: f32,
+    /// Levels at the processors in the same dB as their thresholds.
+    gate_in: Option<f32>,
+    comp_in: Option<f32>,
+    comp_out: Option<f32>,
     after: Option<[f32; 2]>,
     sides: usize,
     gate_reduction: Option<f32>,
@@ -267,6 +281,9 @@ fn mono_input_reading(slice: &[u16]) -> Reading {
     let comp = reduction(at(slice, field::INPUT_COMP_GR));
     Reading {
         before: amplitude(at(slice, field::INPUT_POST_PREAMP)),
+        gate_in: Some(word_db(at(slice, field::INPUT_GATE_KEY))),
+        comp_in: Some(word_db(at(slice, field::INPUT_COMP_KEY))),
+        comp_out: Some(word_db(at(slice, field::INPUT_POST_COMPRESSOR))),
         after: None,
         sides: 1,
         gate_reduction: Some(gate),
@@ -285,6 +302,9 @@ fn stereo_input_reading(slice: &[u16]) -> Reading {
     Reading {
         before: amplitude(at(left, field::INPUT_POST_PREAMP))
             .max(amplitude(at(right, field::INPUT_POST_PREAMP))),
+        gate_in: Some(louder(left, right, field::INPUT_GATE_KEY)),
+        comp_in: Some(louder(left, right, field::INPUT_COMP_KEY)),
+        comp_out: Some(louder(left, right, field::INPUT_POST_COMPRESSOR)),
         after: None,
         sides: 2,
         gate_reduction: Some(gate_l.max(gate_r)),
@@ -298,6 +318,9 @@ fn mono_mix_reading(slice: &[u16]) -> Reading {
     let comp = reduction(at(slice, field::MIX_COMP_GR));
     Reading {
         before: amplitude(at(slice, field::MIX_POST_COMPRESSOR)),
+        gate_in: None,
+        comp_in: Some(word_db(at(slice, field::MIX_COMP_KEY))),
+        comp_out: Some(word_db(at(slice, field::MIX_POST_COMPRESSOR))),
         after: Some([after, after]),
         sides: 1,
         gate_reduction: None,
@@ -314,6 +337,9 @@ fn stereo_mix_reading(slice: &[u16]) -> Reading {
     Reading {
         before: amplitude(at(left, field::MIX_POST_COMPRESSOR))
             .max(amplitude(at(right, field::MIX_POST_COMPRESSOR))),
+        gate_in: None,
+        comp_in: Some(louder(left, right, field::MIX_COMP_KEY)),
+        comp_out: Some(louder(left, right, field::MIX_POST_COMPRESSOR)),
         after: Some([
             amplitude(at(left, field::MIX_POST_FADER)),
             amplitude(at(right, field::MIX_POST_FADER)),
@@ -330,6 +356,9 @@ fn fx_reading(slice: &[u16]) -> Reading {
     let right = amplitude(at(slice, field::FX_POST_PEQ_R));
     Reading {
         before: left.max(right),
+        gate_in: None,
+        comp_in: None,
+        comp_out: None,
         after: None,
         sides: 2,
         gate_reduction: None,
@@ -596,12 +625,12 @@ impl QuDriver {
                 let reading = reading(&packet, facts, family, index)?;
                 Some(DynamicsMeterFrame {
                     ch: strip as u16,
-                    gate_in: None,
+                    gate_in: reading.gate_in,
                     gate_reduction: reading.gate_reduction,
                     gate_out: None,
-                    comp_in: None,
+                    comp_in: reading.comp_in,
                     comp_reduction: reading.comp_reduction,
-                    comp_out: None,
+                    comp_out: reading.comp_out,
                 })
             })
             .collect()
