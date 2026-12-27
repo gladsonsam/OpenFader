@@ -5,7 +5,7 @@ use crate::params::{self, row, Codec, Row, Vx, Wire};
 use crate::strips::{self, Family};
 use crate::QuDriver;
 use anyhow::{anyhow, bail, ensure};
-use openfader_core::{ParamValue, StripId};
+use openfader_core::{ParamValue, StripId, StripKind};
 
 const ASSIGN_FAMILIES: &[Family] = &[
     Family::Ch,
@@ -72,6 +72,19 @@ pub static ROWS: &[Row] = &[
     subgroup("_sg4", 3),
 ];
 
+pub fn snapshot_applies(kind: StripKind) -> bool {
+    ASSIGN_FAMILIES.iter().any(|family| family.kind() == kind)
+}
+
+fn membership_bits(facts: &ModelFacts) -> u32 {
+    let groups = u32::from(facts.mute_groups);
+    if groups >= 32 {
+        u32::MAX
+    } else {
+        (1u32 << groups) - 1
+    }
+}
+
 fn check_group(group: u8, facts: &ModelFacts) -> anyhow::Result<()> {
     ensure!(
         u16::from(group) < facts.mute_groups,
@@ -137,6 +150,86 @@ impl QuDriver {
             .get(&(strips::MUTE_GROUP_CH + group))
             .cloned()
             .ok_or_else(|| anyhow!("qu: name of mute group {} not reported", group + 1))
+    }
+
+    pub fn snapshot_mute_group_mask(&self, ch: StripId) -> anyhow::Result<u32> {
+        let guard = self.link.read().unwrap();
+        let live = guard
+            .as_ref()
+            .ok_or_else(|| anyhow!("qu: not connected"))?;
+        let facts = live.facts;
+        let state = live.state();
+        let mut mask = 0u32;
+        for group in 0..facts.mute_groups {
+            let id = format!("_mg{}", group + 1);
+            let (row, wire_ch) = params::lookup(&id, ch, facts)?;
+            if boolean(params::read_row(row, wire_ch, &state)?)? {
+                mask |= 1u32 << u32::from(group);
+            }
+        }
+        Ok(mask)
+    }
+
+    pub fn restore_mute_group_mask(
+        &self,
+        ch: StripId,
+        mask: u32,
+        check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync),
+    ) -> anyhow::Result<()> {
+        let guard = self.link.read().unwrap();
+        let live = guard
+            .as_ref()
+            .ok_or_else(|| anyhow!("qu: not connected"))?;
+        let facts = live.facts;
+        ensure!(
+            mask <= membership_bits(facts),
+            "qu: mute group mask {mask} out of range"
+        );
+        let mut writes = Vec::new();
+        {
+            let state = live.state();
+            for group in 0..facts.mute_groups {
+                let id = format!("_mg{}", group + 1);
+                let (row, wire_ch) = params::lookup(&id, ch, facts)?;
+                let member = mask & (1u32 << u32::from(group)) != 0;
+                if boolean(params::read_row(row, wire_ch, &state)?)? != member {
+                    writes.push((row, wire_ch, member));
+                }
+            }
+        }
+        for (row, wire_ch, member) in writes {
+            check(&[ch])?;
+            params::write_row(
+                row,
+                wire_ch,
+                &ParamValue::Bool(member),
+                live,
+                &self.updates,
+                Some((ch, row.id)),
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn restore_mute_group_master(
+        &self,
+        group: u8,
+        muted: bool,
+        check: &(dyn Fn() -> anyhow::Result<()> + Send + Sync),
+    ) -> anyhow::Result<()> {
+        let guard = self.link.read().unwrap();
+        let live = guard
+            .as_ref()
+            .ok_or_else(|| anyhow!("qu: not connected"))?;
+        check_group(group, live.facts)?;
+        check()?;
+        params::write_mute(
+            live,
+            &self.updates,
+            strips::MUTE_GROUP_CH + group,
+            muted,
+            Some((StripId(u16::from(group)), "_mute_group")),
+        )
     }
 
     pub(crate) fn mute_group_assign_read(
