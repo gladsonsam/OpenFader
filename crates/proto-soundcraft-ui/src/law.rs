@@ -94,3 +94,39 @@ pub fn delay_seconds(ms: f32) -> anyhow::Result<f32> {
     );
     Ok(ms / 1000.0)
 }
+
+/// EQ and filter frequency in Hz for a position 0..1.
+pub fn frequency(position: f64) -> f64 {
+    20.0 * 1102.5_f64.powf(position)
+}
+
+/// Position 0..1 for a frequency in Hz.
+pub fn frequency_position(hz: f64) -> f64 {
+    ((hz / 20.0).ln() / 1102.5_f64.ln()).clamp(0.0, 1.0)
+}
+
+/// Gate and compressor time in milliseconds for a position 0..1.
+pub fn curved_time(position: f64, min: f64, max: f64) -> f64 {
+    min * (max / min).powf(1.0 - (1.0 - position) * (1.0 - position))
+}
+
+/// Position 0..1 for a gate or compressor time in milliseconds.
+pub fn curved_time_position(ms: f64, min: f64, max: f64) -> f64 {
+    let along = ((ms / min).ln() / (max / min).ln()).clamp(0.0, 1.0);
+    1.0 - (1.0 - along).sqrt()
+}
+
+/// Highest ratio shown. The mixer calls position 0 infinite.
+pub const LIMIT_RATIO: f32 = 100.0;
+
+pub fn ratio(position: f64) -> f64 {
+    (1.0 / position).min(f64::from(LIMIT_RATIO))
+}
+
+pub fn ratio_position(ratio: f64) -> f64 {
+    if ratio >= f64::from(LIMIT_RATIO) {
+        0.0
+    } else {
+        1.0 / ratio
+    }
+}

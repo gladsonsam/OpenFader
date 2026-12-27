@@ -8,6 +8,7 @@ use crate::strips::{self, Family, Root};
 use crate::wire::Value;
 pub use openfader_core::params::ParamDef;
 use openfader_core::{ParamValue, StripId, StripKind};
+use std::collections::HashMap;
 use std::sync::OnceLock;
 
 pub type DecodeFn = fn(&Value) -> anyhow::Result<ParamValue>;
@@ -25,6 +26,14 @@ pub enum Codec {
     LinearRange { min: f32, max: f32 },
     /// Normalized wire 0..1 mapped logarithmically to `min..=max`.
     LogRange { min: f32, max: f32 },
+    /// EQ frequency law, of which a filter uses only `min..=max` Hz.
+    Frequency { min: f32, max: f32 },
+    /// Curved time law in milliseconds.
+    Time { min: f32, max: f32 },
+    /// Compression ratio, the inverse of the position.
+    Ratio,
+    /// Whole numbers from 0 to `max`.
+    Step { max: u8 },
     /// Text value as stored.
     Text,
     /// Arbitrary wire conversion pair.
@@ -60,6 +69,25 @@ impl Codec {
                 );
                 let value = f64::from(*min) * (f64::from(*max) / f64::from(*min)).powf(number);
                 Ok(ParamValue::Float(value as f32))
+            }
+            Codec::Frequency { min, max } => {
+                let hz = crate::law::frequency(position(value)?) as f32;
+                Ok(ParamValue::Float(hz.clamp(*min, *max)))
+            }
+            Codec::Time { min, max } => {
+                let ms = crate::law::curved_time(position(value)?, (*min).into(), (*max).into());
+                Ok(ParamValue::Float(ms as f32))
+            }
+            Codec::Ratio => Ok(ParamValue::Float(
+                crate::law::ratio(position(value)?) as f32
+            )),
+            Codec::Step { max } => {
+                let step = number(value)?;
+                anyhow::ensure!(
+                    step.fract() == 0.0 && (0.0..=f64::from(*max)).contains(&step),
+                    "soundcraft-ui: {step} out of range 0..{max}"
+                );
+                Ok(ParamValue::Float(step as f32))
             }
             Codec::Text => match value {
                 Value::Text(text) => Ok(ParamValue::Text(text.clone())),
@@ -98,7 +126,7 @@ impl Codec {
                     anyhow::bail!("soundcraft-ui: expected number");
                 };
                 anyhow::ensure!(
-                    number.is_finite() && number >= min && number <= max,
+                    *number >= min.min(*max) && *number <= min.max(*max),
                     "soundcraft-ui: {number} out of range {min}..{max}"
                 );
                 Ok(Value::Number(f64::from((number - min) / (max - min))))
@@ -119,6 +147,30 @@ impl Codec {
                     / (f64::from(*max) / f64::from(*min)).ln();
                 Ok(Value::Number(wire))
             }
+            Codec::Frequency { min, max } => {
+                let hz = float_in(value, *min, *max)?;
+                Ok(Value::Number(crate::law::frequency_position(hz)))
+            }
+            Codec::Time { min, max } => {
+                let ms = float_in(value, *min, *max)?;
+                Ok(Value::Number(crate::law::curved_time_position(
+                    ms,
+                    (*min).into(),
+                    (*max).into(),
+                )))
+            }
+            Codec::Ratio => {
+                let ratio = float_in(value, 1.0, crate::law::LIMIT_RATIO)?;
+                Ok(Value::Number(crate::law::ratio_position(ratio)))
+            }
+            Codec::Step { max } => {
+                let step = float_in(value, 0.0, (*max).into())?;
+                anyhow::ensure!(
+                    step.fract() == 0.0,
+                    "soundcraft-ui: {step} is not a whole number"
+                );
+                Ok(Value::Number(step))
+            }
             Codec::Text => {
                 let ParamValue::Text(text) = value else {
                     anyhow::bail!("soundcraft-ui: expected text");
@@ -136,6 +188,26 @@ fn number(value: &Value) -> anyhow::Result<f64> {
         Value::Number(_) => anyhow::bail!("soundcraft-ui: value is not finite"),
         Value::Text(_) => anyhow::bail!("soundcraft-ui: expected number"),
     }
+}
+
+fn position(value: &Value) -> anyhow::Result<f64> {
+    let position = number(value)?;
+    anyhow::ensure!(
+        (0.0..=1.0).contains(&position),
+        "soundcraft-ui: position {position} out of range 0..1"
+    );
+    Ok(position)
+}
+
+fn float_in(value: &ParamValue, min: f32, max: f32) -> anyhow::Result<f64> {
+    let ParamValue::Float(number) = value else {
+        anyhow::bail!("soundcraft-ui: expected number");
+    };
+    anyhow::ensure!(
+        (min..=max).contains(number),
+        "soundcraft-ui: {number} out of range {min}..{max}"
+    );
+    Ok(f64::from(*number))
 }
 
 fn switch(value: &Value) -> anyhow::Result<bool> {
@@ -170,6 +242,8 @@ pub struct Row {
     pub families: &'static [Family],
     /// Bit mask of models from [`crate::models`].
     pub models: u8,
+    /// A second switch that must be on as well for this one to be on.
+    pub needs: Option<&'static str>,
     /// Real range, where it differs from the shared catalogue.
     pub range: Option<(f32, f32)>,
     /// Definition for a provider-owned id not in the canonical catalogue.
@@ -188,6 +262,7 @@ pub const fn row(
         codec,
         families,
         models: models::ALL_MODELS,
+        needs: None,
         range: None,
         def: None,
     }
@@ -196,6 +271,11 @@ pub const fn row(
 impl Row {
     pub const fn models(mut self, models: u8) -> Self {
         self.models = models;
+        self
+    }
+
+    pub const fn needs(mut self, suffix: &'static str) -> Self {
+        self.needs = Some(suffix);
         self
     }
 
@@ -279,6 +359,30 @@ pub fn lookup(
     Ok((row, key))
 }
 
+/// Value of one row on one strip, from what the mixer reported.
+pub fn read(
+    row: &Row,
+    strip: StripId,
+    facts: &ModelFacts,
+    store: &HashMap<String, Value>,
+) -> anyhow::Result<ParamValue> {
+    let raw = |suffix: &str| {
+        let key = strips::key(strip, suffix, facts)
+            .ok_or_else(|| anyhow::anyhow!("soundcraft-ui: strip {} has no key", strip.0))?;
+        store
+            .get(&key)
+            .ok_or_else(|| anyhow::anyhow!("soundcraft-ui: {key} not reported"))
+    };
+    let value = row
+        .codec
+        .decode(raw(row.suffix)?)
+        .map_err(|error| error.context(format!("soundcraft-ui: {}", row.suffix)))?;
+    match (row.needs, value) {
+        (Some(other), ParamValue::Bool(on)) => Ok(ParamValue::Bool(on && switch(raw(other)?)?)),
+        (_, value) => Ok(value),
+    }
+}
+
 /// The engine follows the masters of the outputs under names of their own.
 fn master_param(family: Family, id: &str) -> Option<&'static str> {
     match (family, id) {
@@ -290,11 +394,11 @@ fn master_param(family: Family, id: &str) -> Option<&'static str> {
     }
 }
 
-/// Decode one incoming state key into the updates it stands for.
+/// What a change of this key means, read from the state it is already part of.
 pub fn updates_for_key(
     key: &str,
-    value: &Value,
     facts: &ModelFacts,
+    store: &HashMap<String, Value>,
 ) -> anyhow::Result<Vec<(StripId, &'static str, ParamValue)>> {
     let Some((root, suffix)) = strips::parse(key, facts) else {
         return Ok(Vec::new());
@@ -306,14 +410,18 @@ pub fn updates_for_key(
     } = root
     else {
         return Ok(match suffix {
-            "mix" => vec![(StripId(0), "_main_fader", Codec::Position.decode(value)?)],
+            "mix" => match store.get(key) {
+                Some(value) => vec![(StripId(0), "_main_fader", Codec::Position.decode(value)?)],
+                None => Vec::new(),
+            },
             _ => Vec::new(),
         });
     };
     // One key can stand for more than one parameter.
     let mut updates = Vec::new();
-    for row in rows().filter(|row| row.suffix == suffix && row.applies(family, facts)) {
-        let value = row.codec.decode(value)?;
+    let concerned = |row: &&Row| row.suffix == suffix || row.needs == Some(suffix);
+    for row in rows().filter(concerned).filter(|row| row.applies(family, facts)) {
+        let value = read(row, strip, facts, store)?;
         if let Some(id) = master_param(family, row.id) {
             updates.push((StripId(index as u16), id, value.clone()));
         }

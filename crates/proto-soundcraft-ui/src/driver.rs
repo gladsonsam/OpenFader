@@ -85,13 +85,9 @@ impl MixerDriver for SoundcraftUiDriver {
         let live = guard
             .as_ref()
             .ok_or_else(|| anyhow!("soundcraft-ui: not connected"))?;
-        let (row, key) = params::lookup(param, strip, live.facts)?;
-        let raw = live
-            .get(&key)
-            .ok_or_else(|| anyhow!("soundcraft-ui: {key} not reported"))?;
-        row.codec
-            .decode(&raw)
-            .map_err(|error| error.context(format!("soundcraft-ui: {key}")))
+        let (row, _) = params::lookup(param, strip, live.facts)?;
+        let state = live.state();
+        params::read(row, strip, live.facts, &state)
     }
 
     async fn set_param(

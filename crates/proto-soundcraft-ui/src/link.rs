@@ -212,6 +212,11 @@ impl Live {
         self.store.lock().unwrap().get(key).cloned()
     }
 
+    /// The whole state. Held only for a read.
+    pub(crate) fn state(&self) -> std::sync::MutexGuard<'_, HashMap<String, Value>> {
+        self.store.lock().unwrap()
+    }
+
     pub(crate) fn text(&self, key: &str) -> Option<String> {
         match self.get(key) {
             Some(Value::Text(text)) => Some(text),
@@ -395,27 +400,26 @@ fn handle_state(
     key: String,
     value: Value,
 ) {
-    let model = {
+    let found = {
         let mut map = store.lock().unwrap();
         if !map.contains_key(&key) && map.len() >= wire::MAX_STORE_KEYS {
             stats.keys_dropped.fetch_add(1, Ordering::Relaxed);
             return;
         }
-        map.insert(key.clone(), value.clone());
-        match map.get("model") {
-            Some(Value::Text(text)) => Some(text.clone()),
+        map.insert(key.clone(), value);
+        // The first state is read as a whole once it is complete.
+        match (map.get("model"), updates) {
+            (Some(Value::Text(model)), Some(_)) => {
+                models::facts(model).map(|facts| params::updates_for_key(&key, facts, &map))
+            }
             _ => None,
         }
     };
     *state_changed.lock().unwrap() = Some(Instant::now());
-    // The first state is read as a whole once it is complete.
-    let (Some(model), Some(updates)) = (model, updates) else {
+    let (Some(found), Some(updates)) = (found, updates) else {
         return;
     };
-    let Some(facts) = models::facts(&model) else {
-        return;
-    };
-    match params::updates_for_key(&key, &value, facts) {
+    match found {
         Ok(found) => {
             for (strip, param, value) in found {
                 let _ = updates.send(ParamUpdate {
