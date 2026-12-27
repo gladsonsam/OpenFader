@@ -29,6 +29,10 @@ class ShellJoinHostStore extends ChangeNotifier implements JoinHostStore {
   final Set<String> Function(String key) _mixMembers;
 
   bool _open = false, _polling = false, _disposed = false;
+
+  /// Pages that show who may connect.
+  int _watchers = 0;
+  bool _readFailed = false;
   DateTime _polled = DateTime.fromMillisecondsSinceEpoch(0);
 
   /// Counts changes, so an answer to an older question is dropped.
@@ -233,6 +237,58 @@ class ShellJoinHostStore extends ChangeNotifier implements JoinHostStore {
   Future<void> startAppAccess() => _switch('enable', {'ip': '0.0.0.0'});
   @override
   Future<void> startWebAccess() => _switch('web_enable', {});
+  @override
+  Future<void> stopAppAccess() => _switch('disable', {});
+  @override
+  Future<void> stopWebAccess() => _switch('web_disable', {});
+
+  @override
+  int? get appPort => appAccess ? _status['port'] as int? : null;
+
+  @override
+  Future<bool> setPassword(String password) async {
+    if (busy) return false;
+    await _switch('password', {'password': password});
+    return error == null;
+  }
+
+  @override
+  void watch() {
+    _watchers++;
+    error = null;
+    unawaited(_read());
+  }
+
+  @override
+  void unwatch() => _watchers--;
+
+  Future<void> _read() async {
+    if (_open) return _poll();
+    if (_polling || _disposed) return;
+    _polling = true;
+    _polled = steadyNow();
+    try {
+      final status = await _host.remoteAdminRequest('status');
+      final view = RemoteAccessView.read(
+        await _host.remoteAdminRequest('clients'),
+      );
+      if (view == null) {
+        throw const HostRequestException(
+          'Quit OpenFader on this computer and open it again.',
+        );
+      }
+      _seen(status);
+      access = view;
+      if (_readFailed) error = null;
+      _readFailed = false;
+    } catch (e) {
+      _readFailed = true;
+      error = _plain(e);
+    } finally {
+      _polling = false;
+      _notify();
+    }
+  }
 
   Future<void> _switch(String action, Map<String, dynamic> body) async {
     if (busy) return;
@@ -246,7 +302,7 @@ class ShellJoinHostStore extends ChangeNotifier implements JoinHostStore {
     }
     busy = false;
     _notify();
-    await (_open ? _poll() : _look());
+    await (_open || _watchers > 0 ? _read() : _look());
   }
 
   /// From the shell loop.
@@ -254,6 +310,8 @@ class ShellJoinHostStore extends ChangeNotifier implements JoinHostStore {
     final age = steadyNow().difference(_polled);
     if (_open) {
       if (age >= const Duration(seconds: 1)) unawaited(_poll());
+    } else if (_watchers > 0) {
+      if (age >= const Duration(seconds: 2)) unawaited(_read());
     } else if (age >= const Duration(seconds: 3) && _closedAt != _now) {
       unawaited(_look());
     }

@@ -11,17 +11,20 @@ import '../core/plain_error.dart';
 import '../widgets/inline_feedback.dart';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart' show rootBundle;
+import 'package:flutter/services.dart' show Clipboard, ClipboardData, rootBundle;
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/access_limits.dart';
 import '../core/destination_controls.dart';
+import '../core/join_host.dart';
+import '../core/remote_access.dart';
 import '../core/mixer_name.dart';
 import '../core/name_action.dart';
 import '../core/setup_action.dart';
 import '../core/stored_lan.dart';
 import '../widgets/destination_control_editor.dart';
+import '../widgets/remote_client_access.dart';
 import '../widgets/mixer_name.dart';
 import '../widgets/setup_action_dialog.dart';
 import '../widgets/stored_lan.dart';
@@ -38,6 +41,7 @@ import '../ui/console.dart';
 import '../desktop/desktop_integration.dart';
 
 part 'settings/navigation.dart';
+part 'settings/sharing.dart';
 part 'settings/search.dart';
 part 'settings/section_widgets.dart';
 part 'settings/controls.dart';
@@ -52,6 +56,7 @@ part 'settings/licences.dart';
 /// The pages. One with a [parent] opens from a key of that page.
 enum SettingsSection {
   connections('Connections', Icons.router_outlined),
+  sharing('Sharing', Icons.devices),
   mixer('This mixer', Icons.tune),
   access('Access limits', Icons.lock_outline, mixer),
   layout('Mixer page', Icons.dashboard_customize_outlined),
@@ -226,6 +231,13 @@ class U4SettingsPage extends StatefulWidget {
   /// mixer is chosen, where the start page has them.
   final Widget Function(SettingsFrame page)? connections;
 
+  /// Who may connect to this computer. Null where it shares nothing, or its
+  /// user may not choose.
+  final JoinHostStore? sharing;
+
+  /// Shows a code for another device to join with.
+  final VoidCallback? onAddDevice;
+
   /// What went wrong with the server this app belongs to.
   final String serverError;
 
@@ -239,6 +251,8 @@ class U4SettingsPage extends StatefulWidget {
     this.onEditLayout,
     this.links = const [],
     this.connections,
+    this.sharing,
+    this.onAddDevice,
     this.serverError = '',
     this.embedded = false,
     this.displayOnly = false,
@@ -281,6 +295,7 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
           widget.connections != null ||
           widget.store.mixerChosen,
     SettingsSection.connections => widget.connections != null,
+    SettingsSection.sharing => widget.sharing != null,
     SettingsSection.layout =>
       _layoutSeen =
           _layoutSeen ||
@@ -742,6 +757,14 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
   }
 
   Widget _detail(SettingsSection section) => switch (section) {
+    // It can go while the page is open, with the rights of the user.
+    SettingsSection.sharing => switch (widget.sharing) {
+      final sharing? => _SharingDetail(
+        store: sharing,
+        onAddDevice: widget.onAddDevice,
+      ),
+      null => const SizedBox.shrink(),
+    },
     SettingsSection.mixer => _MixerDetail(
       store: widget.store,
       links: widget.links,

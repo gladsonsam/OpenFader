@@ -76,10 +76,10 @@ The quickest way is a code: on **Connections**, tap **More**, the three dots, th
 
 To use an address and a password instead:
 
-1. Tap **Tools**, then **Recorder**.
-2. In the recorder, open the menu with the three dots and tap **Web access**.
-3. For browsers, switch on **Browser access**. The address appears below it.
-4. For the OpenFader app on other devices, tap **Access settings**, then switch on **App connections**. You can also set a **Password** there.
+1. On the computer, open **Settings**, then **Sharing**.
+2. For browsers, switch on **Web browsers**. The address appears below it.
+3. For the OpenFader app on other devices, switch on **OpenFader apps**.
+4. You can also set a **Password** there.
 
 Then connect from the other device:
 
@@ -88,7 +88,7 @@ Then connect from the other device:
 
 The browser loads the same app. If the computer has a password, enter it before connecting. Without a password, open the page by IP address or local network name. A web domain name does not work.
 
-**New devices** in **Access settings** sets whether they start with **View only** or **Full access**. To give a device access, tap **Device waiting** on the computer, choose what it can do and tap **Apply**. On a phone or small tablet **Device waiting** is in **Tools**. The device keeps this access when it connects again.
+**New devices** in **Sharing** sets whether they start with **View only** or **Full access**. To give a device access, tap **Device waiting** on the computer, choose what it can do and tap **Apply**. On a phone or small tablet **Device waiting** is in **Tools**. The device keeps this access when it connects again.
 
 Keep the computer running and both devices on the same network. If local discovery is unavailable on your device or network, use the displayed address.
 

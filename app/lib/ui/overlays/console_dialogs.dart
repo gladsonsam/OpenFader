@@ -680,6 +680,7 @@ Future<String?> showConsoleTextInput(
   int? maxLength,
   String? Function(String value)? validate,
   bool typeOver = false,
+  bool obscure = false,
 }) => showConsoleDialog<String>(
   context,
   builder: (context) => _TextInputDialog(
@@ -691,6 +692,7 @@ Future<String?> showConsoleTextInput(
     maxLength: maxLength,
     validate: validate,
     typeOver: typeOver,
+    obscure: obscure,
   ),
 );
 
@@ -699,7 +701,7 @@ class _TextInputDialog extends StatefulWidget {
   final String? fieldLabel, hintText;
   final int? maxLength;
   final String? Function(String value)? validate;
-  final bool typeOver;
+  final bool typeOver, obscure;
   const _TextInputDialog({
     required this.title,
     required this.confirmLabel,
@@ -709,6 +711,7 @@ class _TextInputDialog extends StatefulWidget {
     this.maxLength,
     this.validate,
     required this.typeOver,
+    required this.obscure,
   });
 
   @override
@@ -754,6 +757,7 @@ class _TextInputDialogState extends State<_TextInputDialog> {
       child: TextField(
         controller: controller,
         autofocus: true,
+        obscureText: widget.obscure,
         maxLength: widget.maxLength,
         decoration: InputDecoration(
           labelText: widget.fieldLabel,

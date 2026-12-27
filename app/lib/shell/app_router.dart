@@ -336,7 +336,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       controlAllowed: () =>
           host is! RemoteHost ||
           widget.store.engine.clientPolicy?.allowsSharedChanges != false,
-      shareAllowed: () => widget.store.blockedAccess.isEmpty,
+      
       automaticContext: () {
         final app = widget.store;
         final engine = app.engine;
@@ -4169,6 +4169,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                     : const _EngineTagBanner(isReal: false),
                 page: page,
               ),
+        sharing: _onAddDevice == null ? null : _joinHost,
+        onAddDevice: _onAddDevice,
         serverError: widget.api is RemoteHost ? store.transportError : '',
         onOpenMixer: () {
           _showStart = false;

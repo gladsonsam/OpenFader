@@ -21,13 +21,10 @@ class ShellRecorderStore extends RecorderStore {
     required this.host,
     required this.names,
     required this.controlAllowed,
-    required this.shareAllowed,
     required this.automaticContext,
   });
   final bool Function() controlAllowed;
 
-  /// Whether the limits of this device let its user choose who joins.
-  final bool Function() shareAllowed;
   final Object? Function() automaticContext;
   @override
   Object? get automaticOwner =>
@@ -164,33 +161,8 @@ class ShellRecorderStore extends RecorderStore {
 
   @override
   bool get canAdminRemote => !kIsWeb && host is DesktopHost;
-  @override
-  bool get canShareMixer => canAdminRemote && shareAllowed();
-  @override
-  Map<String, dynamic> get remoteStatus => _remoteStatus;
-  @override
-  List<String> get remoteClients => _remoteClients;
-  @override
-  RemoteAccessView? get remoteAccess => _remoteAccess;
-  @override
-  String? get remoteError => _remoteError;
-  @override
-  bool get remotePending => _remotePending;
-  Map<String, dynamic> _remoteStatus = {};
-  List<String> _remoteClients = [];
-  RemoteAccessView? _remoteAccess;
-  int _remoteMutation = 0;
-  String? _remoteError;
-  String _accessError(Object error) {
-    if (error is HostRequestException) return plainError(error.message);
-    if (error is TimeoutException) return 'The recorder computer did not respond. Try again.';
-    if (error is SocketException) return 'Cannot reach the recorder computer.';
-    if (error is StateError) return plainError(error);
-    if (error is ArgumentError) return plainError(error);
-    return 'Could not update access settings. Try again.';
-  }
-  bool _remotePending = false, _remoteRefreshing = false;
-  DateTime _remoteLastRefresh = DateTime.fromMillisecondsSinceEpoch(0);
+
+  DateTime _permissionRead = DateTime.fromMillisecondsSinceEpoch(0);
 
   Future<String?> _microphonePermission({bool request = false}) async {
     if (kIsWeb || !Platform.isMacOS || host is! DesktopHost) return null;
@@ -210,33 +182,28 @@ class ShellRecorderStore extends RecorderStore {
     return status;
   }
 
-  Future<void> _refreshRemote({bool permissionOnly = false}) async {
-    if (!canAdminRemote || _remoteRefreshing || _remotePending || _disposed) {
-      return;
-    }
-    final mutation = _remoteMutation;
-    _remoteRefreshing = true;
-    _remoteLastRefresh = steadyNow();
+  /// Tells the server of this computer whether macOS lets it record.
+  Future<void> _refreshPermission() async {
+    _permissionRead = steadyNow();
+    final before = _recordingAccessHint;
     try {
       await _microphonePermission();
-      if (permissionOnly || _disposed) return;
-      final desktop = host as DesktopHost;
-      final status = await desktop.remoteAdminRequest('status');
-      final clients = await desktop.remoteAdminRequest('clients');
-      if (_disposed || mutation != _remoteMutation) return;
-      _remoteStatus = status;
-      _remoteClients = (clients['clients'] is List)
-          ? (clients['clients'] as List).whereType<String>().toList()
-          : [];
-      _remoteAccess = RemoteAccessView.read(clients);
-    } catch (e) {
-      if (_disposed || mutation != _remoteMutation) return;
-      _remoteAccess = null;
-      _remoteError = _accessError(e);
-    } finally {
-      _remoteRefreshing = false;
-      if (!permissionOnly) _notify();
+    } catch (error) {
+      // The next look can answer.
+      debugPrint('Could not read the microphone access: $error');
     }
+    if (_recordingAccessHint != before) _notify();
+  }
+
+  @override
+  Future<void> allowRecording() async {
+    if (_disposed || !canAdminRemote || !Platform.isMacOS) return;
+    try {
+      await _microphonePermission(request: true);
+    } catch (error) {
+      debugPrint('Could not ask for the microphone: $error');
+    }
+    _notify();
   }
 
   /// How many other devices use the mixer through this computer now.
@@ -253,83 +220,6 @@ class ShellRecorderStore extends RecorderStore {
       // Without an answer the user can still quit.
       debugPrint('Could not read the connected devices: $error');
       return 0;
-    }
-  }
-
-  @override
-  Future<void> setRemoteAccess(RemoteAccessEdit edit) async {
-    if (_disposed || !canShareMixer || _remotePending) return;
-    if (!edit.current(_remoteAccess)) {
-      _remoteError = 'Device access changed. Reopen the editor.';
-      _notify();
-      return;
-    }
-    _remoteMutation++;
-    _remotePending = true;
-    _remoteError = null;
-    _notify();
-    try {
-      final response = await (host as DesktopHost).remoteAdminRequest(
-        'access',
-        body: edit.body,
-      );
-      if (_disposed) return;
-      final view = RemoteAccessView.read(response);
-      if (!edit.applied(view)) {
-        throw const FormatException('Unconfirmed client access');
-      }
-      _remoteAccess = view;
-      _remoteClients = [for (final client in view!.clients) client.id];
-    } catch (_) {
-      _remoteAccess = null;
-      _remoteError =
-          'That was not confirmed. Check the device list.';
-    } finally {
-      _remotePending = false;
-      _notify();
-      if (_remoteAccess == null) await _refreshRemote();
-    }
-  }
-
-  @override
-  Future<void> remoteAction(String action, [String? value]) async {
-    if (_disposed || !canAdminRemote || _remotePending || action == 'access') {
-      return;
-    }
-    if (action != 'allowRecording' && !canShareMixer) return;
-    _remoteMutation++;
-    _remotePending = true;
-    _remoteError = null;
-    _notify();
-    try {
-      if (action == 'allowRecording') {
-        if (kIsWeb || !Platform.isMacOS) {
-          throw StateError(
-              'Allow the microphone in the settings of this device.');
-        }
-        await _microphonePermission(request: true);
-        return;
-      }
-      final Map<String, dynamic> body;
-      switch (action) {
-        case 'enable':
-          body = {'ip': '0.0.0.0'};
-        case 'web_enable':
-          body = {};
-        case 'password':
-          body = {'password': value ?? ''};
-        case 'revoke':
-          body = {'client_id': value};
-        default:
-          body = {};
-      }
-      await (host as DesktopHost).remoteAdminRequest(action, body: body);
-    } catch (e) {
-      _remoteError = _accessError(e);
-    } finally {
-      _remotePending = false;
-      _notify();
-      await _refreshRemote();
     }
   }
 
@@ -405,7 +295,7 @@ class ShellRecorderStore extends RecorderStore {
     }
     if (workspaceOpen && !_workspaceOpen) {
       // Make a full refresh due even if a status request is still in flight.
-      _lastRefresh = _remoteLastRefresh = DateTime.fromMillisecondsSinceEpoch(0);
+      _lastRefresh = DateTime.fromMillisecondsSinceEpoch(0);
       _takesDue = true;
     }
     _workspaceOpen = workspaceOpen;
@@ -413,9 +303,9 @@ class ShellRecorderStore extends RecorderStore {
     // Paired clients depend on the host's current macOS microphone grant
     // even while the desktop operator is on another page.
     if (canAdminRemote &&
-        (workspaceOpen || Platform.isMacOS) &&
-        now.difference(_remoteLastRefresh) >= const Duration(seconds: 2)) {
-      unawaited(_refreshRemote(permissionOnly: !workspaceOpen));
+        Platform.isMacOS &&
+        now.difference(_permissionRead) >= const Duration(seconds: 2)) {
+      unawaited(_refreshPermission());
     }
     if (_meterWanted && now.difference(_meterSentAt) >= _meterRenewal) {
       unawaited(_sendInputMeter(true));

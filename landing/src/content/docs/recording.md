@@ -179,9 +179,9 @@ VST is a registered trademark of Steinberg Media Technologies GmbH.
 
 On the computer:
 
-1. In the recorder, open the menu with the three dots and tap **Web access**.
-2. For the OpenFader app, tap **Access settings**, then switch on **App connections**. For a browser, switch on **Browser access** and note the address.
-3. Set a **Password** in **Access settings** if you want one.
+1. Open **Settings**, then **Sharing**.
+2. For the OpenFader app, switch on **OpenFader apps**. For a browser, switch on **Web browsers** and note the address.
+3. Set a **Password** there if you want one.
 
 On the phone or tablet:
 
@@ -189,7 +189,7 @@ On the phone or tablet:
 2. Enter the password if asked.
 3. If the phone shows **View only**, tap **Device waiting** on the computer and choose **Full access**.
 
-With full access the phone can record, stop, play and run soundchecks on the computer. To disconnect a device, tap the bin next to its name in **Access settings**.
+With full access the phone can record, stop, play and run soundchecks on the computer. To disconnect a device, tap the bin next to its name in **Settings**, then **Sharing**.
 
 To let someone join by scanning a code, see [Joining with a code](/docs/joining).
 

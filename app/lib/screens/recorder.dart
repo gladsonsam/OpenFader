@@ -1,6 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
-import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 
 import '../core/file_dialog.dart';
 import '../core/plain_error.dart';
@@ -22,10 +21,8 @@ import '../core/native_library_policy.dart';
 import '../core/native_library_store.dart';
 import '../core/plugin_access.dart';
 import '../core/plugin_rack.dart';
-import '../core/remote_access.dart';
 
 import '../ui/console.dart';
-import '../widgets/remote_client_access.dart';
 import '../mixer/components/stop_inserts.dart' show insertsStopped;
 import 'recorder_arrangement.dart';
 import 'recorder_header.dart';
@@ -119,20 +116,11 @@ class RecorderCopy extends ChangeNotifier {
 
 /// Recorder data and commands are supplied by the shell's host adapter.
 abstract class RecorderStore extends ChangeNotifier {
+  /// Whether the recorder runs on this computer.
   bool get canAdminRemote;
-
-  /// Whether the user of this computer may choose who joins it.
-  bool get canShareMixer;
   bool get canOperate;
   Object? get automaticOwner;
   int get playbackEpoch;
-  Map<String, dynamic> get remoteStatus;
-  List<String> get remoteClients;
-  RemoteAccessView? get remoteAccess;
-  Future<void> setRemoteAccess(RemoteAccessEdit edit);
-  String? get remoteError;
-  bool get remotePending;
-  Future<void> remoteAction(String action, [String? value]);
   bool get connected;
   bool get pending;
 
@@ -140,6 +128,9 @@ abstract class RecorderStore extends ChangeNotifier {
   bool get startIsSlow;
   String? get error;
   String? get recordingAccessHint => null;
+
+  /// Asks for what [recordingAccessHint] misses.
+  Future<void> allowRecording() async {}
 
   /// The computer that records and plays, when it is not this one.
   String? get recorderComputer => null;
@@ -3080,11 +3071,11 @@ class _RecorderPageState extends State<RecorderPage> {
                   enabled: soundcheckReason == null,
                   reason: soundcheckReason,
                 ),
-              if (store.canShareMixer)
+              if (store.recordingAccessHint != null)
                 _menuItem(
-                  'web_access',
-                  'Web access',
-                  icon: Icons.phonelink_outlined,
+                  'allow_recording',
+                  'Allow recording',
+                  icon: Icons.mic_none,
                 ),
               if (onPlugins != null)
                 _menuItem(
@@ -3108,7 +3099,7 @@ class _RecorderPageState extends State<RecorderPage> {
                 ),
               if (recording || take != null) ...[
                 if (store.canOperate ||
-                    store.canShareMixer ||
+                    store.recordingAccessHint != null ||
                     onDevice != null ||
                     onMonitor != null ||
                     dropouts > 0)
@@ -3144,17 +3135,8 @@ class _RecorderPageState extends State<RecorderPage> {
     switch (action) {
       case 'new':
         await _newTake();
-      case 'web_access':
-        await showConsoleDialog<void>(
-          context,
-          builder: (_) => ListenableBuilder(
-            listenable: store,
-            builder: (context, _) => ConsolePanelDialog(
-              title: 'Web access',
-              sections: [_WebHostingSettings(store: store)],
-            ),
-          ),
-        );
+      case 'allow_recording':
+        await store.allowRecording();
       case 'soundcheck':
         onSoundcheck?.call();
       case 'plugins':
@@ -4563,270 +4545,6 @@ class _PrepareTakeDialogState extends State<_PrepareTakeDialog> {
       );
     },
   );
-}
-
-class _RemoteAccessOptions extends StatefulWidget {
-  const _RemoteAccessOptions({required this.store});
-  final RecorderStore store;
-  @override
-  State<_RemoteAccessOptions> createState() => _RemoteAccessOptionsState();
-}
-
-class _RemoteAccessOptionsState extends State<_RemoteAccessOptions> {
-  final password = TextEditingController();
-  @override
-  void dispose() {
-    password.dispose();
-    super.dispose();
-  }
-
-  Future<void> _setPassword() async {
-    final store = widget.store;
-    if (store.remotePending || password.text.isEmpty) return;
-    await store.remoteAction('password', password.text);
-    if (mounted && store.remoteError == null) password.clear();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final store = widget.store;
-    final busy = store.remotePending;
-    final enabled = store.remoteStatus['enabled'] == true;
-    final secured = store.remoteStatus['password_required'] == true;
-    return ConsoleSectionColumn(
-      children: [
-        ConsolePreferenceRow(
-          label: 'App connections',
-          description: enabled ? 'Port ${store.remoteStatus['port']}' : null,
-          trailing: ConsoleSwitch(
-            label: 'App connections',
-            value: enabled,
-            onChanged: busy
-                ? null
-                : (on) => store.remoteAction(on ? 'enable' : 'disable'),
-          ),
-        ),
-        ValueListenableBuilder(
-          valueListenable: password,
-          builder: (context, value, _) => ConsoleFieldRow(
-            label: 'Password',
-            hint: secured ? 'Set' : 'None',
-            controller: password,
-            obscure: true,
-            enabled: !busy,
-            onSubmitted: (_) => _setPassword(),
-            end: ConsoleSectionRow(
-              children: [
-                // Before the other key, which so keeps its place.
-                if (secured)
-                  ConsoleKey(
-                    label: 'Remove',
-                    semanticLabel: 'Remove password',
-                    section: true,
-                    width: AppDesign.touchTarget * 2,
-                    onPressed: busy
-                        ? null
-                        : () => store.remoteAction('password', ''),
-                  ),
-                ConsoleKey(
-                  label: 'Set',
-                  semanticLabel: 'Set password',
-                  section: true,
-                  width: AppDesign.touchTarget + AppDesign.spaceLg,
-                  onPressed: busy || value.text.isEmpty ? null : _setPassword,
-                  unavailableReason: busy ? null : 'Type a password first',
-                ),
-              ],
-            ),
-          ),
-        ),
-        const ConsolePanelNote('A new password removes every device.'),
-        if (store.recordingAccessHint case final hint?)
-          ConsolePanelNote(hint, tone: ConsoleTextTone.warning),
-        if (!kIsWeb && Platform.isMacOS)
-          ConsoleKey(
-            label: 'Allow recording',
-            icon: Icons.mic_none,
-            section: true,
-            onPressed: busy ? null : () => store.remoteAction('allowRecording'),
-          ),
-        if (store.remoteAccess case final view?)
-          RemoteClientAccess(
-            view: view,
-            busy: busy,
-            section: true,
-            onApply: store.setRemoteAccess,
-            onRevoke: (id) => store.remoteAction('revoke', id),
-          )
-        else ...[
-          if (store.remoteClients.isEmpty)
-            const ConsolePanelNote('No joined devices'),
-          for (final client in store.remoteClients)
-            ConsoleSectionRow(
-              children: [
-                Expanded(
-                  child: Container(
-                    alignment: Alignment.centerLeft,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppDesign.spaceMd,
-                    ),
-                    child: ConsoleText(
-                      client,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                ),
-                ConsoleIconKey(
-                  label: 'Remove $client',
-                  icon: Icons.delete_outline,
-                  onPressed: busy
-                      ? null
-                      : () => store.remoteAction('revoke', client),
-                ),
-              ],
-            ),
-        ],
-      ],
-    );
-  }
-}
-
-class _WebHostingSettings extends StatefulWidget {
-  final RecorderStore store;
-  const _WebHostingSettings({required this.store});
-  @override
-  State<_WebHostingSettings> createState() => _WebHostingSettingsState();
-}
-
-class _WebHostingSettingsState extends State<_WebHostingSettings> {
-  String? _lastError;
-  @override
-  void initState() {
-    super.initState();
-    widget.store.addListener(_onStore);
-    _onStore();
-  }
-
-  @override
-  void didUpdateWidget(_WebHostingSettings oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.store != widget.store) {
-      oldWidget.store.removeListener(_onStore);
-      widget.store.addListener(_onStore);
-      _lastError = null;
-      _onStore();
-    }
-  }
-
-  void _onStore() {
-    final status = widget.store.remoteStatus;
-    final browser =
-        status['web_enabled'] == true || status['web_assets_available'] == true;
-    final error =
-        widget.store.remoteError ??
-        (browser ? status['web_reason'] as String? : null);
-    if (error != null && error != _lastError) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) showConsoleFeedback(context, error);
-      });
-    }
-    _lastError = error;
-  }
-
-  @override
-  void dispose() {
-    widget.store.removeListener(_onStore);
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final store = widget.store;
-    final status = store.remoteStatus;
-    final enabled = status['web_enabled'] == true;
-    final available = status['web_assets_available'] == true;
-    final urls =
-        (status['web_urls'] as List?)?.whereType<String>().toList() ??
-        const <String>[];
-    final address = urls.firstOrNull;
-    return ConsoleSectionColumn(
-      children: [
-        // Without the browser app there is nothing to switch on.
-        if (enabled || available)
-          ConsolePreferenceRow(
-            label: 'Browser access',
-            trailing: ConsoleSwitch(
-              label: 'Browser access',
-              value: enabled,
-              onChanged: store.remotePending
-                  ? null
-                  : (on) =>
-                        store.remoteAction(on ? 'web_enable' : 'web_disable'),
-            ),
-          ),
-        if (enabled)
-          ConsoleSectionRow(
-            children: [
-              Expanded(
-                child: Container(
-                  alignment: Alignment.centerLeft,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppDesign.spaceMd,
-                  ),
-                  child: ConsoleText(
-                    address ?? 'No address yet',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    tone: address == null
-                        ? ConsoleTextTone.muted
-                        : ConsoleTextTone.normal,
-                  ),
-                ),
-              ),
-              ConsoleIconKey(
-                label: 'Copy browser address',
-                icon: Icons.copy,
-                onPressed: address == null
-                    ? null
-                    : () async {
-                        await Clipboard.setData(ClipboardData(text: address));
-                        if (context.mounted) {
-                          showConsoleFeedback(context, 'Address copied');
-                        }
-                      },
-                unavailableReason: 'No address yet',
-              ),
-            ],
-          ),
-        ConsoleKey(
-          label: 'Access settings',
-          icon: Icons.phonelink_lock,
-          section: true,
-          width: double.infinity,
-          trailing: const ConsoleEndIcon(Icons.chevron_right),
-          onPressed: () => showConsoleDialog<void>(
-            context,
-            builder: (_) => ListenableBuilder(
-              listenable: store,
-              builder: (context, _) => ConsolePanelDialog(
-                title: 'Access settings',
-                sections: [
-                  Flexible(
-                    child: ConsoleMoreBelow(
-                      child: SingleChildScrollView(
-                        child: _RemoteAccessOptions(store: store),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
 }
 
 /// What is wrong with a running recording, short enough for the toolbar of the

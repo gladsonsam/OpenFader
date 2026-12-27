@@ -34,6 +34,16 @@ const _settingsRows = <(SettingsSection, List<(String, String)>)>[
     [('Connections', 'mixer network find discover address add wifi')],
   ),
   (
+    SettingsSection.sharing,
+    [
+      ('OpenFader apps', 'server connect remote phone tablet port'),
+      ('Web browsers', 'browser web access address ipad iphone'),
+      ('Password', 'sign in secure'),
+      ('Add device', 'join code qr share'),
+      ('New devices', 'view only full access'),
+    ],
+  ),
+  (
     SettingsSection.mixer,
     [
       ('Name', 'rename mixer'),

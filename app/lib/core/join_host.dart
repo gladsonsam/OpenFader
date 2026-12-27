@@ -3,8 +3,8 @@ import 'package:flutter/foundation.dart';
 import 'join_link.dart';
 import 'remote_access.dart';
 
-/// Lets the owner of this computer show a code that another device joins with.
-/// Codes are only made while the page is open.
+/// Lets the owner of this computer say who may connect to it, and show a code
+/// that another device joins with. Codes are only made while that page is open.
 abstract interface class JoinHostStore implements Listenable {
   /// Null until the server has answered.
   RemoteAccessView? get access;
@@ -70,6 +70,19 @@ abstract interface class JoinHostStore implements Listenable {
   Future<void> removeDevice(String id);
   Future<void> startAppAccess();
   Future<void> startWebAccess();
+  Future<void> stopAppAccess();
+  Future<void> stopWebAccess();
+
+  /// The port for the app. Null while there is none.
+  int? get appPort;
+
+  /// An empty one removes it. Either way every joined device is removed. False
+  /// when it was not saved.
+  Future<bool> setPassword(String password);
+
+  /// Keeps [access] and the switches current while a page shows them.
+  void watch();
+  void unwatch();
 }
 
 /// Asks for channels to be chosen on their strips. The page that asked closes

@@ -15,7 +15,11 @@ class RemoteClientAccess extends StatelessWidget {
     required this.onRevoke,
     this.onAskStrips,
     this.section = false,
+    this.newDevices = true,
   });
+
+  /// Whether [section] rows start with what new devices get.
+  final bool newDevices;
 
   /// Rows of the panel around it, instead of a panel.
   final bool section;
@@ -31,7 +35,13 @@ class RemoteClientAccess extends StatelessWidget {
   static const _newLook =
       'New devices can only look until you give them access. Known devices keep theirs.';
 
-  Future<void> _default(BuildContext context, RemoteRole role) async {
+  /// Sets what devices get that join for the first time.
+  static Future<void> chooseDefault(
+    BuildContext context,
+    RemoteAccessView view,
+    RemoteRole role,
+    Future<void> Function(RemoteAccessEdit) onApply,
+  ) async {
     if (role == view.defaultRole) return;
     final full = role == RemoteRole.full;
     final confirmed = await showConsoleConfirmation(
@@ -136,7 +146,9 @@ class RemoteClientAccess extends StatelessWidget {
                       toggle: true,
                       on: role == view.defaultRole,
                       outlined: true,
-                      onPressed: busy ? null : () => _default(context, role),
+                      onPressed: busy
+                          ? null
+                          : () => chooseDefault(context, view, role, onApply),
                     ),
                 ],
               ),
@@ -156,13 +168,16 @@ class RemoteClientAccess extends StatelessWidget {
     }
     return ConsoleSectionColumn(
       children: [
-        ConsoleSelectRow<RemoteRole>(
-          label: fresh,
-          labelWidth: AppDesign.touchTarget * 3 + AppDesign.spaceSm,
-          value: view.defaultRole,
-          options: [for (final role in starting) (role, role.label)],
-          onChanged: busy ? null : (role) => _default(context, role),
-        ),
+        if (newDevices)
+          ConsoleSelectRow<RemoteRole>(
+            label: fresh,
+            labelWidth: AppDesign.touchTarget * 3 + AppDesign.spaceSm,
+            value: view.defaultRole,
+            options: [for (final role in starting) (role, role.label)],
+            onChanged: busy
+                ? null
+                : (role) => chooseDefault(context, view, role, onApply),
+          ),
         ...clients,
       ],
     );
