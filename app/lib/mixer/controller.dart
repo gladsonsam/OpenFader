@@ -844,8 +844,9 @@ class MixerController extends ChangeNotifier {
     return switch (row) {
       StripElement.mute =>
         store.muteOpen(at) &&
-            (main ||
-                store.stripOffers(at, 'mute') &&
+            (main
+                ? store.showMasterMute
+                : store.stripOffers(at, 'mute') &&
                     // A musician has no use for a mute that belongs to the
                     // channel.
                     (!personal || store.surfaceMuteOffered(at))),

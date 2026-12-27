@@ -307,6 +307,7 @@ impl Engine {
             ("mixer_name", drv.mixer_name_changes().is_some()),
             ("stored_lan", drv.lan_capabilities().is_some()),
             ("mixer_check", drv.can_be_checked()),
+            ("main_mute", drv.main_mute_available()),
             ("scene_fade", drv.follows_hands()),
             ("level_fade", drv.follows_hands()),
             ("prepared_shows", !drv.offline_models().is_empty()),

@@ -1721,6 +1721,12 @@ mixin _AppStoreStrips on _AppStoreContext {
   @override
   bool get showMasterSolo => _busId != 'main' || _targetSolo(-1) != null;
 
+  @override
+  bool get showMasterMute =>
+      _busId != 'main' ||
+      engine.mainMuted != null ||
+      (engine.functions?.contains('main_mute') ?? true);
+
   String _busPlace(int index) {
     final key = 'bus/${(index + 1).toString().padLeft(2, '0')}';
     final strip = engine.strips.where((s) => s.key == key).firstOrNull;

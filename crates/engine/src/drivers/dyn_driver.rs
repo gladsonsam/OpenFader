@@ -503,6 +503,10 @@ pub trait DynDriver: Send + Sync {
     async fn get_param(&self, strip: StripId, param: &str) -> anyhow::Result<ParamValue>;
 
     // ---- Levels, mutes and names ----
+    /// Whether Main has a mute of its own.
+    fn main_mute_available(&self) -> bool {
+        true
+    }
     fn main_level_profile(&self) -> Option<openfader_core::local_group::MainLevelProfile> {
         None
     }

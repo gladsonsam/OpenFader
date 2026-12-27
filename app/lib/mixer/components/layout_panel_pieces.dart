@@ -284,7 +284,9 @@ class _PiecesTabState extends State<_PiecesTab> {
                 ButtonAction(kind, channel.key, channel.name),
                 foot: mixerTapeColor(palette, channel),
               ),
-          if (kind == ButtonKind.mute || controller.store.showMasterSolo)
+          if (kind == ButtonKind.mute
+              ? controller.store.showMasterMute
+              : controller.store.showMasterSolo)
             _button(
               ButtonAction(kind, main, controller.master.name),
               foot: palette.bus,

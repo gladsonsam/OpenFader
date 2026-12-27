@@ -55,6 +55,7 @@ impl_dyn_driver!(openfader_proto_soundcraft_ui::SoundcraftUiDriver {
     fn load_inflight(&self) -> usize { 64 }
 
     // ---- Strips and parameter catalogue ----
+    fn main_mute_available(&self) -> bool { false }
     fn scope_restrictions(&self) -> Vec<(&'static str, &'static [StripKind])> {
         openfader_proto_soundcraft_ui::params::scope_restrictions(self.model_facts())
     }

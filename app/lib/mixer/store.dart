@@ -145,6 +145,7 @@ abstract class MixerStore extends ChangeNotifier implements ChannelNameStore {
   double get masterFader;
   bool get masterMuted;
   bool get showMasterSolo;
+  bool get showMasterMute;
   String get masterName;
 
   /// The name of a strip and of the chosen output from the last connection,

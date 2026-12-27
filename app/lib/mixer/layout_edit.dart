@@ -746,7 +746,9 @@ class LayoutEdit {
       StripElement.solo when kind == StripKind.main =>
         store.showMasterSolo ? null : 'This mix has no solo',
       StripElement.solo => _reason(kind, (ch) => store.stripOffers(ch, 'solo')),
-      StripElement.mute when kind != StripKind.main => _reason(
+      StripElement.mute when kind == StripKind.main =>
+        store.showMasterMute ? null : 'This mix has no mute',
+      StripElement.mute => _reason(
         kind,
         (ch) => store.stripOffers(ch, 'mute'),
       ),

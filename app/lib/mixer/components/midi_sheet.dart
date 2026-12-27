@@ -101,7 +101,11 @@ class _MidiSheetState extends State<_MidiSheet> {
             if (_placeName(at) case final name when name.isNotEmpty) name,
           ].join(' · '),
         ),
-      if (_part != MidiPart.solo || controller.store.showMasterSolo)
+      if (switch (_part) {
+        MidiPart.solo => controller.store.showMasterSolo,
+        MidiPart.mute => controller.store.showMasterMute,
+        _ => true,
+      })
         (MidiTarget.main(_part), 'Main'),
     ],
     _Tab.channels => [

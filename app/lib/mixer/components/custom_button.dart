@@ -107,6 +107,11 @@ class _ButtonNow {
         final open =
             !store.controlLocked(at, field) &&
             (ch.master || store.stripOffers(at, field));
+        if (action.kind == ButtonKind.mute &&
+            ch.master &&
+            !store.showMasterMute) {
+          return missing('This mix has no mute');
+        }
         final ready = store.controlReadyNote(at).value;
         if (action.kind == ButtonKind.solo) {
           if (ch.master && !store.showMasterSolo) {
@@ -2214,7 +2219,7 @@ class StripPointOverlay extends StatelessWidget {
   Future<void> _menu(BuildContext anchor) async {
     final kind = await showAnchoredMenu<ButtonKind>(anchor, [
       for (final kind in [
-        ButtonKind.mute,
+        if (!channel.master || controller.store.showMasterMute) ButtonKind.mute,
         if (!channel.master || controller.store.showMasterSolo) ButtonKind.solo,
         if (_action(ButtonKind.level) != null) ButtonKind.level,
       ])
