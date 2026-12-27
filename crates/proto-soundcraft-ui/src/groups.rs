@@ -7,7 +7,7 @@ use crate::wire::Value;
 use crate::SoundcraftUiDriver;
 use anyhow::{anyhow, bail, ensure};
 use openfader_core::params::{ParamDefault, ParamKind, ParamScope, SCOPES_DCAASSIGN};
-use openfader_core::{ParamValue, StripId};
+use openfader_core::{ParamValue, StripId, StripKind};
 use std::collections::HashMap;
 
 const MUTED: &[Family] = &strips::ALL_FAMILIES;
@@ -81,6 +81,21 @@ fn mask(state: &State, key: &str) -> anyhow::Result<u32> {
         }
         Some(_) => bail!("soundcraft-ui: {key} out of range"),
         None => bail!("soundcraft-ui: {key} not reported"),
+    }
+}
+
+pub fn snapshot_applies(kind: StripKind) -> bool {
+    strips::ALL_FAMILIES
+        .iter()
+        .any(|family| family.kind() == kind)
+}
+
+fn membership_bits(facts: &ModelFacts) -> u32 {
+    let groups = u32::from(facts.mute_groups);
+    if groups >= 32 {
+        u32::MAX
+    } else {
+        (1_u32 << groups) - 1
     }
 }
 
@@ -186,9 +201,73 @@ impl SoundcraftUiDriver {
         })
     }
 
+    pub fn snapshot_mute_group_mask(&self, strip: StripId) -> anyhow::Result<u32> {
+        let guard = self.link.read().unwrap();
+        let live = guard
+            .as_ref()
+            .ok_or_else(|| anyhow!("soundcraft-ui: not connected"))?;
+        let state = live.state();
+        let key = strips::key(strip, "mgmask", live.facts)
+            .ok_or_else(|| anyhow!("soundcraft-ui: strip {} does not exist", strip.0))?;
+        let reported = mask(&state, &key)?;
+        ensure!(
+            reported <= membership_bits(live.facts),
+            "soundcraft-ui: {key} mute group mask {reported} out of range"
+        );
+        Ok(reported)
+    }
+
+    pub fn restore_mute_group_mask(
+        &self,
+        strip: StripId,
+        membership: u32,
+        check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync),
+    ) -> anyhow::Result<()> {
+        let guard = self.link.read().unwrap();
+        let live = guard
+            .as_ref()
+            .ok_or_else(|| anyhow!("soundcraft-ui: not connected"))?;
+        let bits = membership_bits(live.facts);
+        ensure!(
+            membership <= bits,
+            "soundcraft-ui: mute group mask {membership} out of range"
+        );
+        let key = strips::key(strip, "mgmask", live.facts)
+            .ok_or_else(|| anyhow!("soundcraft-ui: strip {} does not exist", strip.0))?;
+        let current = {
+            let state = live.state();
+            mask(&state, &key)?
+        };
+        let wanted = (current & !bits) | membership;
+        if wanted == current {
+            return Ok(());
+        }
+        check(&[strip])?;
+        live.write_value(&key, &Value::Number(f64::from(wanted)))?;
+        Ok(())
+    }
+
+    pub fn restore_mute_group_master(
+        &self,
+        group: u8,
+        muted: bool,
+        check: &(dyn Fn() -> anyhow::Result<()> + Send + Sync),
+    ) -> anyhow::Result<()> {
+        self.write_mute_group_checked(group, muted, check)
+    }
+
     /// What was opened by hand on the mixer ends with the group: a new group
     /// closes its members, and the last one that goes leaves them open.
     pub(crate) fn write_mute_group(&self, group: u8, on: bool) -> anyhow::Result<()> {
+        self.write_mute_group_checked(group, on, &|| -> anyhow::Result<()> { Ok(()) })
+    }
+
+    fn write_mute_group_checked(
+        &self,
+        group: u8,
+        on: bool,
+        check: &(dyn Fn() -> anyhow::Result<()> + Send + Sync),
+    ) -> anyhow::Result<()> {
         self.with_groups(group, |live| {
             let state = live.state();
             let bit = 1 << group;
@@ -213,8 +292,10 @@ impl SoundcraftUiDriver {
                 closed.extend(key(strip, "mute").filter(|key| !on && opened(key)));
             }
             drop(state);
+            check()?;
             live.write_value(ACTIVE, &Value::Number(active.into()))?;
             for key in closed.iter().rev() {
+                check()?;
                 live.write_value(key, &Value::Number(0.0))?;
             }
             for key in &closed {

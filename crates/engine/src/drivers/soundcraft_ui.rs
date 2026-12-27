@@ -126,6 +126,19 @@ impl_dyn_driver!(openfader_proto_soundcraft_ui::SoundcraftUiDriver {
             refresh_members: &[],
         }
     }
+    fn mute_group_snapshot_supported(&self) -> bool { true }
+    fn mute_group_snapshot_applies(&self, kind: StripKind) -> bool {
+        openfader_proto_soundcraft_ui::groups::snapshot_applies(kind)
+    }
+    async fn snapshot_mute_group_mask(&self, strip: StripId) -> anyhow::Result<u32> {
+        openfader_proto_soundcraft_ui::SoundcraftUiDriver::snapshot_mute_group_mask(self, strip)
+    }
+    async fn restore_mute_group_mask(&self, strip: StripId, mask: u32, check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync)) -> anyhow::Result<()> {
+        openfader_proto_soundcraft_ui::SoundcraftUiDriver::restore_mute_group_mask(self, strip, mask, check)
+    }
+    async fn restore_mute_group_master(&self, group: u8, muted: bool, check: &(dyn Fn() -> anyhow::Result<()> + Send + Sync)) -> anyhow::Result<()> {
+        openfader_proto_soundcraft_ui::SoundcraftUiDriver::restore_mute_group_master(self, group, muted, check)
+    }
 
     // ---- Solo and meters ----
     fn essentials_extra_ids(&self, _kind: StripKind) -> &'static [&'static str] { &["solo"] }
