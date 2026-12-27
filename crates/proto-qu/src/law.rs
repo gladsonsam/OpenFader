@@ -46,8 +46,8 @@ pub fn db_to_position(db: f32) -> anyhow::Result<f32> {
     if !db.is_finite() {
         return Ok(if db.is_sign_negative() { 0.0 } else { 1.0 });
     }
-    if db <= -60.0 {
-        return Ok(1.0 / 127.0);
+    if db < FADER_POINTS[0].1 {
+        return Ok(0.0);
     }
     if db >= 10.0 {
         return Ok(1.0);

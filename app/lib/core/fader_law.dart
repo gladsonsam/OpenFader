@@ -269,8 +269,7 @@ double _quToDb(double f) {
 }
 
 double _quFromDb(double db) {
-  if (!db.isFinite) return 0;
-  if (db <= -60) return 1 / 127;
+  if (db.isNaN || db < _quDb.first) return 0;
   if (db >= topDb) return 1;
   for (var i = 1; i < _quDb.length; i++) {
     if (db <= _quDb[i]) {
@@ -288,7 +287,8 @@ const FaderLaw quLaw = FaderLaw(
   label: 'Allen & Heath Qu',
   toDb: _quToDb,
   fromDb: _quFromDb,
-  floorDb: -60,
+  // Off, one step below the lowest level.
+  floorDb: -61,
   topDb: topDb,
 );
 
