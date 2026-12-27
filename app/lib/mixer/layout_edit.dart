@@ -687,7 +687,8 @@ class LayoutEdit {
   }
 
   Iterable<int> _channelsOf(StripKind kind) {
-    if (kind == StripKind.main) return [?_mixer.masterIdentityChannel];
+    // -1 stands for a main output that has no strip.
+    if (kind == StripKind.main) return [_mixer.masterIdentityChannel ?? -1];
     return [
       for (final strip in _mixer.store.engine.strips)
         if (strip.key != 'main' &&
@@ -762,7 +763,7 @@ class LayoutEdit {
         ? _mixer.hasProcessor(_mixer.master, tab)
         : store.stripHasProcessor(ch, tab);
     return switch (part) {
-      StripPreview.gain => store.stripOffers(ch, 'gain'),
+      StripPreview.gain => ch >= 0 && store.stripOffers(ch, 'gain'),
       StripPreview.eq => processor(ChannelTab.eq),
       StripPreview.gate => processor(ChannelTab.gate),
       StripPreview.comp => processor(ChannelTab.comp),
