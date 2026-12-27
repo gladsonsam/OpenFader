@@ -1,6 +1,6 @@
 //! Meter levels of the Yamaha mixers. The mixer sends one line per pickoff
 //! and channel group; the last line of each path is kept and read when asked.
-use crate::models::{self, ModelFacts};
+use crate::models::{self, MeterScale, ModelFacts};
 use crate::strips::{self, Family};
 use crate::YamahaDriver;
 use openfader_core::{strip_key, MeterFrame, OutputMeterFrame, OutputMeterSnapshot, StripFamily};
@@ -40,6 +40,10 @@ pub(crate) struct MeterPath {
     address: &'static str,
 }
 
+fn shares_st(facts: &ModelFacts) -> bool {
+    facts.mono_path == "St" && facts.mono > 0
+}
+
 impl Part {
     fn count(self, facts: &ModelFacts) -> usize {
         usize::from(match self {
@@ -48,24 +52,28 @@ impl Part {
             Part::FxRtnCh => facts.fx_returns,
             Part::Mix => facts.mono_mixes + 2 * facts.stereo_mixes,
             Part::Mtrx => facts.matrices,
+            Part::St if shares_st(facts) => {
+                facts.main_positions + facts.mono_positions
+            }
             Part::St => facts.main_positions,
+            Part::Mono if shares_st(facts) => 0,
             Part::Mono => facts.mono,
         })
     }
 
-    fn from_family(family: Family) -> Option<Self> {
+    fn from_family(family: Family, facts: &ModelFacts) -> Option<Self> {
         match family {
             Family::Ch => Some(Part::InCh),
             Family::St => Some(Part::StInCh),
             Family::FxRet => Some(Part::FxRtnCh),
             Family::Bus => Some(Part::Mix),
-            Family::Mtx => Some(Part::Mtrx),
+            Family::Mtrx => Some(Part::Mtrx),
+            Family::Sub if shares_st(facts) => Some(Part::St),
             Family::Sub => Some(Part::Mono),
             Family::FxSnd | Family::Dca => None,
         }
     }
 }
-
 const PARTS: [Part; 7] = [
     Part::InCh,
     Part::StInCh,
@@ -293,7 +301,7 @@ impl Meters {
             let Some(byte) = hex_byte(value) else {
                 return true;
             };
-            if byte > 127 {
+            if !accepts(facts.meter_scale, byte) {
                 return true;
             }
             values.push(byte);
@@ -325,7 +333,7 @@ impl Meters {
         }
         let mut levels = Vec::with_capacity(strips::strip_count(facts));
         for family in strips::ALL_FAMILIES {
-            let part = Part::from_family(family);
+            let part = Part::from_family(family, facts);
             let pickoff = part.and_then(|part| {
                 if available(part, Pickoff::PreFader, facts) {
                     Some(Pickoff::PreFader)
@@ -339,7 +347,7 @@ impl Meters {
                 let raw = pickoff.and_then(|pickoff| {
                     strip_raw(&inner, facts, family, index, pickoff)
                 });
-                levels.push(raw.map_or(0.0, amplitude));
+                levels.push(raw.map_or(0.0, |byte| amplitude(byte, facts.meter_scale)));
             }
         }
         MeterFrame { levels }
@@ -350,7 +358,7 @@ impl Meters {
         inner.latest.filter(|at| at.elapsed() <= STALE)?;
         let mut out = Vec::with_capacity(strips::strip_count(facts));
         for family in strips::ALL_FAMILIES {
-            let part = Part::from_family(family);
+            let part = Part::from_family(family, facts);
             let before_pickoff = match part {
                 Some(Part::FxRtnCh) | None => Pickoff::PreFader,
                 Some(_) => Pickoff::Input,
@@ -369,8 +377,10 @@ impl Meters {
                     None
                 };
                 out.push(Tap {
-                    before: before.map_or(0.0, amplitude),
-                    after: after.map_or(0.0, amplitude),
+                    before: before
+                        .map_or(0.0, |byte| amplitude(byte, facts.meter_scale)),
+                    after: after
+                        .map_or(0.0, |byte| amplitude(byte, facts.meter_scale)),
                 });
             }
         }
@@ -392,13 +402,13 @@ impl Meters {
             facts,
             Part::St,
             Pickoff::PostOn,
-            0..Part::St.count(facts),
+            0..usize::from(facts.main_positions),
         ) {
             frames.push(frame("main".to_string(), levels));
         }
         for family in [Family::Bus, Family::Sub, Family::FxRet, Family::Mtx] {
             for index in 0..family.count(facts) {
-                let Some(part) = Part::from_family(family) else {
+                let Some(part) = Part::from_family(family, facts) else {
                     continue;
                 };
                 let Some(positions) = strips::positions_of(family, index, facts) else {
@@ -429,7 +439,7 @@ impl Meters {
         (0..count)
             .map(|index| {
                 let level = strip_raw(&inner, facts, Family::FxRet, index, Pickoff::PostOn)
-                    .map(amplitude);
+                    .map(|byte| amplitude(byte, facts.meter_scale));
                 (index as u8 + 1, level)
             })
             .collect()
@@ -441,12 +451,59 @@ fn fresh(inner: &Inner, path: MeterPath) -> Option<&Reading> {
     (reading.at.elapsed() <= STALE).then_some(reading)
 }
 
-fn amplitude(byte: u8) -> f32 {
-    let db = if byte >= 127 {
-        0.0
-    } else {
-        f32::from(byte) - 126.0
-    };
+fn accepts(scale: MeterScale, byte: u8) -> bool {
+    match scale {
+        MeterScale::Standard => byte <= 127,
+        MeterScale::Wide => true,
+    }
+}
+
+const WIDE_POINTS: [(u8, f32); 13] = [
+    (0, -190.0),
+    (4, -130.0),
+    (5, -120.0),
+    (7, -100.0),
+    (8, -95.0),
+    (11, -80.0),
+    (21, -60.0),
+    (36, -45.0),
+    (66, -30.0),
+    (231, 3.0),
+    (237, 6.0),
+    (243, 12.0),
+    (254, 34.0),
+];
+
+fn meter_db(byte: u8, scale: MeterScale) -> f32 {
+    match scale {
+        MeterScale::Standard => {
+            if byte >= 127 {
+                0.0
+            } else {
+                f32::from(byte) - 126.0
+            }
+        }
+        MeterScale::Wide => {
+            if byte == 255 {
+                return 34.0;
+            }
+            if byte <= WIDE_POINTS[0].0 {
+                return WIDE_POINTS[0].1;
+            }
+            for pair in WIDE_POINTS.windows(2) {
+                let (a, b) = (pair[0], pair[1]);
+                if byte <= b.0 {
+                    let span = f32::from(b.0 - a.0);
+                    return a.1 + (b.1 - a.1) * f32::from(byte - a.0) / span;
+                }
+            }
+            WIDE_POINTS[WIDE_POINTS.len() - 1].1
+        }
+    }
+}
+
+fn amplitude(byte: u8, scale: MeterScale) -> f32 {
+    let db = meter_db(byte, scale);
     10.0_f32.powf(db.min(0.0) / 20.0)
 }
 
@@ -457,7 +514,7 @@ fn strip_raw(
     index: usize,
     pickoff: Pickoff,
 ) -> Option<u8> {
-    let part = Part::from_family(family)?;
+    let part = Part::from_family(family, facts)?;
     let reading = fresh(inner, MeterPath::new(part, pickoff, facts))?;
     let positions = strips::positions_of(family, index, facts)?;
     positions
@@ -474,8 +531,9 @@ fn part_levels(
     positions: impl Iterator<Item = usize>,
 ) -> Option<Vec<f32>> {
     let reading = fresh(inner, MeterPath::new(part, pickoff, facts))?;
+    let scale = facts.meter_scale;
     positions
-        .map(|x| reading.values.get(x).copied().map(amplitude))
+        .map(|x| reading.values.get(x).copied().map(|byte| amplitude(byte, scale)))
         .collect()
 }
 
@@ -500,7 +558,7 @@ pub(crate) fn metered_strips(family: &StripFamily, facts: &ModelFacts) -> usize 
     let part = strips::ALL_FAMILIES
         .into_iter()
         .find(|known| known.key() == family.key)
-        .and_then(Part::from_family);
+        .and_then(|family| Part::from_family(family, facts));
     let metered = part.is_some_and(|part| {
         PICKOFFS
             .iter()
@@ -529,7 +587,7 @@ fn output_targets(facts: &ModelFacts) -> Vec<String> {
         out.push("main".to_string());
     }
     for family in [Family::Bus, Family::Sub, Family::FxRet, Family::Mtx] {
-        let Some(part) = Part::from_family(family) else {
+        let Some(part) = Part::from_family(family, facts) else {
             continue;
         };
         if !available(part, Pickoff::PostOn, facts) {
