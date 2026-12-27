@@ -394,6 +394,23 @@ impl MixerDriver for SoundcraftUiDriver {
     fn dynamics_meter_channels(&self) -> Option<Vec<u16>> {
         Some(self.compressor_channels())
     }
+
+    fn native_library(&self) -> Option<serde_json::Value> {
+        Some(self.library_inventory())
+    }
+
+    async fn native_library_action(
+        &self,
+        action: &serde_json::Value,
+        expected: &serde_json::Value,
+        check: openfader_core::native_library::Check<'_>,
+    ) -> anyhow::Result<serde_json::Value> {
+        self.library_action(action, expected, check).await
+    }
+
+    fn native_snapshots(&self) -> Option<openfader_core::NativeSnapshots> {
+        Some(self.library_snapshots())
+    }
 }
 
 impl SoundcraftUiDriver {

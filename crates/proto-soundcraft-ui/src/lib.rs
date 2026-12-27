@@ -5,6 +5,7 @@ pub mod eq;
 pub mod groups;
 pub mod input;
 pub mod law;
+pub mod library;
 pub mod meters;
 pub mod models;
 pub mod outputs;

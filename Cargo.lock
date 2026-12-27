@@ -1728,6 +1728,7 @@ dependencies = [
  "futures",
  "openfader-core",
  "openfader-transport",
+ "serde_json",
  "tokio",
  "tokio-tungstenite 0.30.0",
 ]

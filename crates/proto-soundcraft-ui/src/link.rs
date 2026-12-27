@@ -1,4 +1,5 @@
 //! WebSocket link, state store, keep-alive, end detection and identification.
+use crate::library::{self, Library};
 use crate::meters::{Levels, Meters};
 use crate::models::{self, ModelFacts};
 use crate::params;
@@ -66,6 +67,7 @@ pub(crate) struct Live {
     hold: Arc<AtomicBool>,
     state_changed: Arc<Mutex<Option<Instant>>>,
     ready: Arc<AtomicBool>,
+    pub(crate) library: Arc<Mutex<Library>>,
     pub(crate) meters: Arc<Meters>,
 }
 
@@ -92,6 +94,7 @@ impl Live {
         let last_received = Arc::new(Mutex::new(now));
         let state_changed = Arc::new(Mutex::new(None));
         let meters = Arc::new(Meters::new());
+        let library = Arc::new(Mutex::new(Library::default()));
         let ended = Arc::new(AtomicBool::new(false));
         let ready = Arc::new(AtomicBool::new(false));
         let (out_tx, out_rx) = mpsc::channel(WAITING_CHANGES);
@@ -118,6 +121,7 @@ impl Live {
             writer.clone(),
             updates,
             ready.clone(),
+            library.clone(),
             meters.clone(),
             stats.clone(),
             stop_tx.clone(),
@@ -144,6 +148,7 @@ impl Live {
             hold,
             state_changed,
             ready,
+            library,
             meters,
         };
         let facts = live.wait_ready().await?;
@@ -151,6 +156,10 @@ impl Live {
             .text("firmware")
             .unwrap_or_default();
         live.ready.store(true, Ordering::Release);
+        let request = library::request(&live.state());
+        if let Some(request) = request {
+            live.send_command(&request)?;
+        }
         live.facts = facts;
         live.info = MixerInfo {
             name: models::display_name(facts.name),
@@ -265,6 +274,10 @@ impl Live {
             .map_err(|_| anyhow!("soundcraft-ui: the mixer takes no more changes now"))
     }
 
+    pub(crate) fn writes_held(&self) -> bool {
+        self.hold.load(Ordering::Acquire)
+    }
+
     pub(crate) fn ended(&self) -> bool {
         self.ended.load(Ordering::Acquire)
     }
@@ -343,6 +356,7 @@ async fn reader_task(
     writer: Arc<Mutex<Option<mpsc::Sender<Outbound>>>>,
     updates: broadcast::Sender<ParamUpdate>,
     ready: Arc<AtomicBool>,
+    library: Arc<Mutex<Library>>,
     meters: Arc<Meters>,
     stats: Arc<Stats>,
     stop: watch::Sender<bool>,
@@ -381,6 +395,7 @@ async fn reader_task(
                         }
                         continue;
                     }
+                    let read_again = library.lock().unwrap().receive(line);
                     match wire::parse_line(line) {
                         Line::State { key, value } => {
                             let news = ready.load(Ordering::Acquire).then_some(&updates);
@@ -389,6 +404,13 @@ async fn reader_task(
                         Line::Other => {}
                         Line::Invalid => {
                             stats.parse_errors.fetch_add(1, Ordering::Relaxed);
+                        }
+                    }
+                    if read_again && ready.load(Ordering::Acquire) {
+                        let request = library::request(&store.lock().unwrap());
+                        let sender = writer.lock().unwrap().as_ref().cloned();
+                        if let (Some(request), Some(sender)) = (request, sender) {
+                            let _ = sender.try_send(Outbound::Command(request));
                         }
                     }
                 }
