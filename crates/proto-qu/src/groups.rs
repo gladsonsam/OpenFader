@@ -1,0 +1,154 @@
+//! DCA and mute group assignments and mute group masters.
+
+use crate::models::ModelFacts;
+use crate::params::{self, row, Codec, Row, Vx, Wire};
+use crate::strips::{self, Family};
+use crate::QuDriver;
+use anyhow::{anyhow, bail, ensure};
+use openfader_core::{ParamValue, StripId};
+
+const ASSIGN_FAMILIES: &[Family] = &[
+    Family::Ch,
+    Family::St,
+    Family::FxSnd,
+    Family::FxRet,
+    Family::Bus,
+    Family::Grp,
+];
+
+const fn dca(id: &'static str, group: u8) -> Row {
+    row(
+        id,
+        Wire::Nrpn {
+            id: 0x40,
+            vx: Vx::Group(group),
+        },
+        Codec::Switch,
+        ASSIGN_FAMILIES,
+    )
+}
+
+const fn mute_group(id: &'static str, group: u8) -> Row {
+    row(
+        id,
+        Wire::Nrpn {
+            id: 0x5C,
+            vx: Vx::Group(group),
+        },
+        Codec::Switch,
+        ASSIGN_FAMILIES,
+    )
+    .internal()
+}
+
+pub static ROWS: &[Row] = &[
+    dca("dca1_assign", 0),
+    dca("dca2_assign", 1),
+    dca("dca3_assign", 2),
+    dca("dca4_assign", 3),
+    mute_group("_mg1", 0),
+    mute_group("_mg2", 1),
+    mute_group("_mg3", 2),
+    mute_group("_mg4", 3),
+];
+
+fn check_group(group: u8, facts: &ModelFacts) -> anyhow::Result<()> {
+    ensure!(
+        u16::from(group) < facts.mute_groups,
+        "qu: mute group {group} out of range"
+    );
+    Ok(())
+}
+
+fn boolean(value: ParamValue) -> anyhow::Result<bool> {
+    match value {
+        ParamValue::Bool(on) => Ok(on),
+        _ => bail!("qu: expected a switch"),
+    }
+}
+
+impl QuDriver {
+    pub(crate) fn mute_group_read(&self, group: u8) -> anyhow::Result<bool> {
+        let guard = self.link.read().unwrap();
+        let live = guard
+            .as_ref()
+            .ok_or_else(|| anyhow!("qu: not connected"))?;
+        check_group(group, live.facts)?;
+        let state = live.state();
+        state
+            .mutes
+            .get(&(strips::MUTE_GROUP_CH + group))
+            .copied()
+            .ok_or_else(|| anyhow!("qu: mute group {} not reported", group + 1))
+    }
+
+    pub(crate) fn mute_group_write(&self, group: u8, muted: bool) -> anyhow::Result<()> {
+        let guard = self.link.read().unwrap();
+        let live = guard
+            .as_ref()
+            .ok_or_else(|| anyhow!("qu: not connected"))?;
+        check_group(group, live.facts)?;
+        params::write_mute(
+            live,
+            &self.updates,
+            strips::MUTE_GROUP_CH + group,
+            muted,
+            Some((StripId(u16::from(group)), "_mute_group")),
+        )
+    }
+
+    pub(crate) fn mute_group_name_read(&self, group: u8) -> anyhow::Result<String> {
+        let guard = self.link.read().unwrap();
+        let live = guard
+            .as_ref()
+            .ok_or_else(|| anyhow!("qu: not connected"))?;
+        check_group(group, live.facts)?;
+        let state = live.state();
+        state
+            .names
+            .get(&(strips::MUTE_GROUP_CH + group))
+            .cloned()
+            .ok_or_else(|| anyhow!("qu: name of mute group {} not reported", group + 1))
+    }
+
+    pub(crate) fn mute_group_assign_read(
+        &self,
+        ch: StripId,
+        group: u8,
+    ) -> anyhow::Result<bool> {
+        let guard = self.link.read().unwrap();
+        let live = guard
+            .as_ref()
+            .ok_or_else(|| anyhow!("qu: not connected"))?;
+        let facts = live.facts;
+        check_group(group, facts)?;
+        let id = format!("_mg{}", group + 1);
+        let (row, wire_ch) = params::lookup(&id, ch, facts)?;
+        let state = live.state();
+        boolean(params::read_row(row, wire_ch, &state)?)
+    }
+
+    pub(crate) fn mute_group_assign_write(
+        &self,
+        ch: StripId,
+        group: u8,
+        member: bool,
+    ) -> anyhow::Result<()> {
+        let guard = self.link.read().unwrap();
+        let live = guard
+            .as_ref()
+            .ok_or_else(|| anyhow!("qu: not connected"))?;
+        let facts = live.facts;
+        check_group(group, facts)?;
+        let id = format!("_mg{}", group + 1);
+        let (row, wire_ch) = params::lookup(&id, ch, facts)?;
+        params::write_row(
+            row,
+            wire_ch,
+            &ParamValue::Bool(member),
+            live,
+            &self.updates,
+            Some((ch, row.id)),
+        )
+    }
+}
