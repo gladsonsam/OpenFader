@@ -152,6 +152,8 @@ abstract class ChannelStore extends ChangeNotifier
   void setSpectrumPosition(SpectrumSelection current, String position,
       {required Object owner}) {}
   bool get hasDynamicsMeters => false;
+  /// Whether the mixer measures its gates too.
+  bool get hasGateMeters => true;
   String? get dynamicsMetersUnavailableReason => null;
   ValueListenable<ChannelDynamicsMetersVm?> get dynamicsMeters =>
       const AlwaysStoppedAnimation<ChannelDynamicsMetersVm?>(null);

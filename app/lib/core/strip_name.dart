@@ -21,7 +21,8 @@ String? stripPlace(Map family, int offset) {
   final label = '${family['label'] ?? ''}'.trim();
   if (family['count'] == 1 && label.isNotEmpty) return label;
   final prefix = '${family['name_prefix'] ?? ''}'.trim();
-  final word = family['kind'] == 'bus'
+  // Several mixers number their buses as mixes.
+  final word = family['kind'] == 'bus' && (prefix.isEmpty || prefix == 'Mix')
       ? 'Bus'
       : prefix.isEmpty
       ? label.replaceFirst(_range, '')

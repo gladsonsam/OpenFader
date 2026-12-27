@@ -925,7 +925,14 @@ mixin _AppStoreChannel on _AppStoreContext {
     }
     var hpfOn = false;
     var hpfF = 80.0;
-    if (mixerProviderPolicy(engine.driver).hpfInResponse && applies('hpf_on')) {
+    if (mixerProviderPolicy(engine.driver).hpfInResponse &&
+        !applies('hpf_on') && applies('hpf_freq')) {
+      final f = number('hpf_freq');
+      if (f == null || f <= 0) return null;
+      hpfOn = _cutsLows(f);
+      hpfF = f;
+    } else if (mixerProviderPolicy(engine.driver).hpfInResponse &&
+        applies('hpf_on')) {
       final enabled = value('hpf_on');
       if (enabled is! bool) return null;
       hpfOn = enabled;
@@ -943,12 +950,28 @@ mixin _AppStoreChannel on _AppStoreContext {
         bands: bands);
   }
 
+  /// Whether a low cut without a switch works. It is off at its lowest.
+  bool _cutsLows(double? frequency) {
+    final low = parameterRange(engine.parameterMetadata['hpf_freq'])?.first;
+    return frequency != null && low != null && frequency > low * 1.005;
+  }
+
+  /// Whether a high cut without a switch works. It is off at its highest.
+  bool get _cutsHighs {
+    const leaf = 'provider:hcf_freq';
+    if (!_leafApplies(leaf)) return false;
+    final frequency = paramNum(leaf);
+    final high = parameterRange(paramMetadata(leaf))?.last;
+    return frequency != null && high != null && frequency < high * .995;
+  }
+
   int? _eqPresentationType(int band) {
     final native = paramNum('eq${band}_type')?.toInt();
     return mixerProviderPolicy(engine.driver).eqPresentationType(native);
   }
 
   List<ParameterChoice> _eqTypeChoices(int band) {
+    if (!paramApplies('eq${band}_type')) return const [];
     final choices = parameterChoices(paramMetadata('eq${band}_type'));
     if (choices.isNotEmpty &&
         mixerProviderPolicy(engine.driver).useNativeEqChoices) {
@@ -980,6 +1003,8 @@ mixin _AppStoreChannel on _AppStoreContext {
     final notes = [
       if (_leafApplies('provider:filter_model'))
         'EQ curve excludes input filters.',
+      if (!_leafApplies('provider:hcf_on') && _cutsHighs)
+        'The EQ curve leaves out the high cut.',
       if (List.generate(_eqBandCount, (i) => _eqPresentationType(i + 1)).any(
           (type) =>
               EqFilterShape.fromValue(type)?.hasResponseModel(
@@ -1009,7 +1034,9 @@ mixin _AppStoreChannel on _AppStoreContext {
         on: paramBool('eq_on') ?? false,
         hpfF: paramNum('hpf_freq') ?? 80,
         hpfRange: _editableRange('hpf_freq'),
-        hpfOn: paramBool('hpf_on') ?? false,
+        hpfOn: paramApplies('hpf_on') || !paramApplies('hpf_freq')
+            ? paramBool('hpf_on') ?? false
+            : _cutsLows(paramNum('hpf_freq')),
         hpfSlope:
             mixerProviderPolicy(engine.driver).hpfSlope(paramNum('hpf_slope')),
         hpfInResponse: mixerProviderPolicy(engine.driver).hpfInResponse,

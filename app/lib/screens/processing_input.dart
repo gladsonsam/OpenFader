@@ -733,6 +733,20 @@ class _InputTab extends StatelessWidget {
     final keys = <Widget>[
       if (hasPhantom) phantomKey(context),
       if (store.paramApplies('polarity')) polarityKey,
+      if (store.paramApplies('provider:hiz'))
+        ConsoleKey(
+          label: 'Hi-Z',
+          expand: true,
+          height: barHeight,
+          horizontalPadding: 0,
+          toggle: true,
+          on: store.paramBool('provider:hiz') == true,
+          semanticLabel: 'Instrument input',
+          onPressed: store.supports('provider:hiz')
+              ? () => store.cmdParam(
+                  'provider:hiz', store.paramBool('provider:hiz') != true)
+              : null,
+        ),
     ];
     final matching =
         preampScope != null &&

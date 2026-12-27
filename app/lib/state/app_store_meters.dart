@@ -786,6 +786,8 @@ mixin _AppStoreMeters on _AppStoreContext {
 
   @override
   bool get hasDynamicsMeters => engine.dynamicsMetersSupported;
+  @override
+  bool get hasGateMeters => mixerProviderPolicy(engine.driver).gateMeters;
 
   @override
   String? get dynamicsMetersUnavailableReason {

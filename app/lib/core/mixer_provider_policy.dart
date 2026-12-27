@@ -110,6 +110,8 @@ abstract class MixerProviderPolicy {
   bool get shelfUsesQ => true;
   bool get hpfInResponse => true;
   bool get useNativeEqChoices => true;
+  /// Whether the mixer measures its gates. Without it there are no meters.
+  bool get gateMeters => true;
   String parameterLeaf(String leaf) => leaf;
   String? get eqBandCountLeaf => null;
   bool isProviderDspRange(String leaf) => false;
@@ -652,6 +654,26 @@ class WingProviderPolicy extends MixerProviderPolicy {
 
 class SoundcraftUiProviderPolicy extends MixerProviderPolicy {
   const SoundcraftUiProviderPolicy();
+  @override
+  bool get gateMeters => false;
+  @override
+  bool isDspField(String leaf) =>
+      RegExp(r'^soundcraft-ui:(lpf_|deesser_)').hasMatch(leaf);
+  @override
+  bool isProviderDspRange(String leaf) => const [
+        'soundcraft-ui:lpf_freq',
+        'soundcraft-ui:deesser_freq',
+        'soundcraft-ui:deesser_thr',
+        'soundcraft-ui:deesser_ratio',
+      ].contains(leaf);
+  @override
+  String parameterLeaf(String leaf) => leaf.startsWith('provider:')
+      ? 'soundcraft-ui:${switch (leaf.substring('provider:'.length)) {
+          'hcf_freq' => 'lpf_freq',
+          'hcf_slope' => 'lpf_slope',
+          final own => own,
+        }}'
+      : leaf;
   // Input EQ bands b1..b4 are bells and carry no filter type.
   @override
   int? eqPresentationType(int? native) => EqFilterShape.bell.value;

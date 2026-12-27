@@ -615,6 +615,7 @@ class _EqTabState extends State<_EqTab> {
     final eq = _eq;
     final color = ConsolePalette.of(context).bandColor(0);
     final range = eq.hpfRange;
+    final off = !store.paramApplies('hpf_on') && !eq.hpfOn;
     final bypass = store.inputStageContext('hpf_on');
     final frequency = store.inputStageContext('hpf_freq');
     void setHpf(double v) {
@@ -642,8 +643,9 @@ class _EqTabState extends State<_EqTab> {
           name: 'Frequency',
           inline: _sideways,
           label: 'Low cut frequency',
-          text: _hz(eq.hpfF),
-          unit: _hzUnit(eq.hpfF),
+          // Without a switch it is off at its lowest.
+          text: off ? 'Off' : _hz(eq.hpfF),
+          unit: off ? '' : _hzUnit(eq.hpfF),
           spoken: (v) => '${_hz(v)} ${_hzUnit(v)}',
           value: eq.hpfF,
           min: range?.first ?? 0,
@@ -917,7 +919,8 @@ class _EqTabState extends State<_EqTab> {
     final store = widget.store;
     final eq = _eq = store.eq;
     final wide = MediaQuery.sizeOf(context).width >= AppDesign.phoneBreakpoint;
-    final hasHpf = store.paramApplies('hpf_on');
+    final hasHpf =
+        store.paramApplies('hpf_on') || store.paramApplies('hpf_freq');
     final selected =
         eq.bands.where((b) => b.band == eq.selectedBand).firstOrNull ??
             eq.bands.firstOrNull;
@@ -942,7 +945,7 @@ class _EqTabState extends State<_EqTab> {
                       fallback: '–',
                       onChanged: (value) =>
                           store.cmdParam('hpf_slope', value)),
-            if (store.paramApplies('provider:hcf_on')) ...[
+            if (store.paramApplies('provider:hcf_freq')) ...[
               _InputPreampControl(
                   headed: false,
                   store: store,
@@ -950,7 +953,9 @@ class _EqTabState extends State<_EqTab> {
                   label: 'High cut',
                   section: 'Input filters',
                   onFocus: onFocus,
-                  trailing: onButton('provider:hcf_on', 'High cut')),
+                  trailing: store.paramApplies('provider:hcf_on')
+                      ? onButton('provider:hcf_on', 'High cut')
+                      : null),
               _ParameterChoices(
                   store: store,
                   leaf: 'provider:hcf_slope',
@@ -987,6 +992,21 @@ class _EqTabState extends State<_EqTab> {
                           onFocus: onFocus),
             ],
     ];
+    List<Widget> deesser(ValueChanged<ChannelFocus> onFocus) => [
+            for (final (leaf, label) in const [
+              ('provider:deesser_freq', 'Frequency'),
+              ('provider:deesser_thr', 'Threshold'),
+              ('provider:deesser_ratio', 'Ratio'),
+            ])
+              if (store.paramApplies(leaf))
+                _InputPreampControl(
+                    headed: false,
+                    store: store,
+                    leaf: leaf,
+                    label: label,
+                    section: 'De-esser',
+                    onFocus: onFocus),
+    ];
     final analyzer = ListenableBuilder(
         listenable: Listenable.merge([store.spectrum, store.audioSpectrum]),
         builder: (context, _) => _analyzerMenu(context));
@@ -1009,6 +1029,7 @@ class _EqTabState extends State<_EqTab> {
             for (final (label, icon, parts, leaf) in [
               ('Filters', Icons.show_chart, filters, null),
               ('Tool filter', Icons.tune, tool, 'provider:filter_on'),
+              ('De-esser', Icons.graphic_eq, deesser, 'provider:deesser_on'),
             ])
               if (parts(widget.onFocus).isNotEmpty)
                 ConsoleMoreAction(

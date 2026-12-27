@@ -252,6 +252,7 @@ class _DynTab extends StatelessWidget {
                     ratioLimit: limit is num ? limit : null,
                     releaseControls: releaseControls,
                     measured: store.hasDynamicsMeters,
+                    metered: !gate || store.hasGateMeters,
                     level: store.hasDynamicsMeters
                         ? (gate ? meters?.gateIn : meters?.compIn)
                         : store.levelDb.value,
@@ -734,7 +735,9 @@ class _ParameterChoices extends StatelessWidget {
 class _DynamicsGeometry {
   final Size size;
   final bool compact;
-  const _DynamicsGeometry(this.size, this.compact);
+  /// Whether the mixer measures this processor.
+  final bool metered;
+  const _DynamicsGeometry(this.size, this.compact, this.metered);
   double get handleRadius => graphNodeBaseRadius(compact: compact);
   double get labelWidth => compact ? 24 : 32;
   double get meterWidth => compact ? 24 : 32;
@@ -744,7 +747,7 @@ class _DynamicsGeometry {
   double get bottomPad => handleRadius + AppDesign.spaceXl;
   double get gutter =>
       handleRadius + AppDesign.spaceXs + labelWidth + AppDesign.spaceSm;
-  double get metersWidth => meterWidth * 3 + meterGap * 2;
+  double get metersWidth => metered ? meterWidth * 3 + meterGap * 2 : 0;
   double get width => math.max(
       1, size.width - left - gutter - metersWidth - AppDesign.spaceMd);
 
@@ -752,7 +755,7 @@ class _DynamicsGeometry {
   /// meters.
   bool get hasPlot => width >= AppDesign.touchTarget * 1.5;
   double get height => math.max(1, size.height - top - bottomPad);
-  double x(double db) => left + (db + 80) / 80 * width;
+  double x(double db) => left + (db.clamp(-80, 0) + 80) / 80 * width;
   double y(double db) => top - db.clamp(-80, 0) / 80 * height;
   double get scaleX => left + width + handleRadius + AppDesign.spaceXs + labelWidth / 2;
   double get labelY => top + height + handleRadius + AppDesign.spaceSm + AppDesign.spaceXs;
@@ -810,6 +813,7 @@ class _DynamicsGraph extends StatefulWidget {
   final Map<String, ParameterGrid?> releaseControls;
   final double? level, output, reduction;
   final bool measured;
+  final bool metered;
   final bool compact;
   final bool Function(String) enabled;
   final ValueChanged<String> onFocus;
@@ -824,6 +828,7 @@ class _DynamicsGraph extends StatefulWidget {
       required this.level,
       this.output,
       this.measured = false,
+      this.metered = true,
       required this.reduction,
       required this.compact,
       required this.enabled,
@@ -902,7 +907,7 @@ class _DynamicsGraphState extends State<_DynamicsGraph> {
   @override
   Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
         final size = box.biggest;
-        final geom = _DynamicsGeometry(size, widget.compact);
+        final geom = _DynamicsGeometry(size, widget.compact, widget.metered);
         final preview = _preview;
         final shown = preview == null
             ? widget.dyn
@@ -926,6 +931,7 @@ class _DynamicsGraphState extends State<_DynamicsGraph> {
                           widget.output,
                           widget.measured,
                           widget.compact,
+                          widget.metered,
                           ConsolePalette.of(context).display,
                           _held,
                           _focused)))),
@@ -1040,15 +1046,16 @@ class _DynamicsPainter extends CustomPainter {
   final ConsolePalette palette;
   final ChannelDynVm dyn;
   final double? level, reduction, output;
-  final bool measured, compact;
+  final bool measured, compact, metered;
   final ValueListenable<String?> held;
   final String? focused;
   _DynamicsPainter(this.dyn, this.level, this.reduction, this.output,
-      this.measured, this.compact, this.palette, this.held, this.focused)
+      this.measured, this.compact, this.metered, this.palette, this.held,
+      this.focused)
       : super(repaint: held);
   @override
   void paint(Canvas canvas, Size size) {
-    final g = _DynamicsGeometry(size, compact);
+    final g = _DynamicsGeometry(size, compact, metered);
     final font = compact ? 10.0 : 14.0;
     void text(String value, Offset at, {Color? color}) {
       final t = TextPainter(
@@ -1062,7 +1069,7 @@ class _DynamicsPainter extends CustomPainter {
     }
 
     if (g.hasPlot) _paintPlot(canvas, g, text, font);
-    _paintMeters(canvas, g, text);
+    if (metered) _paintMeters(canvas, g, text);
   }
 
   void _paintPlot(Canvas canvas, _DynamicsGeometry g,
@@ -1207,6 +1214,7 @@ class _DynamicsPainter extends CustomPainter {
       old.level != level ||
       old.output != output ||
       old.measured != measured ||
+      old.metered != metered ||
       old.reduction != reduction ||
       old.compact != compact ||
       old.held != held ||
