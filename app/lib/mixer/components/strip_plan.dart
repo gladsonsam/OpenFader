@@ -106,11 +106,13 @@ class StripPlan {
     ];
   }
 
-  /// [chosen] without the rows in [absent], which this mixer has nowhere.
+  /// [chosen] without the rows in [absent] and the parts of the processing in
+  /// [absentPreviews], which this mixer has nowhere.
   factory StripPlan(
     StripLayout chosen,
     BoxConstraints box, {
     required Set<StripElement> absent,
+    required Set<StripPreview> absentPreviews,
     required List<StripSend> Function(StripLayout) sendsOf,
     required bool compact,
     required bool alone,
@@ -132,7 +134,7 @@ class StripPlan {
         : chosen;
     final shortSurface = box.maxHeight < 800;
     final gap = shortSurface ? AppDesign.spaceXs : AppDesign.spaceSm;
-    final previews = {...layout.previews};
+    final previews = layout.previews.difference(absentPreviews);
     var sends = sendsOf(layout);
     // A tall window gives its height to the name and the fader, not to the EQ.
     final fullRackHeight =
@@ -162,6 +164,7 @@ class StripPlan {
         if (!absent.contains(row)) row,
     ];
     if (sends.isEmpty) visible.remove(StripElement.sends);
+    if (previews.isEmpty) visible.remove(StripElement.processing);
     // The cap needs room at both ends of the rail. Keep a usable well
     // while still allowing the compact dynamics rack at short heights.
     // Rows someone added may take more of the travel than the usual ones.

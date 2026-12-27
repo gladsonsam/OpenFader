@@ -292,6 +292,7 @@ class _MixerStripState extends State<MixerStrip> {
         layout,
         box,
         absent: absent,
+        absentPreviews: controller.absentPreviews,
         sendsOf: controller.stripSends,
         compact: compact,
         alone: widget.alone,
@@ -350,8 +351,9 @@ class _MixerStripState extends State<MixerStrip> {
           if (layout.shows(StripElement.processing) &&
               !absent.contains(StripElement.processing))
             for (final preview in layout.previews)
-              if (!visible.contains(StripElement.processing) ||
-                  !own.previews.contains(preview))
+              if (!controller.absentPreviews.contains(preview) &&
+                  (!visible.contains(StripElement.processing) ||
+                      !own.previews.contains(preview)))
                 preview,
         });
       }

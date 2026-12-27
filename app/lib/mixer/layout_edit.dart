@@ -655,7 +655,7 @@ class LayoutEdit {
     final store = _mixer.store;
     return switch (row) {
       StripElement.processing => StripPreview.values.any(
-        (part) => _offersPreview(part, kind, ch),
+        (part) => offersPreview(part, kind, ch),
       ),
       StripElement.pan => store.stripOffers(ch, 'pan'),
       StripElement.mute => store.stripOffers(ch, 'mute'),
@@ -757,9 +757,10 @@ class LayoutEdit {
   }
 
   String? _previewReason(StripPreview part, StripKind kind) =>
-      _reason(kind, (ch) => _offersPreview(part, kind, ch));
+      _reason(kind, (ch) => offersPreview(part, kind, ch));
 
-  bool _offersPreview(StripPreview part, StripKind kind, int ch) {
+  /// Whether strip [ch] has anything to show in [part].
+  bool offersPreview(StripPreview part, StripKind kind, int ch) {
     final store = _mixer.store;
     bool processor(ChannelTab tab) => kind == StripKind.main
         ? _mixer.hasProcessor(_mixer.master, tab)

@@ -896,6 +896,32 @@ class MixerController extends ChangeNotifier {
     return rows;
   }
 
+  /// The parts of the processing row that no strip but the main one has, with
+  /// what they were read from.
+  (Object, Set<StripPreview>)? _absentParts;
+  Set<StripPreview> get absentPreviews {
+    final from = (contentRevision, store.contentRevision, setup);
+    if (_absentParts case (final read, final parts)? when read == from) {
+      return parts;
+    }
+    final engine = store.engine;
+    final parts = {
+      if (engine.capsReady)
+        for (final part in StripPreview.values)
+          if (!engine.strips.any(
+            (strip) =>
+                strip.key != 'main' &&
+                strip.key != store.masterProcessingTarget &&
+                edit.offersPreview(part, _kindOf(strip.ch), strip.ch),
+          ))
+            part,
+    };
+    // A main strip alone keeps what it has.
+    if (parts.length == StripPreview.values.length) parts.clear();
+    _absentParts = (from, parts);
+    return parts;
+  }
+
   /// The rows in which none of [strips] has anything.
   Set<StripElement> emptyRows(
     Iterable<MixerChannel> strips, {
