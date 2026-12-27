@@ -1007,6 +1007,12 @@ class EngineState {
     return true;
   }
 
+  /// False for an output that the mixer reports no level for.
+  bool hasOutputMeter(String target) =>
+      _outputMeterTargetSet.isEmpty ||
+      _outputMeterTargetSet.contains(target) ||
+      strips.any((strip) => strip.key == target && hasMeter(strip.ch));
+
   /// False for a strip that the mixer reports no level for.
   bool hasMeter(int ch) {
     for (final family in topology) {
