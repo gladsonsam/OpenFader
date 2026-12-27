@@ -132,20 +132,41 @@ enum Pending {
     Meter(MeterPath),
     RunMode,
     SceneInfo {
-        bank: u8,
-        scene: u8,
+        name: &'static str,
+        number: u16,
+        slot: u16,
     },
     SceneCurrent {
-        bank: u8,
+        name: &'static str,
     },
     SceneRecall {
-        bank: u8,
-        scene: u8,
+        name: &'static str,
+        number: u16,
+        slot: u16,
+        banks: &'static [&'static str],
     },
     SceneStore {
-        bank: u8,
-        scene: u8,
+        name: &'static str,
+        number: u16,
+        slot: u16,
+        banks: &'static [&'static str],
     },
+}
+
+fn scene_answer_matches(
+    fields: &[String],
+    name: &str,
+    number: u16,
+    banks: &[&str],
+) -> bool {
+    let Some(first) = fields.first() else {
+        return true;
+    };
+    if !banks.contains(&first.as_str()) {
+        return true;
+    }
+    first.as_str() == name
+        && fields.get(1).and_then(|n| n.parse::<u16>().ok()) == Some(number)
 }
 
 impl Pending {
@@ -185,17 +206,23 @@ impl Pending {
                     .first()
                     .is_none_or(|field| field.as_str() == path.address()),
                 Pending::RunMode => true,
-                Pending::SceneInfo { bank, scene } => {
-                    word(0) == library::bank_name(*bank)
-                        && word(1).parse::<u8>().ok() == Some(*scene)
+                Pending::SceneInfo { name, number, .. } => {
+                    word(0) == *name
+                        && word(1).parse::<u16>().ok() == Some(*number)
                 }
-                Pending::SceneCurrent { bank } => word(0) == library::bank_name(*bank),
-                Pending::SceneRecall { bank, scene } | Pending::SceneStore { bank, scene } => {
-                    library::parse_scene_ref(fields)
-                        .is_none_or(|(reported_bank, reported_scene)| {
-                            reported_bank == *bank && reported_scene == *scene
-                        })
+                Pending::SceneCurrent { name } => word(0) == *name,
+                Pending::SceneRecall {
+                    name,
+                    number,
+                    banks,
+                    ..
                 }
+                | Pending::SceneStore {
+                    name,
+                    number,
+                    banks,
+                    ..
+                } => scene_answer_matches(fields, *name, *number, *banks),
             }
     }
 
@@ -561,7 +588,7 @@ impl Live {
     }
 
     fn start_library(&self) -> anyhow::Result<()> {
-        self.library.lock().unwrap().start_names();
+        self.library.lock().unwrap().start_names(&self.facts);
         self.request_scene_currents()?;
         self.dispatch_scene_names();
         Ok(())
@@ -724,33 +751,51 @@ impl Live {
     }
 
     pub(crate) fn request_scene_currents(&self) -> anyhow::Result<()> {
-        for bank in 0..2 {
-            let bytes = format!("sscurrent_ex {}\n", library::bank_name(bank)).into_bytes();
-            self.queue(Pending::SceneCurrent { bank }, bytes)?;
+        for name in self.facts.scene_names {
+            let bytes = format!("sscurrent_ex {name}\n").into_bytes();
+            self.queue(Pending::SceneCurrent { name }, bytes)?;
         }
         Ok(())
     }
 
     pub(crate) fn queue_scene_recall(&self, slot: u16) -> anyhow::Result<()> {
-        let (bank, scene) = library::split_slot(slot);
-        let bytes = format!(
-            "ssrecall_ex {} {}\n",
-            library::bank_name(bank),
-            scene
+        let facts = self.facts;
+        let place = facts
+            .scene_ref(slot)
+            .ok_or_else(|| anyhow!("yamaha: scene {slot} out of range"))?;
+        let name = facts
+            .scene_target(place.bank)
+            .ok_or_else(|| anyhow!("yamaha: scene {slot} has no bank"))?;
+        let bytes = format!("ssrecall_ex {name} {}\n", place.number).into_bytes();
+        self.queue(
+            Pending::SceneRecall {
+                name,
+                number: place.number,
+                slot,
+                banks: facts.scene_names,
+            },
+            bytes,
         )
-        .into_bytes();
-        self.queue(Pending::SceneRecall { bank, scene }, bytes)
     }
 
     pub(crate) fn queue_scene_store(&self, slot: u16) -> anyhow::Result<()> {
-        let (bank, scene) = library::split_slot(slot);
-        let bytes = format!(
-            "ssupdate_ex {} {}\n",
-            library::bank_name(bank),
-            scene
+        let facts = self.facts;
+        let place = facts
+            .scene_ref(slot)
+            .ok_or_else(|| anyhow!("yamaha: scene {slot} out of range"))?;
+        let name = facts
+            .scene_target(place.bank)
+            .ok_or_else(|| anyhow!("yamaha: scene {slot} has no bank"))?;
+        let bytes = format!("ssupdate_ex {name} {}\n", place.number).into_bytes();
+        self.queue(
+            Pending::SceneStore {
+                name,
+                number: place.number,
+                slot,
+                banks: facts.scene_names,
+            },
+            bytes,
         )
-        .into_bytes();
-        self.queue(Pending::SceneStore { bank, scene }, bytes)
     }
 
     pub(crate) fn ended(&self) -> bool {
@@ -819,8 +864,7 @@ async fn writer_task(
         for pending in expired {
             match pending {
                 Pending::Get { initial: true, .. } => missed += 1,
-                Pending::SceneInfo { bank, scene } => {
-                    let slot = library::slot_of(bank, scene);
+                Pending::SceneInfo { slot, .. } => {
                     shared.library.lock().unwrap().name_expired(slot);
                     names_expired = true;
                 }
@@ -913,14 +957,30 @@ impl Shared {
     }
 
     pub(crate) fn dispatch_scene_names(&self) {
+        let facts = self.progress.lock().unwrap().facts;
+        let Some(facts) = facts else {
+            return;
+        };
         loop {
             let next = self.library.lock().unwrap().next_name();
             let Some(slot) = next else {
                 break;
             };
-            let (bank, scene) = library::split_slot(slot);
-            let bytes = format!("ssinfo_ex {} {scene}\n", library::bank_name(bank)).into_bytes();
-            self.outbound.queue(Pending::SceneInfo { bank, scene }, bytes);
+            let Some(place) = facts.scene_ref(slot) else {
+                continue;
+            };
+            let Some(name) = facts.scene_target(place.bank) else {
+                continue;
+            };
+            let bytes = format!("ssinfo_ex {name} {}\n", place.number).into_bytes();
+            self.outbound.queue(
+                Pending::SceneInfo {
+                    name,
+                    number: place.number,
+                    slot,
+                },
+                bytes,
+            );
         }
     }
 
@@ -949,11 +1009,10 @@ impl Shared {
     }
 
     /// The mixer says that it recalled a scene.
-    fn scene_recalled(&self, facts: Option<&ModelFacts>, bank: u8, scene: u8) {
+    fn scene_recalled(&self, facts: Option<&ModelFacts>, slot: u16) {
         let Some(facts) = facts else {
             return;
         };
-        let slot = library::slot_of(bank, scene);
         if self.library.lock().unwrap().scene_named(facts, slot) {
             self.ask_all(facts);
         }
@@ -971,21 +1030,25 @@ impl Shared {
             Some(Incoming::Notify { action, fields }) => match action.as_str() {
                 "set" => self.take_value(facts, &fields),
                 "sscurrent_ex" => {
-                    if let Some((bank, scene)) = library::parse_scene_ref(&fields) {
-                        let slot = library::slot_of(bank, scene);
-                        let mut library = self.library.lock().unwrap();
-                        library.scene_current(u32::from(slot));
-                        if let Some(facts) = facts {
-                            library.scene_named(facts, slot);
-                        }
-                    }
                     if let Some(facts) = facts {
+                        if let Some(scene) = library::parse_scene_ref(facts, &fields) {
+                            if let Some(slot) = facts.scene_slot(scene) {
+                                let mut library = self.library.lock().unwrap();
+                                library.scene_current(u32::from(slot));
+                                library.scene_named(facts, slot);
+                                drop(library);
+                            }
+                        }
                         self.ask_all(facts);
                     }
                 }
                 "ssrecall_ex" => {
-                    if let Some((bank, scene)) = library::parse_scene_ref(&fields) {
-                        self.scene_recalled(facts, bank, scene);
+                    if let Some(facts) = facts {
+                        if let Some(scene) = library::parse_scene_ref(facts, &fields) {
+                            if let Some(slot) = facts.scene_slot(scene) {
+                                self.scene_recalled(Some(facts), slot);
+                            }
+                        }
                     }
                 }
                 _ => {}
@@ -1017,21 +1080,25 @@ impl Shared {
                 }
                 progress.info_done[field.index()] = true;
             }
-            Some(Pending::SceneInfo { bank, scene }) => {
-                let slot = library::slot_of(bank, scene);
+            Some(Pending::SceneInfo { slot, .. }) => {
                 let name = library::parse_scene_name(fields);
                 self.library.lock().unwrap().name_received(slot, name);
                 self.dispatch_scene_names();
             }
             Some(Pending::SceneCurrent { .. }) => {
-                if let Some((bank, scene)) = library::parse_scene_ref(fields) {
-                    let slot = u32::from(library::slot_of(bank, scene));
-                    self.library.lock().unwrap().scene_current(slot);
+                if let Some(facts) = facts {
+                    if let Some(scene) = library::parse_scene_ref(facts, fields) {
+                        if let Some(slot) = facts.scene_slot(scene) {
+                            self.library
+                                .lock()
+                                .unwrap()
+                                .scene_current(u32::from(slot));
+                        }
+                    }
                 }
             }
-            Some(Pending::SceneRecall { bank, scene }) => self.scene_recalled(facts, bank, scene),
-            Some(Pending::SceneStore { bank, scene }) => {
-                let slot = library::slot_of(bank, scene);
+            Some(Pending::SceneRecall { slot, .. }) => self.scene_recalled(facts, slot),
+            Some(Pending::SceneStore { slot, .. }) => {
                 self.library.lock().unwrap().store_confirmed(slot);
                 self.dispatch_scene_names();
             }
@@ -1062,8 +1129,7 @@ impl Shared {
                 self.progress.lock().unwrap().probes[field.index()] = Some(false);
             }
             Some(Pending::Meter(path)) => self.meters.refuse(path),
-            Some(Pending::SceneInfo { bank, scene }) => {
-                let slot = library::slot_of(bank, scene);
+            Some(Pending::SceneInfo { slot, .. }) => {
                 let name = String::new();
                 self.library.lock().unwrap().name_received(slot, name);
                 self.dispatch_scene_names();

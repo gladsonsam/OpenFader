@@ -1,7 +1,7 @@
 //! Scene list, current scene, guarded recall and store.
 
 use crate::link::{Live, StateKey};
-use crate::models::ModelFacts;
+use crate::models::{ModelFacts, SceneRef};
 use crate::params::{self, SyncPart};
 use crate::YamahaDriver;
 use anyhow::{anyhow, bail, ensure};
@@ -12,44 +12,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use tokio::time::{sleep, Instant};
 
-/// Places that the shared list shows, both banks together.
-pub const SCENES: u32 = 200;
-/// Places in one bank.
-pub const BANK_SCENES: u32 = 100;
 const MAX_NAMES_IN_FLIGHT: usize = 4;
 const RECALL_LIMIT: Duration = Duration::from_secs(8);
 const REFRESH_LIMIT: Duration = Duration::from_secs(8);
 const ANSWER_LIMIT: Duration = Duration::from_secs(5);
 static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
 
-pub(crate) fn bank_name(bank: u8) -> &'static str {
-    if bank == 0 { "scene_a" } else { "scene_b" }
-}
-
-pub(crate) fn split_slot(slot: u16) -> (u8, u8) {
-    (
-        (slot / BANK_SCENES as u16).min(1) as u8,
-        (slot % BANK_SCENES as u16) as u8,
-    )
-}
-
-pub(crate) fn slot_of(bank: u8, scene: u8) -> u16 {
-    u16::from(bank.min(1)) * BANK_SCENES as u16 + u16::from(scene)
-}
-
-/// The bank and scene number named by fields after a scene command.
-pub(crate) fn parse_scene_ref(fields: &[String]) -> Option<(u8, u8)> {
-    let bank = match fields.first()?.as_str() {
-        "scene_a" => 0,
-        "scene_b" => 1,
-        _ => return None,
-    };
-    let scene = fields.get(1)?.parse::<u8>().ok()?;
-    if u32::from(scene) < BANK_SCENES {
-        Some((bank, scene))
-    } else {
-        None
-    }
+/// The place named by fields after a scene command.
+pub(crate) fn parse_scene_ref(facts: &ModelFacts, fields: &[String]) -> Option<SceneRef> {
+    facts.scene_from_fields(fields)
 }
 
 /// The name is the second text after the bank and number.
@@ -92,7 +63,7 @@ impl Library {
         Self {
             generation: NEXT_GENERATION.fetch_add(1, Ordering::Relaxed),
             current: None,
-            names: vec![None; SCENES as usize],
+            names: Vec::new(),
             name_queue: VecDeque::new(),
             name_queued: HashSet::new(),
             name_in_flight: HashSet::new(),
@@ -107,10 +78,11 @@ impl Library {
         }
     }
 
-    pub(crate) fn start_names(&mut self) {
+    pub(crate) fn start_names(&mut self, facts: &ModelFacts) {
+        self.names = vec![None; usize::from(facts.scene_count())];
         self.name_queue.clear();
         self.name_queued.clear();
-        for slot in 0..SCENES as u16 {
+        for slot in 0..facts.scene_count() {
             self.name_queue.push_back(slot);
             self.name_queued.insert(slot);
         }
@@ -130,7 +102,7 @@ impl Library {
             if !self.name_queued.remove(&slot) {
                 continue;
             }
-            if usize::from(slot) >= SCENES as usize || self.name_in_flight.contains(&slot) {
+            if usize::from(slot) >= self.names.len() || self.name_in_flight.contains(&slot) {
                 continue;
             }
             self.name_in_flight.insert(slot);
@@ -183,7 +155,7 @@ impl Library {
     }
 
     fn ask_name_again(&mut self, slot: u16) {
-        if usize::from(slot) >= SCENES as usize {
+        if usize::from(slot) >= self.names.len() {
             return;
         }
         if self.name_in_flight.contains(&slot) {
@@ -198,15 +170,16 @@ impl Library {
     }
 
     fn begin_refresh(&mut self) {
+        let count = self.names.len() as u16;
         self.name_queue.clear();
         self.name_queued.clear();
-        for slot in 0..SCENES as u16 {
+        for slot in 0..count {
             if !self.name_in_flight.contains(&slot) {
                 self.name_queue.push_back(slot);
                 self.name_queued.insert(slot);
             }
         }
-        self.refresh_remaining = Some((0..SCENES as u16).collect());
+        self.refresh_remaining = Some((0..count).collect());
     }
 
     fn begin_recall(&mut self, slot: u16) -> anyhow::Result<()> {
@@ -353,6 +326,7 @@ struct View {
     stored: u64,
     refreshed: u64,
     complete: bool,
+    capacity: u32,
     names: Vec<String>,
 }
 
@@ -368,6 +342,7 @@ impl View {
             stored: library.stored,
             refreshed: library.refreshed,
             complete: library.complete_names(),
+            capacity: library.names.len() as u32,
             names: library
                 .names
                 .iter()
@@ -393,7 +368,7 @@ impl View {
             "generation": self.generation,
             "revision": self.revision,
             "complete": self.complete,
-            "capacity": SCENES,
+            "capacity": self.capacity,
             "operations": ["inspect", "refresh", "recall", "store"],
             "read_only_refresh": true,
             "slots": slots,
@@ -403,11 +378,11 @@ impl View {
     }
 }
 
-fn scene_slot(action: &Value) -> anyhow::Result<u16> {
+fn scene_slot(action: &Value, facts: &ModelFacts) -> anyhow::Result<u16> {
     action["slot"]
         .as_u64()
         .and_then(|slot| u16::try_from(slot).ok())
-        .filter(|slot| u32::from(*slot) < SCENES)
+        .filter(|slot| *slot < facts.scene_count())
         .ok_or_else(|| anyhow!("That scene is not in the list"))
 }
 
@@ -415,7 +390,10 @@ impl YamahaDriver {
     fn library_view(&self) -> View {
         let guard = self.link.read().unwrap();
         let live = guard.as_ref().filter(|live| !live.ended());
-        live.map(View::of).unwrap_or_default()
+        live.map(View::of).unwrap_or_else(|| View {
+            capacity: u32::from(self.planned.scene_count()),
+            ..View::default()
+        })
     }
 
     pub(crate) fn library_inventory(&self) -> Value {
@@ -488,7 +466,6 @@ impl YamahaDriver {
         expected: &Value,
         check: Check<'_>,
     ) -> anyhow::Result<Value> {
-        let slot = scene_slot(action)?;
         let before = {
             let guard = self.link.read().unwrap();
             let live = guard
@@ -497,6 +474,7 @@ impl YamahaDriver {
             if live.ended() {
                 bail!("yamaha: connection is closed; reconnect first");
             }
+            let slot = scene_slot(action, &live.facts)?;
             let before = View::of(live);
             ensure!(
                 check() && before.json() == *expected,
@@ -562,8 +540,7 @@ impl YamahaDriver {
         expected: &Value,
         check: Check<'_>,
     ) -> anyhow::Result<Value> {
-        let slot = scene_slot(action)?;
-        let before = {
+        let (before, slot) = {
             let guard = self.link.read().unwrap();
             let live = guard
                 .as_ref()
@@ -571,6 +548,7 @@ impl YamahaDriver {
             if live.ended() {
                 bail!("yamaha: connection is closed; reconnect first");
             }
+            let slot = scene_slot(action, &live.facts)?;
             let before = View::of(live);
             ensure!(
                 check() && before.json() == *expected,
@@ -582,7 +560,7 @@ impl YamahaDriver {
                 live.library.lock().unwrap().store = None;
                 return Err(error);
             }
-            before
+            (before, slot)
         };
         let limit = Instant::now() + ANSWER_LIMIT;
         while Instant::now() < limit {
