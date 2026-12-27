@@ -1,7 +1,4 @@
 //! Text messages of the Soundcraft Ui protocol. Pure parsing and formatting.
-//!
-//! Sources: `PROTOCOL-core.md` section 2; `library/mixer-connection.ts:161-177`;
-//! `library/state/mixer-store.ts:15-36`.
 
 /// Upper bound on one WebSocket text message and on one state key.
 pub const MAX_MESSAGE_BYTES: usize = 1 << 20;
@@ -103,15 +100,13 @@ pub fn set_command(key: &str, value: &Value) -> String {
     }
 }
 
-/// Format a numeric state value without an exponent when it is a whole number.
+/// Ten decimals at most, as the mixer itself writes them.
 pub fn format_number(value: f64) -> String {
-    if value == 0.0 {
-        return "0".to_string();
+    let text = format!("{value:.10}");
+    match text.trim_end_matches('0').trim_end_matches('.') {
+        "-0" => "0".to_string(),
+        text => text.to_string(),
     }
-    if value.fract() == 0.0 && value.abs() < 1e15 {
-        return format!("{}", value as i64);
-    }
-    value.to_string()
 }
 
 /// Prefix an application command for a Socket.IO text message.
@@ -121,8 +116,7 @@ pub fn app_message(command: &str) -> String {
 
 /// Commands that only keep the link alive or ask for a list of names.
 ///
-/// The read-only session lets nothing else leave. Source:
-/// `PROTOCOL-core.md` sections 1 and 2.
+/// The read-only session lets nothing else leave.
 pub fn read_only_allowed(command: &str) -> bool {
     let head = command.split('^').next().unwrap_or("");
     matches!(
@@ -141,8 +135,7 @@ pub fn read_only_allowed(command: &str) -> bool {
 }
 
 /// Rules for a name written to the mixer: no separator, no control character,
-/// at most 20 characters, case unchanged. Source: `PROTOCOL-core.md` sections
-/// 4 and 10.
+/// at most 20 characters, case unchanged.
 pub fn valid_name(name: &str) -> bool {
     name.chars().count() <= 20 && !name.contains('^') && !name.chars().any(char::is_control)
 }

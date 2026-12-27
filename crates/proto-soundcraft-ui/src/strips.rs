@@ -1,6 +1,5 @@
 //! Strip families and the key prefix of each strip.
-//!
-//! Sources: `PROTOCOL-core.md` section 4; `DRIVER.md`.
+
 use crate::models::ModelFacts;
 use openfader_core::{StripFamily, StripId, StripKind};
 

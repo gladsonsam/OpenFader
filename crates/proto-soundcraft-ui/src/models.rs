@@ -1,7 +1,4 @@
 //! Physical facts for the Soundcraft Ui models.
-//!
-//! Counts come from `PROTOCOL-core.md` section 3
-//! (`library/device-capabilities.ts:16-53`; dumps and `ui16-offline.json`).
 
 /// Family name used in error text.
 pub const FAMILY: &str = "Soundcraft Ui";
@@ -51,7 +48,7 @@ pub struct ModelFacts {
     pub lpf: bool,
     pub multitrack: bool,
     pub master_dim: bool,
-    /// Gain law bounds in dB (`PROTOCOL-core.md` sections 6 and 10).
+    /// Gain law bounds in dB.
     pub gain_min_db: f32,
     pub gain_max_db: f32,
 }
@@ -132,14 +129,6 @@ pub static ALL: [&ModelFacts; 3] = [&UI12_FACTS, &UI16_FACTS, &UI24_FACTS];
 pub fn facts(model: &str) -> Option<&'static ModelFacts> {
     let name = model.trim().to_ascii_lowercase();
     ALL.iter().copied().find(|facts| facts.name == name)
-}
-
-/// Facts for a model chosen by its wire id.
-pub fn of(model: Model) -> &'static ModelFacts {
-    ALL.iter()
-        .copied()
-        .find(|facts| facts.model == model)
-        .expect("model table is complete")
 }
 
 /// Facts for a mixer before it connects: the Ui24R.

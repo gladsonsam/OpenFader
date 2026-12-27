@@ -28,7 +28,12 @@ pub const PORT: u16 = 80;
 const WS_TIMEOUT: Duration = Duration::from_secs(4);
 const STATE_QUIET: Duration = Duration::from_millis(200);
 const STATE_LIMIT: Duration = Duration::from_secs(8);
-const HEALTH_SILENCE: Duration = Duration::from_secs(2);
+/// The mixer sends levels all the time, so this much silence means trouble.
+const HEALTH_SILENCE: Duration = Duration::from_secs(5);
+/// Changes that wait for the network. More are refused, so that a stalled
+/// connection never delivers old fader moves later.
+const WAITING_CHANGES: usize = 256;
+const SEND_LIMIT: Duration = Duration::from_secs(3);
 const ALIVE_EVERY: Duration = Duration::from_secs(1);
 const IDENTITY_WAIT: Duration = Duration::from_secs(2);
 
@@ -39,8 +44,6 @@ enum Outbound {
 
 #[derive(Default)]
 pub(crate) struct Stats {
-    sent: AtomicU64,
-    refused: AtomicU64,
     binary_ignored: AtomicU64,
     parse_errors: AtomicU64,
     keys_dropped: AtomicU64,
@@ -53,15 +56,15 @@ pub(crate) struct Live {
     store: Arc<Mutex<HashMap<String, Value>>>,
     last_received: Arc<Mutex<Instant>>,
     ended: Arc<AtomicBool>,
-    writer: Arc<Mutex<Option<mpsc::UnboundedSender<Outbound>>>>,
+    writer: Arc<Mutex<Option<mpsc::Sender<Outbound>>>>,
     read_task: JoinHandle<()>,
     write_task: JoinHandle<()>,
     stop: watch::Sender<bool>,
     traffic: Arc<Traffic>,
-    stats: Arc<Stats>,
     access: Access,
     hold: Arc<AtomicBool>,
     state_changed: Arc<Mutex<Option<Instant>>>,
+    ready: Arc<AtomicBool>,
 }
 
 impl Drop for Live {
@@ -87,7 +90,8 @@ impl Live {
         let last_received = Arc::new(Mutex::new(now));
         let state_changed = Arc::new(Mutex::new(None));
         let ended = Arc::new(AtomicBool::new(false));
-        let (out_tx, out_rx) = mpsc::unbounded_channel();
+        let ready = Arc::new(AtomicBool::new(false));
+        let (out_tx, out_rx) = mpsc::channel(WAITING_CHANGES);
         let writer = Arc::new(Mutex::new(Some(out_tx)));
         let (stop_tx, stop_rx) = watch::channel(false);
         let traffic = Arc::new(Traffic::default());
@@ -100,7 +104,7 @@ impl Live {
             ended.clone(),
             writer.clone(),
             access,
-            stats.clone(),
+            traffic.clone(),
         ));
         let read_task = tokio::spawn(reader_task(
             stream,
@@ -109,7 +113,8 @@ impl Live {
             state_changed.clone(),
             ended.clone(),
             writer.clone(),
-            updates.clone(),
+            updates,
+            ready.clone(),
             stats.clone(),
             stop_tx.clone(),
         ));
@@ -131,15 +136,16 @@ impl Live {
             write_task,
             stop: stop_tx,
             traffic,
-            stats,
             access,
             hold,
             state_changed,
+            ready,
         };
         let facts = live.wait_ready().await?;
         let firmware = live
             .text("firmware")
             .unwrap_or_default();
+        live.ready.store(true, Ordering::Release);
         live.facts = facts;
         live.info = MixerInfo {
             name: models::display_name(facts.name),
@@ -237,7 +243,7 @@ impl Live {
             bail!("soundcraft-ui: connection is closed; reconnect first");
         }
         if self.access == Access::ReadOnly && !wire::read_only_allowed(command) {
-            self.stats.refused.fetch_add(1, Ordering::Relaxed);
+            self.traffic.count_refused();
             bail!("soundcraft-ui: this connection only reads the mixer");
         }
         let sender = self.writer.lock().unwrap().as_ref().cloned();
@@ -245,10 +251,8 @@ impl Live {
             bail!("soundcraft-ui: connection is closed; reconnect first");
         };
         sender
-            .send(Outbound::Command(command.to_string()))
-            .map_err(|_| anyhow!("soundcraft-ui: connection is closed; reconnect first"))?;
-        self.stats.sent.fetch_add(1, Ordering::Relaxed);
-        Ok(())
+            .try_send(Outbound::Command(command.to_string()))
+            .map_err(|_| anyhow!("soundcraft-ui: the mixer takes no more changes now"))
     }
 
     pub(crate) fn ended(&self) -> bool {
@@ -260,14 +264,23 @@ impl Live {
     }
 }
 
+type Sink = futures::stream::SplitSink<Ws, Message>;
+
+async fn send(sink: &mut Sink, text: String) -> bool {
+    matches!(
+        tokio::time::timeout(SEND_LIMIT, sink.send(Message::text(text))).await,
+        Ok(Ok(()))
+    )
+}
+
 async fn writer_task(
-    mut sink: futures::stream::SplitSink<Ws, Message>,
-    mut out: mpsc::UnboundedReceiver<Outbound>,
+    mut sink: Sink,
+    mut out: mpsc::Receiver<Outbound>,
     mut stop: watch::Receiver<bool>,
     ended: Arc<AtomicBool>,
-    writer: Arc<Mutex<Option<mpsc::UnboundedSender<Outbound>>>>,
+    writer: Arc<Mutex<Option<mpsc::Sender<Outbound>>>>,
     access: Access,
-    stats: Arc<Stats>,
+    traffic: Arc<Traffic>,
 ) {
     let mut alive = tokio::time::interval_at(
         tokio::time::Instant::now() + ALIVE_EVERY,
@@ -276,27 +289,27 @@ async fn writer_task(
     loop {
         tokio::select! {
             _ = alive.tick() => {
-                if sink.send(Message::text("3:::ALIVE")).await.is_err() {
+                if !send(&mut sink, wire::app_message(wire::ALIVE)).await {
                     break;
                 }
-                stats.sent.fetch_add(1, Ordering::Relaxed);
+                traffic.count_sent();
             }
             message = out.recv() => {
                 let Some(message) = message else { break };
                 let text = match message {
                     Outbound::Command(command) => {
                         if access == Access::ReadOnly && !wire::read_only_allowed(&command) {
-                            stats.refused.fetch_add(1, Ordering::Relaxed);
+                            traffic.count_refused();
                             continue;
                         }
                         wire::app_message(&command)
                     }
                     Outbound::Raw(text) => text,
                 };
-                if sink.send(Message::text(text)).await.is_err() {
+                if !send(&mut sink, text).await {
                     break;
                 }
-                stats.sent.fetch_add(1, Ordering::Relaxed);
+                traffic.count_sent();
             }
             changed = stop.changed() => {
                 if changed.is_err() || *stop.borrow() {
@@ -307,7 +320,7 @@ async fn writer_task(
     }
     ended.store(true, Ordering::Release);
     *writer.lock().unwrap() = None;
-    let _ = sink.close().await;
+    let _ = tokio::time::timeout(SEND_LIMIT, sink.close()).await;
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -317,8 +330,9 @@ async fn reader_task(
     last_received: Arc<Mutex<Instant>>,
     state_changed: Arc<Mutex<Option<Instant>>>,
     ended: Arc<AtomicBool>,
-    writer: Arc<Mutex<Option<mpsc::UnboundedSender<Outbound>>>>,
+    writer: Arc<Mutex<Option<mpsc::Sender<Outbound>>>>,
     updates: broadcast::Sender<ParamUpdate>,
+    ready: Arc<AtomicBool>,
     stats: Arc<Stats>,
     stop: watch::Sender<bool>,
 ) {
@@ -334,9 +348,7 @@ async fn reader_task(
                 if text.starts_with("2::") {
                     let sender = writer.lock().unwrap().as_ref().cloned();
                     if let Some(sender) = sender {
-                        if sender.send(Outbound::Raw(text.to_string())).is_err() {
-                            break;
-                        }
+                        let _ = sender.try_send(Outbound::Raw(text.to_string()));
                     }
                     continue;
                 }
@@ -351,7 +363,8 @@ async fn reader_task(
                     }
                     match wire::parse_line(line) {
                         Line::State { key, value } => {
-                            handle_state(&store, &state_changed, &updates, &stats, key, value);
+                            let news = ready.load(Ordering::Acquire).then_some(&updates);
+                            handle_state(&store, &state_changed, news, &stats, key, value);
                         }
                         Line::Other => {}
                         Line::Invalid => {
@@ -377,7 +390,7 @@ async fn reader_task(
 fn handle_state(
     store: &Arc<Mutex<HashMap<String, Value>>>,
     state_changed: &Arc<Mutex<Option<Instant>>>,
-    updates: &broadcast::Sender<ParamUpdate>,
+    updates: Option<&broadcast::Sender<ParamUpdate>>,
     stats: &Stats,
     key: String,
     value: Value,
@@ -395,20 +408,24 @@ fn handle_state(
         }
     };
     *state_changed.lock().unwrap() = Some(Instant::now());
-    let Some(model) = model else { return };
+    // The first state is read as a whole once it is complete.
+    let (Some(model), Some(updates)) = (model, updates) else {
+        return;
+    };
     let Some(facts) = models::facts(&model) else {
         return;
     };
-    match params::update_for_key(&key, &value, facts) {
-        Ok(Some((strip, param, value))) => {
-            let _ = updates.send(ParamUpdate {
-                received_at: Instant::now(),
-                strip,
-                param: param.to_string(),
-                value,
-            });
+    match params::updates_for_key(&key, &value, facts) {
+        Ok(found) => {
+            for (strip, param, value) in found {
+                let _ = updates.send(ParamUpdate {
+                    received_at: Instant::now(),
+                    strip,
+                    param: param.to_string(),
+                    value,
+                });
+            }
         }
-        Ok(None) => {}
         Err(_) => {
             stats.parse_errors.fetch_add(1, Ordering::Relaxed);
         }

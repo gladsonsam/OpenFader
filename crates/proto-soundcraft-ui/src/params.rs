@@ -152,18 +152,14 @@ fn pan_decode(value: &Value) -> anyhow::Result<ParamValue> {
         (0.0..=1.0).contains(&position),
         "soundcraft-ui: pan position {position} out of range 0..1"
     );
-    Ok(ParamValue::Float(crate::law::pan_from_position(
-        position as f32,
-    )))
+    Ok(ParamValue::Float(crate::law::pan_from_position(position)))
 }
 
 fn pan_encode(value: &ParamValue) -> anyhow::Result<Value> {
     let ParamValue::Float(pan) = value else {
         anyhow::bail!("soundcraft-ui: expected number");
     };
-    Ok(Value::Number(f64::from(crate::law::pan_to_position(
-        *pan,
-    )?)))
+    Ok(Value::Number(crate::law::pan_to_position(*pan)?))
 }
 
 pub struct Row {
@@ -258,30 +254,50 @@ pub fn lookup(
     Ok((row, key))
 }
 
-/// Decode one incoming state key into a strip parameter update.
-pub fn update_for_key(
+/// The engine follows the masters of the outputs under names of their own.
+fn master_param(family: Family, id: &str) -> Option<&'static str> {
+    match (family, id) {
+        (Family::Bus, "fader") => Some("_bus_fader"),
+        (Family::Bus, "mute") => Some("_bus_mute"),
+        (Family::Sub, "fader") => Some("_subgroup_fader"),
+        (Family::Sub, "mute") => Some("_subgroup_mute"),
+        _ => None,
+    }
+}
+
+/// Decode one incoming state key into the updates it stands for.
+pub fn updates_for_key(
     key: &str,
     value: &Value,
     facts: &ModelFacts,
-) -> anyhow::Result<Option<(StripId, &'static str, ParamValue)>> {
+) -> anyhow::Result<Vec<(StripId, &'static str, ParamValue)>> {
     let Some((root, suffix)) = strips::parse(key, facts) else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
     let Root::Strip {
-        strip, family, ..
+        strip,
+        family,
+        index,
     } = root
     else {
-        return Ok(None);
+        return Ok(match suffix {
+            "mix" => vec![(StripId(0), "_main_fader", Codec::Position.decode(value)?)],
+            _ => Vec::new(),
+        });
     };
     let Some(row) = TABLE.iter().find(|row| {
         row.suffix == suffix
             && row.families.contains(&family)
             && row.models & facts.model.bit() != 0
     }) else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
     let value = row.codec.decode(value)?;
-    Ok(Some((strip, row.id, value)))
+    let mut updates = vec![(strip, row.id, value.clone())];
+    if let Some(id) = master_param(family, row.id) {
+        updates.push((StripId(index as u16), id, value));
+    }
+    Ok(updates)
 }
 
 struct Derived {
@@ -374,5 +390,4 @@ pub fn extra_param_families(id: &str) -> &'static [&'static str] {
         .find(|(key, _)| *key == id)
         .map_or(&[], |(_, families)| *families)
 }
-
 

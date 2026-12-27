@@ -1,14 +1,9 @@
 //! Conversion formulas of the Soundcraft Ui. Pure functions.
-//!
-//! Sources: `PROTOCOL-core.md` sections 5 and 6;
-//! `library/utils/value-converters/value-converters.ts:20-97`;
-//! `maker-client.js:22373-22471`.
 
-/// Fader position that is exactly 0 dB (`value-converters.ts:66-68`).
+/// Fader position that is exactly 0 dB.
 pub const ZERO_DB_POSITION: f32 = 0.764_705_9;
 
 /// Linear amplitude for a fader position in 0..1
-/// (`value-converters.ts:25-35`; `maker-client.js:22379-22388`).
 pub fn fader_linear(position: f32) -> f32 {
     let v = f64::from(position);
     let p = v
@@ -23,7 +18,6 @@ pub fn fader_linear(position: f32) -> f32 {
 }
 
 /// Fader position in 0..1 to dB. Position 0 is silent (`-inf`).
-/// Source: `value-converters.ts:84-97`.
 pub fn fader_db(position: f32) -> f32 {
     let linear = f64::from(fader_linear(position));
     if linear < 1e-10 {
@@ -34,7 +28,6 @@ pub fn fader_db(position: f32) -> f32 {
 }
 
 /// dB to fader position in 0..1. `<= -200 dB` is 0 and `>= 10 dB` is 1.
-/// Source: `value-converters.ts:42-85`.
 pub fn db_to_position(db: f32) -> anyhow::Result<f32> {
     if db.is_nan() {
         anyhow::bail!("soundcraft-ui: fader dB is not a number");
@@ -59,24 +52,22 @@ pub fn db_to_position(db: f32) -> anyhow::Result<f32> {
     Ok((0.5 * (low + high)) as f32)
 }
 
-/// Pan position 0..1 to -100..100, truncated toward zero
-/// (`maker-client.js:22373-22378`).
-pub fn pan_from_position(position: f32) -> f32 {
-    let v = f64::from(position.clamp(0.0, 1.0));
-    (200.0 * v - 100.0).trunc() as f32
+/// Pan position 0..1 to -100..100.
+pub fn pan_from_position(position: f64) -> f32 {
+    let pan = 200.0 * position.clamp(0.0, 1.0) - 100.0;
+    ((pan * 100.0).round() / 100.0) as f32
 }
 
-/// Pan -100..100 to position 0..1 (`maker-client.js:22376-22378`).
-pub fn pan_to_position(pan: f32) -> anyhow::Result<f32> {
+/// Pan -100..100 to position 0..1.
+pub fn pan_to_position(pan: f32) -> anyhow::Result<f64> {
     anyhow::ensure!(
         pan.is_finite() && (-100.0..=100.0).contains(&pan),
         "soundcraft-ui: pan {pan} out of range -100..100"
     );
-    Ok(((pan + 100.0) / 200.0).clamp(0.0, 1.0))
+    Ok((f64::from(pan) + 100.0) / 200.0)
 }
 
 /// Gain position 0..1 to dB with the model's dB bounds
-/// (`PROTOCOL-core.md` sections 6 and 10).
 pub fn gain_db(position: f32, min_db: f32, max_db: f32) -> f32 {
     min_db + (max_db - min_db) * position.clamp(0.0, 1.0)
 }
@@ -90,7 +81,7 @@ pub fn gain_position(db: f32, min_db: f32, max_db: f32) -> anyhow::Result<f32> {
     Ok((db - min_db) / (max_db - min_db))
 }
 
-/// Delay stored seconds to milliseconds (`value-converters.ts:14-20`).
+/// Delay stored seconds to milliseconds.
 pub fn delay_ms(seconds: f32) -> f32 {
     seconds * 1000.0
 }

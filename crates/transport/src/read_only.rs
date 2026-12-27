@@ -48,6 +48,13 @@ impl Traffic {
     pub fn refused(&self) -> u64 {
         self.refused.load(Ordering::Relaxed)
     }
+    /// For a session with a socket of its own, which checks before it sends.
+    pub fn count_sent(&self) {
+        self.sent.fetch_add(1, Ordering::Relaxed);
+    }
+    pub fn count_refused(&self) {
+        self.refused.fetch_add(1, Ordering::Relaxed);
+    }
     pub(crate) fn repeats(&self) {
         self.repeated.fetch_add(1, Ordering::Relaxed);
     }
