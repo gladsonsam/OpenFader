@@ -3,7 +3,7 @@
 use crate::params::{self, ParamDef};
 use crate::strips::{self, Family};
 use crate::{law, QuDriver};
-use anyhow::{anyhow, bail};
+use anyhow::{anyhow, bail, ensure};
 use openfader_core::{
     validate_fader, MixerDriver, MixerInfo, ParamUpdate, ParamValue, StripFamily, StripId,
 };
@@ -68,7 +68,7 @@ impl MixerDriver for QuDriver {
     }
 
     fn param_presentations(&self) -> &'static [openfader_core::params::ParamPresentation] {
-        crate::sends::PRESENTATIONS
+        params::presentations()
     }
 
     fn meter_taps(&self) -> &'static [&'static str] {
@@ -216,6 +216,50 @@ impl MixerDriver for QuDriver {
 
     async fn get_main_mute(&self) -> anyhow::Result<bool> {
         param_bool(self.main_read("mute")?)
+    }
+
+    fn destination_controls(&self) -> Vec<openfader_core::destinations::DestinationControl> {
+        self.output_controls()
+    }
+
+    async fn set_output_processor_guarded(
+        &self,
+        target: &str,
+        control: &str,
+        value: f32,
+        expected: f32,
+        snapshot: &[openfader_core::destinations::DestinationControl],
+        context: &(dyn Fn() -> bool + Send + Sync),
+    ) -> anyhow::Result<Option<openfader_core::destinations::DestinationControl>> {
+        ensure!(context(), "Output processor context changed");
+        self.write_output_control(target, control, value, expected, Some(snapshot))?;
+        ensure!(
+            context(),
+            "Output processor result uncertain: context changed"
+        );
+        Ok(None)
+    }
+
+    async fn set_destination_control_guarded(
+        &self,
+        target: &str,
+        control: &str,
+        value: f32,
+        expected: f32,
+        snapshot: &[openfader_core::destinations::DestinationControl],
+    ) -> anyhow::Result<Option<openfader_core::destinations::DestinationControl>> {
+        self.write_output_control(target, control, value, expected, Some(snapshot))?;
+        Ok(None)
+    }
+
+    async fn set_destination_control(
+        &self,
+        target: &str,
+        control: &str,
+        value: f32,
+        expected: f32,
+    ) -> anyhow::Result<()> {
+        self.write_output_control(target, control, value, expected, None)
     }
 
     async fn set_mute_group(&self, group: u8, muted: bool) -> anyhow::Result<()> {

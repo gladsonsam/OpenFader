@@ -65,6 +65,11 @@ impl_dyn_driver!(openfader_proto_qu::QuDriver {
     fn param_applicable_strips(&self, param: &str) -> Option<Vec<u16>> {
         Some(self.applicable_strips(param))
     }
+    fn param_numeric_default(&self, param: &str) -> Option<f32> {
+        openfader_proto_qu::input::numeric_default(param)
+    }
+    fn catalogue_revision(&self) -> u64 { self.patch_revision() }
+    fn param_read_only(&self, param: &str) -> bool { param == "source" }
     fn fader_grid(&self) -> Option<openfader_core::FaderGrid> {
         Some(openfader_core::FaderGrid {
             intervals: 127,
@@ -81,6 +86,27 @@ impl_dyn_driver!(openfader_proto_qu::QuDriver {
             stereo: to.stereo,
             allow_self: false,
         })
+    }
+
+    // ---- Parameter reads and writes ----
+    fn param_write_context(&self, param: &str) -> &'static [&'static str] {
+        if matches!(param, "gain" | "phantom" | "qu:pad") {
+            &["source"]
+        } else {
+            &[]
+        }
+    }
+    fn param_dependents(&self, param: &str) -> &'static [&'static str] {
+        if param == "source" {
+            &["gain", "phantom", "qu:pad"]
+        } else {
+            &[]
+        }
+    }
+    fn guarded_preamp_writes(&self) -> bool { true }
+    async fn set_param_guarded_checked(&self, strip: StripId, param: &str, value: ParamValue, expected: &BTreeMap<String, ParamValue>, check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync)) -> anyhow::Result<()> {
+        check(&[strip])?;
+        self.set_param_guarded(strip, param, value, expected).await
     }
 
     // ---- Groups ----

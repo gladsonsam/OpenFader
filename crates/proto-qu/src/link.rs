@@ -10,7 +10,7 @@ use openfader_transport::discovery::DiscoveredDevice;
 use openfader_transport::read_only::{Access, Traffic};
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -81,7 +81,11 @@ struct Session {
     end_sync: AtomicBool,
 }
 
+/// Tells one connection from the next.
+static CONNECTIONS: AtomicU64 = AtomicU64::new(1);
+
 pub(crate) struct Live {
+    pub(crate) generation: u64,
     pub(crate) facts: &'static ModelFacts,
     pub(crate) info: MixerInfo,
     pub(crate) addr: String,
@@ -169,6 +173,7 @@ impl Live {
         ));
 
         let mut live = Live {
+            generation: CONNECTIONS.fetch_add(1, Ordering::AcqRel),
             facts: models::offline(),
             info: MixerInfo {
                 name: models::display_name(models::offline().name),

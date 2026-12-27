@@ -7,7 +7,7 @@ use crate::link::{Live, WriteKey};
 use crate::models::{self, ModelFacts};
 use crate::strips::{self, Family};
 use anyhow::{anyhow, bail, ensure};
-pub use openfader_core::params::{ParamDef, ParamKindRange};
+pub use openfader_core::params::{ParamChoice, ParamDef, ParamKindRange, ParamPresentation};
 use openfader_core::{ParamUpdate, ParamValue, StripId, StripKind};
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -34,6 +34,13 @@ pub enum Wire {
     Note,
     /// SysEx name messages.
     Name,
+    /// Input preamp setting: local NRPN ID and remote ID with socket VX.
+    Preamp {
+        local: Option<u8>,
+        remote: Option<u8>,
+    },
+    /// Text derived from the input source controls.
+    Source,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -52,6 +59,8 @@ pub enum Codec {
     Log { min: f32, max: f32 },
     /// Compression ratio.
     Ratio,
+    /// EQ width expressed as Q.
+    Q,
     /// Raw numbers with the value that each one stands for.
     Choice(&'static [(u8, f32)]),
     /// Text, handled by the name messages.
@@ -101,6 +110,7 @@ impl Codec {
                 Ok(ParamValue::Float(crate::law::from_log(*min, *max, raw)))
             }
             Codec::Ratio => Ok(ParamValue::Float(crate::law::ratio(raw))),
+            Codec::Q => Ok(ParamValue::Float(crate::law::eq_q(raw))),
             Codec::Choice(choices) => choices
                 .iter()
                 .find(|choice| choice.0 == raw)
@@ -152,6 +162,12 @@ impl Codec {
             Codec::Ratio => {
                 let ratio = float_in(value, 1.0, crate::law::LIMIT_RATIO)?;
                 Ok(crate::law::ratio_raw(ratio))
+            }
+            Codec::Q => {
+                let ParamValue::Float(q) = value else {
+                    bail!("qu: Q requires a number");
+                };
+                crate::law::eq_q_raw(*q)
             }
             Codec::Choice(choices) => {
                 let ParamValue::Float(number) = value else {
@@ -305,7 +321,23 @@ static PARTS: &[&[Row]] = &[
     crate::groups::ROWS,
     crate::sends::ROWS,
     crate::solo::ROWS,
+    crate::eq::ROWS,
+    crate::dynamics::ROWS,
+    crate::input::ROWS,
 ];
+
+/// Names of the values that are not plain numbers.
+pub fn presentations() -> &'static [ParamPresentation] {
+    static ALL: OnceLock<Vec<ParamPresentation>> = OnceLock::new();
+    ALL.get_or_init(|| {
+        [
+            crate::sends::PRESENTATIONS,
+            crate::eq::PRESENTATIONS,
+            crate::dynamics::PRESENTATIONS,
+        ]
+        .concat()
+    })
+}
 
 pub fn rows() -> impl Iterator<Item = &'static Row> {
     PARTS.iter().copied().flatten()
@@ -347,6 +379,15 @@ pub(crate) struct State {
     pub values: HashMap<Key, u8>,
     pub mutes: HashMap<u8, bool>,
     pub names: HashMap<u8, String>,
+    /// Numbers that were asked for, where a step of the mixer stands for them.
+    pub asked: HashMap<Key, Asked>,
+}
+
+/// A number and the step that was sent for it.
+#[derive(Clone, Copy)]
+pub(crate) struct Asked {
+    pub raw: u8,
+    pub value: f32,
 }
 
 const MAX_STATE_VALUES: usize = 32_768;
@@ -376,6 +417,8 @@ pub(crate) fn read_row(row: &Row, ch: u8, state: &State) -> anyhow::Result<Param
                 .ok_or_else(|| anyhow!("qu: {} of channel {ch:02X} not reported", row.id))?;
             row.codec.decode(raw)
         }
+        Wire::Preamp { .. } => crate::input::read_preamp(row, ch, state),
+        Wire::Source => crate::input::read_source(ch, state),
     }
 }
 
@@ -427,6 +470,10 @@ pub(crate) fn write_row(
             announce(updates, found, written);
             Ok(())
         }
+        Wire::Preamp { .. } => {
+            crate::input::write_preamp(row, ch, value, live, updates, written)
+        }
+        Wire::Source => bail!("qu: the source of an input is read only"),
     }
 }
 
@@ -546,6 +593,7 @@ pub(crate) fn updates_for_nrpn_key(
             out.push((StripId(0), "_main_fader", value));
         }
     }
+    out.extend(crate::input::extra_updates(state, facts, key));
     out
 }
 
@@ -715,18 +763,32 @@ pub fn extra_param_families(id: &str, facts: &ModelFacts) -> &'static [&'static 
 }
 
 pub fn applicable_strips(id: &str, facts: &ModelFacts) -> Vec<u16> {
+    applicable_strips_with_state(id, facts, None)
+}
+
+fn applicable_strips_with_state(
+    id: &str,
+    facts: &ModelFacts,
+    state: Option<&State>,
+) -> Vec<u16> {
     (0..strips::strip_count(facts))
         .filter_map(|index| {
             let strip = StripId(index as u16);
             let (family, _) = strips::resolve(strip, facts)?;
-            row_for(id, family, facts).map(|_| strip.0)
+            let row = row_for(id, family, facts)?;
+            crate::input::row_applies(row, strip, facts, state).then_some(strip.0)
         })
         .collect()
 }
 
 impl crate::QuDriver {
     pub fn applicable_strips(&self, param: &str) -> Vec<u16> {
-        applicable_strips(param, self.model_facts())
+        let guard = self.link.read().unwrap();
+        let (facts, state) = match guard.as_ref() {
+            Some(live) => (live.facts, Some(live.state())),
+            None => (self.planned, None),
+        };
+        applicable_strips_with_state(param, facts, state.as_deref())
     }
 
     pub(crate) fn param_read(&self, strip: StripId, param: &str) -> anyhow::Result<ParamValue> {

@@ -1,6 +1,6 @@
 //! Sends to the mixes and the effects.
 
-use crate::models::{ALL_MODELS, QU24, QU32, QUPAC, QUSB};
+use crate::models::{ModelFacts, ALL_MODELS, QU24, QU32, QUPAC, QUSB};
 use crate::params::{row, Codec, Row, Vx, Wire};
 use crate::strips::Family;
 use crate::QuDriver;
@@ -127,6 +127,15 @@ pub struct Destination {
     pub stereo: bool,
 }
 
+/// Name of a mix counted from 1. The stereo ones follow the mono ones.
+pub(crate) fn mix_label(mix: u16, facts: &ModelFacts) -> String {
+    if mix <= facts.mono_mixes {
+        return format!("Mix {mix}");
+    }
+    let last = facts.mono_mixes + 2 * (mix - facts.mono_mixes);
+    format!("Mix {}-{last}", last - 1)
+}
+
 impl QuDriver {
     /// Where the send with this number, from 1, goes.
     pub fn destination(&self, send: u16) -> Option<Destination> {
@@ -136,19 +145,11 @@ impl QuDriver {
             return None;
         }
         if send <= mixes {
-            let stereo = send > facts.mono_mixes;
-            let label = if stereo {
-                let pair = send - facts.mono_mixes - 1;
-                let first = facts.mono_mixes + 1 + 2 * pair;
-                format!("Mix {first}-{}", first + 1)
-            } else {
-                format!("Mix {send}")
-            };
             return Some(Destination {
                 key: strip_key("bus", send),
-                label,
+                label: mix_label(send, facts),
                 master_key: None,
-                stereo,
+                stereo: send > facts.mono_mixes,
             });
         }
         let effect = send - mixes;
