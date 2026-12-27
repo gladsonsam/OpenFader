@@ -1668,6 +1668,7 @@ dependencies = [
  "midir",
  "openfader-core",
  "openfader-proto-dl32s",
+ "openfader-proto-soundcraft-ui",
  "openfader-proto-wing",
  "openfader-proto-x32",
  "openfader-proto-xair",

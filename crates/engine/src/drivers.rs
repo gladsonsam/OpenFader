@@ -27,6 +27,7 @@ pub mod routing;
 mod send_destinations;
 mod send_mix;
 mod sim;
+mod soundcraft_ui;
 mod wing;
 mod x32;
 mod xair;
