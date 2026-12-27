@@ -193,6 +193,14 @@ pub fn read_only_allowed(command: &str) -> bool {
     let head = text.split_whitespace().next().unwrap_or("");
     matches!(
         head,
-        "get" | "devinfo" | "devstatus" | "sscurrent_ex" | "ssinfo_ex" | "mtrstart"
+        "get"
+            | "devinfo"
+            | "devstatus"
+            | "scpmode"
+            | "sscurrent_ex"
+            | "ssinfo_ex"
+            | "sscurrentt_ex"
+            | "ssinfot_ex"
+            | "mtrstart"
     )
 }

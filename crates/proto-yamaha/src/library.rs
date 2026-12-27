@@ -207,9 +207,9 @@ impl Library {
         Ok(())
     }
 
-    pub(crate) fn scene_current(&mut self, slot: u32) {
-        if self.current != Some(slot) {
-            self.current = Some(slot);
+    pub(crate) fn scene_current(&mut self, slot: Option<u32>) {
+        if self.current != slot {
+            self.current = slot;
             self.revision += 1;
         }
     }
@@ -232,7 +232,7 @@ impl Library {
             true
         };
         if newly {
-            self.scene_current(u32::from(slot));
+            self.scene_current(Some(u32::from(slot)));
         }
         newly
     }
