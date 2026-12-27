@@ -6,7 +6,8 @@
 use crate::link::{Live, WriteKey};
 use crate::models::{self, ModelFacts};
 use crate::strips::{self, Family};
-use anyhow::{anyhow, bail};
+use anyhow::{anyhow, bail, ensure};
+pub use openfader_core::params::{ParamDef, ParamKindRange};
 use openfader_core::{ParamUpdate, ParamValue, StripId, StripKind};
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -35,7 +36,7 @@ pub enum Wire {
     Name,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Codec {
     /// Normalized position 0..1 in raw value 0..127.
     Position,
@@ -43,8 +44,36 @@ pub enum Codec {
     Switch,
     /// Pan percent -100..100 in raw value 00..4A.
     Pan,
+    /// Send level in dB on the fader scale. The lowest value is off.
+    Level,
+    /// Straight lines between points of raw number and value, both rising.
+    Points(&'static [(f32, f32)]),
+    /// Equal ratios per step from raw 0 to 127.
+    Log { min: f32, max: f32 },
+    /// Compression ratio.
+    Ratio,
+    /// Raw numbers with the value that each one stands for.
+    Choice(&'static [(u8, f32)]),
     /// Text, handled by the name messages.
     Text,
+}
+
+/// Send level that stands for off.
+pub const SILENT_DB: f32 = -90.0;
+const LOUDEST_DB: f32 = 10.0;
+/// Room for a value that was rounded on its way through the engine.
+const ROUNDING: f32 = 1e-3;
+
+fn float_in(value: &ParamValue, min: f32, max: f32) -> anyhow::Result<f32> {
+    let ParamValue::Float(number) = value else {
+        bail!("qu: expected a number");
+    };
+    let room = ROUNDING * (max - min).abs().min(1.0);
+    ensure!(
+        (min - room..=max + room).contains(number),
+        "qu: {number} out of range {min}..{max}"
+    );
+    Ok(number.clamp(min, max))
 }
 
 impl Codec {
@@ -57,9 +86,26 @@ impl Codec {
                 _ => bail!("qu: switch value {raw} out of range 0..1"),
             },
             Codec::Pan => {
-                anyhow::ensure!(raw <= 0x4A, "qu: pan value {raw} out of range 00..4A");
+                ensure!(raw <= 0x4A, "qu: pan value {raw} out of range 00..4A");
                 Ok(ParamValue::Float(crate::law::pan_from_va(raw)))
             }
+            Codec::Level => Ok(ParamValue::Float(
+                crate::law::fader_db(f32::from(raw) / 127.0).max(SILENT_DB),
+            )),
+            Codec::Points(points) => {
+                let top = points.last().map_or(0.0, |point| point.0);
+                ensure!(f32::from(raw) <= top, "qu: value {raw} out of range 0..{top}");
+                Ok(ParamValue::Float(crate::law::from_points(points, raw)))
+            }
+            Codec::Log { min, max } => {
+                Ok(ParamValue::Float(crate::law::from_log(*min, *max, raw)))
+            }
+            Codec::Ratio => Ok(ParamValue::Float(crate::law::ratio(raw))),
+            Codec::Choice(choices) => choices
+                .iter()
+                .find(|choice| choice.0 == raw)
+                .map(|choice| ParamValue::Float(choice.1))
+                .ok_or_else(|| anyhow!("qu: {raw} is not one of the choices")),
             Codec::Text => bail!("qu: text value is not in the state store"),
         }
     }
@@ -70,7 +116,7 @@ impl Codec {
                 let ParamValue::Float(number) = value else {
                     bail!("qu: fader requires a number");
                 };
-                anyhow::ensure!(
+                ensure!(
                     number.is_finite() && (0.0..=1.0).contains(number),
                     "qu: fader position {number} out of range 0..1"
                 );
@@ -88,6 +134,34 @@ impl Codec {
                 };
                 crate::law::pan_to_va(*pan)
             }
+            Codec::Level => {
+                let db = float_in(value, SILENT_DB, LOUDEST_DB)?;
+                if db == SILENT_DB {
+                    return Ok(0);
+                }
+                Ok((crate::law::db_to_position(db)? * 127.0).round() as u8)
+            }
+            Codec::Points(points) => {
+                let ends = points.first().zip(points.last());
+                let (first, last) = ends.ok_or_else(|| anyhow!("qu: empty scale"))?;
+                Ok(crate::law::to_points(points, float_in(value, first.1, last.1)?))
+            }
+            Codec::Log { min, max } => {
+                Ok(crate::law::to_log(*min, *max, float_in(value, *min, *max)?))
+            }
+            Codec::Ratio => {
+                let ratio = float_in(value, 1.0, crate::law::LIMIT_RATIO)?;
+                Ok(crate::law::ratio_raw(ratio))
+            }
+            Codec::Choice(choices) => {
+                let ParamValue::Float(number) = value else {
+                    bail!("qu: expected a choice");
+                };
+                let choice = choices.iter().find(|choice| choice.1 == *number);
+                choice
+                    .map(|choice| choice.0)
+                    .ok_or_else(|| anyhow!("qu: {number} is not one of the choices"))
+            }
             Codec::Text => bail!("qu: text values use the name messages"),
         }
     }
@@ -102,6 +176,10 @@ pub struct Row {
     pub models: u8,
     /// Whether the row is advertised as a parameter of its own.
     pub public: bool,
+    /// Real range, where it differs from the shared catalogue.
+    pub range: Option<(f32, f32)>,
+    /// Definition for a provider-owned id not in the canonical catalogue.
+    pub def: Option<ParamDef>,
 }
 
 pub const fn row(
@@ -117,6 +195,8 @@ pub const fn row(
         families,
         models: models::ALL_MODELS,
         public: true,
+        range: None,
+        def: None,
     }
 }
 
@@ -128,6 +208,16 @@ impl Row {
 
     pub const fn internal(mut self) -> Self {
         self.public = false;
+        self
+    }
+
+    pub const fn range(mut self, min: f32, max: f32) -> Self {
+        self.range = Some((min, max));
+        self
+    }
+
+    pub const fn def(mut self, def: ParamDef) -> Self {
+        self.def = Some(def);
         self
     }
 
@@ -505,6 +595,9 @@ pub(crate) fn announce(
 
 struct Derived {
     capabilities: Vec<&'static str>,
+    defs: Vec<ParamDef>,
+    ranges: Vec<(&'static str, f32, f32)>,
+    kind_ranges: Vec<ParamKindRange>,
     scopes: Vec<(&'static str, &'static [StripKind])>,
     extras: Vec<(&'static str, &'static [&'static str])>,
 }
@@ -521,35 +614,66 @@ fn push_new<T: PartialEq>(items: &mut Vec<T>, item: T) {
 
 fn derive(facts: &ModelFacts) -> Derived {
     let own = || {
-        rows().filter(move |row| row.models & facts.model.bit() != 0)
+        rows().filter(|row| row.models & facts.model.bit() != 0 && row.public)
     };
-    let mut capabilities = Vec::new();
-    let mut ids = Vec::new();
+    let mut ids: Vec<&'static str> = Vec::new();
     for row in own() {
-        if row.public {
-            push_new(&mut capabilities, row.id);
-        }
         push_new(&mut ids, row.id);
     }
+    let mut defs: Vec<ParamDef> = Vec::new();
+    let mut ranges = Vec::new();
+    let mut kind_ranges = Vec::new();
     let mut scopes = Vec::new();
     let mut extras = Vec::new();
-    for id in ids {
-        let mut kinds: Vec<StripKind> = Vec::new();
-        let mut families: Vec<&'static str> = Vec::new();
-        for row in own().filter(|row| row.id == id) {
-            for family in row.families {
-                push_new(&mut kinds, family.kind());
-                push_new(&mut families, family.key());
+    for id in &ids {
+        defs.extend(own().filter(|row| row.id == *id).find_map(|row| row.def));
+        if let Some((min, max)) = own().filter(|row| row.id == *id).find_map(|row| row.range) {
+            // The engine keeps one range for the family of mixers. Strips with
+            // a smaller one say so.
+            let widest = widest(id, (min, max));
+            ranges.push((*id, widest.0, widest.1));
+            for row in own().filter(|row| row.id == *id) {
+                let Some((min, max)) = row.range.filter(|range| *range != widest) else {
+                    continue;
+                };
+                let mut kinds = Vec::new();
+                for family in row.families {
+                    push_new(&mut kinds, family.kind());
+                }
+                kind_ranges.extend(kinds.into_iter().map(|kind| ParamKindRange { id, kind, min, max }));
             }
         }
-        scopes.push((id, leak(kinds)));
-        extras.push((id, leak(families)));
+        let mut canonical: Vec<StripKind> = Vec::new();
+        let mut custom: Vec<StripKind> = Vec::new();
+        let mut families: Vec<&'static str> = Vec::new();
+        for family in own().filter(|row| row.id == *id).flat_map(|row| row.families) {
+            match family.kind() {
+                kind @ StripKind::Custom(_) => {
+                    push_new(&mut custom, kind);
+                    push_new(&mut families, family.key());
+                }
+                kind => push_new(&mut canonical, kind),
+            }
+        }
+        scopes.push((*id, leak(if canonical.is_empty() { custom } else { canonical })));
+        if !families.is_empty() {
+            extras.push((*id, leak(families)));
+        }
     }
     Derived {
-        capabilities,
+        capabilities: ids,
+        defs,
+        ranges,
+        kind_ranges,
         scopes,
         extras,
     }
+}
+
+/// Range that holds a parameter on every model.
+fn widest(id: &str, own: (f32, f32)) -> (f32, f32) {
+    let ranges = rows().filter(|row| row.id == id).filter_map(|row| row.range);
+    ranges.fold(own, |all, range| (all.0.min(range.0), all.1.max(range.1)))
 }
 
 fn derived(facts: &ModelFacts) -> &'static Derived {
@@ -559,6 +683,18 @@ fn derived(facts: &ModelFacts) -> &'static Derived {
 
 pub fn capabilities(facts: &ModelFacts) -> &'static [&'static str] {
     &derived(facts).capabilities
+}
+
+pub fn param_defs(facts: &ModelFacts) -> &'static [ParamDef] {
+    &derived(facts).defs
+}
+
+pub fn range_overrides(facts: &ModelFacts) -> &'static [(&'static str, f32, f32)] {
+    &derived(facts).ranges
+}
+
+pub fn kind_ranges(facts: &ModelFacts) -> &'static [ParamKindRange] {
+    &derived(facts).kind_ranges
 }
 
 pub fn scope_restrictions(facts: &ModelFacts) -> Vec<(&'static str, &'static [StripKind])> {

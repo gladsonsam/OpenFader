@@ -1,6 +1,6 @@
 //! `MixerDriver` adapter for the Allen & Heath Qu.
 
-use crate::params;
+use crate::params::{self, ParamDef};
 use crate::strips::{self, Family};
 use crate::{law, QuDriver};
 use anyhow::{anyhow, bail};
@@ -53,6 +53,18 @@ impl MixerDriver for QuDriver {
 
     fn capabilities(&self) -> &'static [&'static str] {
         params::capabilities(self.model_facts())
+    }
+
+    fn param_defs(&self) -> &'static [ParamDef] {
+        params::param_defs(self.model_facts())
+    }
+
+    fn param_range_overrides(&self) -> &'static [(&'static str, f32, f32)] {
+        params::range_overrides(self.model_facts())
+    }
+
+    fn param_kind_ranges(&self) -> &'static [openfader_core::params::ParamKindRange] {
+        params::kind_ranges(self.model_facts())
     }
 
     fn meter_taps(&self) -> &'static [&'static str] {
