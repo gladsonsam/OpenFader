@@ -243,20 +243,23 @@ impl MixerDriver for QuDriver {
     }
 
     async fn set_main_fader(&self, value: f32) -> anyhow::Result<()> {
-        let value = validate_fader(value)?;
-        self.main_write("fader", &ParamValue::Float(value), "_main_fader")
+        let strip = self.family_strip(Family::Main, 0)?;
+        self.set_fader(strip, value).await
     }
 
     async fn get_main_fader(&self) -> anyhow::Result<f32> {
-        param_float(self.main_read("fader")?)
+        let strip = self.family_strip(Family::Main, 0)?;
+        self.get_fader(strip).await
     }
 
     async fn set_main_mute(&self, muted: bool) -> anyhow::Result<()> {
-        self.main_write("mute", &ParamValue::Bool(muted), "_main_mute")
+        let strip = self.family_strip(Family::Main, 0)?;
+        self.set_mute(strip, muted).await
     }
 
     async fn get_main_mute(&self) -> anyhow::Result<bool> {
-        param_bool(self.main_read("mute")?)
+        let strip = self.family_strip(Family::Main, 0)?;
+        self.get_mute(strip).await
     }
 
     fn destination_controls(&self) -> Vec<openfader_core::destinations::DestinationControl> {
@@ -355,38 +358,5 @@ impl QuDriver {
         let facts = self.model_facts();
         strips::strip_of(family, usize::from(index), facts)
             .ok_or_else(|| anyhow!("qu: {} {index} out of range", family.label()))
-    }
-
-    fn main_read(&self, id: &str) -> anyhow::Result<ParamValue> {
-        let guard = self.link.read().unwrap();
-        let live = guard
-            .as_ref()
-            .ok_or_else(|| anyhow!("qu: not connected"))?;
-        let row = params::row_by_id(id)
-            .ok_or_else(|| anyhow!("qu: {id} is not available"))?;
-        let state = live.state();
-        params::read_row(row, strips::MAIN_CH, &state)
-    }
-
-    fn main_write(
-        &self,
-        id: &str,
-        value: &ParamValue,
-        written: &'static str,
-    ) -> anyhow::Result<()> {
-        let guard = self.link.read().unwrap();
-        let live = guard
-            .as_ref()
-            .ok_or_else(|| anyhow!("qu: not connected"))?;
-        let row = params::row_by_id(id)
-            .ok_or_else(|| anyhow!("qu: {id} is not available"))?;
-        params::write_row(
-            row,
-            strips::MAIN_CH,
-            value,
-            live,
-            &self.updates,
-            Some((StripId(0), written)),
-        )
     }
 }
