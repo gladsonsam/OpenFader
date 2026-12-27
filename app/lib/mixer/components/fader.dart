@@ -151,6 +151,13 @@ class _MixerFaderState extends State<MixerFader> {
   double _travel = 1;
   bool _moved = false;
 
+  /// It left the dead zone, so the cap follows it from here on.
+  bool _engaged = false;
+
+  /// The travel a touch or a click may wobble without moving the level. It is
+  /// kept far under the tap allowance, so a slight move is heard at once.
+  static const _touchDead = 2.0, _mouseDead = 1.0;
+
   /// It left the place it was put down, so it is no tap.
   bool _strayed = false;
   bool _secondTap = false;
@@ -238,21 +245,23 @@ class _MixerFaderState extends State<MixerFader> {
       _travel = travel;
       _drag.value = _start = position;
       _moved = false;
+      _engaged = false;
       _strayed = false;
     });
     widget.onHeldChanged?.call(event.pointer, true);
     widget.onTouch?.call();
     if (widget.nativeTrack == null) widget.onSelect();
     if (widget.beginFine != null && _level.isFinite) {
-      final level = _level;
-      _fineTimer = Timer(kLongPressTimeout, () => _startFine(level));
+      _fineTimer = Timer(kLongPressTimeout, _startFine);
     }
   }
 
-  void _startFine(double level) {
+  void _startFine() {
     _fineTimer = null;
-    if (!mounted || !_held || _moved) return;
-    final move = widget.beginFine?.call(level);
+    if (!mounted || !_held) return;
+    // A finger that settled may have moved the level a little first.
+    _flushPosition();
+    final move = widget.beginFine?.call(_level);
     if (move == null) return;
     setState(() => _fine = move);
     widget.onSelect();
@@ -268,18 +277,23 @@ class _MixerFaderState extends State<MixerFader> {
     if (event.pointer != _pointer || _origin == null) return;
     final displacement = event.position - _origin!;
     final fine = _fine;
-    if (fine == null && !_moved && !_strayed) {
-      // A resting finger drifts a little. That is still a tap or a hold.
+    if (fine == null) {
       final distance = displacement.distance;
-      final slop = event.kind == PointerDeviceKind.mouse
-          ? AppDesign.spaceXs
-          : AppDesign.spaceSm;
-      if (distance <= slop) return;
-      _fineTimer?.cancel();
-      _fineTimer = null;
-      _strayed = true;
-      // The cap follows from here on, without a leap over that drift.
-      _lastPosition = _origin! + displacement * (slop / distance);
+      final mouse = event.kind == PointerDeviceKind.mouse;
+      // A resting finger drifts a little. That is still a tap or a hold.
+      final rest = mouse ? AppDesign.spaceXs : AppDesign.spaceSm;
+      if (distance > rest) _strayed = true;
+      if (distance > AppDesign.spaceXs) {
+        _fineTimer?.cancel();
+        _fineTimer = null;
+      }
+      if (!_engaged) {
+        final dead = mouse ? _mouseDead : _touchDead;
+        if (distance <= dead) return;
+        _engaged = true;
+        // The cap follows from here on, without a leap over the dead zone.
+        _lastPosition = _origin! + displacement * (dead / distance);
+      }
     }
     final delta = event.position - (_lastPosition ?? event.position);
     if (fine != null) {
