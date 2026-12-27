@@ -16,6 +16,12 @@ use std::sync::OnceLock;
 
 pub(crate) type Update = (StripId, &'static str, ParamValue);
 
+/// Off on the level scale of the app's Yamaha fader law.
+pub(crate) const LEVEL_OFF_DB: f32 = -139.0;
+/// Pre and post numbers the app uses for send taps, as on the Qu.
+pub(crate) const TAP_PRE: f32 = 3.0;
+pub(crate) const TAP_POST: f32 = 4.0;
+
 /// How a row travels on the wire.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Address {
@@ -37,6 +43,10 @@ pub enum SyncPart {
 pub enum Codec {
     /// Fader position 0..1 on the mixer level scale.
     Fader,
+    /// Send level in dB on the mixer level scale.
+    Level,
+    /// Wire 0 post / 1 pre as the app's two tap numbers.
+    Tap,
     /// Wire 0/1 as a bool.
     Switch,
     /// The inverse of Fader/On: true when the channel is muted.
@@ -63,6 +73,28 @@ impl Codec {
                     bail!("yamaha: level requires a number");
                 };
                 Ok(ParamValue::Float(crate::law::raw_to_position(*number)?))
+            }
+            Codec::Level => {
+                let WireValue::Number(number) = raw else {
+                    bail!("yamaha: level requires a number");
+                };
+                if *number == crate::law::SILENT_RAW {
+                    return Ok(ParamValue::Float(LEVEL_OFF_DB));
+                }
+                if !(-13800..=1000).contains(number) {
+                    bail!("yamaha: level {number} out of range -13800..1000");
+                }
+                Ok(ParamValue::Float(*number as f32 / 100.0))
+            }
+            Codec::Tap => {
+                let WireValue::Number(number) = raw else {
+                    bail!("yamaha: tap requires a number");
+                };
+                match *number {
+                    0 => Ok(ParamValue::Float(TAP_POST)),
+                    1 => Ok(ParamValue::Float(TAP_PRE)),
+                    _ => bail!("yamaha: tap value {number} out of range 0..1"),
+                }
             }
             Codec::Switch => {
                 let WireValue::Number(number) = raw else {
@@ -126,6 +158,33 @@ impl Codec {
                 };
                 Ok(WireValue::Number(crate::law::position_to_raw(*position)?))
             }
+            Codec::Level => {
+                let ParamValue::Float(db) = value else {
+                    bail!("yamaha: level requires a number");
+                };
+                ensure!(db.is_finite(), "yamaha: level is not a number");
+                if *db < crate::law::MIN_LEVEL_DB {
+                    return Ok(WireValue::Number(crate::law::SILENT_RAW));
+                }
+                let raw = (*db * 100.0).round() as i64;
+                Ok(WireValue::Number(raw.clamp(-13800, 1000)))
+            }
+            Codec::Tap => {
+                let ParamValue::Float(tap) = value else {
+                    bail!("yamaha: tap requires a number");
+                };
+                ensure!(
+                    tap.is_finite() && tap.fract().abs() < 1e-4,
+                    "yamaha: tap {tap} is not a whole choice"
+                );
+                if (*tap - TAP_PRE).abs() < 1e-4 {
+                    Ok(WireValue::Number(1))
+                } else if (*tap - TAP_POST).abs() < 1e-4 {
+                    Ok(WireValue::Number(0))
+                } else {
+                    bail!("yamaha: tap {tap} is not pre or post")
+                }
+            }
             Codec::Switch => {
                 let ParamValue::Bool(on) = value else {
                     bail!("yamaha: switch requires a boolean");
@@ -181,6 +240,36 @@ impl Codec {
     }
 }
 
+/// One Y or the two sides of a stereo destination.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum YPositions {
+    One(u16),
+    Pair(u16, u16),
+}
+
+impl YPositions {
+    pub const fn first(self) -> u16 {
+        match self {
+            Self::One(one) | Self::Pair(one, _) => one,
+        }
+    }
+
+    pub const fn contains(self, y: u16) -> bool {
+        match self {
+            Self::One(one) => y == one,
+            Self::Pair(first, second) => y == first || y == second,
+        }
+    }
+
+    pub fn each(self) -> impl Iterator<Item = u16> {
+        let (first, second) = match self {
+            Self::One(one) => (one, None),
+            Self::Pair(first, second) => (first, Some(second)),
+        };
+        [Some(first), second].into_iter().flatten()
+    }
+}
+
 #[derive(Debug)]
 pub struct Row {
     pub id: &'static str,
@@ -193,6 +282,8 @@ pub struct Row {
     pub public: bool,
     /// Real range, where it differs from the shared catalogue.
     pub range: Option<(f32, f32)>,
+    /// Wire Y positions; zero for settings without Y.
+    pub y: YPositions,
     pub sync: SyncPart,
 }
 
@@ -210,6 +301,7 @@ pub const fn row(
         models: models::ALL_MODELS,
         public: true,
         range: None,
+        y: YPositions::One(0),
         sync: SyncPart::Ready,
     }
 }
@@ -227,6 +319,11 @@ impl Row {
 
     pub const fn range(mut self, min: f32, max: f32) -> Self {
         self.range = Some((min, max));
+        self
+    }
+
+    pub const fn y(mut self, y: YPositions) -> Self {
+        self.y = y;
         self
     }
 
@@ -337,7 +434,18 @@ static BASICS: &[Row] = &[
     .internal(),
 ];
 
-static PARTS: &[&[Row]] = &[BASICS, crate::groups::ROWS];
+static PARTS: &[&[Row]] = &[
+    BASICS,
+    crate::groups::ROWS,
+    crate::sends::TF_MIX,
+    crate::sends::TF_MIX_PAN,
+    crate::sends::TF_FX,
+    crate::sends::TF_SUB,
+    crate::sends::TF_MTRX,
+    crate::sends::DM3_MIX,
+    crate::sends::DM3_FX,
+    crate::sends::DM3_MTRX,
+];
 
 pub fn rows() -> impl Iterator<Item = &'static Row> {
     PARTS.iter().copied().flatten()
@@ -352,6 +460,7 @@ pub(crate) struct ResolvedRow {
 
 struct Table {
     resolved: Vec<ResolvedRow>,
+    by_address: HashMap<&'static str, Vec<ResolvedRow>>,
 }
 
 fn base_facts(index: usize) -> &'static ModelFacts {
@@ -363,17 +472,20 @@ fn table(facts: &ModelFacts) -> &'static Table {
     TABLES[facts.model.index()].get_or_init(|| {
         let base = base_facts(facts.model.index());
         let mut resolved = Vec::new();
+        let mut by_address: HashMap<&'static str, Vec<ResolvedRow>> = HashMap::new();
         for row in rows() {
             if row.models & base.model.bit() == 0 {
                 continue;
             }
             if row.families.is_empty() {
                 if let Address::Fixed(address) = row.address {
-                    resolved.push(ResolvedRow {
+                    let item = ResolvedRow {
                         row,
                         family: None,
                         address,
-                    });
+                    };
+                    resolved.push(item);
+                    by_address.entry(address).or_default().push(item);
                 }
                 continue;
             }
@@ -392,14 +504,16 @@ fn table(facts: &ModelFacts) -> &'static Table {
                     }
                     Address::Fixed(address) => address,
                 };
-                resolved.push(ResolvedRow {
+                let item = ResolvedRow {
                     row,
                     family: Some(family),
                     address,
-                });
+                };
+                resolved.push(item);
+                by_address.entry(address).or_default().push(item);
             }
         }
-        Table { resolved }
+        Table { resolved, by_address }
     })
 }
 
@@ -411,10 +525,24 @@ pub(crate) fn resolved_by_address(
     facts: &ModelFacts,
     address: &str,
 ) -> Option<ResolvedRow> {
-    resolved_rows(facts)
+    table(facts)
+        .by_address
+        .get(address)?
+        .first()
+        .copied()
+}
+
+fn resolved_at(
+    facts: &ModelFacts,
+    address: &str,
+    y: u16,
+) -> Option<ResolvedRow> {
+    table(facts)
+        .by_address
+        .get(address)?
         .iter()
         .copied()
-        .find(|row| row.address == address)
+        .find(|row| row.row.y.contains(y))
 }
 
 pub(crate) fn fixed_row(id: &str, facts: &ModelFacts) -> Option<ResolvedRow> {
@@ -441,7 +569,7 @@ pub(crate) fn parse_wire_value(
 }
 
 fn valid_position(facts: &ModelFacts, resolved: ResolvedRow, x: u16, y: u16) -> bool {
-    if y != 0 {
+    if !resolved.row.y.contains(y) {
         return false;
     }
     if let Some(family) = resolved.family {
@@ -475,6 +603,11 @@ pub(crate) fn apply_raw(
     y: u16,
     raw: WireValue,
 ) -> Vec<Update> {
+    // The address lookup before parsing only knows the address; rows that
+    // share one differ by Y.
+    let Some(resolved) = resolved_at(facts, resolved.address, y) else {
+        return Vec::new();
+    };
     if !valid_position(facts, resolved, x, y) {
         return Vec::new();
     }
@@ -494,15 +627,20 @@ pub(crate) fn apply_raw(
     }
     state.refused.remove(&key);
     state.values.insert(key, raw);
-    updates_for(facts, resolved, x, value)
+    updates_for(facts, resolved, x, y, value)
 }
 
 fn updates_for(
     facts: &ModelFacts,
     resolved: ResolvedRow,
     x: u16,
+    y: u16,
     value: ParamValue,
 ) -> Vec<Update> {
+    // The first Y speaks for the strip, like the first X.
+    if y != resolved.row.y.first() {
+        return Vec::new();
+    }
     if let Some(family) = resolved.family {
         // The first side speaks for a stereo strip.
         let strip = strips::strip_of_x(family, x, facts).filter(|strip| {
@@ -584,14 +722,16 @@ pub(crate) fn write_resolved(
     live: &Live,
 ) -> anyhow::Result<()> {
     let raw = resolved.row.codec.encode(value, &live.facts)?;
-    let keys: Vec<StateKey> = positions
-        .iter()
-        .map(|x| StateKey {
-            address: resolved.address,
-            x: *x,
-            y: 0,
-        })
-        .collect();
+    let mut keys = Vec::new();
+    for x in positions {
+        for y in resolved.row.y.each() {
+            keys.push(StateKey {
+                address: resolved.address,
+                x: *x,
+                y,
+            });
+        }
+    }
     let mut state = live.state();
     if keys.iter().any(|key| state.refused.contains(key)) {
         bail!("yamaha: {} is not on this mixer", resolved.row.id);
@@ -622,6 +762,7 @@ pub(crate) fn sync_requests(facts: &ModelFacts, part: SyncPart) -> Vec<SyncReque
         if resolved.row.sync != part {
             continue;
         }
+        let y = resolved.row.y.first();
         let mut push = |x: u16, y: u16| {
             let key = StateKey {
                 address: resolved.address,
@@ -640,16 +781,16 @@ pub(crate) fn sync_requests(facts: &ModelFacts, part: SyncPart) -> Vec<SyncReque
         if let Some(family) = resolved.family {
             for index in 0..family.count(facts) {
                 if let Some(x) = strips::first_x(family, index, facts) {
-                    push(x, 0);
+                    push(x, y);
                 }
             }
             continue;
         }
         match resolved.row.id {
-            "_main_fader" | "_main_mute" | "_main_name" => push(0, 0),
+            "_main_fader" | "_main_mute" | "_main_name" => push(0, y),
             "_mute_group" | "_mute_group_name" => {
                 for group in 0..facts.mute_groups {
-                    push(group, 0);
+                    push(group, y);
                 }
             }
             _ => {}
@@ -747,8 +888,8 @@ pub fn capabilities(facts: &ModelFacts) -> &'static [&'static str] {
     &derived(facts).capabilities
 }
 
-pub fn param_defs(_facts: &ModelFacts) -> &'static [ParamDef] {
-    &[]
+pub fn param_defs(facts: &ModelFacts) -> &'static [ParamDef] {
+    crate::sends::defs(facts)
 }
 
 pub fn range_overrides(facts: &ModelFacts) -> &'static [(&'static str, f32, f32)] {
@@ -807,7 +948,7 @@ pub fn presentations(facts: &ModelFacts) -> &'static [ParamPresentation] {
                     label: color.word,
                 })
                 .collect();
-            vec![ParamPresentation {
+            let mut rows = vec![ParamPresentation {
                 id: "color",
                 when: None,
                 choices: leak(choices),
@@ -815,7 +956,9 @@ pub fn presentations(facts: &ModelFacts) -> &'static [ParamPresentation] {
                 limiter_value: None,
                 hidden: false,
                 curve: None,
-            }]
+            }];
+            rows.extend_from_slice(crate::sends::PRESENTATIONS);
+            rows
         })
         .as_slice()
 }
@@ -838,7 +981,7 @@ fn applicable_strips_with_state(
             let key = StateKey {
                 address: resolved.address,
                 x,
-                y: 0,
+                y: resolved.row.y.first(),
             };
             if state.is_some_and(|state| state.refused.contains(&key)) {
                 return None;
@@ -873,7 +1016,7 @@ impl YamahaDriver {
         let key = StateKey {
             address: resolved.address,
             x: positions[0],
-            y: 0,
+            y: resolved.row.y.first(),
         };
         let state = live.state();
         read_raw(&state, resolved.row, &facts, key)
