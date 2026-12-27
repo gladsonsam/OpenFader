@@ -3,7 +3,7 @@
 use crate::params::{self, ParamDef, ParamKindRange, ParamPresentation};
 use crate::strips::{self, Family};
 use crate::{law, YamahaDriver};
-use anyhow::{anyhow, bail};
+use anyhow::{anyhow, bail, ensure};
 use openfader_core::{
     validate_fader, MixerDriver, MixerInfo, ParamUpdate, ParamValue, StripFamily, StripId,
 };
@@ -218,6 +218,50 @@ impl MixerDriver for YamahaDriver {
 
     async fn get_mute_group_name(&self, group: u8) -> anyhow::Result<String> {
         self.mute_group_name_read(group)
+    }
+
+    fn destination_controls(&self) -> Vec<openfader_core::destinations::DestinationControl> {
+        self.output_controls()
+    }
+
+    async fn set_output_processor_guarded(
+        &self,
+        target: &str,
+        control: &str,
+        value: f32,
+        expected: f32,
+        snapshot: &[openfader_core::destinations::DestinationControl],
+        context: &(dyn Fn() -> bool + Send + Sync),
+    ) -> anyhow::Result<Option<openfader_core::destinations::DestinationControl>> {
+        ensure!(context(), "Output processor context changed");
+        self.write_output_control(target, control, value, expected, Some(snapshot))?;
+        ensure!(
+            context(),
+            "Output processor result uncertain: context changed"
+        );
+        Ok(None)
+    }
+
+    async fn set_destination_control_guarded(
+        &self,
+        target: &str,
+        control: &str,
+        value: f32,
+        expected: f32,
+        snapshot: &[openfader_core::destinations::DestinationControl],
+    ) -> anyhow::Result<Option<openfader_core::destinations::DestinationControl>> {
+        self.write_output_control(target, control, value, expected, Some(snapshot))?;
+        Ok(None)
+    }
+
+    async fn set_destination_control(
+        &self,
+        target: &str,
+        control: &str,
+        value: f32,
+        expected: f32,
+    ) -> anyhow::Result<()> {
+        self.write_output_control(target, control, value, expected, None)
     }
 }
 
