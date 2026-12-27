@@ -3,7 +3,7 @@
 use crate::models::ModelFacts;
 use openfader_core::{StripFamily, StripId, StripKind};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Family {
     Ch,
     St,

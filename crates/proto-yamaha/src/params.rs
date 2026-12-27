@@ -744,6 +744,8 @@ pub(crate) struct ResolvedRow {
 struct Table {
     resolved: Vec<ResolvedRow>,
     by_address: HashMap<&'static str, Vec<ResolvedRow>>,
+    /// The first row of each name and family.
+    by_name: HashMap<(&'static str, Option<Family>), ResolvedRow>,
 }
 
 fn base_facts(index: usize) -> &'static ModelFacts {
@@ -818,7 +820,11 @@ fn table(facts: &ModelFacts) -> &'static Table {
                 by_address.entry(address).or_default().push(item);
             }
         }
-        Table { resolved, by_address }
+        let mut by_name = HashMap::new();
+        for item in &resolved {
+            by_name.entry((item.row.id, item.family)).or_insert(*item);
+        }
+        Table { resolved, by_address, by_name }
     })
 }
 
@@ -852,16 +858,12 @@ fn resolved_at(
 }
 
 pub(crate) fn fixed_row(id: &str, facts: &ModelFacts) -> Option<ResolvedRow> {
-    resolved_rows(facts)
-        .iter()
-        .copied()
-        .find(|row| row.family.is_none() && row.row.id == id)
+    table(facts).by_name.get(&(id, None)).copied()
 }
 
 pub(crate) fn row_for(id: &str, family: Family, facts: &ModelFacts) -> Option<ResolvedRow> {
-    resolved_rows(facts).iter().copied().find(|row| {
-        row.family == Some(family) && row.row.id == id && row.leads_somewhere(facts)
-    })
+    let row = table(facts).by_name.get(&(id, Some(family))).copied()?;
+    row.leads_somewhere(facts).then_some(row)
 }
 
 impl ResolvedRow {
