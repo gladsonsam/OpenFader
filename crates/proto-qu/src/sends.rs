@@ -1,4 +1,4 @@
-//! Sends to the mixes and the effects.
+//! Sends to the mixes, the effects and the matrices.
 
 use crate::models::{ModelFacts, ALL_MODELS, QU24, QU32, QUPAC, QUSB};
 use crate::params::{row, Codec, Row, Vx, Wire};
@@ -9,14 +9,17 @@ use openfader_core::strip_key;
 
 const TO_SEND: &[Family] = &[Family::Ch, Family::St, Family::FxRet, Family::Grp];
 const TO_PAN: &[Family] = &[Family::Ch, Family::St, Family::FxRet];
-const FX4: u8 = QU24 | QU32 | QUPAC | QUSB;
+/// The matrices take the outputs, not the inputs.
+const TO_MATRIX: &[Family] = &[Family::Grp, Family::Bus];
+/// All but the smallest have four effects and two matrices.
+const LARGE: u8 = QU24 | QU32 | QUPAC | QUSB;
 
 const PRE: f32 = 3.0;
 const POST: f32 = 4.0;
 const TAP: Codec = Codec::Choice(&[(0, POST), (1, PRE)]);
 
 macro_rules! table {
-    ($($send:literal $vx:literal $models:expr;)* pan $($pan:literal $pvx:literal;)*) => {
+    ($($send:literal $vx:literal $from:ident $models:expr;)* pan $($pan:literal $pvx:literal $pan_from:ident $pan_models:expr;)*) => {
         &[
             $(
                 row(
@@ -26,7 +29,7 @@ macro_rules! table {
                         vx: Vx::Keyed($vx),
                     },
                     Codec::Level,
-                    TO_SEND,
+                    $from,
                 )
                 .models($models),
                 row(
@@ -36,7 +39,7 @@ macro_rules! table {
                         vx: Vx::Keyed($vx),
                     },
                     Codec::Switch,
-                    TO_SEND,
+                    $from,
                 )
                 .models($models),
                 row(
@@ -46,7 +49,7 @@ macro_rules! table {
                         vx: Vx::Keyed($vx),
                     },
                     TAP,
-                    TO_SEND,
+                    $from,
                 )
                 .models($models),
             )*
@@ -58,29 +61,34 @@ macro_rules! table {
                         vx: Vx::Keyed($pvx),
                     },
                     Codec::Pan,
-                    TO_PAN,
-                ),
+                    $pan_from,
+                )
+                .models($pan_models),
             )*
         ]
     };
 }
 
 pub static ROWS: &[Row] = table! {
-    1 0x00 ALL_MODELS;
-    2 0x01 ALL_MODELS;
-    3 0x02 ALL_MODELS;
-    4 0x03 ALL_MODELS;
-    5 0x04 ALL_MODELS;
-    6 0x05 ALL_MODELS;
-    7 0x06 ALL_MODELS;
-    8 0x10 ALL_MODELS;
-    9 0x11 ALL_MODELS;
-    10 0x12 FX4;
-    11 0x13 FX4;
+    1 0x00 TO_SEND ALL_MODELS;
+    2 0x01 TO_SEND ALL_MODELS;
+    3 0x02 TO_SEND ALL_MODELS;
+    4 0x03 TO_SEND ALL_MODELS;
+    5 0x04 TO_SEND ALL_MODELS;
+    6 0x05 TO_SEND ALL_MODELS;
+    7 0x06 TO_SEND ALL_MODELS;
+    8 0x10 TO_SEND ALL_MODELS;
+    9 0x11 TO_SEND ALL_MODELS;
+    10 0x12 TO_SEND LARGE;
+    11 0x13 TO_SEND LARGE;
+    12 0x0C TO_MATRIX LARGE;
+    13 0x0D TO_MATRIX LARGE;
     pan
-    5 0x04;
-    6 0x05;
-    7 0x06;
+    5 0x04 TO_PAN ALL_MODELS;
+    6 0x05 TO_PAN ALL_MODELS;
+    7 0x06 TO_PAN ALL_MODELS;
+    12 0x0C TO_MATRIX LARGE;
+    13 0x0D TO_MATRIX LARGE;
 };
 
 const TAPS: &[ParamChoice] = &[
@@ -118,6 +126,8 @@ pub static PRESENTATIONS: &[ParamPresentation] = &[
     tap("send9_tap"),
     tap("send10_tap"),
     tap("send11_tap"),
+    tap("send12_tap"),
+    tap("send13_tap"),
 ];
 
 pub struct Destination {
@@ -154,7 +164,13 @@ impl QuDriver {
         }
         let effect = send - mixes;
         if effect > facts.fx_sends {
-            return None;
+            let matrix = effect - facts.fx_sends;
+            return (matrix <= facts.matrices).then(|| Destination {
+                key: strip_key("mtx", matrix),
+                label: format!("Matrix {}", crate::strips::pair(matrix)),
+                master_key: None,
+                stereo: true,
+            });
         }
         Some(Destination {
             key: strip_key("fx", effect),
