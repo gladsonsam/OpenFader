@@ -520,8 +520,17 @@ pub(crate) fn input_level(family: &StripFamily, facts: &ModelFacts) -> bool {
 }
 
 fn output_targets(facts: &ModelFacts) -> Vec<String> {
-    let mut out = vec!["main".to_string()];
+    let mut out = Vec::new();
+    if available(Part::St, Pickoff::PostOn, facts) {
+        out.push("main".to_string());
+    }
     for family in [Family::Bus, Family::Sub, Family::FxRet, Family::Mtx] {
+        let Some(part) = Part::from_family(family) else {
+            continue;
+        };
+        if !available(part, Pickoff::PostOn, facts) {
+            continue;
+        }
         for index in 0..family.count(facts) {
             out.push(strip_key(family.key(), index as u16 + 1));
         }
