@@ -461,6 +461,10 @@ pub trait DynDriver: Send + Sync {
     fn input_params(&self) -> &'static [&'static str] {
         &["gain", "phantom"]
     }
+    /// Whether this switch and another one of the input cannot both be on.
+    fn param_excludes(&self, _param: &str) -> bool {
+        false
+    }
     fn param_dependents(&self, _param: &str) -> &'static [&'static str] {
         &[]
     }
@@ -1802,10 +1806,12 @@ pub trait DynDriver: Send + Sync {
     /// Errors reject capture; false omits a genuinely inapplicable value.
     async fn capture_param_applicable(
         &self,
-        _strip: StripId,
-        _param: &str,
+        strip: StripId,
+        param: &str,
     ) -> anyhow::Result<bool> {
-        Ok(true)
+        Ok(self
+            .param_applicable_strips(param)
+            .is_none_or(|strips| strips.contains(&strip.0)))
     }
     /// A saved setting that has no effect beside the others saved with it.
     /// Recall leaves it alone.

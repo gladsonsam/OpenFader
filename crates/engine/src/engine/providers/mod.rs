@@ -16,6 +16,7 @@ impl std::error::Error for Unfit {}
 
 pub(in crate::engine) mod native_processors;
 mod scene_skips;
+pub(crate) mod source_scene_fit;
 pub(crate) mod wing_scene_fit;
 pub(crate) mod x32_scene_fit;
 mod xair_input_links;

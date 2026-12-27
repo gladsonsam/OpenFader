@@ -92,6 +92,14 @@ impl_dyn_driver!(openfader_proto_qu::QuDriver {
         })
     }
 
+    // ---- Scenes ----
+    fn param_recall_group(&self, param: &str) -> Option<&'static str> {
+        if param == "qu:pad" { return Some("input"); }
+        if param == "lr_assign" { return Some("sends_main"); }
+        if param.starts_with("send12_") || param.starts_with("send13_") { return Some("sends_matrix"); }
+        send_destinations::legacy_recall_group(param, 7, 4)
+    }
+
     // ---- Parameter reads and writes ----
     fn param_write_context(&self, param: &str) -> &'static [&'static str] {
         if matches!(param, "gain" | "phantom" | "qu:pad") {
@@ -107,7 +115,16 @@ impl_dyn_driver!(openfader_proto_qu::QuDriver {
             &[]
         }
     }
+    fn input_params(&self) -> &'static [&'static str] { &["gain", "phantom", "qu:pad"] }
     fn guarded_preamp_writes(&self) -> bool { true }
+    async fn fit_scene(
+        &self,
+        scene: &crate::engine::StoredScene,
+        scope: Option<&crate::engine::RecallScope>,
+        topo: &[openfader_core::StripFamily],
+    ) -> anyhow::Result<Option<FittedScene>> {
+        crate::engine::providers::source_scene_fit::fit(self, scene, scope, topo).await
+    }
     async fn set_param_guarded_checked(&self, strip: StripId, param: &str, value: ParamValue, expected: &BTreeMap<String, ParamValue>, check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync)) -> anyhow::Result<()> {
         check(&[strip])?;
         self.set_param_guarded(strip, param, value, expected).await

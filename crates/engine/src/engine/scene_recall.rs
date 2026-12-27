@@ -1104,7 +1104,15 @@ impl Engine {
                             let r = *r;
                             let preamp = drv.scene_shared_preamp(&s.params);
                             let mut ids: Vec<&String> = s.params.keys().collect();
-                            ids.sort_by_key(|id| safe_order_key(id));
+                            ids.sort_by_key(|id| {
+                                let (lane, priority, id) = safe_order_key(id);
+                                if !drv.param_excludes(id) {
+                                    return (lane, priority, id);
+                                }
+                                // Off goes first: both on is refused.
+                                let on = s.params[id] == json!(true);
+                                (safe_order_key("phantom").0, if on { 3 } else { 0 }, id)
+                            });
                             let mut ids: Vec<_> = ids.into_iter().enumerate().collect();
                             ids.sort_by_key(|(_, id)| directions.louder(r, id));
                             for (place, id) in ids {

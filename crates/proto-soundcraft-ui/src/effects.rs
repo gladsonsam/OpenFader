@@ -5,7 +5,7 @@ use crate::wire::Value;
 use crate::SoundcraftUiDriver;
 use anyhow::{anyhow, ensure};
 use openfader_core::{ParamValue, StripId};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// Where a setting is kept and how its position 0..1 follows from that.
 #[derive(Clone, Copy, PartialEq)]
@@ -432,6 +432,23 @@ impl SoundcraftUiDriver {
         let place = place.and_then(|n| n.checked_sub(1));
         let place = place.ok_or_else(|| anyhow!("soundcraft-ui: unknown effect setting {id:?}"))?;
         self.set_effect_setting(slot, place, position)
+    }
+
+    /// Load an effect with its saved settings. Settings that are not saved
+    /// stay as they are.
+    pub fn restore_effect(
+        &self,
+        slot: u8,
+        name: &str,
+        settings: &BTreeMap<String, f32>,
+    ) -> anyhow::Result<()> {
+        if index_of(name) != Some(self.effect_index(slot)?) {
+            self.set_effect(slot, name)?;
+        }
+        for (id, position) in settings {
+            self.set_effect_setting_by_id(slot, id, *position)?;
+        }
+        Ok(())
     }
 
     /// In the order of the mixer's own page: silent, no effect, the settings

@@ -81,7 +81,17 @@ impl_dyn_driver!(openfader_proto_soundcraft_ui::SoundcraftUiDriver {
     fn param_dependents(&self, param: &str) -> &'static [&'static str] {
         if param == "source" { &["gain", "phantom", "soundcraft-ui:hiz"] } else { &[] }
     }
+    fn input_params(&self) -> &'static [&'static str] { &["gain", "phantom", "soundcraft-ui:hiz"] }
+    fn param_excludes(&self, param: &str) -> bool { matches!(param, "phantom" | "soundcraft-ui:hiz") }
     fn guarded_preamp_writes(&self) -> bool { true }
+    async fn fit_scene(
+        &self,
+        scene: &crate::engine::StoredScene,
+        scope: Option<&crate::engine::RecallScope>,
+        topo: &[openfader_core::StripFamily],
+    ) -> anyhow::Result<Option<FittedScene>> {
+        crate::engine::providers::source_scene_fit::fit(self, scene, scope, topo).await
+    }
     fn guarded_link_writes(&self) -> bool { true }
     async fn set_param_guarded_checked(&self, strip: StripId, param: &str, value: ParamValue, expected: &BTreeMap<String, ParamValue>, check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync)) -> anyhow::Result<()> {
         if param == "link" {
@@ -171,6 +181,17 @@ impl_dyn_driver!(openfader_proto_soundcraft_ui::SoundcraftUiDriver {
     }
     async fn fx_set_param(&self, slot: u8, id: &str, value: f32) -> anyhow::Result<()> {
         self.set_effect_setting_by_id(slot, id, value)
+    }
+    async fn fx_apply_row(&self, slot: u8, fx_type: &str, _on: bool, _bypass: bool, params: &BTreeMap<String, f32>) -> anyhow::Result<()> {
+        self.restore_effect(slot, fx_type, params)
+    }
+
+    // ---- Scenes ----
+    fn param_recall_group(&self, param: &str) -> Option<&'static str> {
+        if param == "soundcraft-ui:hiz" { return Some("input"); }
+        if param.starts_with("soundcraft-ui:deesser_") || param.starts_with("soundcraft-ui:comp_") { return Some("dyn"); }
+        if param.starts_with("soundcraft-ui:lpf_") { return Some("eq"); }
+        send_destinations::legacy_recall_group(param, 10, 4)
     }
 });
 
