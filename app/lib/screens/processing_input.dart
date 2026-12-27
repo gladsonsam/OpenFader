@@ -856,11 +856,15 @@ class _InputTab extends StatelessWidget {
           ),
       ],
       if (keys.length > levels.length)
-        Row(
-          spacing: AppDesign.spaceSm,
-          children: [
-            for (final key in keys.skip(levels.length)) Expanded(child: key),
-          ],
+        SizedBox(
+          height: rowHeight,
+          child: Row(
+            spacing: AppDesign.spaceSm,
+            children: [
+              if (levels.isNotEmpty) SizedBox(width: nameWidth),
+              for (final key in keys.skip(levels.length)) Expanded(child: key),
+            ],
+          ),
         ),
       if (reading && hasGain)
         const ConsoleText(

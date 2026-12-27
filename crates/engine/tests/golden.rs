@@ -170,6 +170,7 @@ fn examples() -> Vec<(String, Value)> {
                     color_default: 2,
                     params_scope: vec!["in".to_string()],
                     strip_keys: vec![],
+                    strip_places: vec![],
                     connected: None,
                     metered: None,
                     input_level: false,

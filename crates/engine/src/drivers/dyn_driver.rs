@@ -327,6 +327,11 @@ pub trait DynDriver: Send + Sync {
     fn channel_count(&self) -> usize;
     fn strip_count(&self) -> usize;
     fn topology(&self) -> Vec<StripFamily>;
+    /// What the desk calls the strip at `offset`, where the word of its family
+    /// and a count from 1 would say something else.
+    fn strip_place(&self, _family: &StripFamily, _offset: usize) -> Option<String> {
+        None
+    }
     fn connected_inputs(&self) -> Option<usize>;
     fn metered_strips(&self, family: &StripFamily) -> usize;
     fn input_level(&self, family: &StripFamily) -> bool;

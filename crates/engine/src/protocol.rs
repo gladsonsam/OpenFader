@@ -1331,6 +1331,10 @@ pub struct TopologyFamily {
     /// `#[serde(default)]` so old `caps` fixtures still parse.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub strip_keys: Vec<String>,
+    /// What the desk calls each strip. Empty when that is the prefix with a
+    /// count from 1.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub strip_places: Vec<String>,
     /// Strips with a connector on this model, counted from `first`. Absent
     /// when all of them have one.
     #[serde(default, skip_serializing_if = "Option::is_none")]

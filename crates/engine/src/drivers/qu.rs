@@ -77,6 +77,10 @@ impl_dyn_driver!(openfader_proto_qu::QuDriver {
         })
     }
 
+    fn strip_place(&self, family: &StripFamily, offset: usize) -> Option<String> {
+        openfader_proto_qu::strips::place(family.key, offset, self.model_facts())
+    }
+
     // ---- Sends ----
     fn send_destination(&self, slot: u16) -> Option<SendDestination> {
         self.destination(slot).map(|to| SendDestination {

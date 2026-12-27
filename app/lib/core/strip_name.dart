@@ -18,6 +18,10 @@ int firstStripNumber(Map family) =>
 /// The strip at [offset] of [family] without a name, such as "Bus 4". Null
 /// where the mixer does not say what its strips are.
 String? stripPlace(Map family, int offset) {
+  if (family['strip_places'] case final List places
+      when offset < places.length) {
+    return '${places[offset]}';
+  }
   final label = '${family['label'] ?? ''}'.trim();
   if (family['count'] == 1 && label.isNotEmpty) return label;
   final prefix = '${family['name_prefix'] ?? ''}'.trim();

@@ -175,12 +175,12 @@ fn outputs(facts: &ModelFacts, state: &State) -> Vec<Output> {
         outputs.push(output(ch, strip_key("bus", mix), label, whole()));
     }
     for (ch, matrix) in (0x6C..).zip(1..=facts.matrices) {
-        let label = format!("Matrix {}-{}", matrix * 2 - 1, matrix * 2);
+        let label = format!("Matrix {}", strips::pair(matrix));
         outputs.push(output(ch, strip_key("mtx", matrix), label, whole()));
     }
     // Everything else of a group is on its own strip.
     for (ch, group) in (0x68..).zip(1..=facts.groups) {
-        let label = format!("Group {}-{}", group * 2 - 1, group * 2);
+        let label = format!("Group {}", strips::pair(group));
         outputs.push(output(ch, strip_key("grp", group), label, graphic_eq()));
     }
     for output in &mut outputs {

@@ -236,6 +236,9 @@ impl Engine {
                 strip_keys: (f.first..f.first + f.count)
                     .filter_map(|i| openfader_core::strip_key_for_index(&topo_fams, i))
                     .collect(),
+                strip_places: (0..f.count)
+                    .map_while(|i| self.drv(&driver).strip_place(f, i))
+                    .collect(),
                 connected: connected
                     .filter(|n| f.kind == openfader_core::StripKind::In && *n < f.count),
                 metered: Some(self.drv(&driver).metered_strips(f)).filter(|n| *n < f.count),

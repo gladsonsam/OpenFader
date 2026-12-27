@@ -219,3 +219,20 @@ pub fn send_vx(family: Family, index: usize, facts: &ModelFacts) -> Option<u8> {
         _ => None,
     }
 }
+
+/// Both numbers of a stereo strip counted from 1, such as "3-4".
+pub(crate) fn pair(number: u16) -> String {
+    format!("{}-{}", number * 2 - 1, number * 2)
+}
+
+/// What the desk prints on a strip: stereo mixes, groups and matrices carry
+/// both of their numbers.
+pub fn place(family: &str, offset: usize, facts: &ModelFacts) -> Option<String> {
+    let number = u16::try_from(offset).ok()? + 1;
+    match family {
+        key if key == Family::Bus.key() => Some(crate::sends::mix_label(number, facts)),
+        key if key == Family::Grp.key() => Some(format!("Group {}", pair(number))),
+        key if key == Family::Mtx.key() => Some(format!("Matrix {}", pair(number))),
+        _ => None,
+    }
+}
