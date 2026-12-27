@@ -1123,6 +1123,7 @@ pub(crate) fn sync_requests(facts: &ModelFacts, part: SyncPart) -> Vec<SyncReque
 struct Derived {
     capabilities: Vec<&'static str>,
     ranges: Vec<(&'static str, f32, f32)>,
+    kinds: Vec<ParamKindRange>,
     scopes: Vec<(&'static str, &'static [StripKind])>,
     extras: Vec<(&'static str, &'static [&'static str])>,
 }
@@ -1202,9 +1203,24 @@ fn derive(facts: &ModelFacts) -> Derived {
             extras.push((*id, leak(families)));
         }
     }
+    // A model whose own range is narrower says so per kind of strip.
+    let mut kinds: Vec<ParamKindRange> = Vec::new();
+    for row in &model_rows {
+        let (Some((min, max)), Some(family)) = (row.row.range, row.family) else {
+            continue;
+        };
+        let (id, kind) = (row.row.id, family.kind());
+        let wider = ranges
+            .iter()
+            .any(|(known, low, high)| *known == id && (*low < min || *high > max));
+        if wider && !kinds.iter().any(|known| known.id == id && known.kind == kind) {
+            kinds.push(ParamKindRange { id, kind, min, max });
+        }
+    }
     Derived {
         capabilities: ids,
         ranges,
+        kinds,
         scopes,
         extras,
     }
@@ -1254,8 +1270,8 @@ pub fn range_overrides(facts: &ModelFacts) -> &'static [(&'static str, f32, f32)
     &derived(facts).ranges
 }
 
-pub fn kind_ranges(_facts: &ModelFacts) -> &'static [ParamKindRange] {
-    &[]
+pub fn kind_ranges(facts: &ModelFacts) -> &'static [ParamKindRange] {
+    &derived(facts).kinds
 }
 
 pub fn scope_restrictions(facts: &ModelFacts) -> Vec<(&'static str, &'static [StripKind])> {
