@@ -216,7 +216,7 @@ impl Pending {
             Pending::SceneInfo { command, .. }
             | Pending::SceneCurrent { command, .. }
             | Pending::SceneRecall { command, .. }
-            | Pending::SceneStore { command, .. } => *command,
+            | Pending::SceneStore { command, .. } => command,
         }
     }
 
