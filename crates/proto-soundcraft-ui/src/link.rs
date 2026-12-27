@@ -640,7 +640,10 @@ impl SoundcraftUiDriver {
             .await
             .with_context(|| format!("soundcraft-ui: cannot open {addr}"))?;
         let traffic = live.traffic.clone();
-        *self.link.write().unwrap() = Some(live);
+        let mut link = self.link.write().unwrap();
+        // What was held back belonged to the connection before.
+        self.hold.store(false, Ordering::Release);
+        *link = Some(live);
         Ok(traffic)
     }
 
