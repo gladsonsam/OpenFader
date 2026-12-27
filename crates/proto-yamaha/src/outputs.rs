@@ -483,84 +483,78 @@ fn controls(facts: &ModelFacts, state: &State, generation: u64) -> Vec<Destinati
             name,
             generation,
         };
-        if let Some(resolved) = params::fixed_row(ids.eq_on, facts) {
-            if let Some(row) = output.switch(resolved, "eq_on", "Parametric EQ") {
-                out.push(row);
-            }
+        if let Some(row) = params::fixed_row(ids.eq_on, facts)
+            .and_then(|resolved| output.switch(resolved, "eq_on", "Parametric EQ"))
+        {
+            out.push(row);
         }
         for band in 1..=BAND_COUNT {
             let y = band - 1;
-            if let Some(resolved) = params::fixed_row(ids.freq, facts) {
-                let shape = RangeShape {
-                    min: 20.0,
-                    max: 20000.0,
-                    unit: "Hz",
-                    decimals: 1,
-                };
-                if let Some(row) = output.numeric(
+            let freq = RangeShape {
+                min: 20.0,
+                max: 20000.0,
+                unit: "Hz",
+                decimals: 1,
+            };
+            if let Some(row) = params::fixed_row(ids.freq, facts).and_then(|resolved| {
+                output.numeric(
                     resolved,
                     format!("eq{band}_freq"),
                     format!("Band {band} frequency"),
                     y,
-                    shape,
-                ) {
-                    out.push(row);
-                }
+                    freq,
+                )
+            }) {
+                out.push(row);
             }
-            if let Some(resolved) = params::fixed_row(ids.gain, facts) {
-                let shape = RangeShape {
-                    min: -18.0,
-                    max: 18.0,
-                    unit: "dB",
-                    decimals: 2,
-                };
-                if let Some(row) = output.numeric(
+            let gain = RangeShape {
+                min: -18.0,
+                max: 18.0,
+                unit: "dB",
+                decimals: 2,
+            };
+            if let Some(row) = params::fixed_row(ids.gain, facts).and_then(|resolved| {
+                output.numeric(
                     resolved,
                     format!("eq{band}_gain"),
                     format!("Band {band} gain"),
                     y,
-                    shape,
-                ) {
-                    out.push(row);
-                }
+                    gain,
+                )
+            }) {
+                out.push(row);
             }
-            if let Some(resolved) = params::fixed_row(ids.q, facts) {
-                let shape = RangeShape {
-                    min: 0.1,
-                    max: 16.0,
-                    unit: "",
-                    decimals: 3,
-                };
-                if let Some(row) = output.numeric(
-                    resolved,
-                    format!("eq{band}_q"),
-                    format!("Band {band} Q"),
-                    y,
-                    shape,
-                ) {
-                    out.push(row);
-                }
+            let q = RangeShape {
+                min: 0.1,
+                max: 16.0,
+                unit: "",
+                decimals: 3,
+            };
+            if let Some(row) = params::fixed_row(ids.q, facts).and_then(|resolved| {
+                output.numeric(resolved, format!("eq{band}_q"), format!("Band {band} Q"), y, q)
+            }) {
+                out.push(row);
             }
-            if let Some(resolved) = params::fixed_row(ids.eq_type, facts) {
-                if let Some(row) = output.eq_type(
+            if let Some(row) = params::fixed_row(ids.eq_type, facts).and_then(|resolved| {
+                output.eq_type(
                     resolved,
                     format!("eq{band}_type"),
                     format!("Band {band} type"),
                     y,
-                ) {
-                    out.push(row);
-                }
-            }
-        }
-        if let Some(resolved) = params::fixed_row(ids.hpf_on, facts) {
-            if let Some(row) = output.switch(resolved, "hpf_on", "High-pass filter") {
+                )
+            }) {
                 out.push(row);
             }
         }
-        if let Some(resolved) = params::fixed_row(ids.lpf_on, facts) {
-            if let Some(row) = output.switch(resolved, "lpf_on", "Low-pass filter") {
-                out.push(row);
-            }
+        if let Some(row) = params::fixed_row(ids.hpf_on, facts)
+            .and_then(|resolved| output.switch(resolved, "hpf_on", "High-pass filter"))
+        {
+            out.push(row);
+        }
+        if let Some(row) = params::fixed_row(ids.lpf_on, facts)
+            .and_then(|resolved| output.switch(resolved, "lpf_on", "Low-pass filter"))
+        {
+            out.push(row);
         }
     }
     out
