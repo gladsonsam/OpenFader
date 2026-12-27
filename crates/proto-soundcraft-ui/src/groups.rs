@@ -21,6 +21,9 @@ const TO_VCA: &[Family] = &[
 ];
 /// Groups that are on, one bit each. The mixer has more bits of its own.
 const ACTIVE: &str = "mgmask";
+/// Bits that silence every strip, and every effect.
+const ALL: u32 = 1 << 23;
+const ALL_EFFECTS: u32 = 1 << 22;
 
 const fn vca(id: &'static str, number: u8) -> Row {
     row(id, "vca", Codec::Member { number }, TO_VCA).models(UI24)
@@ -113,6 +116,27 @@ pub(crate) fn updates_for_key(
     group.and_then(update).into_iter().collect()
 }
 
+/// Whether something else than its own mute silences a strip.
+fn held(strip: StripId, active: u32, facts: &ModelFacts, state: &State) -> bool {
+    let number = |strip: StripId, field: &str| {
+        match state.get(&strips::key(strip, field, facts)?)? {
+            Value::Number(number) => Some(*number),
+            Value::Text(_) => None,
+        }
+    };
+    let on = |strip, field| number(strip, field).is_some_and(|value| value != 0.0);
+    let grouped = |strip| {
+        let family = strips::resolve(strip, facts).map(|(family, _)| family);
+        number(strip, "mgmask").is_some_and(|groups| groups as u32 & active != 0)
+            || active & ALL != 0
+            || family == Some(Family::FxRet) && active & ALL_EFFECTS != 0
+    };
+    let vca = number(strip, "vca").filter(|vca| *vca >= 0.0 && facts.vca > 0);
+    let vca = vca.and_then(|vca| strips::strip_of(Family::Dca, vca as usize, facts));
+    grouped(strip)
+        || vca.is_some_and(|vca| !on(vca, "forceunmute") && (on(vca, "mute") || grouped(vca)))
+}
+
 /// Strips that a mute group silences, with the inputs of a VCA in it.
 fn members(group: u8, facts: &ModelFacts, state: &State) -> Vec<StripId> {
     let strips = (0..strips::strip_count(facts) as u16).map(StripId);
@@ -162,27 +186,41 @@ impl SoundcraftUiDriver {
         })
     }
 
-    /// A member that was opened by hand on the mixer is closed again.
+    /// What was opened by hand on the mixer ends with the group: a new group
+    /// closes its members, and the last one that goes leaves them open.
     pub(crate) fn write_mute_group(&self, group: u8, on: bool) -> anyhow::Result<()> {
         self.with_groups(group, |live| {
-            let (active, opened) = {
-                let state = live.state();
-                let mut opened = Vec::new();
-                if on {
-                    let keys = members(group, live.facts, &state).into_iter();
-                    opened.extend(
-                        keys.filter_map(|strip| strips::key(strip, "forceunmute", live.facts)),
-                    );
-                    opened.retain(|key| matches!(state.get(key), Some(Value::Number(n)) if *n != 0.0));
-                }
-                (mask(&state, ACTIVE)?, opened)
-            };
-            for key in opened {
-                live.write_value(&key, &Value::Number(0.0))?;
-            }
+            let state = live.state();
             let bit = 1 << group;
+            let active = mask(&state, ACTIVE)?;
             let active = if on { active | bit } else { active & !bit };
-            live.write_value(ACTIVE, &Value::Number(active.into()))
+            let strips = if on {
+                members(group, live.facts, &state)
+            } else {
+                let all = (0..strips::strip_count(live.facts) as u16).map(StripId);
+                all.filter(|strip| !held(*strip, active, live.facts, &state)).collect()
+            };
+            let key = |strip: &StripId, field| strips::key(*strip, field, live.facts);
+            let opened = |key: &String| {
+                matches!(state.get(key), Some(Value::Number(n)) if *n != 0.0)
+            };
+            let mut closed = Vec::new();
+            for strip in &strips {
+                let Some(by_hand) = key(strip, "forceunmute").filter(opened) else {
+                    continue;
+                };
+                closed.push(by_hand);
+                closed.extend(key(strip, "mute").filter(|key| !on && opened(key)));
+            }
+            drop(state);
+            live.write_value(ACTIVE, &Value::Number(active.into()))?;
+            for key in closed.iter().rev() {
+                live.write_value(key, &Value::Number(0.0))?;
+            }
+            for key in &closed {
+                self.announce(live, key, None);
+            }
+            Ok(())
         })
     }
 }

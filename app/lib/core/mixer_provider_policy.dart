@@ -655,6 +655,8 @@ class WingProviderPolicy extends MixerProviderPolicy {
 class SoundcraftUiProviderPolicy extends MixerProviderPolicy {
   const SoundcraftUiProviderPolicy();
   @override
+  bool get directMuteGroupSwitches => true;
+  @override
   bool get gateMeters => false;
   @override
   bool isDspField(String leaf) =>
