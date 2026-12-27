@@ -63,7 +63,7 @@ pub(crate) const LPF_SLOPE: &str = "soundcraft-ui:lpf_slope";
 const DEESSER_ON: &str = "soundcraft-ui:deesser_on";
 const DEESSER_FREQ: &str = "soundcraft-ui:deesser_freq";
 const DEESSER_THR: &str = "soundcraft-ui:deesser_thr";
-const DEESSER_RATIO: &str = "soundcraft-ui:deesser_ratio";
+pub(crate) const DEESSER_RATIO: &str = "soundcraft-ui:deesser_ratio";
 
 pub static ROWS: &[Row] = &[
     row("eq_on", "eq.bypass", Codec::InvertedSwitch, EQ),

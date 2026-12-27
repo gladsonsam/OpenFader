@@ -110,15 +110,15 @@ const TAPS: &[ParamChoice] = &[
 const SLOPES: &[ParamChoice] = &[
     ParamChoice {
         value: 0.0,
-        label: "12 dB",
+        label: "12 dB/oct",
     },
     ParamChoice {
         value: 1.0,
-        label: "24 dB",
+        label: "24 dB/oct",
     },
     ParamChoice {
         value: 2.0,
-        label: "36 dB",
+        label: "36 dB/oct",
     },
 ];
 
@@ -138,7 +138,20 @@ const fn choices(id: &'static str, choices: &'static [ParamChoice]) -> ParamPres
     }
 }
 
+const fn ratio(id: &'static str) -> ParamPresentation {
+    ParamPresentation {
+        value_labels: &[ParamChoice {
+            value: law::LIMIT_RATIO,
+            label: "\u{221e}:1",
+        }],
+        limiter_value: Some(law::LIMIT_RATIO),
+        ..choices(id, &[])
+    }
+}
+
 pub static PRESENTATIONS: &[ParamPresentation] = &[
+    ratio("comp_ratio"),
+    ratio(crate::eq::DEESSER_RATIO),
     tap("send1_tap"),
     tap("send2_tap"),
     tap("send3_tap"),

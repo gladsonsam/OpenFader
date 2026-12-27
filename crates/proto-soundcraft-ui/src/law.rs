@@ -102,8 +102,8 @@ pub fn curved_time_position(ms: f64, min: f64, max: f64) -> f64 {
     1.0 - (1.0 - along).sqrt()
 }
 
-/// Highest ratio shown. The mixer calls position 0 infinite.
-pub const LIMIT_RATIO: f32 = 100.0;
+/// Stands for an infinite ratio, which is position 0 on the mixer.
+pub const LIMIT_RATIO: f32 = 101.0;
 
 pub fn ratio(position: f64) -> f64 {
     (1.0 / position).min(f64::from(LIMIT_RATIO))
