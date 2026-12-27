@@ -12,6 +12,7 @@ pub mod outputs;
 pub mod params;
 pub mod sends;
 pub mod solo;
+pub mod stereo;
 pub mod strips;
 pub mod wire;
 

@@ -1,6 +1,7 @@
 //! Preamp, polarity, delay and source of the inputs.
 use crate::models::{ModelFacts, UI12, UI16, UI24};
 use crate::params::{self, row, Codec, ParamDef, Row};
+use crate::stereo::{self, Reach};
 use crate::strips::{self, Family};
 use crate::wire::Value;
 use crate::SoundcraftUiDriver;
@@ -21,6 +22,7 @@ const fn gain(min: f32, max: f32) -> Row {
     row("gain", "gain", Codec::LinearRange { min, max }, PREAMPS)
         .range(min, max)
         .at_socket()
+        .reach(Reach::Own)
 }
 
 /// The names of the sockets as a person counts them.
@@ -42,14 +44,19 @@ const SOURCE: Codec = Codec::Funcs {
 };
 
 pub static ROWS: &[Row] = &[
-    row("polarity", "invert", Codec::Switch, INPUTS),
+    row("polarity", "invert", Codec::Switch, INPUTS).reach(Reach::Own),
     row("delay_ms", "delay", Codec::Delay { max: 250.0 }, INPUTS)
         .range(0.0, 250.0)
-        .models(UI24),
-    row("source", "src", SOURCE, INPUTS).models(UI24),
+        .models(UI24)
+        .reach(Reach::Own),
+    row("source", "src", SOURCE, INPUTS)
+        .models(UI24)
+        .reach(Reach::Own),
     gain(-6.0, 57.0).models(UI24),
     gain(-40.0, 50.0).models(UI12 | UI16),
-    row("phantom", "phantom", Codec::Switch, PREAMPS).at_socket(),
+    row("phantom", "phantom", Codec::Switch, PREAMPS)
+        .at_socket()
+        .reach(Reach::Own),
     row(HI_Z, "hiz", Codec::Switch, PREAMPS)
         .at_socket()
         .def(ParamDef {
@@ -126,11 +133,28 @@ impl SoundcraftUiDriver {
     /// Every strip that a change of this setting reaches.
     pub fn affected(&self, strip: StripId, param: &str) -> Vec<StripId> {
         let guard = self.link.read().unwrap();
-        let shared = guard.as_ref().and_then(|live| {
-            let state = live.state();
-            let (row, key) = params::lookup(param, strip, live.facts, &state).ok()?;
-            row.at_socket.then(|| players(&key, live.facts, &state))
-        });
-        shared.unwrap_or_else(|| vec![strip])
+        let Some(live) = guard.as_ref() else {
+            return vec![strip];
+        };
+        let state = live.state();
+        let mut reached = vec![strip];
+        match params::lookup(param, strip, live.facts, &state) {
+            Ok((row, _)) => {
+                for (strip, row) in stereo::targets(row, strip, live.facts, &state) {
+                    reached.push(strip);
+                    let key = params::wire_key(row, row.suffix, strip, live.facts, &state);
+                    if let Some(key) = key.ok().filter(|_| row.at_socket) {
+                        reached.extend(players(&key, live.facts, &state));
+                    }
+                }
+            }
+            Err(_) if param == "solo" || crate::outputs::is_paired(param) => {
+                reached.extend(stereo::partner(strip, live.facts, &state));
+            }
+            Err(_) => {}
+        }
+        reached.sort_by_key(|strip| strip.0);
+        reached.dedup();
+        reached
     }
 }

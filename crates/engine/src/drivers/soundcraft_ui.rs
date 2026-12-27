@@ -82,7 +82,12 @@ impl_dyn_driver!(openfader_proto_soundcraft_ui::SoundcraftUiDriver {
         if param == "source" { &["gain", "phantom"] } else { &[] }
     }
     fn guarded_preamp_writes(&self) -> bool { true }
+    fn guarded_link_writes(&self) -> bool { true }
     async fn set_param_guarded_checked(&self, strip: StripId, param: &str, value: ParamValue, expected: &BTreeMap<String, ParamValue>, check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync)) -> anyhow::Result<()> {
+        if param == "link" {
+            let ParamValue::Bool(linked) = value else { anyhow::bail!("soundcraft-ui: link requires a boolean") };
+            return self.write_link(strip, linked, check);
+        }
         check(&self.affected(strip, param))?;
         self.set_param_guarded(strip, param, value, expected).await
     }

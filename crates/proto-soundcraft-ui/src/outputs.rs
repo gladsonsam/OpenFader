@@ -1,6 +1,8 @@
 //! Graphic EQ, compressor and delay of the main and aux outputs.
 use crate::models::ModelFacts;
 use crate::params::Codec;
+use crate::stereo;
+use crate::strips::{self, Family};
 use crate::wire::Value;
 use crate::{law, SoundcraftUiDriver};
 use anyhow::{anyhow, bail, ensure};
@@ -83,7 +85,7 @@ struct Control {
     surface: &'static str,
     codec: Codec,
     shape: Shape,
-    /// One key, or left and right.
+    /// The first is shown, a change goes to all.
     keys: Vec<String>,
     /// Says whether left and right are kept the same.
     linked: Option<&'static str>,
@@ -115,19 +117,28 @@ fn switch(id: &str, label: &'static str, surface: &'static str, key: String) -> 
     }
 }
 
-fn graphic_eq(root: &str, linked: Option<&'static str>) -> Vec<Control> {
-    let on = switch("geq_on", "Graphic EQ", "output_geq", format!("{root}.eq.bypass"));
+const GRAPHIC_EQ: &str = "geq";
+
+/// Whether an aux output shares this control with the one it is linked to.
+pub(crate) fn is_paired(control: &str) -> bool {
+    control.starts_with(GRAPHIC_EQ)
+}
+
+/// `roots` are the bands of each side, or of an aux and the one linked to it.
+fn graphic_eq(on: Vec<String>, roots: &[String], linked: Option<&'static str>) -> Vec<Control> {
+    let on = Control {
+        keys: on,
+        ..switch("geq_on", "Graphic EQ", "output_geq", String::new())
+    };
     let bands = BANDS.iter().enumerate().map(|(band, label)| {
         let (codec, shape) = linear(-15.0, 15.0);
-        let sides: &[&str] = if linked.is_some() { &["l.", "r."] } else { &[""] };
-        let keys = sides.iter().map(|side| format!("{root}.eq.peak.{side}{band}"));
         Control {
-            id: format!("geq{}_gain", band + 1),
+            id: format!("{GRAPHIC_EQ}{}_gain", band + 1),
             label,
             surface: "output_geq",
             codec,
             shape,
-            keys: keys.collect(),
+            keys: roots.iter().map(|root| format!("{root}.{band}")).collect(),
             linked,
         }
     });
@@ -135,7 +146,8 @@ fn graphic_eq(root: &str, linked: Option<&'static str>) -> Vec<Control> {
 }
 
 fn main_controls() -> Vec<Control> {
-    let mut controls = graphic_eq("m", Some("m.eq.linked"));
+    let sides = ["m.eq.peak.l".to_string(), "m.eq.peak.r".to_string()];
+    let mut controls = graphic_eq(vec!["m.eq.bypass".into()], &sides, Some("m.eq.linked"));
     let bypass = "m.dyn.bypass".to_string();
     controls.push(switch("comp_on", "Compressor", "output_comp", bypass));
     controls.extend(COMPRESSOR.map(|(id, label, field, codec, shape)| Control {
@@ -161,7 +173,13 @@ fn outputs(facts: &ModelFacts, state: &State) -> Vec<(Output, Vec<Control>)> {
     };
     let auxes = (0..facts.aux).map(|index| {
         let root = format!("a.{index}");
-        let mut controls = graphic_eq(&root, None);
+        let strip = strips::strip_of(Family::Bus, index.into(), facts);
+        let other = strip.and_then(|strip| stereo::partner(strip, facts, state));
+        let other = other.and_then(|strip| strips::root_key(strip, facts));
+        let both = || std::iter::once(&root).chain(&other);
+        let on = both().map(|root| format!("{root}.eq.bypass")).collect();
+        let bands: Vec<_> = both().map(|root| format!("{root}.eq.peak")).collect();
+        let mut controls = graphic_eq(on, &bands, None);
         controls.push(delay("delay_time", "Delay", format!("{root}.delay")));
         let output = Output {
             target: strip_key("bus", index + 1),

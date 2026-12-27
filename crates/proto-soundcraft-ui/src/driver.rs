@@ -1,5 +1,6 @@
 //! `MixerDriver` adapter for the Soundcraft Ui.
 use crate::params::{self, ParamDef};
+use crate::stereo;
 use crate::strips::{self, Family};
 use crate::wire::{self, Value};
 use crate::{law, SoundcraftUiDriver};
@@ -128,34 +129,40 @@ impl MixerDriver for SoundcraftUiDriver {
         let live = guard
             .as_ref()
             .ok_or_else(|| anyhow!("soundcraft-ui: not connected"))?;
-        let (row, key, raw, companion) = {
+        let writes = {
             let state = live.state();
-            let (row, key) = params::lookup(param, strip, live.facts, &state)?;
+            let (row, own) = params::lookup(param, strip, live.facts, &state)?;
             let on = matches!(value, ParamValue::Bool(true));
-            if row.at_socket {
-                let root = key.trim_end_matches(row.suffix).trim_end_matches('.');
-                crate::input::check_preamp(row.id, root, on, &state)?;
+            let mut writes = Vec::new();
+            for (strip, row) in stereo::targets(row, strip, live.facts, &state) {
+                let key = params::wire_key(row, row.suffix, strip, live.facts, &state)?;
+                if row.at_socket {
+                    let root = key.trim_end_matches(row.suffix).trim_end_matches('.');
+                    crate::input::check_preamp(row.id, root, on, &state)?;
+                }
+                let current = state.get(&key);
+                let current = current
+                    .ok_or_else(|| anyhow!("soundcraft-ui: {key} not reported by the mixer"))?;
+                let raw = row
+                    .codec
+                    .encode_over(&value, current)
+                    .map_err(|error| error.context(format!("soundcraft-ui: {param}")))?;
+                let companion = row.companion.filter(|_| on).and_then(|(suffix, wanted)| {
+                    let key = strips::key(strip, suffix, live.facts)?;
+                    let wanted = Value::Number(if wanted { 1.0 } else { 0.0 });
+                    (state.get(&key) != Some(&wanted)).then_some((key, wanted, false))
+                });
+                let tells_more = key != own || row.is_shared();
+                writes.push((key, raw, tells_more));
+                writes.extend(companion);
             }
-            let current = state.get(&key);
-            let current =
-                current.ok_or_else(|| anyhow!("soundcraft-ui: {key} not reported by the mixer"))?;
-            let raw = row
-                .codec
-                .encode_over(&value, current)
-                .map_err(|error| error.context(format!("soundcraft-ui: {param}")))?;
-            let companion = row.companion.filter(|_| on).and_then(|(suffix, wanted)| {
-                let key = strips::key(strip, suffix, live.facts)?;
-                let wanted = Value::Number(if wanted { 1.0 } else { 0.0 });
-                (state.get(&key) != Some(&wanted)).then_some((key, wanted))
-            });
-            (row, key, raw, companion)
+            writes
         };
-        live.write_value(&key, &raw)?;
-        if let Some((key, wanted)) = companion {
-            live.write_value(&key, &wanted)?;
+        for (key, raw, _) in &writes {
+            live.write_value(key, raw)?;
         }
-        if row.is_shared() {
-            self.announce(live, &key, Some((strip, param)));
+        for (key, ..) in writes.iter().filter(|(.., tells_more)| *tells_more) {
+            self.announce(live, key, Some((strip, param)));
         }
         Ok(())
     }
@@ -227,6 +234,10 @@ impl MixerDriver for SoundcraftUiDriver {
     async fn get_subgroup_mute(&self, group: u8) -> anyhow::Result<bool> {
         let strip = self.family_strip(Family::Sub, group)?;
         self.get_mute(strip).await
+    }
+
+    fn stereo_pairs(&self) -> Vec<[u16; 2]> {
+        self.link_pairs()
     }
 
     async fn control_members(&self, strip: StripId, param: &str) -> anyhow::Result<Vec<StripId>> {
@@ -336,7 +347,10 @@ impl MixerDriver for SoundcraftUiDriver {
     }
 
     async fn set_solo(&self, strip: StripId, soloed: bool) -> anyhow::Result<()> {
-        self.write_solo(strip, soloed)
+        for strip in self.affected(strip, "solo") {
+            self.write_solo(strip, soloed)?;
+        }
+        Ok(())
     }
 
     async fn get_solo(&self, strip: StripId) -> anyhow::Result<bool> {
@@ -428,7 +442,7 @@ impl SoundcraftUiDriver {
         params::applicable_strips(param, self.model_facts(), state.as_deref())
     }
 
-    /// Another number when an input plays something else or two auxes are linked.
+    /// Another number when an input plays something else or two strips are linked.
     pub fn patch_revision(&self) -> u64 {
         let guard = self.link.read().unwrap();
         let Some(live) = guard.as_ref() else {
@@ -441,10 +455,8 @@ impl SoundcraftUiDriver {
                 source.hash(&mut hasher);
             }
         }
-        for index in 0..live.facts.aux {
-            if let Some(Value::Number(side)) = state.get(&format!("a.{index}.stereoIndex")) {
-                side.to_bits().hash(&mut hasher);
-            }
+        for strip in (0..strips::strip_count(live.facts) as u16).map(StripId) {
+            stereo::partner(strip, live.facts, &state).hash(&mut hasher);
         }
         hasher.finish()
     }

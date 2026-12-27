@@ -34,7 +34,7 @@ const STATE_LIMIT: Duration = Duration::from_secs(8);
 const HEALTH_SILENCE: Duration = Duration::from_secs(5);
 /// Changes that wait for the network. More are refused, so that a stalled
 /// connection never delivers old fader moves later.
-const WAITING_CHANGES: usize = 256;
+const WAITING_CHANGES: usize = 1024;
 const SEND_LIMIT: Duration = Duration::from_secs(3);
 const ALIVE_EVERY: Duration = Duration::from_secs(1);
 const IDENTITY_WAIT: Duration = Duration::from_secs(2);

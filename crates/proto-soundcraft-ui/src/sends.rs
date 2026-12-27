@@ -1,6 +1,7 @@
 //! Sends to the aux buses and the effects.
 use crate::models::{ALL_MODELS, UI16, UI24};
 use crate::params::{row, Codec, Row, PAN};
+use crate::stereo::Reach;
 use crate::strips::Family;
 use crate::wire::Value;
 use crate::{law, SoundcraftUiDriver};
@@ -72,7 +73,8 @@ macro_rules! pans {
     ($($send:literal $index:literal $models:expr;)*) => {
         &[$(
             row(concat!("send", $send, "_pan"), concat!("aux.", $index, ".pan"), PAN, TO_AUX)
-                .models($models),
+                .models($models)
+                .reach(Reach::Buses),
         )*]
     };
 }

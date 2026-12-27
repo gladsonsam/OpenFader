@@ -4,6 +4,7 @@
 //! control means adding one row to the part it belongs to; capabilities,
 //! scopes, extra families and provider definitions follow from the rows.
 use crate::models::{self, ModelFacts};
+use crate::stereo::{self, Reach};
 use crate::strips::{self, Family, Root};
 use crate::wire::Value;
 pub use openfader_core::params::{ParamDef, ParamKindRange};
@@ -287,6 +288,16 @@ pub(crate) const PAN: Codec = Codec::Funcs {
     encode: pan_encode,
 };
 
+/// Written for both strips at once, never as a setting of one.
+const LINK: Codec = Codec::Funcs {
+    decode: |value| match number(value)? {
+        -1.0 => Ok(ParamValue::Bool(false)),
+        0.0 | 1.0 => Ok(ParamValue::Bool(true)),
+        other => anyhow::bail!("soundcraft-ui: {other} is not a side"),
+    },
+    encode: |_| anyhow::bail!("soundcraft-ui: a link belongs to two strips"),
+};
+
 pub struct Row {
     pub id: &'static str,
     /// Key suffix after the strip root, such as `mix` or `mute`.
@@ -299,6 +310,8 @@ pub struct Row {
     pub companion: Option<(&'static str, bool)>,
     /// Kept with the preamp and not with the strip.
     pub at_socket: bool,
+    /// What it changes in a pair of linked strips.
+    pub reach: Reach,
     /// Real range, where it differs from the shared catalogue.
     pub range: Option<(f32, f32)>,
     /// Definition for a provider-owned id not in the canonical catalogue.
@@ -319,6 +332,7 @@ pub const fn row(
         models: models::ALL_MODELS,
         companion: None,
         at_socket: false,
+        reach: Reach::Pair,
         range: None,
         def: None,
     }
@@ -337,6 +351,11 @@ impl Row {
 
     pub const fn at_socket(mut self) -> Self {
         self.at_socket = true;
+        self
+    }
+
+    pub const fn reach(mut self, reach: Reach) -> Self {
+        self.reach = reach;
         self
     }
 
@@ -398,8 +417,9 @@ static BASICS: &[Row] = &[
     row("fader", "mix", Codec::Position, ALL_FAMILIES),
     // A strip that was opened by hand is heard in spite of every mute.
     row("mute", "mute", Codec::Switch, ALL_FAMILIES).companion("forceunmute", false),
-    row("name", "name", Codec::Text, ALL_FAMILIES),
-    row("pan", "pan", PAN, PAN_FAMILIES),
+    row("name", "name", Codec::Text, ALL_FAMILIES).reach(Reach::Own),
+    row("pan", "pan", PAN, PAN_FAMILIES).reach(Reach::Own),
+    row("link", "stereoIndex", LINK, stereo::LINKABLE).reach(Reach::Own),
 ];
 
 pub fn row_for(id: &str, family: Family, facts: &ModelFacts) -> Option<&'static Row> {
@@ -420,7 +440,12 @@ pub fn lookup(
     Ok((row, wire_key(row, row.suffix, strip, facts, state)?))
 }
 
-fn wire_key(
+/// Row that keeps its value at this place of a strip.
+pub(crate) fn row_at(suffix: &str, family: Family, facts: &ModelFacts) -> Option<&'static Row> {
+    rows().find(|row| row.suffix == suffix && row.applies(family, facts))
+}
+
+pub(crate) fn wire_key(
     row: &Row,
     suffix: &str,
     strip: StripId,
