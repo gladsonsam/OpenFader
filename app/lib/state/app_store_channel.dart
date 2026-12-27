@@ -958,10 +958,13 @@ mixin _AppStoreChannel on _AppStoreContext {
     return frequency != null && low != null && frequency > low * 1.005;
   }
 
-  /// Whether a high cut without a switch works. It is off at its highest.
+  /// Whether the high cut works. One without a switch is off at its highest.
   bool get _cutsHighs {
     const leaf = 'provider:hcf_freq';
     if (!_leafApplies(leaf)) return false;
+    if (_leafApplies('provider:hcf_on')) {
+      return paramBool('provider:hcf_on') == true;
+    }
     final frequency = paramNum(leaf);
     final high = parameterRange(paramMetadata(leaf))?.last;
     return frequency != null && high != null && frequency < high * .995;
@@ -1004,8 +1007,8 @@ mixin _AppStoreChannel on _AppStoreContext {
   String? get _eqResponseNote {
     final notes = [
       if (_leafApplies('provider:filter_model'))
-        'EQ curve excludes input filters.',
-      if (!_leafApplies('provider:hcf_on') && _cutsHighs)
+        'EQ curve excludes input filters.'
+      else if (_cutsHighs)
         'The EQ curve leaves out the high cut.',
       if (List.generate(_eqBandCount, (i) => _eqPresentationType(i + 1)).any(
           (type) =>

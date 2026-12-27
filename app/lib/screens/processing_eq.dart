@@ -956,7 +956,7 @@ class _EqTabState extends State<_EqTab> {
                   trailing: store.paramApplies('provider:hcf_on')
                       ? onButton('provider:hcf_on', 'High cut')
                       : null),
-              _ParameterChoices(
+              if (store.paramApplies('provider:hcf_slope')) _ParameterChoices(
                   store: store,
                   leaf: 'provider:hcf_slope',
                   label: 'High cut slope',
