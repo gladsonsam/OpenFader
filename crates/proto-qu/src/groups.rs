@@ -14,6 +14,7 @@ const ASSIGN_FAMILIES: &[Family] = &[
     Family::FxRet,
     Family::Bus,
     Family::Grp,
+    Family::Main,
 ];
 const TO_GROUP: &[Family] = &[Family::Ch, Family::St, Family::FxRet];
 const GROUP_MODELS: u8 = QU24 | QU32 | QUPAC | QUSB;

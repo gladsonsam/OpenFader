@@ -3,7 +3,7 @@
 use crate::models::ModelFacts;
 use openfader_core::{StripFamily, StripId, StripKind};
 
-/// Main LR has a channel number but is not a strip.
+/// Channel number of Main LR.
 pub const MAIN_CH: u8 = 0x67;
 /// Mute group master mutes use the first four channels from here.
 pub const MUTE_GROUP_CH: u8 = 0x50;
@@ -20,9 +20,10 @@ pub enum Family {
     FxSnd,
     Mtx,
     Dca,
+    Main,
 }
 
-pub const ALL_FAMILIES: [Family; 8] = [
+pub const ALL_FAMILIES: [Family; 9] = [
     Family::Ch,
     Family::St,
     Family::FxRet,
@@ -31,6 +32,7 @@ pub const ALL_FAMILIES: [Family; 8] = [
     Family::FxSnd,
     Family::Mtx,
     Family::Dca,
+    Family::Main,
 ];
 
 impl Family {
@@ -44,6 +46,7 @@ impl Family {
             Family::FxSnd => "fxsnd",
             Family::Mtx => "mtx",
             Family::Dca => "dca",
+            Family::Main => "main",
         }
     }
 
@@ -57,6 +60,7 @@ impl Family {
             Family::FxSnd => StripKind::FxSnd,
             Family::Mtx => StripKind::Mtx,
             Family::Dca => StripKind::Dca,
+            Family::Main => StripKind::Main,
         }
     }
 
@@ -70,6 +74,7 @@ impl Family {
             Family::FxSnd => "FX sends",
             Family::Mtx => "Matrix",
             Family::Dca => "DCA",
+            Family::Main => "Main LR",
         }
     }
 
@@ -83,6 +88,7 @@ impl Family {
             Family::FxSnd => "FXS",
             Family::Mtx => "Mtx",
             Family::Dca => "DCA",
+            Family::Main => "Main",
         }
     }
 
@@ -96,6 +102,7 @@ impl Family {
             Family::FxSnd => 6,
             Family::Mtx => 4,
             Family::Dca => 8,
+            Family::Main => 11,
         }
     }
 
@@ -109,6 +116,7 @@ impl Family {
             Family::FxSnd => facts.fx_sends,
             Family::Mtx => facts.matrices,
             Family::Dca => facts.dcas,
+            Family::Main => 1,
         })
     }
 
@@ -175,6 +183,12 @@ pub fn ch_of_family(family: Family, index: usize) -> Option<u8> {
         Family::FxSnd => 0x00,
         Family::Mtx => 0x6C,
         Family::Dca => 0x10,
+        Family::Main => {
+            if index != 0 {
+                return None;
+            }
+            MAIN_CH
+        }
     };
     u8::try_from(index)
         .ok()
@@ -196,6 +210,7 @@ pub fn strip_of_ch(ch: u8, facts: &ModelFacts) -> Option<StripId> {
         0x20..=0x3F => (Family::Ch, usize::from(ch - 0x20)),
         0x40..=0x42 => (Family::St, usize::from(ch - 0x40)),
         0x60..=0x66 => (Family::Bus, usize::from(ch - 0x60)),
+        0x67 => (Family::Main, 0),
         0x68..=0x6B => (Family::Grp, usize::from(ch - 0x68)),
         0x6C..=0x6D => (Family::Mtx, usize::from(ch - 0x6C)),
         _ => return None,

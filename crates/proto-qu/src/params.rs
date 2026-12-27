@@ -263,6 +263,7 @@ const ALL_FAMILIES: &[Family] = &[
     Family::FxSnd,
     Family::Mtx,
     Family::Dca,
+    Family::Main,
 ];
 const PAN_FAMILIES: &[Family] = &[Family::Ch, Family::St, Family::FxRet];
 const LR_FAMILIES: &[Family] = &[
@@ -594,8 +595,6 @@ pub(crate) fn updates_for_nrpn_key(
             if let Some((master, alias)) = master_update(row.id, family, index) {
                 out.push((master, alias, value));
             }
-        } else if key.ch == strips::MAIN_CH && row.id == "fader" {
-            out.push((StripId(0), "_main_fader", value));
         }
     }
     out.extend(crate::input::extra_updates(state, facts, key));
@@ -619,8 +618,6 @@ pub(crate) fn updates_for_mute(state: &State, facts: &ModelFacts, ch: u8) -> Vec
             out.push((master, alias, value));
         }
         out
-    } else if ch == strips::MAIN_CH {
-        vec![(StripId(0), "_main_mute", value)]
     } else if (strips::MUTE_GROUP_CH..=strips::MUTE_GROUP_CH + 3).contains(&ch) {
         vec![(
             StripId(u16::from(ch - strips::MUTE_GROUP_CH)),

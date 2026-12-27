@@ -16,6 +16,7 @@ const ALL_FAMILIES: &[Family] = &[
     Family::FxSnd,
     Family::Mtx,
     Family::Dca,
+    Family::Main,
 ];
 
 pub static ROWS: &[Row] = &[row(
