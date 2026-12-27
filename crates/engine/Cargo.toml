@@ -17,6 +17,7 @@ openfader-proto-wing = { path = "../proto-wing" }
 openfader-proto-dl32s = { path = "../proto-dl32s" }
 openfader-proto-soundcraft-ui = { path = "../proto-soundcraft-ui" }
 openfader-proto-qu = { path = "../proto-qu" }
+openfader-proto-yamaha = { path = "../proto-yamaha" }
 openfader-transport = { path = "../transport" }
 anyhow = "1"
 getrandom = "0.4"

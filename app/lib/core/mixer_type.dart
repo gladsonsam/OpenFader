@@ -6,6 +6,7 @@ enum MixerType {
   dl32s('Mackie DL32S', 'dl32s'),
   wing('Behringer WING', 'wing'),
   qu('Allen & Heath Qu', 'qu'),
+  yamaha('Yamaha TF / DM3', 'yamaha'),
   soundcraftUi('Soundcraft Ui', 'soundcraft-ui'),
   server('OpenFader computer', 'openfader-server');
 

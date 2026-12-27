@@ -32,6 +32,7 @@ mod soundcraft_ui;
 mod wing;
 mod x32;
 mod xair;
+mod yamaha;
 
 pub use descriptors::*;
 pub use dyn_driver::DynDriver;

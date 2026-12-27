@@ -292,6 +292,59 @@ const FaderLaw quLaw = FaderLaw(
   topDb: topDb,
 );
 
+// Yamaha TF / DM3: straight lines between the documented position and dB
+// points. Position 0 is off; everything below 0.01 is -138 dB.
+const List<List<double>> _yamahaPoints = [
+  [0.01, -138],
+  [0.05, -80],
+  [0.10, -60],
+  [0.20, -40],
+  [0.30, -30],
+  [0.42, -20],
+  [0.50, -15],
+  [0.60, -10],
+  [0.70, -5],
+  [0.80, 0],
+  [0.90, 5],
+  [1, 10],
+];
+
+double _yamahaToDb(double f) {
+  if (!f.isFinite || f <= 0) return double.negativeInfinity;
+  final p = f.clamp(0.0, 1.0);
+  if (p < _yamahaPoints.first[0]) return _yamahaPoints.first[1];
+  for (var i = 1; i < _yamahaPoints.length; i++) {
+    if (p <= _yamahaPoints[i][0]) {
+      final a = _yamahaPoints[i - 1];
+      final b = _yamahaPoints[i];
+      return a[1] + ((b[1] - a[1]) * (p - a[0])) / (b[0] - a[0]);
+    }
+  }
+  return topDb;
+}
+
+double _yamahaFromDb(double db) {
+  if (!db.isFinite || db < _yamahaPoints.first[1]) return 0;
+  if (db >= topDb) return 1;
+  for (var i = 1; i < _yamahaPoints.length; i++) {
+    if (db <= _yamahaPoints[i][1]) {
+      final a = _yamahaPoints[i - 1];
+      final b = _yamahaPoints[i];
+      return a[0] + ((b[0] - a[0]) * (db - a[1])) / (b[1] - a[1]);
+    }
+  }
+  return 1;
+}
+
+const FaderLaw yamahaLaw = FaderLaw(
+  id: 'yamaha',
+  label: 'Yamaha TF / DM3',
+  toDb: _yamahaToDb,
+  fromDb: _yamahaFromDb,
+  floorDb: -139,
+  topDb: topDb,
+);
+
 const Map<String, FaderLaw> _laws = {
   'wing': wingLaw,
   'design': designLaw,
@@ -300,6 +353,7 @@ const Map<String, FaderLaw> _laws = {
   'dl32s': dl32sLaw,
   'soundcraft-ui': soundcraftUiLaw,
   'qu': quLaw,
+  'yamaha': yamahaLaw,
 };
 
 /// Registered provider law, or null when no conversion is known.

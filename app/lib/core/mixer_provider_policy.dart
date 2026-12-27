@@ -702,6 +702,12 @@ class QuProviderPolicy extends MixerProviderPolicy {
   bool get shelfUsesQ => false;
 }
 
+class YamahaProviderPolicy extends MixerProviderPolicy {
+  const YamahaProviderPolicy();
+  @override
+  bool get directMuteGroupSwitches => true;
+}
+
 class SimProviderPolicy extends MixerProviderPolicy {
   const SimProviderPolicy();
   @override
@@ -737,6 +743,7 @@ MixerProviderPolicy mixerProviderPolicy(String driver) => switch (driver) {
       'wing' => const WingProviderPolicy(),
       'soundcraft-ui' => const SoundcraftUiProviderPolicy(),
       'qu' => const QuProviderPolicy(),
+      'yamaha' => const YamahaProviderPolicy(),
       'sim' => const SimProviderPolicy(),
       _ => const UnsupportedProviderPolicy(),
     };

@@ -79,6 +79,11 @@ pub fn registered_drivers(preset: Option<openfader_sim::SimPreset>) -> Vec<Regis
             default_addr: "192.168.1.1",
             driver: Arc::new(openfader_proto_qu::QuDriver::new()),
         },
+        RegisteredDriver {
+            name: "yamaha",
+            default_addr: "192.168.1.1",
+            driver: Arc::new(openfader_proto_yamaha::YamahaDriver::new()),
+        },
     ]
 }
 

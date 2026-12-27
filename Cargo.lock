@@ -1673,6 +1673,7 @@ dependencies = [
  "openfader-proto-wing",
  "openfader-proto-x32",
  "openfader-proto-xair",
+ "openfader-proto-yamaha",
  "openfader-sim",
  "openfader-transport",
  "serde",
@@ -1781,6 +1782,16 @@ dependencies = [
  "openfader-transport",
  "rosc",
  "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "openfader-proto-yamaha"
+version = "0.1.7"
+dependencies = [
+ "anyhow",
+ "openfader-core",
+ "openfader-transport",
  "tokio",
 ]
 
