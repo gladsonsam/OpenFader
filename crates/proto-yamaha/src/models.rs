@@ -8,13 +8,22 @@
 pub const FAMILY: &str = "Yamaha";
 
 /// Model bits used in parameter rows.
-pub const TF1: u8 = 1;
-pub const TF3: u8 = 2;
-pub const TF5: u8 = 4;
-pub const TFRACK: u8 = 8;
-pub const DM3: u8 = 16;
-pub const TF_MODELS: u8 = TF1 | TF3 | TF5 | TFRACK;
-pub const ALL_MODELS: u8 = TF_MODELS | DM3;
+pub const TF1: u16 = 1;
+pub const TF3: u16 = 2;
+pub const TF5: u16 = 4;
+pub const TFRACK: u16 = 8;
+pub const DM3: u16 = 16;
+pub const CL1: u16 = 32;
+pub const CL3: u16 = 64;
+pub const CL5: u16 = 128;
+pub const QL1: u16 = 256;
+pub const QL5: u16 = 512;
+pub const TF_MODELS: u16 = TF1 | TF3 | TF5 | TFRACK;
+pub const CL_MODELS: u16 = CL1 | CL3 | CL5;
+pub const QL_MODELS: u16 = QL1 | QL5;
+pub const CLQL_MODELS: u16 = CL_MODELS | QL_MODELS;
+pub const ALL_MODELS: u16 = TF_MODELS | DM3 | CLQL_MODELS;
+pub const COUNT: usize = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -24,22 +33,39 @@ pub enum Model {
     Tf5,
     TfRack,
     Dm3,
+    Cl1,
+    Cl3,
+    Cl5,
+    Ql1,
+    Ql5,
 }
 
 impl Model {
-    pub const fn bit(self) -> u8 {
+    pub const fn bit(self) -> u16 {
         match self {
             Model::Tf1 => TF1,
             Model::Tf3 => TF3,
             Model::Tf5 => TF5,
             Model::TfRack => TFRACK,
             Model::Dm3 => DM3,
+            Model::Cl1 => CL1,
+            Model::Cl3 => CL3,
+            Model::Cl5 => CL5,
+            Model::Ql1 => QL1,
+            Model::Ql5 => QL5,
         }
     }
 
     pub const fn index(self) -> usize {
         self as usize
     }
+}
+
+/// A scene place as the mixer names it: a bank and a number inside it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SceneRef {
+    pub bank: u8,
+    pub number: u16,
 }
 
 /// One colour word of a model's palette. An unknown word reads as off.
@@ -68,6 +94,18 @@ pub struct ModelFacts {
     pub mute_groups: u16,
     pub colors: &'static [ColorSwatch],
     pub mix_prefix: &'static str,
+    /// Address family of the mono master: its own `Mono` channel or `St`.
+    pub mono_path: &'static str,
+    /// X position of the mono master inside [`Self::mono_path`].
+    pub mono_x: u16,
+    /// Name shown for the mono master strip.
+    pub mono_label: &'static str,
+    /// Whether a send can go to the mono master.
+    pub mono_send: bool,
+    /// Scene bank names in order. One name is a single list.
+    pub scene_names: &'static [&'static str],
+    /// Places in one scene bank.
+    pub scenes_per_bank: u16,
 }
 
 static TF_COLORS: [ColorSwatch; 9] = [
@@ -156,6 +194,48 @@ static DM3_COLORS: [ColorSwatch; 11] = [
     },
 ];
 
+static CLQL_COLORS: [ColorSwatch; 9] = [
+    ColorSwatch {
+        word: "Blue",
+        rgb: Some(0x0000ff),
+    },
+    ColorSwatch {
+        word: "Orange",
+        rgb: Some(0xffa000),
+    },
+    ColorSwatch {
+        word: "Yellow",
+        rgb: Some(0xffff00),
+    },
+    ColorSwatch {
+        word: "Purple",
+        rgb: Some(0x800080),
+    },
+    ColorSwatch {
+        word: "Cyan",
+        rgb: Some(0x00ffff),
+    },
+    ColorSwatch {
+        word: "Magenta",
+        rgb: Some(0xff00ff),
+    },
+    ColorSwatch {
+        word: "Red",
+        rgb: Some(0xff0000),
+    },
+    ColorSwatch {
+        word: "Green",
+        rgb: Some(0x00e000),
+    },
+    ColorSwatch {
+        word: "Off",
+        rgb: None,
+    },
+];
+
+static BANKED_SCENES: [&str; 2] = ["scene_a", "scene_b"];
+static SINGLE_SCENE: [&str; 1] = ["MIXER:Lib/Scene"];
+
 static TF1_FACTS: ModelFacts = ModelFacts {
     model: Model::Tf1,
     name: "tf1",
@@ -174,6 +254,12 @@ static TF1_FACTS: ModelFacts = ModelFacts {
     mute_groups: 6,
     colors: &TF_COLORS,
     mix_prefix: "Aux",
+    mono_path: "Mono",
+    mono_x: 0,
+    mono_label: "Sub",
+    mono_send: true,
+    scene_names: &BANKED_SCENES,
+    scenes_per_bank: 100,
 };
 
 static TF3_FACTS: ModelFacts = ModelFacts {
@@ -194,6 +280,12 @@ static TF3_FACTS: ModelFacts = ModelFacts {
     mute_groups: 6,
     colors: &TF_COLORS,
     mix_prefix: "Aux",
+    mono_path: "Mono",
+    mono_x: 0,
+    mono_label: "Sub",
+    mono_send: true,
+    scene_names: &BANKED_SCENES,
+    scenes_per_bank: 100,
 };
 
 static TF5_FACTS: ModelFacts = ModelFacts {
@@ -214,6 +306,12 @@ static TF5_FACTS: ModelFacts = ModelFacts {
     mute_groups: 6,
     colors: &TF_COLORS,
     mix_prefix: "Aux",
+    mono_path: "Mono",
+    mono_x: 0,
+    mono_label: "Sub",
+    mono_send: true,
+    scene_names: &BANKED_SCENES,
+    scenes_per_bank: 100,
 };
 
 static TFRACK_FACTS: ModelFacts = ModelFacts {
@@ -234,6 +332,12 @@ static TFRACK_FACTS: ModelFacts = ModelFacts {
     mute_groups: 6,
     colors: &TF_COLORS,
     mix_prefix: "Aux",
+    mono_path: "Mono",
+    mono_x: 0,
+    mono_label: "Sub",
+    mono_send: true,
+    scene_names: &BANKED_SCENES,
+    scenes_per_bank: 100,
 };
 
 static DM3_FACTS: ModelFacts = ModelFacts {
@@ -254,15 +358,156 @@ static DM3_FACTS: ModelFacts = ModelFacts {
     mute_groups: 6,
     colors: &DM3_COLORS,
     mix_prefix: "Mix",
+    mono_path: "Mono",
+    mono_x: 0,
+    mono_label: "Sub",
+    mono_send: false,
+    scene_names: &BANKED_SCENES,
+    scenes_per_bank: 100,
+};
+
+static CL1_FACTS: ModelFacts = ModelFacts {
+    model: Model::Cl1,
+    name: "cl1",
+    label: "CL1",
+    brand: "Yamaha",
+    inputs: 48,
+    stereo_positions: 16,
+    fx_returns: 0,
+    mono_mixes: 24,
+    stereo_mixes: 0,
+    fx_sends: 0,
+    matrices: 8,
+    mono: 1,
+    main_positions: 2,
+    dcas: 16,
+    mute_groups: 8,
+    colors: &CLQL_COLORS,
+    mix_prefix: "Mix",
+    mono_path: "St",
+    mono_x: 2,
+    mono_label: "Mono",
+    mono_send: false,
+    scene_names: &SINGLE_SCENE,
+    scenes_per_bank: 301,
+};
+
+static CL3_FACTS: ModelFacts = ModelFacts {
+    model: Model::Cl3,
+    name: "cl3",
+    label: "CL3",
+    brand: "Yamaha",
+    inputs: 64,
+    stereo_positions: 16,
+    fx_returns: 0,
+    mono_mixes: 24,
+    stereo_mixes: 0,
+    fx_sends: 0,
+    matrices: 8,
+    mono: 1,
+    main_positions: 2,
+    dcas: 16,
+    mute_groups: 8,
+    colors: &CLQL_COLORS,
+    mix_prefix: "Mix",
+    mono_path: "St",
+    mono_x: 2,
+    mono_label: "Mono",
+    mono_send: false,
+    scene_names: &SINGLE_SCENE,
+    scenes_per_bank: 301,
+};
+
+static CL5_FACTS: ModelFacts = ModelFacts {
+    model: Model::Cl5,
+    name: "cl5",
+    label: "CL5",
+    brand: "Yamaha",
+    inputs: 72,
+    stereo_positions: 16,
+    fx_returns: 0,
+    mono_mixes: 24,
+    stereo_mixes: 0,
+    fx_sends: 0,
+    matrices: 8,
+    mono: 1,
+    main_positions: 2,
+    dcas: 16,
+    mute_groups: 8,
+    colors: &CLQL_COLORS,
+    mix_prefix: "Mix",
+    mono_path: "St",
+    mono_x: 2,
+    mono_label: "Mono",
+    mono_send: false,
+    scene_names: &SINGLE_SCENE,
+    scenes_per_bank: 301,
+};
+
+static QL1_FACTS: ModelFacts = ModelFacts {
+    model: Model::Ql1,
+    name: "ql1",
+    label: "QL1",
+    brand: "Yamaha",
+    inputs: 32,
+    stereo_positions: 16,
+    fx_returns: 0,
+    mono_mixes: 16,
+    stereo_mixes: 0,
+    fx_sends: 0,
+    matrices: 8,
+    mono: 1,
+    main_positions: 2,
+    dcas: 16,
+    mute_groups: 8,
+    colors: &CLQL_COLORS,
+    mix_prefix: "Mix",
+    mono_path: "St",
+    mono_x: 2,
+    mono_label: "Mono",
+    mono_send: false,
+    scene_names: &SINGLE_SCENE,
+    scenes_per_bank: 301,
+};
+
+static QL5_FACTS: ModelFacts = ModelFacts {
+    model: Model::Ql5,
+    name: "ql5",
+    label: "QL5",
+    brand: "Yamaha",
+    inputs: 64,
+    stereo_positions: 16,
+    fx_returns: 0,
+    mono_mixes: 16,
+    stereo_mixes: 0,
+    fx_sends: 0,
+    matrices: 8,
+    mono: 1,
+    main_positions: 2,
+    dcas: 16,
+    mute_groups: 8,
+    colors: &CLQL_COLORS,
+    mix_prefix: "Mix",
+    mono_path: "St",
+    mono_x: 2,
+    mono_label: "Mono",
+    mono_send: false,
+    scene_names: &SINGLE_SCENE,
+    scenes_per_bank: 301,
 };
 
 /// Every model, in the order people choose from.
-pub static ALL: [&ModelFacts; 5] = [
+pub static ALL: [&ModelFacts; COUNT] = [
     &TF1_FACTS,
     &TF3_FACTS,
     &TF5_FACTS,
     &TFRACK_FACTS,
     &DM3_FACTS,
+    &CL1_FACTS,
+    &CL3_FACTS,
+    &CL5_FACTS,
+    &QL1_FACTS,
+    &QL5_FACTS,
 ];
 
 /// Facts for the model string that our own interfaces use.
@@ -282,9 +527,14 @@ pub fn identify(productname: &str) -> Option<&'static ModelFacts> {
         .filter(|c| c.is_ascii_alphanumeric())
         .map(|c| c.to_ascii_uppercase())
         .collect();
-    let candidates: [(&str, &'static ModelFacts); 5] = [
+    let candidates: [(&str, &'static ModelFacts); 10] = [
         ("TFRACK", &TFRACK_FACTS),
         ("DM3", &DM3_FACTS),
+        ("CL1", &CL1_FACTS),
+        ("CL3", &CL3_FACTS),
+        ("CL5", &CL5_FACTS),
+        ("QL1", &QL1_FACTS),
+        ("QL5", &QL5_FACTS),
         ("TF1", &TF1_FACTS),
         ("TF3", &TF3_FACTS),
         ("TF5", &TF5_FACTS),
@@ -305,6 +555,28 @@ pub fn identify(productname: &str) -> Option<&'static ModelFacts> {
         }
     }
     None
+}
+
+/// The CL or QL named by the probe answers.
+pub fn from_clql_probe(
+    inputs_71: bool,
+    inputs_63: bool,
+    inputs_47: bool,
+    mix_23: bool,
+) -> &'static ModelFacts {
+    if inputs_71 {
+        &CL5_FACTS
+    } else if inputs_63 {
+        if mix_23 {
+            &CL3_FACTS
+        } else {
+            &QL5_FACTS
+        }
+    } else if inputs_47 {
+        &CL1_FACTS
+    } else {
+        &QL1_FACTS
+    }
 }
 
 /// A TF whose input count was measured by asking the mixer.
@@ -341,5 +613,46 @@ impl ModelFacts {
 
     pub fn off_index(&self) -> usize {
         self.color_index("Off").unwrap_or(self.colors.len().saturating_sub(1))
+    }
+
+    pub fn scene_count(&self) -> u16 {
+        u16::try_from(self.scene_names.len())
+            .ok()
+            .and_then(|banks| banks.checked_mul(self.scenes_per_bank))
+            .unwrap_or(0)
+    }
+
+    /// Bank and number of one place in the shared scene list.
+    pub fn scene_ref(&self, slot: u16) -> Option<SceneRef> {
+        if slot >= self.scene_count() || self.scenes_per_bank == 0 {
+            return None;
+        }
+        Some(SceneRef {
+            bank: u8::try_from(slot / self.scenes_per_bank).ok()?,
+            number: slot % self.scenes_per_bank,
+        })
+    }
+
+    pub fn scene_slot(&self, scene: SceneRef) -> Option<u16> {
+        if usize::from(scene.bank) >= self.scene_names.len()
+            || scene.number >= self.scenes_per_bank
+        {
+            return None;
+        }
+        u16::from(scene.bank)
+            .checked_mul(self.scenes_per_bank)?
+            .checked_add(scene.number)
+    }
+
+    pub fn scene_target(&self, bank: u8) -> Option<&'static str> {
+        self.scene_names.get(usize::from(bank)).copied()
+    }
+
+    /// The place named by the fields after a scene command.
+    pub fn scene_from_fields(&self, fields: &[String]) -> Option<SceneRef> {
+        let name = fields.first()?.as_str();
+        let bank = u8::try_from(self.scene_names.iter().position(|known| *known == name)?).ok()?;
+        let number = fields.get(1)?.parse::<u16>().ok()?;
+        (number < self.scenes_per_bank).then_some(SceneRef { bank, number })
     }
 }

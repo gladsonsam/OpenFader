@@ -77,6 +77,11 @@ impl InfoField {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ProbeField {
+    Clql,
+    Input71,
+    Input63,
+    Input47,
+    Mix23,
     Dca,
     Input40,
     Gain,
@@ -86,15 +91,25 @@ enum ProbeField {
 impl ProbeField {
     fn index(self) -> usize {
         match self {
-            ProbeField::Dca => 0,
-            ProbeField::Input40 => 1,
-            ProbeField::Gain => 2,
-            ProbeField::Matrices => 3,
+            ProbeField::Clql => 0,
+            ProbeField::Input71 => 1,
+            ProbeField::Input63 => 2,
+            ProbeField::Input47 => 3,
+            ProbeField::Mix23 => 4,
+            ProbeField::Dca => 5,
+            ProbeField::Input40 => 6,
+            ProbeField::Gain => 7,
+            ProbeField::Matrices => 8,
         }
     }
 
     fn place(self) -> (&'static str, u16) {
         match self {
+            ProbeField::Clql => ("MIXER:Current/MuteMaster/On", 7),
+            ProbeField::Input71 => ("MIXER:Current/InCh/Fader/Level", 71),
+            ProbeField::Input63 => ("MIXER:Current/InCh/Fader/Level", 63),
+            ProbeField::Input47 => ("MIXER:Current/InCh/Fader/Level", 47),
+            ProbeField::Mix23 => ("MIXER:Current/Mix/Fader/Level", 23),
             ProbeField::Dca => ("MIXER:Current/DCA/Fader/On", 0),
             ProbeField::Input40 => ("MIXER:Current/InCh/Fader/On", 39),
             ProbeField::Gain => ("IO:Current/InCh/HAGain", 0),
@@ -368,7 +383,7 @@ struct Progress {
     info_done: [bool; 3],
     productname: Option<String>,
     version: Option<String>,
-    probes: [Option<bool>; 4],
+    probes: [Option<bool>; 9],
     initial_pending: usize,
     facts: Option<ModelFacts>,
 }
@@ -553,6 +568,17 @@ impl Live {
     }
 
     async fn probe_fallback(&self, productname: &str) -> anyhow::Result<ModelFacts> {
+        let clql = self.probe(ProbeField::Clql).await?;
+        if clql {
+            let input_71 = self.probe(ProbeField::Input71).await?;
+            let input_63 = !input_71 && self.probe(ProbeField::Input63).await?;
+            let input_47 =
+                !input_71 && !input_63 && self.probe(ProbeField::Input47).await?;
+            let mix_23 = input_63 && self.probe(ProbeField::Mix23).await?;
+            return Ok(*models::from_clql_probe(
+                input_71, input_63, input_47, mix_23,
+            ));
+        }
         let tf = self
             .probe(ProbeField::Dca)
             .await?;

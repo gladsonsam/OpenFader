@@ -369,7 +369,7 @@ pub struct Row {
     pub codec: Codec,
     pub families: &'static [Family],
     /// Bit mask of models from [`crate::models`].
-    pub models: u8,
+    pub models: u16,
     /// Whether the row is advertised as a parameter of its own.
     pub public: bool,
     /// Real range, where it differs from the shared catalogue.
@@ -399,7 +399,7 @@ pub const fn row(
 }
 
 impl Row {
-    pub const fn models(mut self, models: u8) -> Self {
+    pub const fn models(mut self, models: u16) -> Self {
         self.models = models;
         self
     }
@@ -562,7 +562,7 @@ fn base_facts(index: usize) -> &'static ModelFacts {
 }
 
 fn table(facts: &ModelFacts) -> &'static Table {
-    static TABLES: [OnceLock<Table>; 5] = [const { OnceLock::new() }; 5];
+    static TABLES: [OnceLock<Table>; models::COUNT] = [const { OnceLock::new() }; models::COUNT];
     TABLES[facts.model.index()].get_or_init(|| {
         let base = base_facts(facts.model.index());
         let mut resolved = Vec::new();
@@ -1013,7 +1013,7 @@ fn derive(facts: &ModelFacts) -> Derived {
 }
 
 fn derived(facts: &ModelFacts) -> &'static Derived {
-    static DERIVED: [OnceLock<Derived>; 5] = [const { OnceLock::new() }; 5];
+    static DERIVED: [OnceLock<Derived>; models::COUNT] = [const { OnceLock::new() }; models::COUNT];
     DERIVED[facts.model.index()].get_or_init(|| derive(facts))
 }
 
@@ -1049,8 +1049,8 @@ pub fn extra_param_families(
 }
 
 pub fn swatches(facts: &ModelFacts) -> &'static [openfader_core::params::ParamSwatch] {
-    static SWATCHES: [OnceLock<Vec<openfader_core::params::ParamSwatch>>; 5] =
-        [const { OnceLock::new() }; 5];
+    static SWATCHES: [OnceLock<Vec<openfader_core::params::ParamSwatch>>; models::COUNT] =
+        [const { OnceLock::new() }; models::COUNT];
     SWATCHES[facts.model.index()]
         .get_or_init(|| {
             facts
@@ -1068,8 +1068,8 @@ pub fn swatches(facts: &ModelFacts) -> &'static [openfader_core::params::ParamSw
 }
 
 pub fn presentations(facts: &ModelFacts) -> &'static [ParamPresentation] {
-    static PRESENTATIONS: [OnceLock<Vec<ParamPresentation>>; 5] =
-        [const { OnceLock::new() }; 5];
+    static PRESENTATIONS: [OnceLock<Vec<ParamPresentation>>; models::COUNT] =
+        [const { OnceLock::new() }; models::COUNT];
     PRESENTATIONS[facts.model.index()]
         .get_or_init(|| {
             let choices: Vec<ParamChoice> = facts
