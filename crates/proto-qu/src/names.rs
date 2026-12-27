@@ -4,7 +4,7 @@ use crate::link::{Live, WriteKey};
 use crate::models::ModelFacts;
 use crate::params::Update;
 use crate::strips;
-use anyhow::{bail, ensure};
+use anyhow::ensure;
 use openfader_core::{ParamValue, StripId};
 
 const MAX_NAME_CHARS: usize = 6;
@@ -75,8 +75,7 @@ pub(crate) fn write_name(live: &Live, ch: u8, name: &str) -> anyhow::Result<()> 
     live.admit_write()?;
     let bytes = set_request(live.channel(), ch, name);
     live.queue_write(WriteKey::Name(ch), bytes)?;
-    let mut state = live.state();
-    state.names.insert(ch, name.to_string());
+    live.state().names.insert(ch, name.to_string());
     Ok(())
 }
 
@@ -93,12 +92,4 @@ pub(crate) fn updates_for_name(facts: &ModelFacts, ch: u8, name: &str) -> Vec<Up
     } else {
         Vec::new()
     }
-}
-
-/// Validate a name and reject it with a plain message.
-pub fn check_name(name: &str) -> anyhow::Result<()> {
-    if !valid_name(name) {
-        bail!("qu: name may have at most 6 printable ASCII characters");
-    }
-    Ok(())
 }

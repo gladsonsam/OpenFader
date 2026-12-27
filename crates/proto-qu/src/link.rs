@@ -30,6 +30,8 @@ const HEALTH_SILENCE: Duration = Duration::from_secs(5);
 const KEEPALIVE_EVERY: Duration = Duration::from_secs(1);
 const SEND_LIMIT: Duration = Duration::from_secs(3);
 const IDENTITY_WAIT: Duration = Duration::from_secs(2);
+/// Extra time for name replies after the state is complete.
+const NAMES_WAIT: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum WriteKey {
@@ -210,6 +212,7 @@ impl Live {
     async fn wait_ready(&self) -> anyhow::Result<()> {
         let deadline = Instant::now() + STATE_LIMIT;
         let mut names_sent = false;
+        let mut synced: Option<Instant> = None;
         loop {
             if let Some(error) = self.session.error.get() {
                 bail!("{error}");
@@ -233,7 +236,13 @@ impl Live {
                     names_sent = true;
                 }
                 if self.session.end_sync.load(Ordering::Acquire) {
-                    return Ok(());
+                    let since = *synced.get_or_insert_with(Instant::now);
+                    let named = self.state().names.len();
+                    if named >= crate::names::channels(facts).len()
+                        || since.elapsed() >= NAMES_WAIT
+                    {
+                        return Ok(());
+                    }
                 }
             }
             if Instant::now() >= deadline {
@@ -658,12 +667,28 @@ impl QuDriver {
         Ok(())
     }
 
+    /// Answers from the open connection when it is to this address, because
+    /// the mixer accepts only one.
     pub async fn identify(
+        &self,
         ip: IpAddr,
         budget: Duration,
     ) -> Option<DiscoveredDevice> {
         let addr = SocketAddr::new(ip, PORT);
-        let identity = probe_identity(&addr.to_string(), budget).await.ok()?;
+        let connected = {
+            let guard = self.link.read().unwrap();
+            guard
+                .as_ref()
+                .filter(|live| !live.ended() && live.addr == addr.to_string())
+                .map(|live| MixerIdentity {
+                    model: live.facts.name.to_string(),
+                    firmware: live.info.firmware.clone(),
+                })
+        };
+        let identity = match connected {
+            Some(identity) => identity,
+            None => probe_identity(&addr.to_string(), budget).await.ok()?,
+        };
         Some(DiscoveredDevice {
             driver: "qu",
             addr,
@@ -672,10 +697,10 @@ impl QuDriver {
         })
     }
 
-    pub async fn discover(budget: Duration) -> Vec<DiscoveredDevice> {
+    pub async fn discover(&self, budget: Duration) -> Vec<DiscoveredDevice> {
         openfader_transport::discovery::discover_local(
             budget,
-            |ip: IpAddr, wait: Duration| async move { Self::identify(ip, wait).await },
+            |ip: IpAddr, wait: Duration| async move { self.identify(ip, wait).await },
         )
         .await
     }

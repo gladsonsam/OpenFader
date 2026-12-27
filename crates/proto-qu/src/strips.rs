@@ -166,7 +166,7 @@ pub fn strip_of(family: Family, index: usize, facts: &ModelFacts) -> Option<Stri
 
 /// Channel number on the wire for a family slot.
 pub fn ch_of_family(family: Family, index: usize) -> Option<u8> {
-    let base = match family {
+    let base: u8 = match family {
         Family::Ch => 0x20,
         Family::St => 0x40,
         Family::FxRet => 0x08,

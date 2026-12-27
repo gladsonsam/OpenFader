@@ -4,10 +4,10 @@ use super::*;
 impl_dyn_driver!(openfader_proto_qu::QuDriver {
     // ---- Identity and connection ----
     async fn identify(&self, ip: IpAddr, budget: std::time::Duration) -> Option<openfader_transport::discovery::DiscoveredDevice> {
-        Self::identify(ip, budget).await
+        Self::identify(self, ip, budget).await
     }
     async fn discover(&self, budget: std::time::Duration) -> Vec<openfader_transport::discovery::DiscoveredDevice> {
-        Self::discover(budget).await
+        Self::discover(self, budget).await
     }
     fn discovered_name(&self, device: &openfader_transport::discovery::DiscoveredDevice) -> String {
         Self::discovered_name(device)
