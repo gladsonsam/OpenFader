@@ -58,7 +58,7 @@ impl Part {
             Family::St => Some(Part::StInCh),
             Family::FxRet => Some(Part::FxRtnCh),
             Family::Bus => Some(Part::Mix),
-            Family::Mtrx => Some(Part::Mtrx),
+            Family::Mtx => Some(Part::Mtrx),
             Family::Sub => Some(Part::Mono),
             Family::FxSnd | Family::Dca => None,
         }

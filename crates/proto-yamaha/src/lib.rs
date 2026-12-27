@@ -2,6 +2,7 @@
 pub mod groups;
 pub mod law;
 pub mod meters;
+pub mod library;
 pub mod models;
 pub mod outputs;
 pub mod params;

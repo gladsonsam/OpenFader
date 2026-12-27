@@ -1,6 +1,7 @@
 //! TCP link, state store, sync, heartbeats, end detection and identification.
 
 use crate::meters::{self, MeterPath, Meters};
+use crate::library::{self, Library};
 use crate::models::{self, ModelFacts};
 use crate::params::{self, State, SyncPart};
 use crate::wire::{self, Incoming, Lines};
@@ -115,6 +116,21 @@ enum Pending {
     Probe(ProbeField),
     Meter(MeterPath),
     RunMode,
+    SceneInfo {
+        bank: u8,
+        scene: u8,
+    },
+    SceneCurrent {
+        bank: u8,
+    },
+    SceneRecall {
+        bank: u8,
+        scene: u8,
+    },
+    SceneStore {
+        bank: u8,
+        scene: u8,
+    },
 }
 
 impl Pending {
@@ -132,6 +148,10 @@ impl Pending {
             Pending::Info(_) => "devinfo",
             Pending::Meter(_) => "mtrstart",
             Pending::RunMode => "devstatus",
+            Pending::SceneInfo { .. } => "ssinfo_ex",
+            Pending::SceneCurrent { .. } => "sscurrent_ex",
+            Pending::SceneRecall { .. } => "ssrecall_ex",
+            Pending::SceneStore { .. } => "ssupdate_ex",
         }
     }
 
@@ -150,19 +170,35 @@ impl Pending {
                     .first()
                     .is_none_or(|field| field.as_str() == path.address()),
                 Pending::RunMode => true,
+                Pending::SceneInfo { bank, scene } => {
+                    word(0) == library::bank_name(*bank)
+                        && word(1).parse::<u8>().ok() == Some(*scene)
+                }
+                Pending::SceneCurrent { bank } => word(0) == library::bank_name(*bank),
+                Pending::SceneRecall { bank, scene } | Pending::SceneStore { bank, scene } => {
+                    library::parse_scene_ref(fields)
+                        .is_none_or(|(reported_bank, reported_scene)| {
+                            reported_bank == *bank && reported_scene == *scene
+                        })
+                }
             }
     }
 
-    fn is_get(&self) -> bool {
-        matches!(self, Pending::Get { .. })
-    }
-
-    fn waits_in_line(&self) -> bool {
-        matches!(self, Pending::Get { .. } | Pending::Meter(_))
+    /// Changes go first, names of scenes last.
+    fn rank(&self) -> u8 {
+        match self {
+            Pending::Meter(_) => 1,
+            Pending::Get { .. } => 2,
+            Pending::SceneInfo { .. } => 3,
+            _ => 0,
+        }
     }
 
     fn read_only_allowed(&self) -> bool {
-        !matches!(self, Pending::Set { .. })
+        !matches!(
+            self,
+            Pending::Set { .. } | Pending::SceneRecall { .. } | Pending::SceneStore { .. }
+        )
     }
 }
 
@@ -192,12 +228,19 @@ impl Default for Outbound {
 }
 
 impl Outbound {
-    fn queue_command(&self, pending: Pending, bytes: Vec<u8>) {
-        self.inner
-            .lock()
-            .unwrap()
+    /// Puts a command behind everything of the same or an earlier rank.
+    fn insert(inner: &mut OutboundInner, pending: Pending, bytes: Vec<u8>) {
+        let rank = pending.rank();
+        let position = inner
             .pending
-            .push_back(Queued { pending, bytes });
+            .iter()
+            .position(|queued| queued.pending.rank() > rank)
+            .unwrap_or(inner.pending.len());
+        inner.pending.insert(position, Queued { pending, bytes });
+    }
+
+    fn queue(&self, pending: Pending, bytes: Vec<u8>) {
+        Self::insert(&mut self.inner.lock().unwrap(), pending, bytes);
         self.ready.notify_one();
     }
 
@@ -210,42 +253,31 @@ impl Outbound {
         {
             return false;
         }
-        inner.pending.push_back(Queued {
-            pending: Pending::Get { key, initial },
-            bytes,
-        });
+        Self::insert(&mut inner, Pending::Get { key, initial }, bytes);
         drop(inner);
         self.ready.notify_one();
         true
     }
 
+    /// The newest value takes the place of one that still waits, and makes
+    /// asking for the old one needless.
     fn queue_set(&self, key: StateKey, bytes: Vec<u8>) {
         let mut inner = self.inner.lock().unwrap();
-        if let Some(index) = inner
+        let waiting = inner
             .pending
             .iter()
-            .position(|queued| queued.pending.key() == Some(key))
-        {
-            inner.pending[index] = Queued {
-                pending: Pending::Set { key },
-                bytes,
-            };
-            drop(inner);
-            self.ready.notify_one();
-            return;
+            .position(|queued| queued.pending.key() == Some(key));
+        match waiting {
+            Some(index) if matches!(inner.pending[index].pending, Pending::Set { .. }) => {
+                inner.pending[index].bytes = bytes;
+            }
+            waiting => {
+                if let Some(index) = waiting {
+                    inner.pending.remove(index);
+                }
+                Self::insert(&mut inner, Pending::Set { key }, bytes);
+            }
         }
-        let position = inner
-            .pending
-            .iter()
-            .position(|queued| queued.pending.waits_in_line())
-            .unwrap_or(inner.pending.len());
-        inner.pending.insert(
-            position,
-            Queued {
-                pending: Pending::Set { key },
-                bytes,
-            },
-        );
         drop(inner);
         self.ready.notify_one();
     }
@@ -258,18 +290,7 @@ impl Outbound {
         {
             return;
         }
-        let position = inner
-            .pending
-            .iter()
-            .position(|queued| queued.pending.is_get())
-            .unwrap_or(inner.pending.len());
-        inner.pending.insert(
-            position,
-            Queued {
-                pending: Pending::Meter(path),
-                bytes,
-            },
-        );
+        Self::insert(&mut inner, Pending::Meter(path), bytes);
         drop(inner);
         self.ready.notify_one();
     }
@@ -320,17 +341,19 @@ impl Outbound {
         })
     }
 
-    /// Gives up on answers that did not come. Returns how many of them the
-    /// connection waits for.
-    fn expire(&self) -> usize {
+    /// Gives up on answers that did not come and returns what expired.
+    fn expire(&self) -> Vec<Pending> {
         let mut inner = self.inner.lock().unwrap();
-        let mut initial = 0;
-        inner.outstanding.retain(|(at, pending)| {
-            let keep = at.elapsed() < ANSWER_LIMIT;
-            initial += usize::from(!keep && matches!(pending, Pending::Get { initial: true, .. }));
-            keep
-        });
-        initial
+        let current = std::mem::take(&mut inner.outstanding);
+        let mut expired = Vec::new();
+        for (at, pending) in current {
+            if at.elapsed() < ANSWER_LIMIT {
+                inner.outstanding.push_back((at, pending));
+            } else {
+                expired.push(pending);
+            }
+        }
+        expired
     }
 
     fn clear(&self) {
@@ -373,6 +396,7 @@ pub(crate) struct Live {
     hold: Arc<AtomicBool>,
     ready: Arc<AtomicBool>,
     pub(crate) meters: Arc<Meters>,
+    pub(crate) library: Arc<Mutex<Library>>,
 }
 
 impl Drop for Live {
@@ -413,6 +437,7 @@ impl Live {
         let outbound = Arc::new(Outbound::default());
         let ready = Arc::new(AtomicBool::new(false));
         let meters = Arc::new(Meters::new());
+        let library = Arc::new(Mutex::new(Library::new()));
         let (stop_tx, stop_rx) = watch::channel(false);
         let write_task = tokio::spawn(writer_task(
             write_half,
@@ -425,6 +450,7 @@ impl Live {
             traffic.clone(),
             ready.clone(),
             meters.clone(),
+            library.clone(),
         ));
         let read_task = tokio::spawn(reader_task(
             read_half,
@@ -439,6 +465,7 @@ impl Live {
             outbound.clone(),
             meters.clone(),
             carry,
+            library.clone(),
         ));
         let mut live = Live {
             facts: *models::offline(),
@@ -462,6 +489,7 @@ impl Live {
             hold,
             ready,
             meters,
+            library,
         };
         live.bootstrap().await?;
         Ok(live)
@@ -474,7 +502,7 @@ impl Live {
             InfoField::DeviceName,
         ] {
             let bytes = wire::devinfo(field.command()).into_bytes();
-            self.queue_command(Pending::Info(field), bytes)?;
+            self.queue(Pending::Info(field), bytes)?;
         }
         self.wait_info(Instant::now() + INFO_LIMIT).await?;
         let productname = self
@@ -529,6 +557,14 @@ impl Live {
             let bytes = wire::get(request.resolved.address, request.x, request.y).into_bytes();
             self.queue_get(request.key, false, bytes)?;
         }
+        self.start_library()?;
+        Ok(())
+    }
+
+    fn start_library(&self) -> anyhow::Result<()> {
+        self.library.lock().unwrap().start_names();
+        self.request_scene_currents()?;
+        self.dispatch_scene_names();
         Ok(())
     }
 
@@ -560,7 +596,7 @@ impl Live {
     ) -> anyhow::Result<bool> {
         let (address, x) = field.place();
         let bytes = wire::get(address, x, 0).into_bytes();
-        self.queue_command(Pending::Probe(field), bytes)?;
+        self.queue(Pending::Probe(field), bytes)?;
         let deadline = Instant::now() + PROBE_LIMIT;
         loop {
             if let Some(result) = self.progress.lock().unwrap().probes[field.index()] {
@@ -631,7 +667,7 @@ impl Live {
         Ok(())
     }
 
-    fn queue_command(&self, pending: Pending, bytes: Vec<u8>) -> anyhow::Result<()> {
+    fn queue(&self, pending: Pending, bytes: Vec<u8>) -> anyhow::Result<()> {
         if self.ended.load(Ordering::Acquire) {
             bail!("yamaha: connection is closed; reconnect first");
         }
@@ -639,7 +675,7 @@ impl Live {
             self.traffic.count_refused();
             bail!("yamaha: this connection only reads the mixer");
         }
-        self.outbound.queue_command(pending, bytes);
+        self.outbound.queue(pending, bytes);
         Ok(())
     }
 
@@ -677,7 +713,41 @@ impl Live {
         Ok(())
     }
 
-    fn ended(&self) -> bool {
+    pub(crate) fn request_scene_currents(&self) -> anyhow::Result<()> {
+        for bank in 0..2 {
+            let bytes = format!("sscurrent_ex {}\n", library::bank_name(bank)).into_bytes();
+            self.queue(Pending::SceneCurrent { bank }, bytes)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn queue_scene_recall(&self, slot: u16) -> anyhow::Result<()> {
+        let (bank, scene) = library::split_slot(slot);
+        let bytes = format!(
+            "ssrecall_ex {} {}\n",
+            library::bank_name(bank),
+            scene
+        )
+        .into_bytes();
+        self.queue(Pending::SceneRecall { bank, scene }, bytes)
+    }
+
+    pub(crate) fn queue_scene_store(&self, slot: u16) -> anyhow::Result<()> {
+        let (bank, scene) = library::split_slot(slot);
+        let bytes = format!(
+            "ssupdate_ex {} {}\n",
+            library::bank_name(bank),
+            scene
+        )
+        .into_bytes();
+        self.queue(Pending::SceneStore { bank, scene }, bytes)
+    }
+
+    pub(crate) fn dispatch_scene_names(&self) {
+        dispatch_scene_names(&self.library, &self.outbound);
+    }
+
+    pub(crate) fn ended(&self) -> bool {
         self.ended.load(Ordering::Acquire)
     }
 
@@ -721,6 +791,7 @@ async fn writer_task(
     traffic: Arc<Traffic>,
     ready: Arc<AtomicBool>,
     meters: Arc<Meters>,
+    library: Arc<Mutex<Library>>,
 ) {
     let mut last_sent = Instant::now();
     let mut last_meter_request: Option<Instant> = None;
@@ -745,8 +816,24 @@ async fn writer_task(
             }
             last_sent = Instant::now();
         }
-        let missed = outbound.expire();
+        let expired = outbound.expire();
+        let mut missed = 0;
+        let mut names_expired = false;
+        for pending in expired {
+            match pending {
+                Pending::Get { initial: true, .. } => missed += 1,
+                Pending::SceneInfo { bank, scene } => {
+                    let slot = library::slot_of(bank, scene);
+                    library.lock().unwrap().name_expired(slot);
+                    names_expired = true;
+                }
+                _ => {}
+            }
+        }
         progress.lock().unwrap().arrived(missed);
+        if names_expired {
+            dispatch_scene_names(&library, &outbound);
+        }
         let quiet = last_received.lock().unwrap().elapsed();
         let due = quiet >= ASK_AFTER_SILENCE || last_sent.elapsed() >= ASK_AFTER_LAST_SENT;
         if due && outbound.ask_presence() {
@@ -785,6 +872,7 @@ async fn reader_task(
     outbound: Arc<Outbound>,
     meters: Arc<Meters>,
     initial: Vec<u8>,
+    library: Arc<Mutex<Library>>,
 ) {
     let mut lines = Lines::from_pending(initial);
     let mut buffer = [0_u8; 2048];
@@ -799,6 +887,7 @@ async fn reader_task(
                 &ready,
                 &outbound,
                 &meters,
+                &library,
             );
         }
         tokio::select! {
@@ -842,6 +931,26 @@ fn resync_all(outbound: &Outbound, facts: &ModelFacts) {
     }
 }
 
+fn dispatch_scene_names(library: &Mutex<Library>, outbound: &Outbound) {
+    loop {
+        let next = {
+            let mut guard = library.lock().unwrap();
+            guard.next_name()
+        };
+        let Some(slot) = next else {
+            break;
+        };
+        let (bank, scene) = library::split_slot(slot);
+        let bytes = format!(
+            "ssinfo_ex {} {}\n",
+            library::bank_name(bank),
+            scene
+        )
+        .into_bytes();
+        outbound.queue(Pending::SceneInfo { bank, scene }, bytes);
+    }
+}
+
 fn handle_line(
     line: &str,
     store: &Mutex<State>,
@@ -850,6 +959,7 @@ fn handle_line(
     ready: &AtomicBool,
     outbound: &Outbound,
     meters: &Meters,
+    library: &Mutex<Library>,
 ) {
     let facts = { progress.lock().unwrap().facts };
     if meters.accept_line(line, facts.as_ref()) {
@@ -866,6 +976,10 @@ fn handle_line(
         let Some(raw) = params::parse_wire_value(resolved.row.codec, token) else {
             return;
         };
+        library
+            .lock()
+            .unwrap()
+            .value_arrived(params::state_key(resolved.address, x, y));
         let found = {
             let mut state = store.lock().unwrap();
             if outbound.writes(address, x, y) {
@@ -884,18 +998,56 @@ fn handle_line(
             if matches!(action.as_str(), "get" | "set") {
                 take_value(&fields);
             }
-            let mut progress = progress.lock().unwrap();
+            let facts = progress.lock().unwrap().facts;
             match pending {
-                Some(Pending::Get { initial: true, .. }) => progress.arrived(1),
-                Some(Pending::Probe(field)) => progress.probes[field.index()] = Some(true),
+                Some(Pending::Get { initial: true, .. }) => {
+                    progress.lock().unwrap().arrived(1);
+                }
+                Some(Pending::Probe(field)) => {
+                    let mut progress = progress.lock().unwrap();
+                    progress.probes[field.index()] = Some(true);
+                }
                 Some(Pending::Info(field)) => {
                     let text = fields.get(1).cloned();
+                    let mut progress = progress.lock().unwrap();
                     match field {
                         InfoField::ProductName => progress.productname = text,
                         InfoField::Version => progress.version = text,
                         InfoField::DeviceName => {}
                     }
                     progress.info_done[field.index()] = true;
+                }
+                Some(Pending::SceneInfo { bank, scene }) => {
+                    let slot = library::slot_of(bank, scene);
+                    let name = library::parse_scene_name(&fields);
+                    library.lock().unwrap().name_received(slot, name);
+                    dispatch_scene_names(library, outbound);
+                }
+                Some(Pending::SceneCurrent { bank }) => {
+                    if let Some((reported_bank, scene)) = library::parse_scene_ref(&fields) {
+                        if reported_bank == bank {
+                            let slot = u32::from(library::slot_of(bank, scene));
+                            library.lock().unwrap().scene_current(slot);
+                        }
+                    }
+                }
+                Some(Pending::SceneRecall { bank, scene }) => {
+                    let slot = library::slot_of(bank, scene);
+                    let newly = if let Some(facts) = facts {
+                        library.lock().unwrap().scene_named(&facts, slot)
+                    } else {
+                        false
+                    };
+                    if newly {
+                        if let Some(facts) = facts {
+                            resync_all(outbound, &facts);
+                        }
+                    }
+                }
+                Some(Pending::SceneStore { bank, scene }) => {
+                    let slot = library::slot_of(bank, scene);
+                    library.lock().unwrap().store_confirmed(slot);
+                    dispatch_scene_names(library, outbound);
                 }
                 _ => {}
             }
@@ -906,6 +1058,7 @@ fn handle_line(
             match pending {
                 Some(Pending::Get { key, initial }) => {
                     params::refuse_key(&mut store.lock().unwrap(), key);
+                    library.lock().unwrap().value_arrived(key);
                     progress.lock().unwrap().arrived(usize::from(initial));
                 }
                 // The mixer kept its own value.
@@ -920,15 +1073,56 @@ fn handle_line(
                     progress.lock().unwrap().probes[field.index()] = Some(false);
                 }
                 Some(Pending::Meter(path)) => meters.refuse(path),
-                Some(Pending::RunMode) | None => {}
+                Some(Pending::SceneInfo { bank, scene }) => {
+                    let slot = library::slot_of(bank, scene);
+                    library.lock().unwrap().name_received(slot, String::new());
+                    dispatch_scene_names(library, outbound);
+                }
+                Some(Pending::SceneRecall { .. }) => {
+                    library
+                        .lock()
+                        .unwrap()
+                        .recall_refused("The mixer refused the scene recall.");
+                }
+                Some(Pending::SceneStore { .. }) => {
+                    library
+                        .lock()
+                        .unwrap()
+                        .store_refused("The mixer refused the scene store.");
+                }
+                Some(Pending::SceneCurrent { .. } | Pending::RunMode) | None => {}
             }
         }
         Some(Incoming::Notify { action, fields }) => match action.as_str() {
             "set" => take_value(&fields),
             "sscurrent_ex" => {
                 let facts = progress.lock().unwrap().facts;
+                if let Some((bank, scene)) = library::parse_scene_ref(&fields) {
+                    let slot = library::slot_of(bank, scene);
+                    let mut guard = library.lock().unwrap();
+                    guard.scene_current(u32::from(slot));
+                    if let Some(facts) = facts {
+                        guard.scene_named(&facts, slot);
+                    }
+                }
                 if let Some(facts) = facts {
                     resync_all(outbound, &facts);
+                }
+            }
+            "ssrecall_ex" => {
+                let facts = progress.lock().unwrap().facts;
+                if let Some((bank, scene)) = library::parse_scene_ref(&fields) {
+                    let slot = library::slot_of(bank, scene);
+                    let newly = if let Some(facts) = facts {
+                        library.lock().unwrap().scene_named(&facts, slot)
+                    } else {
+                        false
+                    };
+                    if newly {
+                        if let Some(facts) = facts {
+                            resync_all(outbound, &facts);
+                        }
+                    }
                 }
             }
             _ => {}
