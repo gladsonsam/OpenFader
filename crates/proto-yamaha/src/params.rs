@@ -345,21 +345,20 @@ impl YPositions {
         }
     }
 
-    pub const fn contains(self, y: u16) -> bool {
+    pub fn contains(self, y: u16) -> bool {
         match self {
             Self::One(one) => y == one,
             Self::Pair(first, second) => y == first || y == second,
-            Self::Range(first, last) => first <= y && y <= last,
+            Self::Range(first, last) => (first..=last).contains(&y),
         }
     }
 
-    pub fn each(self) -> impl Iterator<Item = u16> {
-        let values: Vec<u16> = match self {
+    pub fn each(self) -> Vec<u16> {
+        match self {
             Self::One(one) => vec![one],
             Self::Pair(first, second) => vec![first, second],
             Self::Range(first, last) => (first..=last).collect(),
-        };
-        values.into_iter()
+        }
     }
 }
 
@@ -893,7 +892,7 @@ pub(crate) fn sync_requests(facts: &ModelFacts, part: SyncPart) -> Vec<SyncReque
             }
         };
         if let Some(positions) = crate::outputs::positions(facts, resolved.row) {
-            let ys: Vec<u16> = resolved.row.y.each().collect();
+            let ys = resolved.row.y.each();
             for x in positions {
                 for y in ys.iter().copied() {
                     push(x, y);
