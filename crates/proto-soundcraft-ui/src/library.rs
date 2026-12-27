@@ -19,8 +19,9 @@ const SNAPSHOT: &str = "var.currentSnapshot";
 pub(crate) struct Library {
     /// Snapshot names by show, in the order of the mixer.
     lists: HashMap<String, Vec<String>>,
-    /// How often the mixer sent a list, stored something, and loaded one.
-    read: u64,
+    /// How often the mixer sent the list of a show.
+    read: HashMap<String, u64>,
+    /// How often it stored something, and loaded one.
     stored: u64,
     loaded: u64,
     refusal: Option<&'static str>,
@@ -36,7 +37,7 @@ impl Library {
                 let names = names.split('^').filter(|name| !name.is_empty());
                 self.lists
                     .insert(show.to_string(), names.map(str::to_string).collect());
-                self.read += 1;
+                *self.read.entry(show.to_string()).or_default() += 1;
             }
             "MSG" => self.refusal = refusal(rest).or(self.refusal),
             "UPDATE_SHOWS" => {
@@ -102,9 +103,9 @@ impl View {
             connected: true,
             generation: live.meters.generation,
             current: snapshot.and_then(position).map(|index| index as u32 + 1),
+            read: show.as_ref().and_then(|show| library.read.get(show)).map_or(0, |n| *n),
             show,
             names,
-            read: library.read,
             stored: library.stored,
             loaded: library.loaded,
             refusal: library.refusal,
@@ -328,7 +329,8 @@ impl SoundcraftUiDriver {
         );
         live.send_command(&change.command(show))?;
         if !refresh && !matches!(change, Change::Recall(_)) {
-            live.send_command(&Change::Refresh.command(show))?;
+            // The change is on its way, whatever happens to the question.
+            let _ = live.send_command(&Change::Refresh.command(show));
         }
         Ok((change, before))
     }
