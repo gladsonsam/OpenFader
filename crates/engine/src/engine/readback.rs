@@ -110,6 +110,10 @@ impl Engine {
             return;
         }
         sync.unconfirmed.insert(key, write_started);
+        if matches!(param, "fader" | "mute") {
+            sync.typed.remove(&format!("master/{}", ch.0));
+            sync.typed.remove(&format!("master/{}/{param}", ch.0));
+        }
         if let Ok(mut cache) = self.param_cache.write() {
             if let Some(values) = cache.get_mut(&ch.0) {
                 values.remove(param);

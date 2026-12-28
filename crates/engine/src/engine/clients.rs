@@ -153,7 +153,9 @@ impl Engine {
                 }
                 let link = self.link_message_cached();
                 let params = if live && whole {
-                    self.params_snapshot()
+                    let mut params = self.params_snapshot();
+                    params.extend(self.sent_params(&sync));
+                    params
                 } else {
                     Vec::new()
                 };
@@ -388,7 +390,9 @@ impl Engine {
         }
         let link = self.link_message_cached();
         let params = if live {
-            self.params_snapshot()
+            let mut params = self.params_snapshot();
+            params.extend(self.sent_params(&sync));
+            params
         } else {
             Vec::new()
         };

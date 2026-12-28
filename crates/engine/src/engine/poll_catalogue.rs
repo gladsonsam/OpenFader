@@ -1,6 +1,7 @@
 //! Poll catalogue operations.
 
 use super::*;
+use futures::FutureExt;
 
 impl Engine {
     /// Full param-cache snapshot: one `params` event per channel that has
@@ -37,6 +38,39 @@ impl Engine {
                             .collect(),
                     ),
                 })
+            })
+            .collect()
+    }
+
+    /// Our own changes that the mixer did not report back yet, as they were
+    /// sent. A newcomer has no other way to know them.
+    pub(super) fn sent_params(&self, sync: &SyncState) -> Vec<Event> {
+        let driver = self.active_drv();
+        if driver.readback_confirms_writes() {
+            return Vec::new();
+        }
+        let cache = self.param_cache.read().unwrap();
+        let mut rows = BTreeMap::<u16, BTreeMap<String, Value>>::new();
+        for ((ch, param), written) in &sync.unconfirmed {
+            if *written < sync.epoch
+                || param.starts_with('_')
+                || cache.get(ch).is_some_and(|values| values.contains_key(param))
+            {
+                continue;
+            }
+            let sent = self.read_param(driver.name(), StripId(*ch), param).now_or_never();
+            if let Some(Ok(value)) = sent {
+                rows.entry(*ch).or_default().insert(param.clone(), param_value_json(&value));
+            }
+        }
+        rows.into_iter()
+            .map(|(ch, values)| Event::Params {
+                ch,
+                key: self.active_strip_key(ch),
+                authority: Some(
+                    values.keys().map(|id| (id.clone(), "accepted".to_string())).collect(),
+                ),
+                values,
             })
             .collect()
     }
