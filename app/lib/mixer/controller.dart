@@ -1888,14 +1888,29 @@ class MixerController extends ChangeNotifier {
     notifyListeners();
   }
 
-  bool get canOpenMasterProcessing {
-    final own = store.outputProcessingControls.where(
-      (control) => control.target == store.masterProcessingTarget,
-    );
-    return own.isEmpty
-        ? store.outputTargets.containsKey(store.masterProcessingTarget)
-        : own.any(store.destinationControlIsCurrent);
+  bool get canOpenMasterProcessing => store.outputProcessingControls.any(
+    (control) =>
+        control.target == store.masterProcessingTarget &&
+        store.destinationControlIsCurrent(control),
+  );
+
+  /// The strip of the open output, on mixers that show it as a channel.
+  int? get _masterPage {
+    final strip = _masterStrip;
+    return strip != null &&
+            mixerProviderPolicy(store.engine.driver).masterChannelProcessing &&
+            store.hasStripEq(strip.ch)
+        ? strip.ch
+        : null;
   }
+
+  /// Whether the open output has a page.
+  bool get masterOpens =>
+      store.accessFamilyAllowed(AccessFamily.masterDsp) &&
+      store.accessTargetAllowed(store.masterProcessingTarget) &&
+      (canOpenMasterProcessing ||
+          _masterPage != null ||
+          store.outputTargets.containsKey(store.masterProcessingTarget));
 
   String get masterProcessingUnavailableReason {
     if (!store.accessFamilyAllowed(AccessFamily.masterDsp) ||
@@ -1950,19 +1965,16 @@ class MixerController extends ChangeNotifier {
         !store.accessTargetAllowed(target)) {
       return false;
     }
-    if (canOpenMasterProcessing) {
+    final strip = canOpenMasterProcessing ? null : _masterPage;
+    if (strip != null) {
+      store.openChannel(strip);
       store.setTab(tab);
-      store.openOutputProcessing(target);
-      return store.outputProcessingTarget == target;
+      return true;
     }
-    if (!mixerProviderPolicy(store.engine.driver).masterChannelProcessing) {
-      return false;
-    }
-    final strip = store.engine.strips.where((s) => s.key == target).firstOrNull;
-    if (strip == null || !store.hasStripEq(strip.ch)) return false;
-    store.openChannel(strip.ch);
+    if (!masterOpens) return false;
     store.setTab(tab);
-    return true;
+    store.openOutputProcessing(target);
+    return store.outputProcessingTarget == target;
   }
 
   void selectMonitorSource(MixerChannel channel) {

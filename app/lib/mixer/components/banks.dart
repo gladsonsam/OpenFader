@@ -269,7 +269,7 @@ Future<void> showMixerBuses(BuildContext context, MixerController controller,
     final rows = store.busRows;
     // Not another mix.
     final more = ConsoleMoreKey(actions: [
-      if (onOutput != null && controller.canOpenMasterProcessing)
+      if (onOutput != null && controller.masterOpens)
         ConsoleMoreAction(
             'Output',
             Icons.output,
