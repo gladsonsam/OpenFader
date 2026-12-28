@@ -109,7 +109,8 @@ pub fn ratio(raw: u8) -> f32 {
     if raw >= 127 {
         return LIMIT_RATIO;
     }
-    1.0 / between(&RATIO_POINTS, f32::from(raw))
+    // The step before the last lies above it on this line.
+    (1.0 / between(&RATIO_POINTS, f32::from(raw))).min(LIMIT_RATIO - 1.0)
 }
 
 /// Nearest raw number of a compression ratio.
