@@ -1358,6 +1358,10 @@ async fn probe_identity(
                 {
                     version = fields.get(1).cloned();
                 }
+                // Only the name of the mixer is needed.
+                Some(Incoming::Error { command }) if command == "devinfo" && product.is_some() => {
+                    version = Some(String::new());
+                }
                 Some(Incoming::Error { command }) if command == "devinfo" => {
                     return Err(anyhow!("yamaha: devinfo refused by {authority}"));
                 }

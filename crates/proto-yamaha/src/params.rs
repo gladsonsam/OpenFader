@@ -575,6 +575,7 @@ const PAN_FAMILIES: &[Family] = &[Family::Ch];
 const ST_FAMILIES: &[Family] = &[Family::St];
 const GAIN_FAMILIES: &[Family] = &[Family::Ch, Family::St];
 const BUS_FAMILIES: &[Family] = &[Family::Bus];
+const MAIN_FAMILIES: &[Family] = &[Family::Main];
 const DM7_LR_FAMILIES: &[Family] = &[Family::Ch, Family::Bus];
 const LR_FAMILIES: &[Family] = &[
     Family::Ch,
@@ -610,6 +611,7 @@ static BASICS: &[Row] = &[
         ALL_FAMILIES,
     ),
     row("pan", Address::Tail("ToSt/Pan"), Codec::Pan, PAN_FAMILIES),
+    row("pan", Address::Tail("Out/Balance"), Codec::Pan, MAIN_FAMILIES),
     row(
         "pan",
         Address::Tail("ToSt/Pan"),
