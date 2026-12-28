@@ -98,7 +98,10 @@ impl Outbound {
     /// Drop the changes that a scene is about to replace.
     fn clear_writes(&self) {
         self.pending.lock().unwrap().retain(|(key, _)| {
-            !matches!(key, WriteKey::State(_) | WriteKey::Mute(_) | WriteKey::Name(_))
+            !matches!(
+                key,
+                WriteKey::State(_) | WriteKey::Mute(_) | WriteKey::Name(_)
+            )
         });
     }
 
@@ -158,16 +161,12 @@ impl Live {
         updates: broadcast::Sender<ParamUpdate>,
     ) -> anyhow::Result<Self> {
         let authority = normalize_addr(addr)?;
-        let mut stream = match tokio::time::timeout(
-            CONNECT_TIMEOUT,
-            TcpStream::connect(&authority),
-        )
-        .await
-        {
-            Ok(Ok(stream)) => stream,
-            Ok(Err(error)) => bail!("qu: {ONE_CONNECTION} ({error})"),
-            Err(_) => bail!("qu: no answer from {authority}. {ONE_CONNECTION}"),
-        };
+        let mut stream =
+            match tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(&authority)).await {
+                Ok(Ok(stream)) => stream,
+                Ok(Err(error)) => bail!("qu: {ONE_CONNECTION} ({error})"),
+                Err(_) => bail!("qu: no answer from {authority}. {ONE_CONNECTION}"),
+            };
         let traffic = Arc::new(Traffic::default());
         let request = midi::get_system_state();
         match tokio::time::timeout(SEND_LIMIT, stream.write_all(&request)).await {
@@ -289,8 +288,7 @@ impl Live {
                 if self.session.end_sync.load(Ordering::Acquire) {
                     let since = *synced.get_or_insert_with(Instant::now);
                     let named = self.state().names.len();
-                    if named >= crate::names::channels(facts).len()
-                        || since.elapsed() >= NAMES_WAIT
+                    if named >= crate::names::channels(facts).len() || since.elapsed() >= NAMES_WAIT
                     {
                         return Ok(());
                     }
@@ -331,11 +329,7 @@ impl Live {
         Ok(())
     }
 
-    pub(crate) fn queue_write(
-        &self,
-        key: WriteKey,
-        bytes: Vec<u8>,
-    ) -> anyhow::Result<bool> {
+    pub(crate) fn queue_write(&self, key: WriteKey, bytes: Vec<u8>) -> anyhow::Result<bool> {
         if self.ended.load(Ordering::Acquire) {
             bail!("qu: connection is closed; reconnect first");
         }
@@ -370,12 +364,7 @@ impl Live {
         )
     }
 
-    fn ask_state(
-        &self,
-        key: WriteKey,
-        bytes: Vec<u8>,
-        scene: Option<u32>,
-    ) -> anyhow::Result<()> {
+    fn ask_state(&self, key: WriteKey, bytes: Vec<u8>, scene: Option<u32>) -> anyhow::Result<()> {
         // The answer must not arrive before the question is counted.
         let mut library = self.library.lock().unwrap();
         self.queue_write(key, bytes)
@@ -384,8 +373,7 @@ impl Live {
 
     /// Stop the meters and close the link normally.
     pub(crate) async fn close(mut self) {
-        let meter_off = if self.session.facts.get().is_some()
-            && !self.ended.load(Ordering::Acquire)
+        let meter_off = if self.session.facts.get().is_some() && !self.ended.load(Ordering::Acquire)
         {
             Some(midi::meter_request(self.channel(), false))
         } else {
@@ -400,11 +388,7 @@ impl Live {
     }
 }
 
-async fn send_bytes(
-    sink: &mut OwnedWriteHalf,
-    bytes: &[u8],
-    traffic: &Traffic,
-) -> bool {
+async fn send_bytes(sink: &mut OwnedWriteHalf, bytes: &[u8], traffic: &Traffic) -> bool {
     match tokio::time::timeout(SEND_LIMIT, sink.write_all(bytes)).await {
         Ok(Ok(())) => {
             traffic.count_sent();
@@ -628,7 +612,9 @@ fn handle_sysex(
             let _ = session.error.set(error);
             return false;
         };
-        session.channel.store(reply.channel & 0x0F, Ordering::Release);
+        session
+            .channel
+            .store(reply.channel & 0x0F, Ordering::Release);
         let _ = session.facts.set(facts);
         let _ = session
             .firmware
@@ -636,8 +622,8 @@ fn handle_sysex(
         return true;
     }
     if let Some(channel) = midi::parse_end_sync(message) {
-        let is_end = session.facts.get().is_some()
-            && channel == session.channel.load(Ordering::Acquire);
+        let is_end =
+            session.facts.get().is_some() && channel == session.channel.load(Ordering::Acquire);
         if is_end {
             library.lock().unwrap().sync_finished();
             session.end_sync.store(true, Ordering::Release);
@@ -692,12 +678,7 @@ fn normalize_addr(addr: &str) -> anyhow::Result<String> {
 async fn probe_identity(addr: &str, budget: Duration) -> anyhow::Result<MixerIdentity> {
     let authority = normalize_addr(addr)?;
     let deadline = tokio::time::Instant::now() + budget;
-    let mut stream = match tokio::time::timeout_at(
-        deadline,
-        TcpStream::connect(&authority),
-    )
-    .await
-    {
+    let mut stream = match tokio::time::timeout_at(deadline, TcpStream::connect(&authority)).await {
         Ok(Ok(stream)) => stream,
         Ok(Err(error)) => bail!("qu: cannot connect to {authority}: {error}"),
         Err(_) => bail!("qu: no answer from {authority}"),
@@ -753,8 +734,7 @@ impl QuDriver {
         if let Some(previous) = previous {
             previous.close().await;
         }
-        let live = Live::open(addr, access, self.hold.clone(), self.updates.clone())
-            .await?;
+        let live = Live::open(addr, access, self.hold.clone(), self.updates.clone()).await?;
         let traffic = live.traffic.clone();
         let mut link = self.link.write().unwrap();
         // What was held back belonged to the connection before.
@@ -763,10 +743,7 @@ impl QuDriver {
         Ok(traffic)
     }
 
-    pub async fn connect_read_only(
-        &self,
-        addr: &str,
-    ) -> anyhow::Result<Arc<Traffic>> {
+    pub async fn connect_read_only(&self, addr: &str) -> anyhow::Result<Arc<Traffic>> {
         self.connect_access(addr, Access::ReadOnly).await
     }
 
@@ -791,9 +768,7 @@ impl QuDriver {
     pub async fn read_identity(&self) -> anyhow::Result<MixerIdentity> {
         let (addr, ended, identity) = {
             let guard = self.link.read().unwrap();
-            let live = guard
-                .as_ref()
-                .ok_or_else(|| anyhow!("qu: not connected"))?;
+            let live = guard.as_ref().ok_or_else(|| anyhow!("qu: not connected"))?;
             (
                 live.addr.clone(),
                 live.ended(),
@@ -811,9 +786,7 @@ impl QuDriver {
 
     pub async fn check_control_health(&self) -> anyhow::Result<()> {
         let guard = self.link.read().unwrap();
-        let live = guard
-            .as_ref()
-            .ok_or_else(|| anyhow!("qu: not connected"))?;
+        let live = guard.as_ref().ok_or_else(|| anyhow!("qu: not connected"))?;
         if live.ended() {
             bail!("qu: connection is closed");
         }
@@ -829,11 +802,7 @@ impl QuDriver {
 
     /// Answers from the open connection when it is to this address, because
     /// the mixer accepts only one.
-    pub async fn identify(
-        &self,
-        ip: IpAddr,
-        budget: Duration,
-    ) -> Option<DiscoveredDevice> {
+    pub async fn identify(&self, ip: IpAddr, budget: Duration) -> Option<DiscoveredDevice> {
         let addr = SocketAddr::new(ip, PORT);
         let connected = {
             let guard = self.link.read().unwrap();
@@ -876,9 +845,7 @@ impl QuDriver {
 
     pub fn silent_for(&self) -> Duration {
         let guard = self.link.read().unwrap();
-        guard
-            .as_ref()
-            .map_or(Duration::ZERO, Live::silent_for)
+        guard.as_ref().map_or(Duration::ZERO, Live::silent_for)
     }
 
     pub fn hold_writes(&self, hold: bool) {

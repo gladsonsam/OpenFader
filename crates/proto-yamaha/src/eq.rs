@@ -4,7 +4,7 @@ use crate::models::{self, ModelFacts};
 use crate::params::{row, Address, Codec, Row, YPositions};
 use crate::strips::Family;
 use openfader_core::params::{
-    ParamChoice, ParamDefault, ParamDef, ParamKind, ParamPresentation, ParamScope,
+    ParamChoice, ParamDef, ParamDefault, ParamKind, ParamPresentation, ParamScope,
 };
 use openfader_core::StripKind;
 
@@ -70,23 +70,13 @@ pub static ROWS: &[Row] = &[
     row("hpf_on", Address::Tail("HPF/On"), Codec::Switch, CH)
         .models(models::DM7_MODELS)
         .later(),
-    row(
-        "hpf_freq",
-        Address::Tail("HPF/Freq"),
-        Codec::HpfFreq,
-        CH,
-    )
-    .models(models::DM7_MODELS)
-    .range(20.0, 2000.0)
-    .later(),
-    row(
-        "yamaha:lpf_on",
-        Address::Tail("LPF/On"),
-        Codec::Switch,
-        CH,
-    )
-    .models(models::DM7_MODELS)
-    .later(),
+    row("hpf_freq", Address::Tail("HPF/Freq"), Codec::HpfFreq, CH)
+        .models(models::DM7_MODELS)
+        .range(20.0, 2000.0)
+        .later(),
+    row("yamaha:lpf_on", Address::Tail("LPF/On"), Codec::Switch, CH)
+        .models(models::DM7_MODELS)
+        .later(),
     row(
         "yamaha:lpf_freq",
         Address::Tail("LPF/Freq"),

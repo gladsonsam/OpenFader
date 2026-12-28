@@ -29,7 +29,9 @@ const fn gain(min: f32, max: f32) -> Row {
 const SOURCE: Codec = Codec::Funcs {
     decode: |value| match value {
         Value::Text(source) => {
-            let socket = source.strip_prefix(SOCKET).and_then(|n| n.parse::<u16>().ok());
+            let socket = source
+                .strip_prefix(SOCKET)
+                .and_then(|n| n.parse::<u16>().ok());
             Ok(ParamValue::Text(match (socket, source.as_str()) {
                 (Some(index), _) => format!("Input {}", index + 1),
                 (_, other) => source_name(other).unwrap_or_else(|| other.to_string()),
@@ -122,8 +124,7 @@ pub(crate) fn socket(
 }
 
 pub(crate) fn has_socket(id: &str, strip: StripId, facts: &ModelFacts, state: &State) -> bool {
-    socket(strip, facts, state)
-        .is_ok_and(|(_, number)| id != HI_Z || number < INSTRUMENT_SOCKETS)
+    socket(strip, facts, state).is_ok_and(|(_, number)| id != HI_Z || number < INSTRUMENT_SOCKETS)
 }
 
 /// Inputs that play this socket, for a key such as `hw.3.gain`.

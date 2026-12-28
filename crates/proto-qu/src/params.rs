@@ -29,7 +29,10 @@ pub enum Vx {
 /// How a row travels on the wire.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wire {
-    Nrpn { id: u8, vx: Vx },
+    Nrpn {
+        id: u8,
+        vx: Vx,
+    },
     /// Note On for mute.
     Note,
     /// SysEx name messages.
@@ -103,12 +106,13 @@ impl Codec {
             )),
             Codec::Points(points) => {
                 let top = points.last().map_or(0.0, |point| point.0);
-                ensure!(f32::from(raw) <= top, "qu: value {raw} out of range 0..{top}");
+                ensure!(
+                    f32::from(raw) <= top,
+                    "qu: value {raw} out of range 0..{top}"
+                );
                 Ok(ParamValue::Float(crate::law::from_points(points, raw)))
             }
-            Codec::Log { min, max } => {
-                Ok(ParamValue::Float(crate::law::from_log(*min, *max, raw)))
-            }
+            Codec::Log { min, max } => Ok(ParamValue::Float(crate::law::from_log(*min, *max, raw))),
             Codec::Ratio => Ok(ParamValue::Float(crate::law::ratio(raw))),
             Codec::Q => Ok(ParamValue::Float(crate::law::eq_q(raw))),
             Codec::Choice(choices) => choices
@@ -154,7 +158,10 @@ impl Codec {
             Codec::Points(points) => {
                 let ends = points.first().zip(points.last());
                 let (first, last) = ends.ok_or_else(|| anyhow!("qu: empty scale"))?;
-                Ok(crate::law::to_points(points, float_in(value, first.1, last.1)?))
+                Ok(crate::law::to_points(
+                    points,
+                    float_in(value, first.1, last.1)?,
+                ))
             }
             Codec::Log { min, max } => {
                 Ok(crate::law::to_log(*min, *max, float_in(value, *min, *max)?))
@@ -198,12 +205,7 @@ pub struct Row {
     pub def: Option<ParamDef>,
 }
 
-pub const fn row(
-    id: &'static str,
-    wire: Wire,
-    codec: Codec,
-    families: &'static [Family],
-) -> Row {
+pub const fn row(id: &'static str, wire: Wire, codec: Codec, families: &'static [Family]) -> Row {
     Row {
         id,
         wire,
@@ -448,14 +450,7 @@ pub(crate) fn write_row(
             let raw = row.codec.encode(value)?;
             let (wire_va, wire_vx) = match vx {
                 Vx::Fixed(vx) | Vx::Keyed(vx) => (raw, vx),
-                Vx::Group(group) => (
-                    if raw != 0 {
-                        0x40 + group
-                    } else {
-                        group
-                    },
-                    0x07,
-                ),
+                Vx::Group(group) => (if raw != 0 { 0x40 + group } else { group }, 0x07),
             };
             let key = row
                 .key(ch)
@@ -471,9 +466,7 @@ pub(crate) fn write_row(
             announce(updates, found, written);
             Ok(())
         }
-        Wire::Preamp { .. } => {
-            crate::input::write_preamp(row, ch, value, live, updates, written)
-        }
+        Wire::Preamp { .. } => crate::input::write_preamp(row, ch, value, live, updates, written),
         Wire::Source => bail!("qu: the source of an input is read only"),
     }
 }
@@ -508,7 +501,14 @@ fn incoming_key(ch: u8, id: u8, va: u8, vx: u8) -> Option<(Key, u8)> {
     match id {
         0x40 | 0x5C => match va {
             0x00..=0x03 => Some((Key { ch, id, vx: va }, 0)),
-            0x40..=0x43 => Some((Key { ch, id, vx: va - 0x40 }, 1)),
+            0x40..=0x43 => Some((
+                Key {
+                    ch,
+                    id,
+                    vx: va - 0x40,
+                },
+                1,
+            )),
             _ => None,
         },
         _ => {
@@ -539,12 +539,7 @@ pub(crate) fn apply_nrpn(
     updates_for_nrpn_key(state, facts, key)
 }
 
-pub(crate) fn apply_mute(
-    state: &mut State,
-    facts: &ModelFacts,
-    ch: u8,
-    on: bool,
-) -> Vec<Update> {
+pub(crate) fn apply_mute(state: &mut State, facts: &ModelFacts, ch: u8, on: bool) -> Vec<Update> {
     if state.mutes.insert(ch, on) == Some(on) {
         return Vec::new();
     }
@@ -561,11 +556,7 @@ fn master_update(id: &str, family: Family, index: usize) -> Option<(StripId, &'s
     }
 }
 
-pub(crate) fn updates_for_nrpn_key(
-    state: &State,
-    facts: &ModelFacts,
-    key: Key,
-) -> Vec<Update> {
+pub(crate) fn updates_for_nrpn_key(state: &State, facts: &ModelFacts, key: Key) -> Vec<Update> {
     let Some(&raw) = state.values.get(&key) else {
         return Vec::new();
     };
@@ -668,9 +659,7 @@ fn push_new<T: PartialEq>(items: &mut Vec<T>, item: T) {
 }
 
 fn derive(facts: &ModelFacts) -> Derived {
-    let own = || {
-        rows().filter(|row| row.models & facts.model.bit() != 0 && row.public)
-    };
+    let own = || rows().filter(|row| row.models & facts.model.bit() != 0 && row.public);
     let mut ids: Vec<&'static str> = Vec::new();
     for row in own() {
         push_new(&mut ids, row.id);
@@ -695,13 +684,21 @@ fn derive(facts: &ModelFacts) -> Derived {
                 for family in row.families {
                     push_new(&mut kinds, family.kind());
                 }
-                kind_ranges.extend(kinds.into_iter().map(|kind| ParamKindRange { id, kind, min, max }));
+                kind_ranges.extend(kinds.into_iter().map(|kind| ParamKindRange {
+                    id,
+                    kind,
+                    min,
+                    max,
+                }));
             }
         }
         let mut canonical: Vec<StripKind> = Vec::new();
         let mut custom: Vec<StripKind> = Vec::new();
         let mut families: Vec<&'static str> = Vec::new();
-        for family in own().filter(|row| row.id == *id).flat_map(|row| row.families) {
+        for family in own()
+            .filter(|row| row.id == *id)
+            .flat_map(|row| row.families)
+        {
             match family.kind() {
                 kind @ StripKind::Custom(_) => {
                     push_new(&mut custom, kind);
@@ -710,7 +707,14 @@ fn derive(facts: &ModelFacts) -> Derived {
                 kind => push_new(&mut canonical, kind),
             }
         }
-        scopes.push((*id, leak(if canonical.is_empty() { custom } else { canonical })));
+        scopes.push((
+            *id,
+            leak(if canonical.is_empty() {
+                custom
+            } else {
+                canonical
+            }),
+        ));
         if !families.is_empty() {
             extras.push((*id, leak(families)));
         }
@@ -727,7 +731,9 @@ fn derive(facts: &ModelFacts) -> Derived {
 
 /// Range that holds a parameter on every model.
 fn widest(id: &str, own: (f32, f32)) -> (f32, f32) {
-    let ranges = rows().filter(|row| row.id == id).filter_map(|row| row.range);
+    let ranges = rows()
+        .filter(|row| row.id == id)
+        .filter_map(|row| row.range);
     ranges.fold(own, |all, range| (all.0.min(range.0), all.1.max(range.1)))
 }
 
@@ -768,11 +774,7 @@ pub fn applicable_strips(id: &str, facts: &ModelFacts) -> Vec<u16> {
     applicable_strips_with_state(id, facts, None)
 }
 
-fn applicable_strips_with_state(
-    id: &str,
-    facts: &ModelFacts,
-    state: Option<&State>,
-) -> Vec<u16> {
+fn applicable_strips_with_state(id: &str, facts: &ModelFacts, state: Option<&State>) -> Vec<u16> {
     (0..strips::strip_count(facts))
         .filter_map(|index| {
             let strip = StripId(index as u16);
@@ -795,9 +797,7 @@ impl crate::QuDriver {
 
     pub(crate) fn param_read(&self, strip: StripId, param: &str) -> anyhow::Result<ParamValue> {
         let guard = self.link.read().unwrap();
-        let live = guard
-            .as_ref()
-            .ok_or_else(|| anyhow!("qu: not connected"))?;
+        let live = guard.as_ref().ok_or_else(|| anyhow!("qu: not connected"))?;
         let facts = live.facts;
         let (row, ch) = lookup(param, strip, facts)?;
         let state = live.state();
@@ -811,9 +811,7 @@ impl crate::QuDriver {
         value: ParamValue,
     ) -> anyhow::Result<()> {
         let guard = self.link.read().unwrap();
-        let live = guard
-            .as_ref()
-            .ok_or_else(|| anyhow!("qu: not connected"))?;
+        let live = guard.as_ref().ok_or_else(|| anyhow!("qu: not connected"))?;
         let facts = live.facts;
         let (row, ch) = lookup(param, strip, facts)?;
         write_row(row, ch, &value, live, &self.updates, Some((strip, row.id)))

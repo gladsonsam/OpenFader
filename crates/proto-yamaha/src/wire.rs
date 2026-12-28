@@ -15,17 +15,9 @@ pub enum WireValue {
 /// One parsed line received from the mixer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Incoming {
-    Answer {
-        action: String,
-        fields: Vec<String>,
-    },
-    Error {
-        command: String,
-    },
-    Notify {
-        action: String,
-        fields: Vec<String>,
-    },
+    Answer { action: String, fields: Vec<String> },
+    Error { command: String },
+    Notify { action: String, fields: Vec<String> },
 }
 
 /// Accumulates bytes and yields complete lines, dropping overlong ones.

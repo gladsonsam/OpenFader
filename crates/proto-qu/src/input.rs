@@ -174,7 +174,10 @@ fn route(state: &State, ch: u8) -> anyhow::Result<Route> {
         1 => {
             let socket = raw_value(state, ch, 0x5D, 0)
                 .ok_or_else(|| anyhow!("qu: dSNAKE patch of channel {ch:02X} not reported"))?;
-            ensure!(socket <= 0x27, "qu: dSNAKE socket {socket} out of range 0..27");
+            ensure!(
+                socket <= 0x27,
+                "qu: dSNAKE socket {socket} out of range 0..27"
+            );
             Ok(Route::Remote(socket))
         }
         other => bail!("qu: preamp source {other} of channel {ch:02X} out of range 0..1"),
@@ -326,7 +329,10 @@ pub(crate) fn extra_updates(state: &State, facts: &ModelFacts, key: Key) -> Vec<
             for id in ["gain", "phantom", PAD] {
                 push_setting(&mut out, id, strip, key.ch, facts, state);
             }
-            let trim = Key { id: USB_TRIM, ..key };
+            let trim = Key {
+                id: USB_TRIM,
+                ..key
+            };
             if let Some(Ok(trim)) = state.values.get(&trim).map(|raw| TRIM.decode(*raw)) {
                 out.push((strip, "trim", trim));
             }
@@ -355,8 +361,8 @@ pub(crate) fn extra_updates(state: &State, facts: &ModelFacts, key: Key) -> Vec<
 /// Reset values that are clear from the protocol itself.
 pub fn numeric_default(param: &str) -> Option<f32> {
     match param {
-        "gain" | "trim" | "comp_makeup" | "delay_ms" | "eq1_gain" | "eq2_gain"
-        | "eq3_gain" | "eq4_gain" => Some(0.0),
+        "gain" | "trim" | "comp_makeup" | "delay_ms" | "eq1_gain" | "eq2_gain" | "eq3_gain"
+        | "eq4_gain" => Some(0.0),
         "eq1_type" | "eq4_type" => Some(2.0),
         _ => None,
     }

@@ -198,10 +198,7 @@ impl Library {
     }
 
     fn begin_store(&mut self, slot: u16) -> anyhow::Result<()> {
-        ensure!(
-            self.recall.is_none(),
-            "A scene recall is still running"
-        );
+        ensure!(self.recall.is_none(), "A scene recall is still running");
         ensure!(self.store.is_none(), "Another scene store is still running");
         self.store = Some(StoreWait { slot, error: None });
         Ok(())
@@ -268,10 +265,7 @@ impl Library {
     }
 
     pub(crate) fn store_confirmed(&mut self, slot: u16) {
-        let ours = self
-            .store
-            .as_ref()
-            .is_some_and(|wait| wait.slot == slot);
+        let ours = self.store.as_ref().is_some_and(|wait| wait.slot == slot);
         if !ours {
             return;
         }
@@ -286,7 +280,8 @@ impl Library {
             return "Scene recall was not confirmed.".to_string();
         };
         if !wait.named {
-            return "Scene recall was not confirmed within 8 s: the mixer did not name the scene.".to_string();
+            return "Scene recall was not confirmed within 8 s: the mixer did not name the scene."
+                .to_string();
         }
         let mut shown = Vec::new();
         let mut total = 0_usize;
@@ -415,11 +410,7 @@ impl YamahaDriver {
         }
     }
 
-    async fn refresh_library(
-        &self,
-        expected: &Value,
-        check: Check<'_>,
-    ) -> anyhow::Result<Value> {
+    async fn refresh_library(&self, expected: &Value, check: Check<'_>) -> anyhow::Result<Value> {
         let before = {
             let guard = self.link.read().unwrap();
             let live = guard
@@ -501,10 +492,7 @@ impl YamahaDriver {
                     break;
                 };
                 let mut library = live.library.lock().unwrap();
-                let message = library
-                    .recall
-                    .as_ref()
-                    .and_then(|wait| wait.error.clone());
+                let message = library.recall.as_ref().and_then(|wait| wait.error.clone());
                 if message.is_some() {
                     library.recall = None;
                 }
@@ -575,10 +563,7 @@ impl YamahaDriver {
                     break;
                 };
                 let mut library = live.library.lock().unwrap();
-                let message = library
-                    .store
-                    .as_ref()
-                    .and_then(|wait| wait.error.clone());
+                let message = library.store.as_ref().and_then(|wait| wait.error.clone());
                 if message.is_some() {
                     library.store = None;
                 }
@@ -599,11 +584,7 @@ impl YamahaDriver {
             let guard = self.link.read().unwrap();
             if let Some(live) = guard.as_ref() {
                 let mut library = live.library.lock().unwrap();
-                if library
-                    .store
-                    .as_ref()
-                    .is_some_and(|wait| wait.slot == slot)
-                {
+                if library.store.as_ref().is_some_and(|wait| wait.slot == slot) {
                     library.store = None;
                     library.ask_name_again(slot);
                 }

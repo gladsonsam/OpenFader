@@ -80,10 +80,7 @@ impl MixerDriver for YamahaDriver {
         params::presentations(&facts)
     }
 
-    fn param_swatches(
-        &self,
-        param: &str,
-    ) -> &'static [openfader_core::params::ParamSwatch] {
+    fn param_swatches(&self, param: &str) -> &'static [openfader_core::params::ParamSwatch] {
         if param == "color" {
             let facts = self.model_facts();
             params::swatches(&facts)
@@ -92,10 +89,7 @@ impl MixerDriver for YamahaDriver {
         }
     }
 
-    fn param_text_rules(
-        &self,
-        param: &str,
-    ) -> Option<openfader_core::params::ParamTextRules> {
+    fn param_text_rules(&self, param: &str) -> Option<openfader_core::params::ParamTextRules> {
         (param == "name").then_some(openfader_core::params::ParamTextRules {
             max_utf8_bytes: Some(usize::from(self.model_facts().name_chars)),
             allow_empty: true,

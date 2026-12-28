@@ -16,7 +16,9 @@ pub(crate) fn update_for_key(
     facts: &crate::models::ModelFacts,
 ) -> Option<(StripId, ParamValue)> {
     match strips::parse(key, facts)? {
-        (strips::Root::Strip { strip, .. }, KEY) => Some((strip, Codec::Switch.decode(value).ok()?)),
+        (strips::Root::Strip { strip, .. }, KEY) => {
+            Some((strip, Codec::Switch.decode(value).ok()?))
+        }
         _ => None,
     }
 }

@@ -188,7 +188,9 @@ fn outputs(facts: &ModelFacts, state: &State) -> Vec<(Output, Vec<Control>)> {
         };
         (output, controls)
     });
-    let mut outputs: Vec<_> = std::iter::once((main, main_controls())).chain(auxes).collect();
+    let mut outputs: Vec<_> = std::iter::once((main, main_controls()))
+        .chain(auxes)
+        .collect();
     for (_, controls) in &mut outputs {
         controls.retain(|c| c.keys.iter().all(|key| state.contains_key(key)));
     }
@@ -205,7 +207,10 @@ impl Control {
     }
 
     fn value(&self, state: &State) -> Option<f32> {
-        match (self.codec.decode(state.get(&self.keys[0])?).ok()?, self.shape) {
+        match (
+            self.codec.decode(state.get(&self.keys[0])?).ok()?,
+            self.shape,
+        ) {
             (ParamValue::Bool(on), _) => Some(if on { 1.0 } else { 0.0 }),
             (ParamValue::Float(value), Shape::Range(min, max, ..)) if value.is_finite() => {
                 Some(value.clamp(min, max))

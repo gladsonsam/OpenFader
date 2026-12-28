@@ -5,12 +5,7 @@ use crate::params::{row, Codec, Row, Vx, Wire};
 use crate::strips::Family;
 use openfader_core::params::{ParamChoice, ParamPresentation};
 
-const EQ_FAMILIES: &[Family] = &[
-    Family::Ch,
-    Family::St,
-    Family::FxRet,
-    Family::Grp,
-];
+const EQ_FAMILIES: &[Family] = &[Family::Ch, Family::St, Family::FxRet, Family::Grp];
 const INPUT_FAMILIES: &[Family] = &[Family::Ch, Family::St];
 
 pub(crate) const GAIN_POINTS: &[(f32, f32)] = &[(0.0, -12.0), (64.0, 0.0), (127.0, 12.0)];

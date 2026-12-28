@@ -102,7 +102,13 @@ pub static ROWS: &[Row] = &[
         INPUTS,
     )
     .models(UI24)
-    .def(number(LPF_FREQ, "low-pass", (1000.0, 22050.0), "Hz", 22050.0)),
+    .def(number(
+        LPF_FREQ,
+        "low-pass",
+        (1000.0, 22050.0),
+        "Hz",
+        22050.0,
+    )),
     row(LPF_SLOPE, "eq.lpf.slope", Codec::Step { max: 2 }, INPUTS)
         .models(UI24)
         .def(ParamDef {

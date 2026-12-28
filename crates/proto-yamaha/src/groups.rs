@@ -192,14 +192,9 @@ pub static ROWS: &[Row] = &[
     )
     .models(models::CLQL_MODELS)
     .internal(),
-    row(
-        "_mute_group",
-        Address::MuteGroup("On"),
-        Codec::Switch,
-        &[],
-    )
-    .models(models::DM7_MODELS)
-    .internal(),
+    row("_mute_group", Address::MuteGroup("On"), Codec::Switch, &[])
+        .models(models::DM7_MODELS)
+        .internal(),
     row(
         "_mute_group_name",
         Address::MuteGroup("Label/Name"),
@@ -258,9 +253,13 @@ fn check_group(group: u8, facts: &ModelFacts) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn group_key(id: &str, group: u8, facts: &ModelFacts) -> anyhow::Result<(StateKey, params::ResolvedRow)> {
-    let row = params::fixed_row(id, facts)
-        .ok_or_else(|| anyhow!("yamaha: {id} is not available"))?;
+fn group_key(
+    id: &str,
+    group: u8,
+    facts: &ModelFacts,
+) -> anyhow::Result<(StateKey, params::ResolvedRow)> {
+    let row =
+        params::fixed_row(id, facts).ok_or_else(|| anyhow!("yamaha: {id} is not available"))?;
     Ok((
         StateKey {
             address: row.address,
@@ -295,12 +294,7 @@ impl YamahaDriver {
         let facts = live.facts;
         check_group(group, &facts)?;
         let (_, row) = group_key("_mute_group", group, &facts)?;
-        params::write_resolved(
-            row,
-            &[u16::from(group)],
-            &ParamValue::Bool(muted),
-            live,
-        )
+        params::write_resolved(row, &[u16::from(group)], &ParamValue::Bool(muted), live)
     }
 
     pub(crate) fn mute_group_name_read(&self, group: u8) -> anyhow::Result<String> {

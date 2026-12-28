@@ -29,11 +29,7 @@ pub fn channels(facts: &ModelFacts) -> Vec<u8> {
     push(&mut out, 0x20, facts.inputs);
     push(&mut out, 0x40, facts.stereo);
     push(&mut out, strips::MUTE_GROUP_CH, facts.mute_groups);
-    push(
-        &mut out,
-        0x60,
-        facts.mono_mixes + facts.stereo_mixes,
-    );
+    push(&mut out, 0x60, facts.mono_mixes + facts.stereo_mixes);
     push(&mut out, strips::MAIN_CH, 1);
     push(&mut out, 0x68, facts.groups);
     push(&mut out, 0x6C, facts.matrices);
@@ -62,7 +58,10 @@ pub fn reply(message: &[u8]) -> Option<(u8, String)> {
     }
     let ch = body[1];
     let text = &body[2..];
-    let end = text.iter().position(|byte| *byte == 0).unwrap_or(text.len());
+    let end = text
+        .iter()
+        .position(|byte| *byte == 0)
+        .unwrap_or(text.len());
     let name = std::str::from_utf8(&text[..end]).ok()?.to_string();
     Some((ch, name))
 }

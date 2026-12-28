@@ -52,9 +52,7 @@ impl Part {
             Part::FxRtnCh => facts.fx_returns,
             Part::Mix => facts.mono_mixes + 2 * facts.stereo_mixes,
             Part::Mtrx => facts.matrices,
-            Part::St if shares_st(facts) => {
-                facts.main_positions + facts.mono_positions
-            }
+            Part::St if shares_st(facts) => facts.main_positions + facts.mono_positions,
             Part::St => facts.main_positions,
             Part::Mono if shares_st(facts) => 0,
             Part::Mono => facts.mono,
@@ -320,17 +318,13 @@ impl Meters {
 
     pub(crate) fn fresh_instant(&self) -> Option<Instant> {
         let inner = self.inner.lock().unwrap();
-        inner
-            .latest
-            .filter(|at| at.elapsed() <= STALE)
+        inner.latest.filter(|at| at.elapsed() <= STALE)
     }
 
     pub(crate) fn frame(&self, facts: &ModelFacts) -> MeterFrame {
         let inner = self.inner.lock().unwrap();
         if inner.latest.is_none_or(|at| at.elapsed() > STALE) {
-            return MeterFrame {
-                levels: Vec::new(),
-            };
+            return MeterFrame { levels: Vec::new() };
         }
         let mut levels = Vec::with_capacity(strips::strip_count(facts));
         for family in strips::ALL_FAMILIES {
@@ -345,9 +339,8 @@ impl Meters {
                 }
             });
             for index in 0..family.count(facts) {
-                let raw = pickoff.and_then(|pickoff| {
-                    strip_raw(&inner, facts, family, index, pickoff)
-                });
+                let raw =
+                    pickoff.and_then(|pickoff| strip_raw(&inner, facts, family, index, pickoff));
                 levels.push(raw.map_or(0.0, |byte| amplitude(byte, facts.meter_scale)));
             }
         }
@@ -378,10 +371,8 @@ impl Meters {
                     None
                 };
                 out.push(Tap {
-                    before: before
-                        .map_or(0.0, |byte| amplitude(byte, facts.meter_scale)),
-                    after: after
-                        .map_or(0.0, |byte| amplitude(byte, facts.meter_scale)),
+                    before: before.map_or(0.0, |byte| amplitude(byte, facts.meter_scale)),
+                    after: after.map_or(0.0, |byte| amplitude(byte, facts.meter_scale)),
                 });
             }
         }
@@ -416,15 +407,11 @@ impl Meters {
                     continue;
                 };
                 let positions = positions.into_iter().map(usize::from);
-                let Some(levels) =
-                    part_levels(&inner, facts, part, Pickoff::PostOn, positions)
+                let Some(levels) = part_levels(&inner, facts, part, Pickoff::PostOn, positions)
                 else {
                     continue;
                 };
-                frames.push(frame(
-                    strip_key(family.key(), index as u16 + 1),
-                    levels,
-                ));
+                frames.push(frame(strip_key(family.key(), index as u16 + 1), levels));
             }
         }
         OutputMeterSnapshot {
@@ -534,7 +521,13 @@ fn part_levels(
     let reading = fresh(inner, MeterPath::new(part, pickoff, facts))?;
     let scale = facts.meter_scale;
     positions
-        .map(|x| reading.values.get(x).copied().map(|byte| amplitude(byte, scale)))
+        .map(|x| {
+            reading
+                .values
+                .get(x)
+                .copied()
+                .map(|byte| amplitude(byte, scale))
+        })
         .collect()
 }
 
@@ -605,9 +598,7 @@ impl YamahaDriver {
     pub(crate) fn meter_frame(&self) -> MeterFrame {
         let guard = self.link.read().unwrap();
         let Some(live) = guard.as_ref() else {
-            return MeterFrame {
-                levels: Vec::new(),
-            };
+            return MeterFrame { levels: Vec::new() };
         };
         live.meters.frame(&live.facts)
     }

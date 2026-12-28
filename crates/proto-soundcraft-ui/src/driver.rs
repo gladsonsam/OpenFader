@@ -169,7 +169,8 @@ impl MixerDriver for SoundcraftUiDriver {
 
     async fn set_fader(&self, strip: StripId, value: f32) -> anyhow::Result<()> {
         let value = validate_fader(value)?;
-        self.set_param(strip, "fader", ParamValue::Float(value)).await
+        self.set_param(strip, "fader", ParamValue::Float(value))
+            .await
     }
 
     async fn get_fader(&self, strip: StripId) -> anyhow::Result<f32> {
@@ -320,7 +321,10 @@ impl MixerDriver for SoundcraftUiDriver {
     ) -> anyhow::Result<Option<openfader_core::destinations::DestinationControl>> {
         anyhow::ensure!(context(), "Output processor context changed");
         self.write_output_control(target, control, value, expected, Some(snapshot))?;
-        anyhow::ensure!(context(), "Output processor result uncertain: context changed");
+        anyhow::ensure!(
+            context(),
+            "Output processor result uncertain: context changed"
+        );
         Ok(None)
     }
 

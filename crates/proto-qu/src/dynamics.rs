@@ -16,12 +16,7 @@ const GATE_THR_POINTS: &[(f32, f32)] = &[(0.0, -72.0), (127.0, 18.0)];
 const GATE_DEPTH_POINTS: &[(f32, f32)] = &[(0.0, 0.0), (127.0, 60.0)];
 pub(crate) const COMP_THR_POINTS: &[(f32, f32)] = &[(0.0, -46.0), (127.0, 18.0)];
 pub(crate) const COMP_GAIN_POINTS: &[(f32, f32)] = &[(0.0, 0.0), (127.0, 18.0)];
-pub(crate) const COMP_TYPES: &[(u8, f32)] = &[
-    (0, 0.0),
-    (1, 1.0),
-    (2, 2.0),
-    (3, 3.0),
-];
+pub(crate) const COMP_TYPES: &[(u8, f32)] = &[(0, 0.0), (1, 1.0), (2, 2.0), (3, 3.0)];
 
 const COMP_RATIO_LABELS: &[ParamChoice] = &[ParamChoice {
     value: law::LIMIT_RATIO,
@@ -44,8 +39,14 @@ const fn type_label(index: usize) -> ParamChoice {
 
 const COMP_KNEES: &[(u8, f32)] = &[(0, 0.0), (1, 1.0)];
 const COMP_KNEE_LABELS: &[ParamChoice] = &[
-    ParamChoice { value: 0.0, label: "Hard" },
-    ParamChoice { value: 1.0, label: "Soft" },
+    ParamChoice {
+        value: 0.0,
+        label: "Hard",
+    },
+    ParamChoice {
+        value: 1.0,
+        label: "Soft",
+    },
 ];
 
 const COMP_TYPE_LABELS: &[ParamChoice] =

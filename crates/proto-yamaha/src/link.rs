@@ -1,7 +1,7 @@
 //! TCP link, state store, sync, heartbeats, end detection and identification.
 
-use crate::meters::{self, MeterPath, Meters};
 use crate::library::{self, Library};
+use crate::meters::{self, MeterPath, Meters};
 use crate::models::{self, ModelFacts};
 use crate::params::{self, State, SyncPart};
 use crate::wire::{self, Incoming, Lines};
@@ -238,10 +238,7 @@ impl Pending {
                     .is_none_or(|field| field.as_str() == path.address()),
                 Pending::RunMode | Pending::ScpMode => true,
                 Pending::SceneInfo {
-                    name,
-                    number,
-                    text,
-                    ..
+                    name, number, text, ..
                 } => word(0) == *name && scene_number_matches(word(1), *number, *text),
                 Pending::SceneCurrent { name, .. } => word(0) == *name,
                 Pending::SceneRecall {
@@ -341,7 +338,10 @@ impl Outbound {
             inner.pending[rank][index].bytes = bytes;
         } else {
             if inner.waiting.contains(&key) {
-                inner.pending.iter_mut().for_each(|queue| queue.retain(|queued| !same(queued)));
+                inner
+                    .pending
+                    .iter_mut()
+                    .for_each(|queue| queue.retain(|queued| !same(queued)));
             }
             Self::insert(&mut inner, set, bytes);
         }
@@ -352,7 +352,11 @@ impl Outbound {
     fn queue_meter(&self, path: MeterPath, bytes: Vec<u8>) {
         let mut inner = self.inner.lock().unwrap();
         let same = |pending: &Pending| matches!(pending, Pending::Meter(queued) if *queued == path);
-        if inner.pending.iter().flatten().any(|queued| same(&queued.pending))
+        if inner
+            .pending
+            .iter()
+            .flatten()
+            .any(|queued| same(&queued.pending))
             || inner.outstanding.iter().any(|(_, pending)| same(pending))
         {
             return;
@@ -371,7 +375,9 @@ impl Outbound {
         if let Some(key) = queued.pending.key() {
             inner.waiting.remove(&key);
         }
-        inner.outstanding.push_back((Instant::now(), queued.pending));
+        inner
+            .outstanding
+            .push_back((Instant::now(), queued.pending));
         Some(queued.bytes)
     }
 
@@ -503,16 +509,12 @@ impl Live {
         updates: broadcast::Sender<ParamUpdate>,
     ) -> anyhow::Result<Self> {
         let authority = normalize_addr(addr)?;
-        let stream = match tokio::time::timeout(
-            CONNECT_TIMEOUT,
-            TcpStream::connect(&authority),
-        )
-        .await
-        {
-            Ok(Ok(stream)) => stream,
-            Ok(Err(error)) => bail!("yamaha: cannot connect to {authority}: {error}"),
-            Err(_) => bail!("yamaha: no answer from {authority}"),
-        };
+        let stream =
+            match tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(&authority)).await {
+                Ok(Ok(stream)) => stream,
+                Ok(Err(error)) => bail!("yamaha: cannot connect to {authority}: {error}"),
+                Err(_) => bail!("yamaha: no answer from {authority}"),
+            };
         let (mut read_half, mut write_half) = stream.into_split();
         let traffic = Arc::new(Traffic::default());
         let carry = handshake(&mut write_half, &mut read_half, &traffic).await?;
@@ -573,9 +575,7 @@ impl Live {
         } else {
             self.probe_fallback(&productname).await?
         };
-        let has_matrices = self
-            .probe(ProbeField::Matrices)
-            .await?;
+        let has_matrices = self.probe(ProbeField::Matrices).await?;
         if !has_matrices {
             facts.matrices = 0;
         }
@@ -619,10 +619,7 @@ impl Live {
 
     fn start_library(&self) -> anyhow::Result<()> {
         if self.facts.scene_text {
-            self.queue(
-                Pending::ScpMode,
-                b"scpmode sstype \"text\"\n".to_vec(),
-            )?;
+            self.queue(Pending::ScpMode, b"scpmode sstype \"text\"\n".to_vec())?;
         }
         self.library.lock().unwrap().start_names(&self.facts);
         self.request_scene_currents()?;
@@ -635,8 +632,7 @@ impl Live {
         if clql {
             let input_71 = self.probe(ProbeField::Input71).await?;
             let input_63 = !input_71 && self.probe(ProbeField::Input63).await?;
-            let input_47 =
-                !input_71 && !input_63 && self.probe(ProbeField::Input47).await?;
+            let input_47 = !input_71 && !input_63 && self.probe(ProbeField::Input47).await?;
             let mix_23 = input_63 && self.probe(ProbeField::Mix23).await?;
             return Ok(*models::from_clql_probe(
                 input_71, input_63, input_47, mix_23,
@@ -647,18 +643,12 @@ impl Live {
             let inputs_119 = self.probe(ProbeField::Input119).await?;
             return Ok(*models::from_dm7_inputs(inputs_119));
         }
-        let tf = self
-            .probe(ProbeField::Dca)
-            .await?;
+        let tf = self.probe(ProbeField::Dca).await?;
         if tf {
-            let forty = self
-                .probe(ProbeField::Input40)
-                .await?;
+            let forty = self.probe(ProbeField::Input40).await?;
             return Ok(*models::from_tf_inputs(forty));
         }
-        let dm3 = self
-            .probe(ProbeField::Gain)
-            .await?;
+        let dm3 = self.probe(ProbeField::Gain).await?;
         if dm3 {
             return Ok(*models::dm3());
         }
@@ -668,10 +658,7 @@ impl Live {
         )
     }
 
-    async fn probe(
-        &self,
-        field: ProbeField,
-    ) -> anyhow::Result<bool> {
+    async fn probe(&self, field: ProbeField) -> anyhow::Result<bool> {
         let (address, x) = field.place();
         let bytes = wire::get(address, x, 0).into_bytes();
         self.queue(Pending::Probe(field), bytes)?;
@@ -692,7 +679,14 @@ impl Live {
 
     async fn wait_info(&self, deadline: Instant) -> anyhow::Result<()> {
         loop {
-            if self.progress.lock().unwrap().info_done.iter().all(|done| *done) {
+            if self
+                .progress
+                .lock()
+                .unwrap()
+                .info_done
+                .iter()
+                .all(|done| *done)
+            {
                 return Ok(());
             }
             if self.ended.load(Ordering::Acquire) {
@@ -757,29 +751,20 @@ impl Live {
         Ok(())
     }
 
-    fn queue_get(
-        &self,
-        key: StateKey,
-        initial: bool,
-        bytes: Vec<u8>,
-    ) -> anyhow::Result<bool> {
+    fn queue_get(&self, key: StateKey, initial: bool, bytes: Vec<u8>) -> anyhow::Result<bool> {
         if self.ended.load(Ordering::Acquire) {
             bail!("yamaha: connection is closed; reconnect first");
         }
-        if self.access == Access::ReadOnly && !wire::read_only_allowed(
-            std::str::from_utf8(&bytes).unwrap_or(""),
-        ) {
+        if self.access == Access::ReadOnly
+            && !wire::read_only_allowed(std::str::from_utf8(&bytes).unwrap_or(""))
+        {
             self.traffic.count_refused();
             bail!("yamaha: this connection only reads the mixer");
         }
         Ok(self.outbound.queue_get(key, initial, bytes))
     }
 
-    pub(crate) fn queue_set(
-        &self,
-        key: StateKey,
-        bytes: Vec<u8>,
-    ) -> anyhow::Result<()> {
+    pub(crate) fn queue_set(&self, key: StateKey, bytes: Vec<u8>) -> anyhow::Result<()> {
         if self.ended.load(Ordering::Acquire) {
             bail!("yamaha: connection is closed; reconnect first");
         }
@@ -870,11 +855,7 @@ impl Live {
     }
 }
 
-async fn send_bytes<W: AsyncWrite + Unpin>(
-    sink: &mut W,
-    bytes: &[u8],
-    traffic: &Traffic,
-) -> bool {
+async fn send_bytes<W: AsyncWrite + Unpin>(sink: &mut W, bytes: &[u8], traffic: &Traffic) -> bool {
     match tokio::time::timeout(SEND_LIMIT, sink.write_all(bytes)).await {
         Ok(Ok(())) => {
             traffic.count_sent();
@@ -901,7 +882,9 @@ async fn writer_task(
                     if shared.meters.refused(path) {
                         continue;
                     }
-                    shared.outbound.queue_meter(path, path.start_command().into_bytes());
+                    shared
+                        .outbound
+                        .queue_meter(path, path.start_command().into_bytes());
                 }
                 last_meter_request = Some(Instant::now());
             }
@@ -932,7 +915,13 @@ async fn writer_task(
         let quiet = shared.last_received.lock().unwrap().elapsed();
         let due = quiet >= ASK_AFTER_SILENCE || last_sent.elapsed() >= ASK_AFTER_LAST_SENT;
         if due && shared.outbound.ask_presence() {
-            if !send_bytes(&mut sink, wire::devstatus_runmode().as_bytes(), &shared.traffic).await {
+            if !send_bytes(
+                &mut sink,
+                wire::devstatus_runmode().as_bytes(),
+                &shared.traffic,
+            )
+            .await
+            {
                 break 'write;
             }
             last_sent = Instant::now();
@@ -1220,10 +1209,9 @@ async fn handshake(
         loop {
             while let Some(line) = lines.next_line() {
                 match wire::parse(&line) {
-                    Some(Incoming::Answer {
-                        action, fields, ..
-                    }) if action == "devstatus"
-                        && fields.first().map(String::as_str) == Some("runmode") =>
+                    Some(Incoming::Answer { action, fields, .. })
+                        if action == "devstatus"
+                            && fields.first().map(String::as_str) == Some("runmode") =>
                     {
                         let mode = fields.get(1).map(String::as_str).unwrap_or("");
                         if mode == "normal" {
@@ -1231,9 +1219,7 @@ async fn handshake(
                         }
                         other = true;
                     }
-                    Some(Incoming::Error { command })
-                        if command == "devstatus" =>
-                    {
+                    Some(Incoming::Error { command }) if command == "devstatus" => {
                         other = true;
                     }
                     _ => {}
@@ -1289,8 +1275,7 @@ async fn probe_identity(
 ) -> anyhow::Result<ProbeReply> {
     let authority = normalize_addr(addr)?;
     let deadline = tokio::time::Instant::now() + budget;
-    let mut stream = match tokio::time::timeout_at(deadline, TcpStream::connect(&authority)).await
-    {
+    let mut stream = match tokio::time::timeout_at(deadline, TcpStream::connect(&authority)).await {
         Ok(Ok(stream)) => stream,
         Ok(Err(error)) => bail!("yamaha: cannot connect to {authority}: {error}"),
         Err(_) => bail!("yamaha: no answer from {authority}"),
@@ -1321,12 +1306,7 @@ async fn probe_identity(
             }
             sent_product = true;
         }
-        if normal
-            && sent_product
-            && want_version
-            && product.is_some()
-            && !sent_version
-        {
+        if normal && sent_product && want_version && product.is_some() && !sent_version {
             let command = wire::devinfo("version");
             if !probe_write(&mut stream, &command, deadline).await {
                 break;
@@ -1335,26 +1315,23 @@ async fn probe_identity(
         }
         while let Some(line) = lines.next_line() {
             match wire::parse(&line) {
-                Some(Incoming::Answer {
-                    action, fields, ..
-                }) if action == "devstatus"
-                    && fields.first().map(String::as_str) == Some("runmode") =>
+                Some(Incoming::Answer { action, fields, .. })
+                    if action == "devstatus"
+                        && fields.first().map(String::as_str) == Some("runmode") =>
                 {
                     if fields.get(1).map(String::as_str) == Some("normal") {
                         normal = true;
                     }
                 }
-                Some(Incoming::Answer {
-                    action, fields, ..
-                }) if action == "devinfo"
-                    && fields.first().map(String::as_str) == Some("productname") =>
+                Some(Incoming::Answer { action, fields, .. })
+                    if action == "devinfo"
+                        && fields.first().map(String::as_str) == Some("productname") =>
                 {
                     product = fields.get(1).cloned();
                 }
-                Some(Incoming::Answer {
-                    action, fields, ..
-                }) if action == "devinfo"
-                    && fields.first().map(String::as_str) == Some("version") =>
+                Some(Incoming::Answer { action, fields, .. })
+                    if action == "devinfo"
+                        && fields.first().map(String::as_str) == Some("version") =>
                 {
                     version = fields.get(1).cloned();
                 }
@@ -1430,8 +1407,7 @@ impl YamahaDriver {
         if let Some(previous) = previous {
             previous.close().await;
         }
-        let live = Live::open(addr, access, self.hold.clone(), self.updates.clone())
-            .await?;
+        let live = Live::open(addr, access, self.hold.clone(), self.updates.clone()).await?;
         let traffic = live.traffic.clone();
         let mut link = self.link.write().unwrap();
         // What was held back belonged to the connection before.
@@ -1507,7 +1483,9 @@ impl YamahaDriver {
 
     pub async fn identify(&self, ip: IpAddr, budget: Duration) -> Option<DiscoveredDevice> {
         let addr = SocketAddr::new(ip, PORT);
-        let reply = probe_identity(&addr.to_string(), budget, false).await.ok()?;
+        let reply = probe_identity(&addr.to_string(), budget, false)
+            .await
+            .ok()?;
         Some(DiscoveredDevice {
             driver: "yamaha",
             addr,

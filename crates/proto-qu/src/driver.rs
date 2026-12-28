@@ -145,9 +145,7 @@ impl MixerDriver for QuDriver {
 
     async fn query_info(&self) -> anyhow::Result<MixerInfo> {
         let guard = self.link.read().unwrap();
-        let live = guard
-            .as_ref()
-            .ok_or_else(|| anyhow!("qu: not connected"))?;
+        let live = guard.as_ref().ok_or_else(|| anyhow!("qu: not connected"))?;
         Ok(live.info.clone())
     }
 

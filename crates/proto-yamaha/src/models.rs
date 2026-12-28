@@ -835,7 +835,8 @@ impl ModelFacts {
     }
 
     pub fn off_index(&self) -> usize {
-        self.color_index("Off").unwrap_or(self.colors.len().saturating_sub(1))
+        self.color_index("Off")
+            .unwrap_or(self.colors.len().saturating_sub(1))
     }
 
     pub fn scene_count(&self) -> u16 {
@@ -858,9 +859,7 @@ impl ModelFacts {
 
     pub fn scene_slot(&self, scene: SceneRef) -> Option<u16> {
         let offset = scene.number.checked_sub(self.scene_start)?;
-        if usize::from(scene.bank) >= self.scene_names.len()
-            || offset >= self.scenes_per_bank
-        {
+        if usize::from(scene.bank) >= self.scene_names.len() || offset >= self.scenes_per_bank {
             return None;
         }
         u16::from(scene.bank)

@@ -152,9 +152,7 @@ impl Live {
             meters,
         };
         let facts = live.wait_ready().await?;
-        let firmware = live
-            .text("firmware")
-            .unwrap_or_default();
+        let firmware = live.text("firmware").unwrap_or_default();
         live.ready.store(true, Ordering::Release);
         let request = library::request(&live.state());
         if let Some(request) = request {
@@ -182,11 +180,17 @@ impl Live {
                     bail!("{}", openfader_core::unsupported_model(models::FAMILY, ""));
                 }
                 let Some(facts) = models::facts(model) else {
-                    bail!("{}", openfader_core::unsupported_model(models::FAMILY, model));
+                    bail!(
+                        "{}",
+                        openfader_core::unsupported_model(models::FAMILY, model)
+                    );
                 };
                 let (missing, last_state) = {
                     let store = self.store.lock().unwrap();
-                    (missing_mixes(&store, facts), *self.state_changed.lock().unwrap())
+                    (
+                        missing_mixes(&store, facts),
+                        *self.state_changed.lock().unwrap(),
+                    )
                 };
                 let quiet = last_state.is_some_and(|at| at.elapsed() >= STATE_QUIET);
                 if missing.is_empty() && quiet {
@@ -305,10 +309,8 @@ async fn writer_task(
     access: Access,
     traffic: Arc<Traffic>,
 ) {
-    let mut alive = tokio::time::interval_at(
-        tokio::time::Instant::now() + ALIVE_EVERY,
-        ALIVE_EVERY,
-    );
+    let mut alive =
+        tokio::time::interval_at(tokio::time::Instant::now() + ALIVE_EVERY, ALIVE_EVERY);
     loop {
         tokio::select! {
             _ = alive.tick() => {
@@ -711,7 +713,9 @@ impl SoundcraftUiDriver {
 
     pub async fn identify(ip: IpAddr, budget: Duration) -> Option<DiscoveredDevice> {
         let addr = SocketAddr::new(ip, PORT);
-        let identity = probe_identity(&addr.to_string(), budget, false).await.ok()?;
+        let identity = probe_identity(&addr.to_string(), budget, false)
+            .await
+            .ok()?;
         Some(DiscoveredDevice {
             driver: "soundcraft-ui",
             addr,
@@ -735,9 +739,7 @@ impl SoundcraftUiDriver {
 
     pub fn silent_for(&self) -> Duration {
         let guard = self.link.read().unwrap();
-        guard
-            .as_ref()
-            .map_or(Duration::ZERO, Live::silent_for)
+        guard.as_ref().map_or(Duration::ZERO, Live::silent_for)
     }
 
     pub fn hold_writes(&self, hold: bool) {

@@ -2,8 +2,8 @@
 
 use crate::models::{self, ModelFacts};
 use crate::params::{
-    row, Address, Codec, ParamChoice, ParamDef, ParamPresentation, Row, YPositions,
-    LEVEL_OFF_DB, TAP_POST, TAP_PRE,
+    row, Address, Codec, ParamChoice, ParamDef, ParamPresentation, Row, YPositions, LEVEL_OFF_DB,
+    TAP_POST, TAP_PRE,
 };
 use crate::strips::Family;
 use crate::YamahaDriver;
@@ -426,9 +426,8 @@ macro_rules! taps {
 }
 
 static DM7_EXTRA_PRESENTATIONS: &[ParamPresentation] = taps!(
-    17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34,
-    35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52,
-    53, 54, 55, 56, 57, 58, 59, 60,
+    17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40,
+    41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60,
 );
 
 pub fn extra_presentations(facts: &ModelFacts) -> &'static [ParamPresentation] {
@@ -449,11 +448,7 @@ const SUB_SCOPES: &[StripKind] = &[
     StripKind::Custom("st"),
     StripKind::Custom("fxret"),
 ];
-const MTRX_SCOPES: &[StripKind] = &[
-    StripKind::Bus,
-    StripKind::Custom("sub"),
-    StripKind::Main,
-];
+const MTRX_SCOPES: &[StripKind] = &[StripKind::Bus, StripKind::Custom("sub"), StripKind::Main];
 
 macro_rules! defs {
     ($($send:literal $scopes:expr),+ $(,)?) => {
@@ -597,9 +592,7 @@ pub fn defs(facts: &ModelFacts) -> &'static [ParamDef] {
             })
             .as_slice()
     } else if bit & models::QL_MODELS != 0 {
-        QL_DEFS
-            .get_or_init(|| QL_MTRX_DEFS.to_vec())
-            .as_slice()
+        QL_DEFS.get_or_init(|| QL_MTRX_DEFS.to_vec()).as_slice()
     } else if bit & models::DM7_MODELS != 0 {
         DM7_DEFS
             .get_or_init(|| {
@@ -654,8 +647,7 @@ impl YamahaDriver {
             return Some(Destination {
                 key: strip_key("fx", after_mixes),
                 label: format!("FX {after_mixes}"),
-                master_key: (facts.fx_sends > 0)
-                    .then(|| strip_key("fxsnd", after_mixes)),
+                master_key: (facts.fx_sends > 0).then(|| strip_key("fxsnd", after_mixes)),
                 stereo: false,
             });
         }

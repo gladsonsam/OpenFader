@@ -96,7 +96,9 @@ pub fn from_log(min: f32, max: f32, raw: u8) -> f32 {
 
 /// Nearest raw number on a scale of equal ratios per step.
 pub fn to_log(min: f32, max: f32, value: f32) -> u8 {
-    ((value / min).ln() / (max / min).ln() * 127.0).round().clamp(0.0, 127.0) as u8
+    ((value / min).ln() / (max / min).ln() * 127.0)
+        .round()
+        .clamp(0.0, 127.0) as u8
 }
 
 /// Stands for an infinite ratio, the last step of the compressor.
@@ -120,7 +122,11 @@ pub fn ratio_raw(ratio: f32) -> u8 {
     }
     let left = 1.0 / ratio;
     let [start, middle, end] = RATIO_POINTS;
-    let (a, b) = if left >= middle.1 { (start, middle) } else { (middle, end) };
+    let (a, b) = if left >= middle.1 {
+        (start, middle)
+    } else {
+        (middle, end)
+    };
     let raw = a.0 + (b.0 - a.0) * (left - a.1) / (b.1 - a.1);
     raw.round().clamp(0.0, 126.0) as u8
 }
@@ -176,7 +182,5 @@ pub fn pan_to_va(pan: f32) -> anyhow::Result<u8> {
         pan.is_finite() && (-100.0..=100.0).contains(&pan),
         "qu: pan {pan} out of range -100..100"
     );
-    Ok(((pan / 100.0 * 37.0 + 37.0)
-        .round()
-        .clamp(0.0, 74.0)) as u8)
+    Ok(((pan / 100.0 * 37.0 + 37.0).round().clamp(0.0, 74.0)) as u8)
 }

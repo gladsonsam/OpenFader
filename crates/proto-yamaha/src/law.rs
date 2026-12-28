@@ -107,9 +107,7 @@ pub fn pan_from_raw(raw: i64) -> anyhow::Result<f32> {
 
 /// Pan percent -100..100 to wire -63..63.
 pub fn pan_to_raw(pan: f32) -> anyhow::Result<i64> {
-    if !pan.is_finite()
-        || !((-100.0 - ROOM * 100.0)..=(100.0 + ROOM * 100.0)).contains(&pan)
-    {
+    if !pan.is_finite() || !((-100.0 - ROOM * 100.0)..=(100.0 + ROOM * 100.0)).contains(&pan) {
         anyhow::bail!("yamaha: pan {pan} out of range -100..100");
     }
     Ok((pan.clamp(-100.0, 100.0) * 63.0 / 100.0).round() as i64)

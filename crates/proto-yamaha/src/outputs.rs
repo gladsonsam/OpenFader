@@ -650,7 +650,13 @@ fn controls(facts: &ModelFacts, state: &State, generation: u64) -> Vec<Destinati
                 decimals: 3,
             };
             if let Some(row) = params::fixed_row(ids.q, facts).and_then(|resolved| {
-                output.numeric(resolved, format!("eq{band}_q"), format!("Band {band} Q"), y, q)
+                output.numeric(
+                    resolved,
+                    format!("eq{band}_q"),
+                    format!("Band {band} Q"),
+                    y,
+                    q,
+                )
             }) {
                 out.push(row);
             }

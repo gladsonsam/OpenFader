@@ -71,8 +71,20 @@ const fn choice(
     Setting { choices, ..setting }
 }
 
-const fn percent(label: &'static str, native: Option<&'static str>, default: f32, par: u8) -> Setting {
-    let setting = number(label, native, (0.0, 100.0, "%"), "lin", default, Wire::Par(par));
+const fn percent(
+    label: &'static str,
+    native: Option<&'static str>,
+    default: f32,
+    par: u8,
+) -> Setting {
+    let setting = number(
+        label,
+        native,
+        (0.0, 100.0, "%"),
+        "lin",
+        default,
+        Wire::Par(par),
+    );
     Setting {
         whole: true,
         ..setting
@@ -88,10 +100,24 @@ const fn room(min: f32, max: f32) -> [Setting; 7] {
         percent("Treble", Some("HF"), 0.4, 2),
         percent("Bass", None, 0.5, 3),
         number("High cut", Some("LPF"), LOW_PASS, "log", 1.0, Wire::Par(4)),
-        number("Low cut", Some("HPF"), (20.0, 5000.0, "Hz"), "log", 0.0, Wire::Par(5)),
+        number(
+            "Low cut",
+            Some("HPF"),
+            (20.0, 5000.0, "Hz"),
+            "log",
+            0.0,
+            Wire::Par(5),
+        ),
         Setting {
             models: UI24,
-            ..number("Pre-delay", Some("PRE-DLY"), (0.0, 50.0, "ms"), "lin", 0.0, Wire::Squared(6))
+            ..number(
+                "Pre-delay",
+                Some("PRE-DLY"),
+                (0.0, 50.0, "ms"),
+                "lin",
+                0.0,
+                Wire::Squared(6),
+            )
         },
         ON,
     ]
@@ -136,12 +162,33 @@ static DELAY: [Setting; 6] = [
     number("Time", None, (0.0, 1000.0, "ms"), "lin", 0.0, Wire::Time),
     choice("Note", Some("DIV"), &NOTES, 2.0 / 11.0, Wire::Note),
     percent("Feedback", Some("FBACK"), 0.3, 3),
-    number("High cut", Some("LPF"), (20.0, 22050.0, "Hz"), "log", 1.0, Wire::Par(4)),
-    number("Beat", Some("BPM"), (150.0, 3000.0, "ms"), "lin", 350.0 / 2850.0, Wire::Tempo),
+    number(
+        "High cut",
+        Some("LPF"),
+        (20.0, 22050.0, "Hz"),
+        "log",
+        1.0,
+        Wire::Par(4),
+    ),
+    number(
+        "Beat",
+        Some("BPM"),
+        (150.0, 3000.0, "ms"),
+        "lin",
+        350.0 / 2850.0,
+        Wire::Tempo,
+    ),
     ON,
 ];
 static CHORUS: [Setting; 4] = [
-    number("Detune", None, (-100.0, 100.0, "ct"), "lin", 0.4, Wire::Par(1)),
+    number(
+        "Detune",
+        None,
+        (-100.0, 100.0, "ct"),
+        "lin",
+        0.4,
+        Wire::Par(1),
+    ),
     percent("Density", None, 0.5, 2),
     number("High cut", Some("LPF"), LOW_PASS, "log", 1.0, Wire::Par(3)),
     ON,
@@ -310,7 +357,10 @@ fn plan(state: &State, root: &str, wire: Wire, to: f64) -> anyhow::Result<Vec<(S
                 return Ok(Vec::new());
             }
             // Free needs a time. One beat is a sensible one.
-            one("par1".into(), time_par(60000.0 / stored(state, root, "bpm")?))
+            one(
+                "par1".into(),
+                time_par(60000.0 / stored(state, root, "bpm")?),
+            )
         }
         Wire::Tempo => {
             let beat = BEAT_MS.0 + to * (BEAT_MS.1 - BEAT_MS.0);
@@ -427,7 +477,12 @@ impl SoundcraftUiDriver {
         })
     }
 
-    pub fn set_effect_setting_by_id(&self, slot: u8, id: &str, position: f32) -> anyhow::Result<()> {
+    pub fn set_effect_setting_by_id(
+        &self,
+        slot: u8,
+        id: &str,
+        position: f32,
+    ) -> anyhow::Result<()> {
         let place = id.strip_prefix("par").and_then(|n| n.parse::<u8>().ok());
         let place = place.and_then(|n| n.checked_sub(1));
         let place = place.ok_or_else(|| anyhow!("soundcraft-ui: unknown effect setting {id:?}"))?;

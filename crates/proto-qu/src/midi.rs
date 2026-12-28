@@ -256,14 +256,7 @@ pub fn nrpn(midi_channel: u8, ch: u8, id: u8, va: u8, vx: u8) -> Vec<u8> {
 pub fn mute_note(midi_channel: u8, ch: u8, on: bool) -> Vec<u8> {
     let status = 0x90 | (midi_channel & 0x0F);
     let velocity = if on { 0x7F } else { 0x3F };
-    vec![
-        status,
-        ch & 0x7F,
-        velocity,
-        status,
-        ch & 0x7F,
-        0x00,
-    ]
+    vec![status, ch & 0x7F, velocity, status, ch & 0x7F, 0x00]
 }
 
 /// Pack 8-bit bytes into 7-bit MIDI bytes, seven at a time.

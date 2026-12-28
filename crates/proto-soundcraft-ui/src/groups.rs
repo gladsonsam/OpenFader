@@ -122,8 +122,12 @@ pub(crate) fn updates_for_key(
         };
         return groups.map(update).collect();
     }
-    let group = key.strip_prefix("mg.").and_then(|k| k.strip_suffix(".name"));
-    let group = group.and_then(|n| n.parse().ok()).filter(|n| groups.contains(n));
+    let group = key
+        .strip_prefix("mg.")
+        .and_then(|k| k.strip_suffix(".name"));
+    let group = group
+        .and_then(|n| n.parse().ok())
+        .filter(|n| groups.contains(n));
     let update = |group: u8| {
         let name = ParamValue::Text(name(state, group)?);
         Some((StripId(group.into()), "_mute_group_name".to_string(), name))
@@ -133,12 +137,11 @@ pub(crate) fn updates_for_key(
 
 /// Whether something else than its own mute silences a strip.
 fn held(strip: StripId, active: u32, facts: &ModelFacts, state: &State) -> bool {
-    let number = |strip: StripId, field: &str| {
-        match state.get(&strips::key(strip, field, facts)?)? {
+    let number =
+        |strip: StripId, field: &str| match state.get(&strips::key(strip, field, facts)?)? {
             Value::Number(number) => Some(*number),
             Value::Text(_) => None,
-        }
-    };
+        };
     let on = |strip, field| number(strip, field).is_some_and(|value| value != 0.0);
     let grouped = |strip| {
         let family = strips::resolve(strip, facts).map(|(family, _)| family);
@@ -155,12 +158,11 @@ fn held(strip: StripId, active: u32, facts: &ModelFacts, state: &State) -> bool 
 /// Strips that a mute group silences, with the inputs of a VCA in it.
 fn members(group: u8, facts: &ModelFacts, state: &State) -> Vec<StripId> {
     let strips = (0..strips::strip_count(facts) as u16).map(StripId);
-    let number = |strip: StripId, field: &str| {
-        match state.get(&strips::key(strip, field, facts)?)? {
+    let number =
+        |strip: StripId, field: &str| match state.get(&strips::key(strip, field, facts)?)? {
             Value::Number(number) => Some(*number),
             Value::Text(_) => None,
-        }
-    };
+        };
     let mut members: Vec<StripId> = strips
         .filter(|strip| number(*strip, "mgmask").is_some_and(|m| m as u32 & (1 << group) != 0))
         .collect();
@@ -273,12 +275,12 @@ impl SoundcraftUiDriver {
                 members(group, live.facts, &state)
             } else {
                 let all = (0..strips::strip_count(live.facts) as u16).map(StripId);
-                all.filter(|strip| !held(*strip, active, live.facts, &state)).collect()
+                all.filter(|strip| !held(*strip, active, live.facts, &state))
+                    .collect()
             };
             let key = |strip: &StripId, field| strips::key(*strip, field, live.facts);
-            let opened = |key: &String| {
-                matches!(state.get(key), Some(Value::Number(n)) if *n != 0.0)
-            };
+            let opened =
+                |key: &String| matches!(state.get(key), Some(Value::Number(n)) if *n != 0.0);
             let mut closed = Vec::new();
             for strip in &strips {
                 let Some(by_hand) = key(strip, "forceunmute").filter(opened) else {

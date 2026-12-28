@@ -97,13 +97,19 @@ impl View {
         let text = |key| live.text(key).filter(|text| !text.is_empty());
         let (show, snapshot) = (text(SHOW), text(SNAPSHOT));
         let library = live.library.lock().unwrap();
-        let names = show.as_ref().and_then(|show| library.lists.get(show)).cloned();
+        let names = show
+            .as_ref()
+            .and_then(|show| library.lists.get(show))
+            .cloned();
         let position = |name| names.as_ref()?.iter().position(|n| *n == name);
         Self {
             connected: true,
             generation: live.meters.generation,
             current: snapshot.and_then(position).map(|index| index as u32 + 1),
-            read: show.as_ref().and_then(|show| library.read.get(show)).map_or(0, |n| *n),
+            read: show
+                .as_ref()
+                .and_then(|show| library.read.get(show))
+                .map_or(0, |n| *n),
             show,
             names,
             stored: library.stored,

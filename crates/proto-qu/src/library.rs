@@ -142,16 +142,10 @@ impl QuDriver {
         }
     }
 
-    async fn refresh_library(
-        &self,
-        expected: &Value,
-        check: Check<'_>,
-    ) -> anyhow::Result<Value> {
+    async fn refresh_library(&self, expected: &Value, check: Check<'_>) -> anyhow::Result<Value> {
         let before = {
             let guard = self.link.read().unwrap();
-            let live = guard
-                .as_ref()
-                .ok_or_else(|| anyhow!("qu: not connected"))?;
+            let live = guard.as_ref().ok_or_else(|| anyhow!("qu: not connected"))?;
             if live.ended() {
                 bail!("qu: connection is closed; reconnect first");
             }
@@ -198,9 +192,7 @@ impl QuDriver {
             .ok_or_else(|| anyhow!("That scene is not in the list"))?;
         let before = {
             let guard = self.link.read().unwrap();
-            let live = guard
-                .as_ref()
-                .ok_or_else(|| anyhow!("qu: not connected"))?;
+            let live = guard.as_ref().ok_or_else(|| anyhow!("qu: not connected"))?;
             if live.ended() {
                 bail!("qu: connection is closed; reconnect first");
             }

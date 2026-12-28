@@ -6,8 +6,7 @@ use crate::strips::{self, Family};
 use crate::QuDriver;
 use openfader_core::output_meters::OutputCompressorGr;
 use openfader_core::{
-    strip_key, DynamicsMeterFrame, MeterFrame, OutputMeterFrame, OutputMeterSnapshot,
-    StripFamily,
+    strip_key, DynamicsMeterFrame, MeterFrame, OutputMeterFrame, OutputMeterSnapshot, StripFamily,
 };
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -75,7 +74,10 @@ impl Block {
 }
 
 const QU16_LAYOUT: &[Block] = &[
-    Block::MonoInputs { first: 0, count: 16 },
+    Block::MonoInputs {
+        first: 0,
+        count: 16,
+    },
     Block::Unused(80),
     Block::StereoInputs { first: 0, count: 3 },
     Block::Unused(20),
@@ -87,7 +89,10 @@ const QU16_LAYOUT: &[Block] = &[
 ];
 
 const QU24_LAYOUT: &[Block] = &[
-    Block::MonoInputs { first: 0, count: 24 },
+    Block::MonoInputs {
+        first: 0,
+        count: 24,
+    },
     Block::StereoInputs { first: 0, count: 3 },
     Block::Unused(180),
     Block::MonoMixes { first: 0, count: 4 },
@@ -100,10 +105,16 @@ const QU24_LAYOUT: &[Block] = &[
 ];
 
 const QU32_LAYOUT: &[Block] = &[
-    Block::MonoInputs { first: 0, count: 24 },
+    Block::MonoInputs {
+        first: 0,
+        count: 24,
+    },
     Block::StereoInputs { first: 0, count: 3 },
     Block::Unused(20),
-    Block::MonoInputs { first: 24, count: 8 },
+    Block::MonoInputs {
+        first: 24,
+        count: 8,
+    },
     Block::MonoMixes { first: 0, count: 4 },
     Block::StereoMixes { first: 4, count: 3 },
     Block::MainMix,
@@ -151,13 +162,7 @@ impl Packet {
     }
 }
 
-fn pick(
-    slice: &[u16],
-    first: usize,
-    count: usize,
-    index: usize,
-    stride: usize,
-) -> Option<&[u16]> {
+fn pick(slice: &[u16], first: usize, count: usize, index: usize, stride: usize) -> Option<&[u16]> {
     if index < first || index >= first + count {
         return None;
     }
@@ -261,12 +266,14 @@ struct Reading {
 
 impl Reading {
     fn after_max(&self) -> f32 {
-        self.after
-            .map_or(0.0, |levels| levels[..self.sides].iter().copied().fold(0.0, f32::max))
+        self.after.map_or(0.0, |levels| {
+            levels[..self.sides].iter().copied().fold(0.0, f32::max)
+        })
     }
 
     fn after_levels(&self) -> Vec<f32> {
-        self.after.map_or_else(Vec::new, |levels| levels[..self.sides].to_vec())
+        self.after
+            .map_or_else(Vec::new, |levels| levels[..self.sides].to_vec())
     }
 
     fn compressor_gr(&self) -> Option<OutputCompressorGr> {
@@ -507,20 +514,22 @@ impl QuDriver {
         let (_, _, packet, facts) = self.levels()?;
         Some(
             metered(facts)
-                .map(|(family, index)| match reading(&packet, facts, family, index) {
-                    Some(reading) => Tap {
-                        before: reading.before,
-                        after: reading.after_max(),
-                        gate_reduction_db: reading.gate_reduction,
-                        comp_reduction_db: reading.comp_reduction,
+                .map(
+                    |(family, index)| match reading(&packet, facts, family, index) {
+                        Some(reading) => Tap {
+                            before: reading.before,
+                            after: reading.after_max(),
+                            gate_reduction_db: reading.gate_reduction,
+                            comp_reduction_db: reading.comp_reduction,
+                        },
+                        None => Tap {
+                            before: 0.0,
+                            after: 0.0,
+                            gate_reduction_db: None,
+                            comp_reduction_db: None,
+                        },
                     },
-                    None => Tap {
-                        before: 0.0,
-                        after: 0.0,
-                        gate_reduction_db: None,
-                        comp_reduction_db: None,
-                    },
-                })
+                )
                 .collect(),
         )
     }
@@ -550,14 +559,15 @@ impl QuDriver {
                 frames: Vec::new(),
             };
         };
-        let frame = |target: String, levels: Vec<f32>, compressor_gr: Option<OutputCompressorGr>| {
-            OutputMeterFrame {
-                target,
-                levels,
-                inferred: true,
-                compressor_gr,
-            }
-        };
+        let frame =
+            |target: String, levels: Vec<f32>, compressor_gr: Option<OutputCompressorGr>| {
+                OutputMeterFrame {
+                    target,
+                    levels,
+                    inferred: true,
+                    compressor_gr,
+                }
+            };
         let mut frames = Vec::new();
         if let Some(main) = main_reading(&packet, facts) {
             frames.push(frame(

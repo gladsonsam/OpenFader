@@ -87,9 +87,7 @@ impl Codec {
                 let ms = crate::law::curved_time(position(value)?, (*min).into(), (*max).into());
                 Ok(ParamValue::Float(ms as f32))
             }
-            Codec::Ratio => Ok(ParamValue::Float(
-                crate::law::ratio(position(value)?) as f32
-            )),
+            Codec::Ratio => Ok(ParamValue::Float(crate::law::ratio(position(value)?) as f32)),
             Codec::Step { max } => {
                 let step = number(value)?;
                 anyhow::ensure!(
@@ -106,7 +104,9 @@ impl Codec {
                 );
                 Ok(ParamValue::Float(ms))
             }
-            Codec::Member { number: own } => Ok(ParamValue::Bool(number(value)? == f64::from(*own))),
+            Codec::Member { number: own } => {
+                Ok(ParamValue::Bool(number(value)? == f64::from(*own)))
+            }
             Codec::Bit { bit } => {
                 let bits = number(value)?;
                 anyhow::ensure!(
@@ -197,9 +197,7 @@ impl Codec {
                 );
                 Ok(Value::Number(step))
             }
-            Codec::Delay { max } => {
-                Ok(Value::Number(float_in(value, 0.0, *max)? / 1000.0))
-            }
+            Codec::Delay { max } => Ok(Value::Number(float_in(value, 0.0, *max)? / 1000.0)),
             Codec::Member { .. } | Codec::Bit { .. } => {
                 anyhow::bail!("soundcraft-ui: the value of the other groups is needed")
             }
@@ -503,7 +501,9 @@ pub fn updates_for_key(
 ) -> anyhow::Result<Vec<(StripId, &'static str, ParamValue)>> {
     let Some((root, suffix)) = strips::parse(key, facts) else {
         let players = match key.rsplit_once('.') {
-            Some((_, suffix)) if facts.patched => Some((suffix, crate::input::players(key, facts, state))),
+            Some((_, suffix)) if facts.patched => {
+                Some((suffix, crate::input::players(key, facts, state)))
+            }
             _ => None,
         };
         let updates = players.into_iter().flat_map(|(suffix, players)| {
@@ -559,7 +559,8 @@ fn preamp_updates<'a>(
             && suffix.is_none_or(|suffix| row.suffix == suffix)
             && crate::input::has_socket(row.id, strip, facts, state)
     };
-    let value = move |row: &'static Row| Some((strip, row.id, read(row, strip, facts, state).ok()?));
+    let value =
+        move |row: &'static Row| Some((strip, row.id, read(row, strip, facts, state).ok()?));
     rows().filter(concerned).filter_map(value)
 }
 
@@ -584,9 +585,8 @@ fn push_new<T: PartialEq>(items: &mut Vec<T>, item: T) {
 
 fn derive(facts: &ModelFacts) -> Derived {
     // Names with a line in front are only between the driver and the engine.
-    let own = || {
-        rows().filter(|row| row.models & facts.model.bit() != 0 && !row.id.starts_with('_'))
-    };
+    let own =
+        || rows().filter(|row| row.models & facts.model.bit() != 0 && !row.id.starts_with('_'));
     let mut ids: Vec<&'static str> = Vec::new();
     for row in own() {
         push_new(&mut ids, row.id);
@@ -605,16 +605,27 @@ fn derive(facts: &ModelFacts) -> Derived {
             ranges.push((*id, widest.0, widest.1));
             if widest != (min, max) {
                 let mut kinds = Vec::new();
-                for family in own().filter(|row| row.id == *id).flat_map(|row| row.families) {
+                for family in own()
+                    .filter(|row| row.id == *id)
+                    .flat_map(|row| row.families)
+                {
                     push_new(&mut kinds, family.kind());
                 }
-                kind_ranges.extend(kinds.into_iter().map(|kind| ParamKindRange { id, kind, min, max }));
+                kind_ranges.extend(kinds.into_iter().map(|kind| ParamKindRange {
+                    id,
+                    kind,
+                    min,
+                    max,
+                }));
             }
         }
         let mut canonical: Vec<StripKind> = Vec::new();
         let mut custom: Vec<StripKind> = Vec::new();
         let mut families: Vec<&'static str> = Vec::new();
-        for family in own().filter(|row| row.id == *id).flat_map(|row| row.families) {
+        for family in own()
+            .filter(|row| row.id == *id)
+            .flat_map(|row| row.families)
+        {
             match family.kind() {
                 kind @ StripKind::Custom(_) => {
                     push_new(&mut custom, kind);
@@ -623,7 +634,14 @@ fn derive(facts: &ModelFacts) -> Derived {
                 kind => push_new(&mut canonical, kind),
             }
         }
-        scopes.push((*id, leak(if canonical.is_empty() { custom } else { canonical })));
+        scopes.push((
+            *id,
+            leak(if canonical.is_empty() {
+                custom
+            } else {
+                canonical
+            }),
+        ));
         if !families.is_empty() {
             extras.push((*id, leak(families)));
         }
@@ -640,7 +658,9 @@ fn derive(facts: &ModelFacts) -> Derived {
 
 /// Range that holds a parameter on every model.
 fn widest(id: &str, own: (f32, f32)) -> (f32, f32) {
-    let ranges = rows().filter(|row| row.id == id).filter_map(|row| row.range);
+    let ranges = rows()
+        .filter(|row| row.id == id)
+        .filter_map(|row| row.range);
     ranges.fold(own, |all, range| (all.0.min(range.0), all.1.max(range.1)))
 }
 

@@ -70,7 +70,10 @@ fn switch(surface: &'static str, names: (&str, &str), nrpn: u8, vx: u8) -> Contr
 }
 
 const fn log(min: f32, max: f32, unit: &'static str, decimals: u8) -> (Codec, Shape) {
-    (Codec::Log { min, max }, Shape::Range(min, max, unit, decimals))
+    (
+        Codec::Log { min, max },
+        Shape::Range(min, max, unit, decimals),
+    )
 }
 
 const EQ_GAIN: (Codec, Shape) = (
@@ -85,7 +88,12 @@ fn parametric_eq() -> Vec<Control> {
         let id = |field: &str| format!("eq{band}_{field}");
         let q = (Codec::Q, Shape::Range(law::EQ_Q_MIN, law::EQ_Q_MAX, "", 2));
         controls.extend([
-            control(PEQ, (id("gain"), format!("Band {band} gain")), first, EQ_GAIN),
+            control(
+                PEQ,
+                (id("gain"), format!("Band {band} gain")),
+                first,
+                EQ_GAIN,
+            ),
             control(
                 PEQ,
                 (id("freq"), format!("Band {band} frequency")),
@@ -135,13 +143,28 @@ fn compressor_and_delay() -> Vec<Control> {
     let comp = |id, label, nrpn, scale| control(COMP, (id, label), nrpn, scale);
     vec![
         switch(COMP, ("comp_on", "Compressor"), 0x68, 0x00),
-        comp("comp_type", "Type", 0x61, (Codec::Choice(dynamics::COMP_TYPES), types)),
-        comp("comp_thr", "Threshold", 0x66, db(dynamics::COMP_THR_POINTS, -46.0, 18.0)),
+        comp(
+            "comp_type",
+            "Type",
+            0x61,
+            (Codec::Choice(dynamics::COMP_TYPES), types),
+        ),
+        comp(
+            "comp_thr",
+            "Threshold",
+            0x66,
+            db(dynamics::COMP_THR_POINTS, -46.0, 18.0),
+        ),
         comp("comp_ratio", "Ratio", 0x65, ratio),
         comp("comp_att", "Attack", 0x62, log(0.3, 300.0, "ms", 1)),
         comp("comp_rel", "Release", 0x63, log(100.0, 2000.0, "ms", 0)),
         comp("comp_knee", "Knee", 0x64, knee),
-        comp("comp_makeup", "Makeup", 0x67, db(dynamics::COMP_GAIN_POINTS, 0.0, 18.0)),
+        comp(
+            "comp_makeup",
+            "Makeup",
+            0x67,
+            db(dynamics::COMP_GAIN_POINTS, 0.0, 18.0),
+        ),
         switch(DELAY, ("delay_on", "Delay"), 0x6D, 0x00),
         control(DELAY, ("delay_time", "Delay time"), 0x6C, delay),
         switch("output_controls", ("insert_on", "Insert"), 0x6B, 0x07),
@@ -169,7 +192,12 @@ fn outputs(facts: &ModelFacts, state: &State) -> Vec<Output> {
         label,
         controls,
     };
-    let mut outputs = vec![output(strips::MAIN_CH, "main".into(), "Main".into(), whole())];
+    let mut outputs = vec![output(
+        strips::MAIN_CH,
+        "main".into(),
+        "Main".into(),
+        whole(),
+    )];
     for (ch, mix) in (0x60..).zip(1..=facts.mono_mixes + facts.stereo_mixes) {
         let label = crate::sends::mix_label(mix, facts);
         outputs.push(output(ch, strip_key("bus", mix), label, whole()));
@@ -221,7 +249,11 @@ impl Control {
     fn encode(&self, value: f32) -> anyhow::Result<u8> {
         let on_off = matches!(self.codec, Codec::Switch);
         if on_off {
-            ensure!(value == 0.0 || value == 1.0, "qu: {} expects 0 or 1", self.id);
+            ensure!(
+                value == 0.0 || value == 1.0,
+                "qu: {} expects 0 or 1",
+                self.id
+            );
             return self.codec.encode(&ParamValue::Bool(value == 1.0));
         }
         self.codec.encode(&ParamValue::Float(value))
@@ -300,11 +332,17 @@ fn write(
         let control = output.controls.iter().find(|control| control.id == id)?;
         Some((output, control))
     });
-    let (output, control) = found.ok_or_else(|| anyhow!("qu: no output control {id} on {target}"))?;
+    let (output, control) =
+        found.ok_or_else(|| anyhow!("qu: no output control {id} on {target}"))?;
     let raw = control.encode(value)?;
     if let Some(snapshot) = snapshot {
-        let block = output.controls.iter().filter(|c| c.surface == control.surface);
-        let block: Vec<_> = block.map(|c| c.row(output, &state, live.meters.generation)).collect();
+        let block = output
+            .controls
+            .iter()
+            .filter(|c| c.surface == control.surface);
+        let block: Vec<_> = block
+            .map(|c| c.row(output, &state, live.meters.generation))
+            .collect();
         ensure!(
             snapshot.len() == block.len() && snapshot.iter().all(|row| block.contains(row)),
             "Output processor changed; reopen the control"
@@ -332,7 +370,12 @@ impl QuDriver {
         let state = live.state();
         let mut rows = Vec::new();
         for output in outputs(live.facts, &state) {
-            rows.extend(output.controls.iter().map(|c| c.row(&output, &state, live.meters.generation)));
+            rows.extend(
+                output
+                    .controls
+                    .iter()
+                    .map(|c| c.row(&output, &state, live.meters.generation)),
+            );
         }
         rows
     }
@@ -347,9 +390,7 @@ impl QuDriver {
         snapshot: Option<&[DestinationControl]>,
     ) -> anyhow::Result<()> {
         let guard = self.link.read().unwrap();
-        let live = guard
-            .as_ref()
-            .ok_or_else(|| anyhow!("qu: not connected"))?;
+        let live = guard.as_ref().ok_or_else(|| anyhow!("qu: not connected"))?;
         write(live, target, control, value, expected, snapshot)
     }
 }

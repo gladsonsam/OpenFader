@@ -84,11 +84,7 @@ pub enum Codec {
 }
 
 impl Codec {
-    pub(crate) fn decode(
-        &self,
-        raw: &WireValue,
-        facts: &ModelFacts,
-    ) -> anyhow::Result<ParamValue> {
+    pub(crate) fn decode(&self, raw: &WireValue, facts: &ModelFacts) -> anyhow::Result<ParamValue> {
         match self {
             Codec::Fader => {
                 let WireValue::Number(number) = raw else {
@@ -234,9 +230,7 @@ impl Codec {
                 let WireValue::Text(word) = raw else {
                     bail!("yamaha: colour requires a word");
                 };
-                let index = facts
-                    .color_index(word)
-                    .unwrap_or_else(|| facts.off_index());
+                let index = facts.color_index(word).unwrap_or_else(|| facts.off_index());
                 Ok(ParamValue::Float(index as f32))
             }
             Codec::Name => {
@@ -402,10 +396,7 @@ impl Codec {
                 let ParamValue::Float(kind) = value else {
                     bail!("yamaha: EQ type requires a number");
                 };
-                ensure!(
-                    kind.is_finite(),
-                    "yamaha: EQ type is not a number"
-                );
+                ensure!(kind.is_finite(), "yamaha: EQ type is not a number");
                 if (*kind - 1.0).abs() < 1e-4 {
                     Ok(WireValue::Number(1))
                 } else if (*kind - 2.0).abs() < 1e-4 {
@@ -418,10 +409,7 @@ impl Codec {
                 let ParamValue::Float(kind) = value else {
                     bail!("yamaha: EQ type requires a number");
                 };
-                ensure!(
-                    kind.is_finite(),
-                    "yamaha: EQ type is not a number"
-                );
+                ensure!(kind.is_finite(), "yamaha: EQ type is not a number");
                 if (*kind - 4.0).abs() < 1e-4 {
                     Ok(WireValue::Number(1))
                 } else if (*kind - 2.0).abs() < 1e-4 {
@@ -577,12 +565,7 @@ const GAIN_FAMILIES: &[Family] = &[Family::Ch, Family::St];
 const BUS_FAMILIES: &[Family] = &[Family::Bus];
 const MAIN_FAMILIES: &[Family] = &[Family::Main];
 const DM7_LR_FAMILIES: &[Family] = &[Family::Ch, Family::Bus];
-const LR_FAMILIES: &[Family] = &[
-    Family::Ch,
-    Family::St,
-    Family::FxRet,
-    Family::Bus,
-];
+const LR_FAMILIES: &[Family] = &[Family::Ch, Family::St, Family::FxRet, Family::Bus];
 const CHANNEL_FAMILIES: &[Family] = &[Family::Ch];
 
 static BASICS: &[Row] = &[
@@ -592,12 +575,7 @@ static BASICS: &[Row] = &[
         Codec::Fader,
         ALL_FAMILIES,
     ),
-    row(
-        "mute",
-        Address::Tail("Fader/On"),
-        Codec::Mute,
-        ALL_FAMILIES,
-    ),
+    row("mute", Address::Tail("Fader/On"), Codec::Mute, ALL_FAMILIES),
     row(
         "name",
         Address::Tail("Label/Name"),
@@ -611,35 +589,16 @@ static BASICS: &[Row] = &[
         ALL_FAMILIES,
     ),
     row("pan", Address::Tail("ToSt/Pan"), Codec::Pan, PAN_FAMILIES),
-    row("pan", Address::Tail("Out/Balance"), Codec::Pan, MAIN_FAMILIES),
     row(
         "pan",
-        Address::Tail("ToSt/Pan"),
+        Address::Tail("Out/Balance"),
         Codec::Pan,
-        ST_FAMILIES,
-    )
-    .models(models::CLQL_MODELS),
-    row(
-        "pan",
-        Address::Tail("ToSt/Pan"),
-        Codec::Pan,
-        BUS_FAMILIES,
-    )
-    .models(models::DM3),
-    row(
-        "pan",
-        Address::Tail("ToSt/Pan"),
-        Codec::Pan,
-        BUS_FAMILIES,
-    )
-    .models(models::CLQL_MODELS),
-    row(
-        "pan",
-        Address::Tail("ToSt/Pan"),
-        Codec::Pan,
-        BUS_FAMILIES,
-    )
-    .models(models::DM7_MODELS),
+        MAIN_FAMILIES,
+    ),
+    row("pan", Address::Tail("ToSt/Pan"), Codec::Pan, ST_FAMILIES).models(models::CLQL_MODELS),
+    row("pan", Address::Tail("ToSt/Pan"), Codec::Pan, BUS_FAMILIES).models(models::DM3),
+    row("pan", Address::Tail("ToSt/Pan"), Codec::Pan, BUS_FAMILIES).models(models::CLQL_MODELS),
+    row("pan", Address::Tail("ToSt/Pan"), Codec::Pan, BUS_FAMILIES).models(models::DM7_MODELS),
     row(
         "lr_assign",
         Address::Tail("ToSt/On"),
@@ -760,8 +719,7 @@ fn table(facts: &ModelFacts) -> &'static Table {
                 let address: &'static str = match row.address {
                     Address::Fixed(address) => address,
                     Address::MuteGroup(tail) => Box::leak(
-                        format!("MIXER:Current/{}/{}", base.mute_group_path, tail)
-                            .into_boxed_str(),
+                        format!("MIXER:Current/{}/{}", base.mute_group_path, tail).into_boxed_str(),
                     ),
                     _ => continue,
                 };
@@ -780,28 +738,17 @@ fn table(facts: &ModelFacts) -> &'static Table {
                 }
                 let address: &'static str = match row.address {
                     Address::Tail(tail) => {
-                        let text = format!(
-                            "MIXER:Current/{}/{}",
-                            family.address_path(base),
-                            tail
-                        );
+                        let text = format!("MIXER:Current/{}/{}", family.address_path(base), tail);
                         Box::leak(text.into_boxed_str())
                     }
                     Address::Cue(tail) => {
-                        let text = format!(
-                            "MIXER:Current/Cue/{}/{}",
-                            family.address_path(base),
-                            tail
-                        );
+                        let text =
+                            format!("MIXER:Current/Cue/{}/{}", family.address_path(base), tail);
                         Box::leak(text.into_boxed_str())
                     }
                     Address::Fixed(address) => address,
                     Address::MuteGroup(tail) => {
-                        let text = format!(
-                            "MIXER:Current/{}/{}",
-                            base.mute_group_path,
-                            tail
-                        );
+                        let text = format!("MIXER:Current/{}/{}", base.mute_group_path, tail);
                         Box::leak(text.into_boxed_str())
                     }
                 };
@@ -818,7 +765,11 @@ fn table(facts: &ModelFacts) -> &'static Table {
         for item in &resolved {
             by_name.entry((item.row.id, item.family)).or_insert(*item);
         }
-        Table { resolved, by_address, by_name }
+        Table {
+            resolved,
+            by_address,
+            by_name,
+        }
     })
 }
 
@@ -826,23 +777,11 @@ fn resolved_rows(facts: &ModelFacts) -> &'static [ResolvedRow] {
     &table(facts).resolved
 }
 
-pub(crate) fn resolved_by_address(
-    facts: &ModelFacts,
-    address: &str,
-) -> Option<ResolvedRow> {
-    table(facts)
-        .by_address
-        .get(address)?
-        .first()
-        .copied()
+pub(crate) fn resolved_by_address(facts: &ModelFacts, address: &str) -> Option<ResolvedRow> {
+    table(facts).by_address.get(address)?.first().copied()
 }
 
-fn resolved_at(
-    facts: &ModelFacts,
-    address: &str,
-    x: u16,
-    y: u16,
-) -> Option<ResolvedRow> {
+fn resolved_at(facts: &ModelFacts, address: &str, x: u16, y: u16) -> Option<ResolvedRow> {
     table(facts)
         .by_address
         .get(address)?
@@ -863,14 +802,12 @@ pub(crate) fn row_for(id: &str, family: Family, facts: &ModelFacts) -> Option<Re
 impl ResolvedRow {
     /// Not every firmware has matrices.
     fn leads_somewhere(&self, facts: &ModelFacts) -> bool {
-        facts.matrices > 0 || !matches!(self.row.address, Address::Tail(tail) if tail.starts_with("ToMtrx/"))
+        facts.matrices > 0
+            || !matches!(self.row.address, Address::Tail(tail) if tail.starts_with("ToMtrx/"))
     }
 }
 
-pub(crate) fn parse_wire_value(
-    codec: Codec,
-    token: &str,
-) -> Option<WireValue> {
+pub(crate) fn parse_wire_value(codec: Codec, token: &str) -> Option<WireValue> {
     match codec {
         Codec::Name | Codec::EqType | Codec::Color => Some(WireValue::Text(token.to_string())),
         _ => token.trim().parse::<i64>().ok().map(WireValue::Number),
@@ -904,8 +841,7 @@ pub(crate) struct State {
 
 impl Default for State {
     fn default() -> Self {
-        static NEXT: std::sync::atomic::AtomicU64 =
-            std::sync::atomic::AtomicU64::new(1);
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         Self {
             values: HashMap::new(),
             refused: HashSet::new(),
@@ -1215,7 +1151,11 @@ fn derive(facts: &ModelFacts) -> Derived {
         let wider = ranges
             .iter()
             .any(|(known, low, high)| *known == id && (*low < min || *high > max));
-        if wider && !kinds.iter().any(|known| known.id == id && known.kind == kind) {
+        if wider
+            && !kinds
+                .iter()
+                .any(|known| known.id == id && known.kind == kind)
+        {
             kinds.push(ParamKindRange { id, kind, min, max });
         }
     }
@@ -1280,10 +1220,7 @@ pub fn scope_restrictions(facts: &ModelFacts) -> Vec<(&'static str, &'static [St
     derived(facts).scopes.clone()
 }
 
-pub fn extra_param_families(
-    id: &str,
-    facts: &ModelFacts,
-) -> &'static [&'static str] {
+pub fn extra_param_families(id: &str, facts: &ModelFacts) -> &'static [&'static str] {
     derived(facts)
         .extras
         .iter()
@@ -1385,11 +1322,7 @@ impl YamahaDriver {
         applicable_strips_with_state(param, &facts, state)
     }
 
-    pub(crate) fn param_read(
-        &self,
-        strip: StripId,
-        param: &str,
-    ) -> anyhow::Result<ParamValue> {
+    pub(crate) fn param_read(&self, strip: StripId, param: &str) -> anyhow::Result<ParamValue> {
         let guard = self.link.read().unwrap();
         let live = guard
             .as_ref()

@@ -148,9 +148,7 @@ impl Family {
     pub fn count(self, facts: &ModelFacts) -> usize {
         match self {
             Family::St | Family::FxRet | Family::Main => self.positions(facts) / 2,
-            Family::Bus => {
-                usize::from(facts.mono_mixes) + usize::from(facts.stereo_mixes)
-            }
+            Family::Bus => usize::from(facts.mono_mixes) + usize::from(facts.stereo_mixes),
             _ => self.positions(facts),
         }
     }
@@ -229,8 +227,7 @@ pub fn positions_of(family: Family, index: usize, facts: &ModelFacts) -> Option<
             if index < mono {
                 vec![u16::try_from(index).ok()?]
             } else {
-                let first = mono
-                    .checked_add(index.checked_sub(mono)?.checked_mul(2)?)?;
+                let first = mono.checked_add(index.checked_sub(mono)?.checked_mul(2)?)?;
                 let first = u16::try_from(first).ok()?;
                 vec![first, first.checked_add(1)?]
             }

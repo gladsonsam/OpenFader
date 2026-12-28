@@ -40,9 +40,7 @@ fn boolean(value: ParamValue) -> anyhow::Result<bool> {
 impl QuDriver {
     pub(crate) fn solo_read(&self, strip: StripId) -> anyhow::Result<bool> {
         let guard = self.link.read().unwrap();
-        let live = guard
-            .as_ref()
-            .ok_or_else(|| anyhow!("qu: not connected"))?;
+        let live = guard.as_ref().ok_or_else(|| anyhow!("qu: not connected"))?;
         let (row, ch) = params::lookup("solo", strip, live.facts)?;
         let state = live.state();
         boolean(params::read_row(row, ch, &state)?)
@@ -50,18 +48,9 @@ impl QuDriver {
 
     pub(crate) fn solo_write(&self, strip: StripId, on: bool) -> anyhow::Result<()> {
         let guard = self.link.read().unwrap();
-        let live = guard
-            .as_ref()
-            .ok_or_else(|| anyhow!("qu: not connected"))?;
+        let live = guard.as_ref().ok_or_else(|| anyhow!("qu: not connected"))?;
         let (row, ch) = params::lookup("solo", strip, live.facts)?;
-        params::write_row(
-            row,
-            ch,
-            &ParamValue::Bool(on),
-            live,
-            &self.updates,
-            None,
-        )
+        params::write_row(row, ch, &ParamValue::Bool(on), live, &self.updates, None)
     }
 
     /// Every strip whose PAFL switch the mixer reported.
@@ -92,9 +81,7 @@ impl QuDriver {
 
     /// Turn off every PAFL switch that is on in the reported state.
     pub fn clear_solos(&self) -> anyhow::Result<()> {
-        let solos = self
-            .solos()
-            .ok_or_else(|| anyhow!("qu: not connected"))?;
+        let solos = self.solos().ok_or_else(|| anyhow!("qu: not connected"))?;
         for strip in solos
             .into_iter()
             .filter(|(_, on)| *on)
