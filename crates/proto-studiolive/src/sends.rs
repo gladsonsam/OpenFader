@@ -219,15 +219,14 @@ pub(crate) fn path_for(tail: Tail, strip: StripId, facts: &Facts) -> Option<Stri
 }
 
 /// Whether the aux pair of this send is linked, so send pan exists.
-pub(crate) fn pan_linked(strip: StripId, slot: u16, facts: &Facts, state: &State) -> bool {
-    let _ = strip;
-    let aux = aux_count(facts);
-    if slot == 0 || slot > aux {
+pub(crate) fn aux_pair_linked(aux: u16, facts: &Facts, state: &State) -> bool {
+    let count = aux_count(facts);
+    if aux == 0 || aux > count {
         return false;
     }
-    let odd = if slot % 2 == 1 { slot } else { slot - 1 };
+    let odd = if aux % 2 == 1 { aux } else { aux - 1 };
     let even = odd + 1;
-    if even > aux {
+    if even > count {
         return false;
     }
     let linked = |number: u16| {
@@ -318,36 +317,6 @@ pub struct Destination {
 }
 
 impl StudioLiveDriver {
-    fn aux_pair_is_linked(&self, aux: u16) -> bool {
-        let Ok(guard) = self.link.read() else {
-            return false;
-        };
-        let Some(live) = guard.as_ref() else {
-            return false;
-        };
-        let facts = live.facts();
-        let count = aux_count(&facts);
-        if aux == 0 || aux > count {
-            return false;
-        }
-        let odd = if aux % 2 == 1 { aux } else { aux - 1 };
-        let even = odd + 1;
-        let state = live.state();
-        let linked = |number: u16| {
-            if number > count {
-                return false;
-            }
-            let Some(bus) = strips::strip_of(Family::Bus, usize::from(number - 1), &facts) else {
-                return false;
-            };
-            let Some(key) = strips::key(bus, "link", &facts) else {
-                return false;
-            };
-            matches!(state.values.get(&key), Some(Value::Number(value)) if *value > 0.5)
-        };
-        linked(odd) || (even <= count && linked(even))
-    }
-
     /// Where the send with this number, counted from 1, goes.
     pub fn destination(&self, send: u16) -> Option<Destination> {
         if send == 0 {
@@ -356,11 +325,21 @@ impl StudioLiveDriver {
         let facts = self.model_facts();
         let aux = aux_count(&facts);
         if send <= aux {
+            let stereo = match self.link.read() {
+                Ok(guard) => match guard.as_ref() {
+                    Some(live) => {
+                        let state = live.state();
+                        aux_pair_linked(send, &facts, &state.values)
+                    }
+                    None => false,
+                },
+                Err(_) => false,
+            };
             return Some(Destination {
                 key: strip_key("bus", send),
                 label: format!("Aux {send}"),
                 master_key: None,
-                stereo: self.aux_pair_is_linked(send),
+                stereo,
             });
         }
         let effect = send - aux;

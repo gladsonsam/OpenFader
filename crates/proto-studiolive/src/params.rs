@@ -722,7 +722,7 @@ pub(crate) fn read(
         model_supported(row, strip, facts, state)?;
         if let Tail::SendPan { slot } = row.tail {
             ensure!(
-                crate::sends::pan_linked(strip, slot, facts, state),
+                crate::sends::aux_pair_linked(slot, facts, state),
                 "studiolive: send pan is not available on an unlinked aux pair"
             );
         }
@@ -763,7 +763,7 @@ pub(crate) fn encode_write(
     model_supported(row, strip, facts, state)?;
     if let Tail::SendPan { slot } = row.tail {
         ensure!(
-            crate::sends::pan_linked(strip, slot, facts, state),
+            crate::sends::aux_pair_linked(slot, facts, state),
             "studiolive: send pan is not available on an unlinked aux pair"
         );
     }
