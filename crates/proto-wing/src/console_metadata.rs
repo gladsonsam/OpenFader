@@ -320,6 +320,10 @@ pub(crate) fn descriptor(path: String, def: &Definition) -> ConsoleControl {
     if c.path == "/$ctl/lib/$actionidx" {
         return c;
     }
+    // The recorder destination is a plain setting below the action tree.
+    if c.path == "/rec/$path" {
+        return c;
+    }
     // $ commands can be actions despite their reported DD access flag. The
     // generic browser does not guess their side effects or acknowledge them.
     if c.path

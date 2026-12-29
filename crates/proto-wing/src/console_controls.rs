@@ -49,22 +49,36 @@ impl WingDriver {
         session: &Arc<OscSession>,
         path: &str,
     ) -> anyhow::Result<Option<Value>> {
-        let paths: &[&str] = match path {
-            "/$ctl/lib/$action" => &[
-                "/$ctl/lib/$actshow",
-                "/$ctl/lib/$actionidx",
-                "/$ctl/lib/$actidx",
-            ],
-            "/$ctl/lib/$actionidx" => &["/$ctl/lib/$actshow"],
-            "/play/$action" => &["/play/$actstate", "/play/$actlist", "/play/$actfile"],
-            "/rec/$action" => &["/rec/$actstate", "/rec/path", "/rec/$actfile"],
-            _ => return Ok(None),
-        };
         let parent = path.rsplit_once('/').unwrap().0;
         let defs = self.native_defs(session, parent).await?;
+        let paths: Vec<(&str, &str)> = match path {
+            "/$ctl/lib/$action" => vec![
+                ("/$ctl/lib/$actshow", "$actshow"),
+                ("/$ctl/lib/$actionidx", "$actionidx"),
+                ("/$ctl/lib/$actidx", "$actidx"),
+            ],
+            "/$ctl/lib/$actionidx" => vec![("/$ctl/lib/$actshow", "$actshow")],
+            "/play/$action" => vec![
+                ("/play/$actstate", "$actstate"),
+                ("/play/$actlist", "$actlist"),
+                ("/play/$actfile", "$actfile"),
+            ],
+            "/rec/$action" => {
+                let path = if native::child(&defs, "$path").is_some() {
+                    "/rec/$path"
+                } else {
+                    "/rec/path"
+                };
+                vec![
+                    ("/rec/$actstate", "$actstate"),
+                    (path, path.rsplit('/').next().unwrap()),
+                    ("/rec/$actfile", "$actfile"),
+                ]
+            }
+            _ => return Ok(None),
+        };
         let mut context = serde_json::Map::new();
-        for p in paths {
-            let name = p.rsplit('/').next().unwrap();
+        for (p, name) in paths {
             let def = native::child(&defs, name).context("action state definition unavailable")?;
             let msg = session.query_timeout(p, QUERY_TIMEOUT).await?;
             self.ensure_current(session)?;
@@ -145,7 +159,8 @@ impl WingDriver {
                             .is_some_and(|v| !v.is_empty())
                 }
                 "/rec/$action" => ctx
-                    .get("path")
+                    .get("$path")
+                    .or_else(|| ctx.get("path"))
                     .and_then(Value::as_str)
                     .is_some_and(|v| !v.is_empty()),
                 _ => false,
