@@ -101,7 +101,7 @@ macro_rules! sends {
                 .range(PRE, POST),
             row(concat!("send", $send, "_tap"), concat!($to, $index, ".post"), TAP_PAIR, $from)
                 .models($models & $taps & (if $pair { LARGE } else { 0 }))
-                .second("postproc")
+                .second(concat!($to, $index, ".postproc"))
                 .range(PRE_EQ, POST),
         )*]
     };
