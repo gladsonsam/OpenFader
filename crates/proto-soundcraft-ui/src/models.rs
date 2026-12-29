@@ -54,6 +54,8 @@ pub struct ModelFacts {
     pub lpf: bool,
     /// Aux sends report a separate pre/post processing key.
     pub postproc: bool,
+    /// Automix groups, weights and the VUA gain frame are present.
+    pub automix: bool,
     pub multitrack: bool,
     pub master_dim: bool,
     /// Any input can play any socket. The preamp belongs to the socket then.
@@ -83,6 +85,7 @@ static UI12_FACTS: ModelFacts = ModelFacts {
     hpf_slopes: false,
     lpf: false,
     postproc: false,
+    automix: false,
     multitrack: false,
     master_dim: false,
     patched: false,
@@ -109,6 +112,7 @@ static UI16_FACTS: ModelFacts = ModelFacts {
     hpf_slopes: false,
     lpf: false,
     postproc: false,
+    automix: false,
     multitrack: false,
     master_dim: false,
     patched: false,
@@ -135,6 +139,7 @@ static UI24_FACTS: ModelFacts = ModelFacts {
     hpf_slopes: true,
     lpf: true,
     postproc: true,
+    automix: true,
     multitrack: true,
     master_dim: true,
     patched: true,

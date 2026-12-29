@@ -299,17 +299,4 @@ impl SoundcraftUiDriver {
         };
         live.write_value(key, &raw)
     }
-
-    pub(crate) fn automix_gain(&self, strip: StripId) -> anyhow::Result<f32> {
-        let guard = self.link.read().unwrap();
-        let live = guard
-            .as_ref()
-            .ok_or_else(|| anyhow!("soundcraft-ui: not connected"))?;
-        let Some((Family::Ch, index)) = strips::resolve(strip, live.facts) else {
-            bail!("soundcraft-ui: automix gain is only for inputs");
-        };
-        live.meters
-            .automix_gain(index)
-            .ok_or_else(|| anyhow!("soundcraft-ui: automix gain not reported"))
-    }
 }

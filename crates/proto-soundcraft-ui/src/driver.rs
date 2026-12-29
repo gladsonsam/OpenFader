@@ -111,6 +111,9 @@ impl MixerDriver for SoundcraftUiDriver {
             .as_ref()
             .ok_or_else(|| anyhow!("soundcraft-ui: not connected"))?;
         if param == "soundcraft-ui:automix_gain" {
+            if !live.facts.automix {
+                bail!("soundcraft-ui: automix is unavailable on this model");
+            }
             let Some((Family::Ch, index)) = strips::resolve(strip, live.facts) else {
                 bail!("soundcraft-ui: automix gain is only for inputs");
             };
