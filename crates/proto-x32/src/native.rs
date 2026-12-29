@@ -33,6 +33,10 @@ pub const SNIPPET_SLOTS: usize = 100;
 pub const CUE_POSITIONS: usize = 500;
 /// Library slots per bank, wire leaves `001..100`, dataset index 0..99.
 pub const LIB_SLOTS: usize = 100;
+/// The mixer cuts a longer scene name without a word. Taken for snippets,
+/// cues and presets too.
+const NAME_MAX_BYTES: usize = 16;
+const NOTES_MAX: usize = 32;
 /// Local archive schema tag. Desk USB images are NOT this format.
 pub const ARCHIVE_SCHEMA: &str = "openfader-x32-native/1";
 
@@ -228,6 +232,7 @@ impl NativeState {
             "refresh_description": "Read the scene, snippet and cue inventory and library names from the mixer.",
             "headers": if owned { self.show_name.clone().filter(|n| !n.is_empty()).map(|n| vec![format!("Desk show: {n}")]).unwrap_or_default() } else { Vec::new() },
             "capacity": SCENE_SLOTS,
+            "name_max_bytes": NAME_MAX_BYTES,
             "slots": scene_slots,
             "bank_capacity": {"scenes": SCENE_SLOTS, "snippets": SNIPPET_SLOTS,
                          "cues": CUE_POSITIONS, "libs_each": LIB_SLOTS},
@@ -551,8 +556,35 @@ fn preset_target(action: &Value, key: &str, bank: &str) -> anyhow::Result<i32> {
     Ok(target as i32)
 }
 
-fn validate_name(name: &str) -> anyhow::Result<()> {
-    openfader_core::native_library::validate_name(name)?;
+fn validate_name(name: &str, what: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(!name.trim().is_empty(), "{what} needs a name");
+    anyhow::ensure!(
+        name.trim() == name,
+        "{what} name cannot start or end with spaces"
+    );
+    anyhow::ensure!(
+        name.bytes()
+            .all(|b| (0x20..=0x7e).contains(&b) && b != b'"'),
+        "{what} name can use only plain text without accents or double quotes"
+    );
+    anyhow::ensure!(
+        name.len() <= NAME_MAX_BYTES,
+        "{what} name is limited to {NAME_MAX_BYTES} characters on this mixer"
+    );
+    Ok(())
+}
+
+fn validate_notes(notes: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        notes
+            .bytes()
+            .all(|b| (0x20..=0x7e).contains(&b) && b != b'"'),
+        "Notes can use only plain text without accents or double quotes"
+    );
+    anyhow::ensure!(
+        notes.len() <= NOTES_MAX,
+        "Notes are limited to {NOTES_MAX} characters on this mixer"
+    );
     Ok(())
 }
 
@@ -849,12 +881,8 @@ impl X32Driver {
         let slot = scene_slot(action_i64(action, "slot")?)?;
         let name = action_str(action, "name")?;
         let notes = action.get("notes").and_then(Value::as_str).unwrap_or("");
-        validate_name(name)?;
-        anyhow::ensure!(
-            !notes.contains(['\0', '\n', '"']),
-            "x32 native: notes need no NUL/newline/quote"
-        );
-        anyhow::ensure!(notes.len() <= 63, "x32 native: notes limited to 63 bytes");
+        validate_name(name, "Scene")?;
+        validate_notes(notes)?;
         let prior: Option<String> = expected["scenes"]
             .as_array()
             .and_then(|slots| slots.iter().find(|s| s["slot"] == slot))
@@ -972,7 +1000,8 @@ impl X32Driver {
     ) -> anyhow::Result<(&'static str, String)> {
         let (slot, key) = named_slot(dataset, action)?;
         let new_name = action_str(action, "name")?;
-        validate_name(new_name)?;
+        let what = if dataset == "scene" { "Scene" } else { "Snippet" };
+        validate_name(new_name, what)?;
         let leaf = Self::ensure_live_name(session, dataset, key, slot, expected, check).await?;
         *dispatched = true;
         let reply = session
@@ -1046,7 +1075,7 @@ impl X32Driver {
     ) -> anyhow::Result<(&'static str, String)> {
         let slot = snippet_slot(action_i64(action, "slot")?)?;
         let name = action_str(action, "name")?;
-        validate_name(name)?;
+        validate_name(name, "Snippet")?;
         let prior: Option<String> = expected["snippets"]
             .as_array()
             .and_then(|slots| slots.iter().find(|s| s["slot"] == slot))
@@ -1130,7 +1159,7 @@ impl X32Driver {
     ) -> anyhow::Result<(&'static str, String)> {
         let number = cue_number(action_i64(action, "number")?)?;
         let name = action_str(action, "name")?;
-        validate_name(name)?;
+        validate_name(name, "Cue")?;
         *dispatched = true;
         dataset_op(
             session,
@@ -1197,7 +1226,7 @@ impl X32Driver {
         let slot = lib_slot(action_i64(action, "slot")?)?;
         let dataset = dataset_of(bank);
         let name = action_str(action, "name")?;
-        validate_name(name)?;
+        validate_name(name, "Preset")?;
         // Saving to an unlisted (empty) library slot is the normal case:
         // only a listed slot must still show its inventoried name.
         let prior_name: &str = self
@@ -1300,7 +1329,7 @@ impl X32Driver {
         let slot = lib_slot(action_i64(action, "slot")?)?;
         let dataset = dataset_of(bank);
         let new_name = action_str(action, "name")?;
-        validate_name(new_name)?;
+        validate_name(new_name, "Preset")?;
         let leaf = self
             .ensure_live_lib_name(session, expected, bank, slot, check)
             .await?;

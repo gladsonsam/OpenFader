@@ -339,7 +339,9 @@ class NativeLibraryPanel extends StatelessWidget with _SlotActions {
     required String title,
     required int min,
     required int max,
+    int? maxBytes,
   }) async {
+    final limit = maxBytes ?? 63;
     final formKey = GlobalKey<FormState>();
     final slotCtl = TextEditingController();
     final nameCtl = TextEditingController();
@@ -372,11 +374,12 @@ class NativeLibraryPanel extends StatelessWidget with _SlotActions {
                   const SizedBox(height: AppDesign.spaceSm),
                   TextFormField(
                     controller: nameCtl,
+                    maxLength: limit,
                     validator: (text) {
                       final name = text ?? '';
                       if (name.trim().isEmpty) return 'Enter a name.';
                       if (name.trim() != name ||
-                          utf8.encode(name).length > 63 ||
+                          utf8.encode(name).length > limit ||
                           RegExp(r'[\x00-\x1f\x7f-\x9f]').hasMatch(name)) {
                         return 'Use a shorter name, without spaces at the ends.';
                       }
@@ -411,14 +414,26 @@ class NativeLibraryPanel extends StatelessWidget with _SlotActions {
   }
 
   /// Name-only prompt for provider-described rename rows.
-  Future<String?> _newName(BuildContext context, String initial) =>
-      showConsoleTextInput(
-        context,
-        title: 'Rename slot',
-        confirmLabel: 'Rename',
-        initialValue: initial,
-        fieldLabel: 'Name',
-      );
+  Future<String?> _newName(
+    BuildContext context,
+    String initial,
+    int? maxBytes,
+  ) {
+    final limit = maxBytes;
+    return showConsoleTextInput(
+      context,
+      title: 'Rename slot',
+      confirmLabel: 'Rename',
+      initialValue: initial,
+      fieldLabel: 'Name',
+      maxLength: limit,
+      validate: limit == null
+          ? null
+          : (value) => utf8.encode(value).length > limit
+              ? 'Use a shorter name.'
+              : null,
+    );
+  }
 
   /// Runs work with a mixer file and tells how it ended. Nothing is told when
   /// the person closed the file dialog.
@@ -949,12 +964,14 @@ class NativeLibraryPanel extends StatelessWidget with _SlotActions {
                               message,
                               captured,
                             ),
-                            onNewName: (initial) => _newName(dialog, initial),
-                            onSlotName: (title, min, max) => _slotName(
+                            onNewName: (initial, maxBytes) =>
+                                _newName(dialog, initial, maxBytes),
+                            onSlotName: (title, min, max, maxBytes) => _slotName(
                               dialog,
                               title: title,
                               min: min,
                               max: max,
+                              maxBytes: maxBytes,
                             ),
                             onCopy: (form) => _copyArgs(dialog, form),
                             backups: store.mixerFileBackups,
@@ -1366,9 +1383,9 @@ class _DescriptorBanks extends StatelessWidget {
     String message,
   )
   onConfirm;
-  final Future<String?> Function(String initial) onNewName;
-  final Future<Map<String, dynamic>?> Function(String title, int min, int max)
-  onSlotName;
+  final Future<String?> Function(String initial, int? maxBytes) onNewName;
+  final Future<Map<String, dynamic>?> Function(
+      String title, int min, int max, int? maxBytes) onSlotName;
   final Future<Map<String, int>?> Function(NativeCopyForm form) onCopy;
   final List<MixerFileBackup> backups;
   final Future<void> Function(NativeArchiveKind kind, int? slot) onExport;
@@ -1431,6 +1448,7 @@ class _DescriptorBanks extends StatelessWidget {
       save.promptTitle ?? 'Save ${bank.title}',
       bank.slotMin,
       bank.slotMax,
+      view.nameMaxBytes,
     );
     if (input == null || !context.mounted) return;
     final action = {
@@ -1461,7 +1479,8 @@ class _DescriptorBanks extends StatelessWidget {
     Map<String, dynamic> row,
   ) async {
     final key = bank.rowKey == 'position' ? 'position' : 'slot';
-    final name = await onNewName((row['name'] ?? '') as String);
+    final name = await onNewName(
+        (row['name'] ?? '') as String, view.nameMaxBytes);
     if (name == null || !context.mounted) return;
     await onAction({
       'op': rename.op,
@@ -1582,6 +1601,7 @@ class _DescriptorBanks extends StatelessWidget {
                             add.promptTitle ?? 'Add ${bank.title}',
                             bank.slotMin,
                             bank.slotMax,
+                            view.nameMaxBytes,
                           );
                           if (input == null || !context.mounted) return;
                           await onAction({
