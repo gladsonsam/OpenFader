@@ -114,9 +114,18 @@ impl_dyn_driver!(openfader_proto_studiolive::StudioLiveDriver {
         }
     }
 
-    // ---- Solo ----
+    // ---- Solo and meters ----
     fn essentials_extra_ids(&self, _kind: StripKind) -> &'static [&'static str] { &["solo"] }
     fn solo_bulk(&self) -> Option<std::collections::HashMap<u16, bool>> { self.solos() }
     fn live_solo_bank(&self) -> bool { true }
     async fn clear_solo(&self) -> anyhow::Result<()> { self.clear_solos() }
+    fn poll_taps(&self) -> Option<Vec<TapLevels>> {
+        let taps = self.meter_readings()?;
+        Some(taps.into_iter().map(|tap| TapLevels {
+            input: tap.before,
+            post: tap.after,
+            gr_gate_db: tap.gate_reduction_db,
+            gr_comp_db: tap.comp_reduction_db,
+        }).collect())
+    }
 });

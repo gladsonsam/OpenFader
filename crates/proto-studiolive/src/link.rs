@@ -1,5 +1,6 @@
 //! TCP link, state store, keep-alive, end detection, discovery and probe.
 
+use crate::meters::{self, Meters};
 use crate::models::{self, Facts};
 use crate::params;
 use crate::strips;
@@ -11,7 +12,7 @@ use openfader_core::{MixerIdentity, MixerInfo, ParamUpdate, ParamValue, StripId}
 use openfader_transport::discovery::DiscoveredDevice;
 use openfader_transport::read_only::{Access, Traffic};
 use std::collections::HashMap;
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -70,6 +71,7 @@ struct Shared {
     updates: broadcast::Sender<ParamUpdate>,
     stop: watch::Sender<bool>,
     outbound: mpsc::Sender<Vec<u8>>,
+    meters: Arc<Meters>,
 }
 
 impl Shared {
@@ -94,9 +96,11 @@ fn current_facts(shared: &Shared) -> Facts {
 pub(crate) struct Live {
     pub(crate) info: MixerInfo,
     pub(crate) addr: String,
+    pub(crate) meters: Arc<Meters>,
     shared: Arc<Shared>,
     read_task: JoinHandle<()>,
     write_task: JoinHandle<()>,
+    meter_task: JoinHandle<()>,
 }
 
 impl Drop for Live {
@@ -104,6 +108,7 @@ impl Drop for Live {
         let _ = self.shared.stop.send(true);
         self.read_task.abort();
         self.write_task.abort();
+        self.meter_task.abort();
     }
 }
 
@@ -126,6 +131,21 @@ impl Live {
             Err(_) => bail!("studiolive: no answer from {authority}"),
         };
         let _ = stream.set_nodelay(true);
+        let mixer_ip = stream
+            .peer_addr()
+            .map_err(|error| anyhow!("studiolive: cannot read mixer address: {error}"))?
+            .ip();
+        let meter_socket = tokio::net::UdpSocket::bind(SocketAddr::new(
+            IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+            0,
+        ))
+        .await
+        .map_err(|error| anyhow!("studiolive: cannot bind meter port: {error}"))?;
+        let meter_port = meter_socket
+            .local_addr()
+            .map_err(|error| anyhow!("studiolive: cannot read meter port: {error}"))?
+            .port();
+        let meters = Arc::new(Meters::new());
         let offline = models::offline();
         let (read_half, write_half) = stream.into_split();
         let (out_tx, out_rx) = mpsc::channel(OUTBOUND_QUEUE);
@@ -146,6 +166,7 @@ impl Live {
             updates,
             stop: stop_tx,
             outbound: out_tx,
+            meters: meters.clone(),
         });
         let write_task = tokio::spawn(writer_task(
             write_half,
@@ -153,7 +174,12 @@ impl Live {
             shared.clone(),
             stop_rx.clone(),
         ));
-        let read_task = tokio::spawn(reader_task(read_half, shared.clone(), stop_rx));
+        let read_task = tokio::spawn(reader_task(
+            read_half,
+            shared.clone(),
+            stop_rx.clone(),
+        ));
+        let meter_task = tokio::spawn(meter_receiver_task(meter_socket, mixer_ip, shared.clone(), stop_rx));
         let mut live = Self {
             info: MixerInfo {
                 name: offline.display_name(),
@@ -162,9 +188,11 @@ impl Live {
                 addr: authority.clone(),
             },
             addr: authority,
+            meters,
             shared,
             read_task,
             write_task,
+            meter_task,
         };
         let subscribe = wire::jm_subscribe()?;
         live.queue_frame("JM", &subscribe)?;
@@ -181,6 +209,7 @@ impl Live {
             addr: live.addr.clone(),
         };
         live.shared.ready.store(true, Ordering::Release);
+        let _ = live.queue_frame("UM", &meter_port.to_le_bytes());
         Ok(live)
     }
 
@@ -247,7 +276,12 @@ impl Live {
             self.shared.traffic.count_refused();
             bail!("studiolive: this connection only reads the mixer");
         }
-        let bytes = wire::encode_frame(code, payload)?;
+        let middle = if code == "UM" {
+            wire::UM_MIDDLE
+        } else {
+            wire::OUT_MIDDLE
+        };
+        let bytes = wire::encode_frame_with_middle(code, payload, middle)?;
         self.shared
             .outbound
             .try_send(bytes)
@@ -346,6 +380,7 @@ impl Live {
         let _ = self.shared.stop.send(true);
         self.read_task.abort();
         self.write_task.abort();
+        self.meter_task.abort();
     }
 }
 
@@ -420,6 +455,41 @@ async fn writer_task(
         }
         if count >= BURST {
             tokio::time::sleep(BURST_REST).await;
+        }
+    }
+}
+
+async fn meter_receiver_task(
+    socket: tokio::net::UdpSocket,
+    mixer_ip: IpAddr,
+    shared: Arc<Shared>,
+    mut stop: watch::Receiver<bool>,
+) {
+    let mut buffer = vec![0_u8; 65536];
+    loop {
+        if *stop.borrow() {
+            break;
+        }
+        tokio::select! {
+            changed = stop.changed() => {
+                if changed.is_err() || *stop.borrow() {
+                    break;
+                }
+            }
+            received = socket.recv_from(&mut buffer) => {
+                match received {
+                    Ok((count, from)) => {
+                        if !meters::accepted_source(from.ip(), mixer_ip) {
+                            continue;
+                        }
+                        if let Some(packet) = meters::parse_datagram(&buffer[..count]) {
+                            let facts = current_facts(&shared);
+                            shared.meters.receive(packet, &facts);
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
         }
     }
 }

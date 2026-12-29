@@ -11,6 +11,7 @@ pub const MAX_STATE_BYTES: usize = 4 << 20;
 pub const MAX_KEY_BYTES: usize = 160;
 pub const MAX_TEXT_BYTES: usize = 4096;
 pub const OUT_MIDDLE: [u8; 4] = [0x68, 0x00, 0x65, 0x00];
+pub const UM_MIDDLE: [u8; 4] = [0x00, 0x00, 0x65, 0x00];
 pub const ZB_TAG: [u8; 4] = [0x00, 0x00, 0x5a, 0x42];
 
 pub const PV: [u8; 2] = *b"PV";
@@ -109,6 +110,14 @@ pub fn decode_frame(bytes: &[u8]) -> anyhow::Result<Frame> {
 }
 
 pub fn encode_frame(code: &str, payload: &[u8]) -> anyhow::Result<Vec<u8>> {
+    encode_frame_with_middle(code, payload, OUT_MIDDLE)
+}
+
+pub fn encode_frame_with_middle(
+    code: &str,
+    payload: &[u8],
+    middle: [u8; 4],
+) -> anyhow::Result<Vec<u8>> {
     ensure!(
         code.len() == 2 && code.is_ascii(),
         "studiolive: message code must be two ASCII characters"
@@ -126,7 +135,7 @@ pub fn encode_frame(code: &str, payload: &[u8]) -> anyhow::Result<Vec<u8>> {
     out.extend_from_slice(&MAGIC);
     out.extend_from_slice(&(length as u16).to_le_bytes());
     out.extend_from_slice(code.as_bytes());
-    out.extend_from_slice(&OUT_MIDDLE);
+    out.extend_from_slice(&middle);
     out.extend_from_slice(payload);
     Ok(out)
 }

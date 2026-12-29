@@ -274,8 +274,46 @@ impl MixerDriver for StudioLiveDriver {
         self.solo(strip)
     }
 
+    fn metered_strips(&self, family: &StripFamily) -> usize {
+        crate::meters::metered_strips(family)
+    }
+
+    fn input_level(&self, family: &StripFamily) -> bool {
+        crate::meters::input_level(family)
+    }
+
+    fn meter_taps(&self) -> &'static [&'static str] {
+        crate::meters::TAPS
+    }
+
     fn poll_meters(&self) -> MeterFrame {
-        MeterFrame::silent(self.channel_count())
+        self.meter_frame()
+    }
+
+    async fn subscribe_meters(&self) -> anyhow::Result<broadcast::Receiver<MeterFrame>> {
+        self.listen_to_meters()
+    }
+
+    fn telemetry_timestamps(
+        &self,
+    ) -> Option<(Option<std::time::Instant>, Option<std::time::Instant>)> {
+        self.meter_timestamps()
+    }
+
+    fn output_meter_targets(&self) -> Vec<String> {
+        self.output_targets()
+    }
+
+    fn poll_output_meters(&self) -> Option<openfader_core::OutputMeterSnapshot> {
+        Some(self.output_levels())
+    }
+
+    fn poll_dynamics_meters(&self) -> Option<Vec<openfader_core::DynamicsMeterFrame>> {
+        Some(self.dynamics_levels())
+    }
+
+    fn dynamics_meter_channels(&self) -> Option<Vec<u16>> {
+        Some(self.dynamics_channels())
     }
 }
 
