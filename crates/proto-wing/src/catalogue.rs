@@ -292,6 +292,113 @@ pub(crate) const SWATCHES: [openfader_core::params::ParamSwatch; 12] = [
     },
 ];
 
+// Firmware 3.1 has eighteen colours in this order.
+pub(crate) const SWATCHES_18: [openfader_core::params::ParamSwatch; 18] = [
+    openfader_core::params::ParamSwatch {
+        value: 1.,
+        label: "Grey blue",
+        rgb: Some(0xa5e1ec),
+    },
+    openfader_core::params::ParamSwatch {
+        value: 2.,
+        label: "Medium blue",
+        rgb: Some(0x41f2fc),
+    },
+    openfader_core::params::ParamSwatch {
+        value: 3.,
+        label: "Dark blue",
+        rgb: Some(0x40b5eb),
+    },
+    openfader_core::params::ParamSwatch {
+        value: 4.,
+        label: "Turquoise",
+        rgb: Some(0x25fdf0),
+    },
+    openfader_core::params::ParamSwatch {
+        value: 5.,
+        label: "Green",
+        rgb: Some(0x00f130),
+    },
+    openfader_core::params::ParamSwatch {
+        value: 6.,
+        label: "Olive green",
+        rgb: Some(0xc3dd3b),
+    },
+    openfader_core::params::ParamSwatch {
+        value: 7.,
+        label: "Yellow",
+        rgb: Some(0xfdf001),
+    },
+    openfader_core::params::ParamSwatch {
+        value: 8.,
+        label: "Brown",
+        rgb: Some(0x9b5a32),
+    },
+    openfader_core::params::ParamSwatch {
+        value: 9.,
+        label: "Red",
+        rgb: Some(0xfd3134),
+    },
+    openfader_core::params::ParamSwatch {
+        value: 10.,
+        label: "Coral",
+        rgb: Some(0xff926b),
+    },
+    openfader_core::params::ParamSwatch {
+        value: 11.,
+        label: "Magenta",
+        rgb: Some(0xff4fd8),
+    },
+    openfader_core::params::ParamSwatch {
+        value: 12.,
+        label: "Purple",
+        rgb: Some(0xa48dff),
+    },
+    openfader_core::params::ParamSwatch {
+        value: 13.,
+        label: "Orange",
+        rgb: Some(0xfc8d31),
+    },
+    openfader_core::params::ParamSwatch {
+        value: 14.,
+        label: "Light blue",
+        rgb: Some(0x7fd4ff),
+    },
+    openfader_core::params::ParamSwatch {
+        value: 15.,
+        label: "Salmon",
+        rgb: Some(0xff9b82),
+    },
+    openfader_core::params::ParamSwatch {
+        value: 16.,
+        label: "Teal",
+        rgb: Some(0x00b3a0),
+    },
+    openfader_core::params::ParamSwatch {
+        value: 17.,
+        label: "Dark grey",
+        rgb: Some(0x535b63),
+    },
+    openfader_core::params::ParamSwatch {
+        value: 18.,
+        label: "Light grey",
+        rgb: Some(0xc7ccd1),
+    },
+];
+
+pub(crate) async fn color_count(session: &std::sync::Arc<openfader_transport::OscSession>) -> u8 {
+    let Ok(defs) = crate::native::read_definitions(session, "/ch/1").await else {
+        return 12;
+    };
+    let Some(def) = crate::native::child(&defs, "col") else {
+        return 12;
+    };
+    match def.kind {
+        crate::native::Kind::Integer { max: 18, .. } => 18,
+        _ => 12,
+    }
+}
+
 pub(crate) fn capabilities() -> &'static [&'static str] {
     static CAPS: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
     CAPS.get_or_init(|| {

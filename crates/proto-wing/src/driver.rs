@@ -1,6 +1,6 @@
 //! MixerDriver adapter; domain operations live in sibling modules.
 use crate::{
-    catalogue::{capabilities, RANGES, SWATCHES},
+    catalogue::{capabilities, RANGES, SWATCHES, SWATCHES_18},
     control::{boolean, number},
     delay,
     groups::{self, group_assignment, tag_mapping},
@@ -248,7 +248,17 @@ impl MixerDriver for WingDriver {
     }
     fn param_swatches(&self, param: &str) -> &'static [openfader_core::params::ParamSwatch] {
         if param == "color" {
-            &SWATCHES
+            if self
+                .link
+                .read()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|link| link.color_count >= 18)
+            {
+                &SWATCHES_18
+            } else {
+                &SWATCHES
+            }
         } else {
             &[]
         }

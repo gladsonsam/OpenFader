@@ -55,6 +55,7 @@ pub(crate) struct Link {
     pub(crate) scene: Option<JoinHandle<()>>,
     pub(crate) meters: Option<openfader_transport::wing::WingMeterSession>,
     pub(crate) gate_scales: crate::gain_reduction::GateScales,
+    pub(crate) color_count: u8,
 }
 impl Drop for Link {
     fn drop(&mut self) {
@@ -241,6 +242,11 @@ impl WingDriver {
             .store(lock == Some(true), std::sync::atomic::Ordering::Release);
         self.remote_lock_supported
             .store(lock.is_some(), std::sync::atomic::Ordering::Release);
+        let color_count = if crate::catalogue::has_legacy_dynamics_selectors(told.firmware) {
+            12
+        } else {
+            crate::catalogue::color_count(&session).await
+        };
         let info = MixerInfo {
             name: told.name.into(),
             model: told.model.into(),
@@ -320,6 +326,7 @@ impl WingDriver {
             scene,
             meters,
             gate_scales,
+            color_count,
         });
         *self.last_control.lock().unwrap() = Some(Instant::now());
         Ok(traffic)
