@@ -771,10 +771,59 @@ impl StudioLiveDriver {
                 && now.last_stored.as_deref() == Some(preset_file.as_str());
             let loaded = now.loaded_scene_name.as_deref() == Some(relative.as_str());
             if acknowledged && loaded {
-                if let Ok(guard) = self.link.read() {
-                    if let Some(live) = guard.as_ref() {
-                        if let Ok(mut library) = live.library.lock() {
-                            library.record_stored(&project, slot, &file, &title);
+                let request = {
+                    let guard = self.link.read().ok();
+                    guard.as_ref().and_then(|guard| {
+                        let live = guard.as_ref().filter(|live| !live.ended())?;
+                        let resource = format!("Listpresets/proj/{project}");
+                        let before_count = live
+                            .library
+                            .lock()
+                            .ok()
+                            .map(|library| library.read_count(&resource))
+                            .unwrap_or(0);
+                        let id = live.send_fr(&resource, "").ok()?;
+                        Some((id, resource, before_count))
+                    })
+                };
+                let mut refreshed = false;
+                if let Some((id, resource, before_count)) = request {
+                    let limit = Instant::now() + ANSWER_LIMIT;
+                    while Instant::now() < limit {
+                        sleep(Duration::from_millis(20)).await;
+                        let now = self.library_view();
+                        if !now.connected || now.generation != before.generation {
+                            break;
+                        }
+                        let (pending, done, failed) = {
+                            let guard = self.link.read().unwrap();
+                            let Some(live) = guard.as_ref() else {
+                                break;
+                            };
+                            let Ok(library) = live.library.lock() else {
+                                break;
+                            };
+                            (
+                                library.is_pending(id),
+                                library.read_count(&resource) > before_count,
+                                library.error.is_some(),
+                            )
+                        };
+                        if !pending && done {
+                            refreshed = true;
+                            break;
+                        }
+                        if !pending && failed {
+                            break;
+                        }
+                    }
+                }
+                if !refreshed {
+                    if let Ok(guard) = self.link.read() {
+                        if let Some(live) = guard.as_ref() {
+                            if let Ok(mut library) = live.library.lock() {
+                                library.record_stored(&project, slot, &file, &title);
+                            }
                         }
                     }
                 }
