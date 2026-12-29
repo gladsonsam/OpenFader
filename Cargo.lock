@@ -1757,6 +1757,13 @@ dependencies = [
  "openfader-transport",
  "serde_json",
  "socket2",
+name = "openfader-proto-sq"
+version = "0.1.7"
+dependencies = [
+ "anyhow",
+ "openfader-core",
+ "openfader-transport",
+ "serde_json",
  "tokio",
 ]
 
