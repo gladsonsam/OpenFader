@@ -130,6 +130,16 @@ pub fn frequency_position(hz: f64) -> f64 {
     ((hz / 20.0).ln() / 1102.5_f64.ln()).clamp(0.0, 1.0)
 }
 
+/// High and low output filter frequency in Hz for a position 0..1.
+pub fn filter_frequency(position: f64) -> f64 {
+    20.0 * 1000_f64.powf(position.clamp(0.0, 1.0))
+}
+
+/// Position 0..1 for an output filter frequency in Hz.
+pub fn filter_frequency_position(hz: f64) -> f64 {
+    ((hz / 20.0).ln() / 1000_f64.ln()).clamp(0.0, 1.0)
+}
+
 /// Gate and compressor time in milliseconds for a position 0..1.
 pub fn curved_time(position: f64, min: f64, max: f64) -> f64 {
     min * (max / min).powf(1.0 - (1.0 - position) * (1.0 - position))

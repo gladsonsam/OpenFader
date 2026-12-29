@@ -71,6 +71,42 @@ const COMPRESSOR: [Setting; 6] = [
     ),
 ];
 
+const FILTER: Codec = Codec::Funcs {
+    decode: |value| match Codec::Position.decode(value)? {
+        ParamValue::Float(position) => {
+            Ok(ParamValue::Float(law::filter_frequency(f64::from(position)) as f32))
+        }
+        _ => bail!("soundcraft-ui: expected number"),
+    },
+    encode: |value| match value {
+        ParamValue::Float(hz) => {
+            ensure!(
+                hz.is_finite() && (20.0..=20000.0).contains(hz),
+                "soundcraft-ui: filter frequency {hz} Hz out of range"
+            );
+            Ok(Value::Number(law::filter_frequency_position(f64::from(*hz))))
+        }
+        _ => bail!("soundcraft-ui: expected number"),
+    },
+};
+
+fn filter(
+    id: &'static str,
+    label: &'static str,
+    keys: Vec<String>,
+    linked: Option<&'static str>,
+) -> Control {
+    Control {
+        id: id.to_string(),
+        label,
+        surface: "output_geq",
+        codec: FILTER,
+        shape: Shape::Range(20.0, 20000.0, "Hz", 0),
+        keys,
+        linked,
+    }
+}
+
 type State = HashMap<String, Value>;
 
 struct Output {
@@ -161,6 +197,18 @@ fn main_controls() -> Vec<Control> {
     }));
     controls.push(delay("delay_time_l", "Delay L", "m.delayL".into()));
     controls.push(delay("delay_time_r", "Delay R", "m.delayR".into()));
+    controls.push(filter(
+        "hpf_freq",
+        "High-pass",
+        vec!["m.eq.hpf.l".into(), "m.eq.hpf.r".into()],
+        Some("m.eq.linked"),
+    ));
+    controls.push(filter(
+        "lpf_freq",
+        "Low-pass",
+        vec!["m.eq.lpf.l".into(), "m.eq.lpf.r".into()],
+        Some("m.eq.linked"),
+    ));
     controls
 }
 
@@ -180,6 +228,9 @@ fn outputs(facts: &ModelFacts, state: &State) -> Vec<(Output, Vec<Control>)> {
         let on = both().map(|root| format!("{root}.eq.bypass")).collect();
         let bands: Vec<_> = both().map(|root| format!("{root}.eq.peak")).collect();
         let mut controls = graphic_eq(on, &bands, None);
+        let filters = |field: &str| both().map(|root| format!("{root}.eq.{field}")).collect();
+        controls.push(filter("hpf_freq", "High-pass", filters("hpf"), None));
+        controls.push(filter("lpf_freq", "Low-pass", filters("lpf"), None));
         controls.push(delay("delay_time", "Delay", format!("{root}.delay")));
         let output = Output {
             target: strip_key("bus", index + 1),
