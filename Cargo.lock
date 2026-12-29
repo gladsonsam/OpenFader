@@ -1670,6 +1670,7 @@ dependencies = [
  "openfader-proto-dl32s",
  "openfader-proto-qu",
  "openfader-proto-soundcraft-ui",
+ "openfader-proto-studiolive",
  "openfader-proto-wing",
  "openfader-proto-x32",
  "openfader-proto-xair",

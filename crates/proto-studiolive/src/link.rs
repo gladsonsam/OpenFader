@@ -47,21 +47,12 @@ struct Pending {
     active: bool,
 }
 
+#[derive(Default)]
 pub(crate) struct Store {
     pub(crate) values: State,
     /// Last value the mixer reported.
     told: State,
     pending: HashMap<String, Vec<Pending>>,
-}
-
-impl Default for Store {
-    fn default() -> Self {
-        Self {
-            values: HashMap::new(),
-            told: HashMap::new(),
-            pending: HashMap::new(),
-        }
-    }
 }
 
 struct Shared {
@@ -90,6 +81,13 @@ impl Shared {
         }
         self.ended.store(true, Ordering::Release);
         let _ = self.stop.send(true);
+    }
+}
+
+fn current_facts(shared: &Shared) -> Facts {
+    match shared.facts.lock() {
+        Ok(facts) => facts.clone(),
+        Err(_) => models::offline(),
     }
 }
 
@@ -216,11 +214,7 @@ impl Live {
     }
 
     pub(crate) fn facts(&self) -> Facts {
-        self.shared
-            .facts
-            .lock()
-            .map(|facts| facts.clone())
-            .unwrap_or_else(|_| models::offline())
+        current_facts(&self.shared)
     }
 
     pub(crate) fn state(&self) -> std::sync::MutexGuard<'_, Store> {
@@ -258,10 +252,6 @@ impl Live {
             .outbound
             .try_send(bytes)
             .map_err(|_| anyhow!("studiolive: the mixer takes no more changes now"))
-    }
-
-    pub(crate) fn write_value(&self, key: &str, value: &Value) -> anyhow::Result<()> {
-        self.write_value_with(key, value, [0, 0])
     }
 
     pub(crate) fn write_value_with(
@@ -333,11 +323,10 @@ impl Live {
     }
 
     pub(crate) fn end_error(&self) -> Option<String> {
-        self.shared
-            .end_error
-            .lock()
-            .ok()
-            .and_then(|error| (*error).clone())
+        match self.shared.end_error.lock() {
+            Ok(error) => error.clone(),
+            Err(_) => None,
+        }
     }
 
     pub(crate) fn silent_for(&self) -> Duration {
@@ -522,22 +511,25 @@ async fn reader_task(
 
 fn handle_frame(shared: &Shared, frame: wire::Frame, chunks: &mut wire::Chunks) -> anyhow::Result<()> {
     if frame.code == wire::PV {
-        if let Ok((key, value)) = wire::parse_pv(&frame.payload) {
-            if !wire::is_secret(&key) {
-                handle_value(shared, key, Value::Number(f64::from(value)));
-            }
+        if let Some((key, value)) = wire::parse_pv(&frame.payload)
+            .ok()
+            .filter(|(key, _)| !wire::is_secret(key))
+        {
+            handle_value(shared, key, Value::Number(f64::from(value)));
         }
     } else if frame.code == wire::PS {
-        if let Ok((key, value)) = wire::parse_ps(&frame.payload) {
-            if !wire::is_secret(&key) {
-                handle_value(shared, key, Value::Text(value));
-            }
+        if let Some((key, value)) = wire::parse_ps(&frame.payload)
+            .ok()
+            .filter(|(key, _)| !wire::is_secret(key))
+        {
+            handle_value(shared, key, Value::Text(value));
         }
     } else if frame.code == wire::PC {
-        if let Ok((key, color)) = wire::parse_pc(&frame.payload) {
-            if !wire::is_secret(&key) {
-                handle_value(shared, key, Value::Color(color));
-            }
+        if let Some((key, color)) = wire::parse_pc(&frame.payload)
+            .ok()
+            .filter(|(key, _)| !wire::is_secret(key))
+        {
+            handle_value(shared, key, Value::Color(color));
         }
     } else if frame.code == wire::ZB {
         let blob = wire::zb_blob(&frame.payload)?;
@@ -551,11 +543,10 @@ fn handle_frame(shared: &Shared, frame: wire::Frame, chunks: &mut wire::Chunks) 
             install_state(shared, tree)?;
         }
     } else if frame.code == wire::JM {
-        if let Ok(value) = wire::parse_jm(&frame.payload) {
-            if value.get("id").and_then(serde_json::Value::as_str) == Some("SubscriptionReply")
-            {
-                shared.reply_in.store(true, Ordering::Release);
-            }
+        if wire::parse_jm(&frame.payload).ok().is_some_and(|value| {
+            value.get("id").and_then(serde_json::Value::as_str) == Some("SubscriptionReply")
+        }) {
+            shared.reply_in.store(true, Ordering::Release);
         }
     }
     Ok(())
@@ -592,11 +583,7 @@ fn install_state(shared: &Shared, tree: Tree) -> anyhow::Result<()> {
     }
     shared.state_in.store(true, Ordering::Release);
     if shared.ready.load(Ordering::Acquire) && !changed.is_empty() {
-        let facts = shared
-            .facts
-            .lock()
-            .map(|facts| facts.clone())
-            .unwrap_or_else(|_| models::offline());
+        let facts = current_facts(shared);
         let store = shared.store.lock().unwrap();
         let mut found = Vec::new();
         for key in &changed {
@@ -637,10 +624,8 @@ fn handle_value(shared: &Shared, key: String, value: Value) {
             store.told.insert(key.clone(), value.clone());
             announce = previous != Some(value);
         }
-        if let Some(entries) = list {
-            if !entries.is_empty() {
-                store.pending.insert(key.clone(), entries);
-            }
+        if let Some(entries) = list.filter(|entries| !entries.is_empty()) {
+            store.pending.insert(key.clone(), entries);
         }
         announce
     };
@@ -669,11 +654,14 @@ fn expire_pending(shared: &Shared) {
                 }
             }
             if let Some(value) = active_expired {
-                if let Some(told) = store.told.get(&key).cloned() {
-                    if !value.same_as(&told) {
-                        store.values.insert(key.clone(), told);
-                        restored.push(key.clone());
-                    }
+                if let Some(told) = store
+                    .told
+                    .get(&key)
+                    .cloned()
+                    .filter(|told| !value.same_as(told))
+                {
+                    store.values.insert(key.clone(), told);
+                    restored.push(key.clone());
                 }
             }
             if !remaining.is_empty() {
@@ -690,11 +678,7 @@ fn expire_pending(shared: &Shared) {
 }
 
 fn announce_key(shared: &Shared, key: &str) {
-    let facts = shared
-        .facts
-        .lock()
-        .map(|facts| facts.clone())
-        .unwrap_or_else(|_| models::offline());
+    let facts = current_facts(shared);
     let found = {
         let store = shared.store.lock().unwrap();
         params::updates_for_key(key, &facts, &store.values)
@@ -974,9 +958,8 @@ impl StudioLiveDriver {
             match tokio::time::timeout(left, socket.recv_from(&mut buffer)).await {
                 Ok(Ok((count, from))) => {
                     if let Some(found_device) = parse_announcement(&buffer[..count], from) {
-                        found
-                            .entry(found_device.serial)
-                            .or_insert(found_device.device);
+                        let Announcement { serial, device } = found_device;
+                        found.entry(serial).or_insert(device);
                     }
                 }
                 Ok(Err(_)) | Err(_) => break,

@@ -330,7 +330,7 @@ pub fn read_only_allowed(code: &[u8; 2], payload: &[u8]) -> bool {
             return false;
         }
         let verb = &payload[2..6];
-        return verb == b"List".as_slice() || verb == b"Ftbr".as_slice();
+        verb == b"List".as_slice() || verb == b"Ftbr".as_slice()
     }
     false
 }
@@ -338,7 +338,7 @@ pub fn read_only_allowed(code: &[u8; 2], payload: &[u8]) -> bool {
 /// Zlib stream of a standalone `ZB` payload.
 pub fn zb_blob(payload: &[u8]) -> anyhow::Result<&[u8]> {
     ensure!(
-        payload.len() > 4 && payload[..4] == ZB_TAG,
+        payload.len() > 4 && payload.starts_with(&ZB_TAG),
         "studiolive: ZB payload has no state tag"
     );
     Ok(&payload[4..])
@@ -354,7 +354,7 @@ pub struct Chunk {
 pub fn parse_ck(payload: &[u8]) -> anyhow::Result<Chunk> {
     ensure!(payload.len() >= 16, "studiolive: CK payload is too short");
     ensure!(
-        payload[..4] == ZB_TAG,
+        payload.starts_with(&ZB_TAG),
         "studiolive: CK payload has no state tag"
     );
     let offset = u32::from_le_bytes([payload[4], payload[5], payload[6], payload[7]]) as usize;

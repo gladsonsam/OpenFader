@@ -470,13 +470,14 @@ pub(crate) fn read(
         let value = state
             .get(&factory_key)
             .ok_or_else(|| anyhow!("studiolive: {factory_key} not reported"))?;
-        return row.codec.decode(value);
+        row.codec.decode(value)
+    } else {
+        let key = wire_key(row, strip, facts)?;
+        let value = state
+            .get(&key)
+            .ok_or_else(|| anyhow!("studiolive: {key} not reported"))?;
+        row.codec.decode(value)
     }
-    let key = wire_key(row, strip, facts)?;
-    let value = state
-        .get(&key)
-        .ok_or_else(|| anyhow!("studiolive: {key} not reported"))?;
-    row.codec.decode(value)
 }
 
 pub(crate) fn encode_write(

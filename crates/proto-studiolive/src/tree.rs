@@ -278,6 +278,7 @@ impl<'a> Parser<'a> {
             },
             b'S' => {
                 let len = self.length()?;
+                ensure!(len <= MAX_TEXT_BYTES, "studiolive: text is too long");
                 let _ = self.take(len)?;
                 Ok(())
             }

@@ -345,6 +345,38 @@ const FaderLaw yamahaLaw = FaderLaw(
   topDb: topDb,
 );
 
+// PreSonus StudioLive Series III: 0 is off, a 57.98 log curve below unity
+// at 0.7335908 (not below -84 dB), and a straight line to +10 dB above it.
+double _studioliveToDb(double f) {
+  if (!f.isFinite || f <= 0) return double.negativeInfinity;
+  const unity = 0.7335908;
+  final p = f.clamp(0.0, 1.0);
+  if (p < unity) {
+    final db = 57.98 * math.log(p / unity) / math.ln10;
+    return db < -84 ? -84 : db;
+  }
+  return topDb * (p - unity) / (1 - unity);
+}
+
+double _studioliveFromDb(double db) {
+  if (!db.isFinite || db <= -84) return 0;
+  if (db >= topDb) return 1;
+  const unity = 0.7335908;
+  if (db < 0) {
+    return unity * math.pow(10, db / 57.98).toDouble();
+  }
+  return unity + (db / topDb) * (1 - unity);
+}
+
+const FaderLaw studioliveLaw = FaderLaw(
+  id: 'studiolive',
+  label: 'PreSonus StudioLive',
+  toDb: _studioliveToDb,
+  fromDb: _studioliveFromDb,
+  floorDb: -84,
+  topDb: topDb,
+);
+
 const Map<String, FaderLaw> _laws = {
   'wing': wingLaw,
   'design': designLaw,
@@ -354,6 +386,7 @@ const Map<String, FaderLaw> _laws = {
   'soundcraft-ui': soundcraftUiLaw,
   'qu': quLaw,
   'yamaha': yamahaLaw,
+  'studiolive': studioliveLaw,
 };
 
 /// Registered provider law, or null when no conversion is known.

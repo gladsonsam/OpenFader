@@ -7,6 +7,7 @@ enum MixerType {
   wing('Behringer WING', 'wing'),
   qu('Allen & Heath Qu', 'qu'),
   yamaha('Yamaha', 'yamaha'),
+  studiolive('PreSonus StudioLive', 'studiolive'),
   soundcraftUi('Soundcraft Ui', 'soundcraft-ui'),
   server('OpenFader computer', 'openfader-server');
 

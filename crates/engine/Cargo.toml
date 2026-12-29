@@ -16,6 +16,7 @@ openfader-proto-x32 = { path = "../proto-x32" }
 openfader-proto-wing = { path = "../proto-wing" }
 openfader-proto-dl32s = { path = "../proto-dl32s" }
 openfader-proto-soundcraft-ui = { path = "../proto-soundcraft-ui" }
+openfader-proto-studiolive = { path = "../proto-studiolive" }
 openfader-proto-qu = { path = "../proto-qu" }
 openfader-proto-yamaha = { path = "../proto-yamaha" }
 openfader-transport = { path = "../transport" }

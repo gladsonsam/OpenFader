@@ -751,6 +751,12 @@ class YamahaProviderPolicy extends MixerProviderPolicy {
   int? eqPresentationType(int? native) => native ?? EqFilterShape.bell.value;
 }
 
+class StudioLiveProviderPolicy extends MixerProviderPolicy {
+  const StudioLiveProviderPolicy();
+  @override
+  bool get directMuteGroupSwitches => true;
+}
+
 class SimProviderPolicy extends MixerProviderPolicy {
   const SimProviderPolicy();
   @override
@@ -787,6 +793,7 @@ MixerProviderPolicy mixerProviderPolicy(String driver) => switch (driver) {
       'soundcraft-ui' => const SoundcraftUiProviderPolicy(),
       'qu' => const QuProviderPolicy(),
       'yamaha' => const YamahaProviderPolicy(),
+      'studiolive' => const StudioLiveProviderPolicy(),
       'sim' => const SimProviderPolicy(),
       _ => const UnsupportedProviderPolicy(),
     };

@@ -29,6 +29,7 @@ mod send_mix;
 mod qu;
 mod sim;
 mod soundcraft_ui;
+mod studiolive;
 mod wing;
 mod x32;
 mod xair;
