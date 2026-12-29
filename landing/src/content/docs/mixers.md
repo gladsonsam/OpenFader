@@ -12,6 +12,10 @@ description: Which mixers work and what each one supports.
 | Mackie DL32S | Supported. |
 | Behringer X32, Midas M32 | Testing needed. Not yet tried on a real desk. |
 | Behringer WING | Testing needed. Not yet tried on a real desk. |
+| Soundcraft Ui12, Ui16, Ui24R | Testing needed. Not yet tried on a real mixer. |
+| Allen & Heath Qu-16, Qu-24, Qu-32, Qu-Pac, Qu-SB | Testing needed. Not yet tried on a real desk. |
+| Yamaha TF1, TF3, TF5, TF-RACK, DM3 | Testing needed. Not yet tried on a real desk. |
+| Yamaha CL1, CL3, CL5, QL1, QL5, DM7, DM7 Compact | Testing needed. Not yet tried on a real desk. |
 | Mackie DL16S, DL32R | Not supported. Do not connect them. |
 
 If you try OpenFader with a mixer marked "testing needed", try it with [Work offline](/docs/getting-started#try-it-without-a-mixer) first, then on the real desk before a service or show, not during one. Reports from real desks help.
@@ -28,9 +32,9 @@ OpenFader can compare your mixer with what it expects. The check only reads. It 
 
 The file holds the model, the firmware version and the settings that did not match. It holds no channel or scene names, no network addresses and no serial numbers. OpenFader never sends it anywhere.
 
-The check is available for X Air, X32 / M32 and WING.
+The check is not available for the DL32S.
 
-## What works on every supported mixer
+## What works on X Air, DL32S, X32 and WING
 
 Faders, mute, solo, pan, meters, channel names, gain, gate, compressor, EQ and sends. Each mixer uses its own fader scale, so the dB values in OpenFader match the desk.
 
@@ -59,6 +63,9 @@ Your device and the mixer need to be on the same network and subnet. If your net
 | X32 / M32 | UDP 10023 |
 | WING | UDP 2223 for control, TCP 2222 for meters, UDP 2222 to find it |
 | DL32S | TCP 50001 |
+| Soundcraft Ui | TCP 80 |
+| Allen & Heath Qu | TCP 51325 |
+| Yamaha | TCP 49280 |
 
 ## Notes per mixer
 
@@ -67,3 +74,7 @@ Your device and the mixer need to be on the same network and subnet. If your net
 **DL32S.** Loading can take up to 90 seconds. A few control ranges come from Mackie's manual rather than testing.
 
 **WING.** Preamp controls only appear when the channel's source is a local or AES50 input. OpenFader has no stereo link switch for a WING.
+
+**Soundcraft Ui, Allen & Heath Qu.** The source of an input is shown. Switch it on the mixer.
+
+**Yamaha.** The mixer decides what an app can control over the network. A TF offers no gain, EQ, compressor or solo. Only a DM7 offers its channel EQ. The [compatibility page](/compatibility) lists every model.
