@@ -1747,6 +1747,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "openfader-proto-studiolive"
+version = "0.1.7"
+dependencies = [
+ "anyhow",
+ "miniz_oxide",
+ "openfader-core",
+ "openfader-transport",
+ "serde_json",
+ "socket2",
+ "tokio",
+]
+
+[[package]]
 name = "openfader-proto-wing"
 version = "0.1.7"
 dependencies = [
