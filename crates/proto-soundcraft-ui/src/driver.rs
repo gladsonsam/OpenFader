@@ -27,6 +27,21 @@ fn param_bool(value: ParamValue) -> anyhow::Result<bool> {
 }
 
 impl MixerDriver for SoundcraftUiDriver {
+    fn fader_law(&self) -> Option<openfader_core::FaderLaw> {
+        Some(openfader_core::FaderLaw::new(
+            -120.0,
+            |position| {
+                let db = law::fader_db(position);
+                Ok(db.is_finite().then_some(db))
+            },
+            |db| {
+                if db <= -120.0 || (!db.is_finite() && db.is_sign_negative()) {
+                    return Ok(0.0);
+                }
+                law::db_to_position(db)
+            },
+        ))
+    }
     fn send_level_position(&self, db: f32) -> anyhow::Result<f32> {
         law::db_to_position(db)
     }

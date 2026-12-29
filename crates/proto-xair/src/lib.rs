@@ -433,6 +433,27 @@ impl MixerDriver for XAirDriver {
     ) -> anyhow::Result<openfader_core::console_controls::ConsoleControlResult> {
         self.write_usb_recorder(request, check).await
     }
+    fn fader_law(&self) -> Option<openfader_core::FaderLaw> {
+        // Keep these numbers equal to the app's xairLaw in fader_law.dart.
+        Some(openfader_core::FaderLaw::new(
+            mix::SEND_MIN_DB,
+            |position| {
+                if position <= 0.0 {
+                    return Ok(None);
+                }
+                mix::wire_to_send_db(position).map(Some)
+            },
+            |db| {
+                if !db.is_finite() {
+                    return Ok(if db.is_sign_negative() { 0.0 } else { 1.0 });
+                }
+                if db <= mix::SEND_MIN_DB {
+                    return Ok(0.0);
+                }
+                mix::send_db_to_wire(db)
+            },
+        ))
+    }
     fn send_level_position(&self, db: f32) -> anyhow::Result<f32> {
         // A requested value and its nearest physical step must both fit.
         let level = mix::send_db_to_wire(db)?;

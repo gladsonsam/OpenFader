@@ -588,6 +588,58 @@ impl FaderScale {
     }
 }
 
+/// Verified fader position ↔ dB conversion of one driver.
+///
+/// A position of 0 is off: [`position_to_db`](Self::position_to_db) returns
+/// `None` there. Every position above 0 maps to `lowest_db` or louder. `None`
+/// from [`MixerDriver::fader_law`] means the driver has no verified law.
+#[derive(Clone, Copy, Debug)]
+pub struct FaderLaw {
+    lowest_db: f32,
+    position_to_db: fn(f32) -> anyhow::Result<Option<f32>>,
+    db_to_position: fn(f32) -> anyhow::Result<f32>,
+}
+
+impl FaderLaw {
+    pub const fn new(
+        lowest_db: f32,
+        position_to_db: fn(f32) -> anyhow::Result<Option<f32>>,
+        db_to_position: fn(f32) -> anyhow::Result<f32>,
+    ) -> Self {
+        Self {
+            lowest_db,
+            position_to_db,
+            db_to_position,
+        }
+    }
+
+    /// Quietest level above off, in dB.
+    pub const fn lowest_db(&self) -> f32 {
+        self.lowest_db
+    }
+
+    /// Fader position 0..=1 to dB; `None` means off (silence).
+    pub fn position_to_db(&self, position: f32) -> anyhow::Result<Option<f32>> {
+        if !position.is_finite() || !(0.0..=1.0).contains(&position) {
+            anyhow::bail!("fader position {position} out of range 0..1");
+        }
+        (self.position_to_db)(position)
+    }
+
+    /// dB to fader position 0..=1. Levels at or below the lowest off point
+    /// map to 0; the provider law decides the exact boundary.
+    pub fn db_to_position(&self, db: f32) -> anyhow::Result<f32> {
+        if db.is_nan() {
+            anyhow::bail!("fader dB is not a number");
+        }
+        let position = (self.db_to_position)(db)?;
+        if !position.is_finite() || !(0.0..=1.0).contains(&position) {
+            anyhow::bail!("fader position {position} out of range 0..1");
+        }
+        Ok(position)
+    }
+}
+
 /// Async-trait style is intentional: every driver method is async and the
 /// desugar to `fn ... -> impl Future` would be a breaking API change across
 /// all driver crates, so the `async_fn_in_trait` lint is allowed here.
@@ -666,6 +718,11 @@ pub trait MixerDriver: Send + Sync {
     }
 
     // ---- channel strips ----
+    /// Verified fader position ↔ dB conversion, or `None` when the provider
+    /// has no verified law. Position 0 is off.
+    fn fader_law(&self) -> Option<FaderLaw> {
+        None
+    }
     /// Position of a send level on the fader scale, which places the main mix
     /// limit of a role. Without a known law, limited fader writes are refused.
     fn send_level_position(&self, _db: f32) -> anyhow::Result<f32> {

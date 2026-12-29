@@ -1475,6 +1475,15 @@ pub struct FilesCaps {
     pub supported: bool,
 }
 
+/// Advertised fader position ↔ dB law. Absence means no verified law.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FaderLawCaps {
+    /// Quietest level above off, in dB.
+    pub lowest_db: f32,
+    /// Fader position that is off (0.0).
+    pub off_position: f32,
+}
+
 /// `caps.native_snapshots`: read-only native desk snapshot slots behind the
 /// `native_snapshots` event (`supported:false` where the driver models no
 /// native slots, the block is skipped on the wire there, so old frames
@@ -2071,6 +2080,9 @@ pub enum Event {
         /// unsupported (same back-compat default).
         #[serde(default, skip_serializing_if = "NativeSnapshotsCaps::is_unsupported")]
         native_snapshots: NativeSnapshotsCaps,
+        /// Provider fader law when verified; absent when the provider has none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fader_law: Option<FaderLawCaps>,
     },
     Params {
         ch: u16,

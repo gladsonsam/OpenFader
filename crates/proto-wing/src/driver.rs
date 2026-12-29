@@ -155,6 +155,26 @@ impl MixerDriver for WingDriver {
     ) -> anyhow::Result<openfader_core::console_controls::ConsoleControlResult> {
         self.write_console_control(request, check).await
     }
+    fn fader_law(&self) -> Option<openfader_core::FaderLaw> {
+        Some(openfader_core::FaderLaw::new(
+            -144.0,
+            |position| {
+                if position <= 0.0 {
+                    return Ok(None);
+                }
+                crate::mapping::fader_db(position).map(Some)
+            },
+            |db| {
+                if !db.is_finite() {
+                    return Ok(if db.is_sign_negative() { 0.0 } else { 1.0 });
+                }
+                if db <= -144.0 {
+                    return Ok(0.0);
+                }
+                crate::mapping::fader_unit(db)
+            },
+        ))
+    }
     fn send_level_position(&self, db: f32) -> anyhow::Result<f32> {
         crate::mapping::fader_unit(db)
     }

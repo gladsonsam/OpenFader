@@ -32,6 +32,16 @@ fn param_text(value: ParamValue) -> anyhow::Result<String> {
 }
 
 impl MixerDriver for YamahaDriver {
+    fn fader_law(&self) -> Option<openfader_core::FaderLaw> {
+        Some(openfader_core::FaderLaw::new(
+            -138.0,
+            |position| {
+                let db = law::fader_db(position);
+                Ok(db.is_finite().then_some(db))
+            },
+            law::db_to_position,
+        ))
+    }
     fn send_level_position(&self, db: f32) -> anyhow::Result<f32> {
         law::db_to_position(db)
     }

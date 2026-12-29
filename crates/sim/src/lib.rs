@@ -1444,6 +1444,34 @@ impl SimDriver {
 }
 
 impl MixerDriver for SimDriver {
+    fn fader_law(&self) -> Option<openfader_core::FaderLaw> {
+        // Must stay equal to the app's design law in u4law.dart and
+        // fader_law.dart.
+        const SCALE: openfader_core::FaderScale = openfader_core::FaderScale::from_uniform(&[
+            -90., -50., -30., -20., -10., -5., 0., 5., 10.,
+        ]);
+        Some(openfader_core::FaderLaw::new(
+            -90.0,
+            |position| {
+                if position <= 0.003 {
+                    return Ok(None);
+                }
+                Ok(Some(SCALE.forward(position)))
+            },
+            |db| {
+                if !db.is_finite() {
+                    return Ok(if db.is_sign_negative() { 0.0 } else { 1.0 });
+                }
+                if db <= -90.0 {
+                    return Ok(0.0);
+                }
+                if db >= 10.0 {
+                    return Ok(1.0);
+                }
+                Ok(SCALE.inverse(db))
+            },
+        ))
+    }
     fn send_level_position(&self, db: f32) -> anyhow::Result<f32> {
         // The simulator uses the app's design scale (u4law.dart).
         const SCALE: openfader_core::FaderScale = openfader_core::FaderScale::from_uniform(&[

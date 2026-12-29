@@ -275,6 +275,10 @@ impl Engine {
             groups: self.groups_caps(&driver),
             files: self.files_caps(&driver),
             native_snapshots: self.native_caps(&driver),
+            fader_law: self.drv(&driver).fader_law().map(|law| crate::protocol::FaderLawCaps {
+                lowest_db: law.lowest_db(),
+                off_position: 0.0,
+            }),
         }
     }
 

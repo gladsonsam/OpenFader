@@ -925,6 +925,9 @@ pub trait DynDriver: Send + Sync {
     fn guarded_send_writes(&self) -> bool {
         false
     }
+    fn fader_law(&self) -> Option<openfader_core::FaderLaw> {
+        None
+    }
     fn send_level_position(&self, db: f32) -> anyhow::Result<f32>;
     fn canonical_send_field<'a>(&self, field: &'a str) -> std::borrow::Cow<'a, str> {
         std::borrow::Cow::Borrowed(field)
@@ -2138,6 +2141,7 @@ macro_rules! impl_dyn_driver {
             channel_processing_guard() -> bool;
 
             // ---- Sends and mixes ----
+            fader_law() -> Option<openfader_core::FaderLaw>;
             send_level_position(db: f32) -> anyhow::Result<f32>;
             destination_controls() -> Vec<openfader_core::destinations::DestinationControl>;
 

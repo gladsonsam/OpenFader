@@ -9,6 +9,19 @@ use openfader_transport::mackie::{MUTE_GROUP_COUNT, VALUE_TYPE_MUTE_GROUP, VALUE
 use tokio::sync::broadcast;
 
 impl MixerDriver for Dl32sDriver {
+    fn fader_law(&self) -> Option<openfader_core::FaderLaw> {
+        // Keep this curve equal to the app's dl32sLaw in fader_law.dart.
+        Some(openfader_core::FaderLaw::new(
+            -120.0,
+            |position| {
+                if position <= 0.0 {
+                    return Ok(None);
+                }
+                Ok(Some(addrs::DL32S_FADER_SCALE.forward(position)))
+            },
+            |db| Ok(addrs::DL32S_FADER_SCALE.inverse(db)),
+        ))
+    }
     fn send_level_position(&self, db: f32) -> anyhow::Result<f32> {
         Ok(addrs::DL32S_FADER_SCALE.inverse(db))
     }

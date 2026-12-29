@@ -536,6 +536,9 @@ impl MixerDriver for OfflineDesk {
     fn bus_count(&self) -> u8 {
         self.plan.bus_count()
     }
+    fn fader_law(&self) -> Option<openfader_core::FaderLaw> {
+        self.plan.fader_law()
+    }
     fn send_level_position(&self, db: f32) -> anyhow::Result<f32> {
         self.plan.send_level_position(db)
     }

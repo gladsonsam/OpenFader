@@ -14,6 +14,11 @@ impl Engine {
         self.active.read().unwrap().clone()
     }
 
+    /// Verified fader position ↔ dB law of the active driver, or `None`.
+    pub fn fader_law(&self) -> Option<openfader_core::FaderLaw> {
+        self.active_drv().fader_law()
+    }
+
     /// Whether a write captured against `driver`/`generation` still targets
     /// the live, readable session.
     pub(super) fn session_live(&self, driver: &str, generation: u64) -> bool {

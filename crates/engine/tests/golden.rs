@@ -239,6 +239,7 @@ fn examples() -> Vec<(String, Value)> {
                     supported: false,
                     read_only: false,
                 },
+                fader_law: None,
             },
         ),
         (

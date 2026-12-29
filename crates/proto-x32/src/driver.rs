@@ -262,6 +262,16 @@ impl MixerDriver for X32Driver {
     ) -> anyhow::Result<openfader_core::console_controls::ConsoleControlResult> {
         self.console_write(request, check).await
     }
+    fn fader_law(&self) -> Option<openfader_core::FaderLaw> {
+        Some(openfader_core::FaderLaw::new(
+            -90.0,
+            |position| {
+                let db = crate::codec::fader_db(position)?;
+                Ok(db.is_finite().then_some(db))
+            },
+            crate::codec::db_to_fader,
+        ))
+    }
     fn send_level_position(&self, db: f32) -> anyhow::Result<f32> {
         use crate::codec;
         Ok(codec::level_to_wire_stepped(db)?.max(codec::db_to_fader(db)?))
