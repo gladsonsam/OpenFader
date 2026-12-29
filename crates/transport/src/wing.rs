@@ -1,6 +1,6 @@
 //! WING native metering transport (Remote Protocols 3.0.5-1, pp. 82–87).
 //! OSC is used for control; the native TCP connection owns only channel 3.
-use crate::read_only::Guard;
+use crate::{backoff::Backoff, read_only::Guard};
 use crate::session::keepalive_ticker;
 use std::{
     net::SocketAddr,
@@ -151,6 +151,21 @@ pub fn decode_meters(data: &[u8], report: u32, specs: &[WingMeterSpec]) -> Optio
     Some(out)
 }
 
+async fn connect_meter_connection(
+    peer: SocketAddr,
+    guard: &Guard,
+    requests: &[Vec<u8>],
+) -> anyhow::Result<TcpStream> {
+    let mut tcp =
+        tokio::time::timeout(Duration::from_secs(2), TcpStream::connect(peer)).await??;
+    tcp.set_nodelay(true)?;
+    for request in requests {
+        let asked = guard.ask_for_meters(&mut tcp, request);
+        tokio::time::timeout(Duration::from_secs(1), asked).await??;
+    }
+    Ok(tcp)
+}
+
 pub struct WingMeterSession {
     latest: Arc<Mutex<Option<WingMeterSample>>>,
     tx: broadcast::Sender<WingMeterSample>,
@@ -197,64 +212,71 @@ impl WingMeterSession {
             start = end;
         }
         anyhow::ensure!(!collections.is_empty(), "WING: empty meter collection");
-        let mut tcp =
-            tokio::time::timeout(Duration::from_secs(2), TcpStream::connect(peer)).await??;
-        tcp.set_nodelay(true)?;
         let mut requests = Vec::with_capacity(collections.len());
         for (id, range) in &collections {
-            let request = meter_request(port, *id, &specs[range.clone()])?;
-            let asked = guard.ask_for_meters(&mut tcp, &request);
-            tokio::time::timeout(Duration::from_secs(1), asked).await??;
-            requests.push(request);
+            requests.push(meter_request(port, *id, &specs[range.clone()])?);
         }
         let latest = Arc::new(Mutex::new(None));
         let (tx, _) = broadcast::channel(64);
         let cache = latest.clone();
         let sender = tx.clone();
         let task = tokio::spawn(async move {
-            let mut tick = keepalive_ticker(Duration::from_secs(2));
-            let mut control = [0u8; 1024];
-            let mut data = [0u8; 8192];
-            let mut combined = vec![WingLevel::default(); specs.len()];
-            let mut received = vec![None::<Instant>; collections.len()];
-            'stream: loop {
-                tokio::select! {
-                    _ = tick.tick() => {
-                        for request in &requests {
-                            let asked = guard.ask_for_meters(&mut tcp, request);
-                            if !matches!(tokio::time::timeout(Duration::from_secs(1), asked).await, Ok(Ok(()))) {
-                                break 'stream;
+            let mut backoff = Backoff::new(Duration::from_secs(1), Duration::from_secs(30));
+            loop {
+                let mut tcp = match connect_meter_connection(peer, &guard, &requests).await {
+                    Ok(tcp) => tcp,
+                    Err(_) => {
+                        *cache.lock().unwrap() = None;
+                        tokio::time::sleep(backoff.next_delay()).await;
+                        continue;
+                    }
+                };
+                let mut tick = keepalive_ticker(Duration::from_secs(2));
+                let mut control = [0u8; 1024];
+                let mut data = [0u8; 8192];
+                let mut combined = vec![WingLevel::default(); specs.len()];
+                let mut received = vec![None::<Instant>; collections.len()];
+                'stream: loop {
+                    tokio::select! {
+                        _ = tick.tick() => {
+                            for request in &requests {
+                                let asked = guard.ask_for_meters(&mut tcp, request);
+                                if !matches!(tokio::time::timeout(Duration::from_secs(1), asked).await, Ok(Ok(()))) {
+                                    break 'stream;
+                                }
                             }
                         }
-                    }
-                    result = tcp.read(&mut control) => {
-                        if !matches!(result, Ok(n) if n > 0) { break 'stream; }
-                    }
-                    packet = udp.recv_from(&mut data) => {
-                        let Ok((n, from)) = packet else { break 'stream };
-                        if from.ip() != peer.ip() { continue; }
-                        let Some((index, (_, range), levels)) = collections.iter().enumerate().find_map(|(i, collection)| {
-                            decode_meters(&data[..n], collection.0, &specs[collection.1.clone()]).map(|v| (i, collection, v))
-                        }) else { continue };
-                        let now = Instant::now();
-                        combined[range.clone()].copy_from_slice(&levels);
-                        received[index] = Some(now);
-                        // Partial and stale sets carry no proof of the missing
-                        // readings. Age the aggregate by its oldest component.
-                        let oldest = received.iter().try_fold(now, |oldest, at| {
-                            Some(oldest.min((*at)?))
-                        });
-                        let Some(oldest) = oldest.filter(|at| now.duration_since(*at) < Duration::from_secs(1)) else {
-                            *cache.lock().unwrap() = None;
-                            continue;
-                        };
-                        let sample = WingMeterSample { received: oldest, levels: combined.clone() };
-                        *cache.lock().unwrap() = Some(sample.clone());
-                        let _ = sender.send(sample);
+                        result = tcp.read(&mut control) => {
+                            if !matches!(result, Ok(n) if n > 0) { break 'stream; }
+                        }
+                        packet = udp.recv_from(&mut data) => {
+                            let Ok((n, from)) = packet else { break 'stream };
+                            if from.ip() != peer.ip() { continue; }
+                            let Some((index, (_, range), levels)) = collections.iter().enumerate().find_map(|(i, collection)| {
+                                decode_meters(&data[..n], collection.0, &specs[collection.1.clone()]).map(|v| (i, collection, v))
+                            }) else { continue };
+                            backoff.reset();
+                            let now = Instant::now();
+                            combined[range.clone()].copy_from_slice(&levels);
+                            received[index] = Some(now);
+                            // Partial and stale sets carry no proof of the missing
+                            // readings. Age the aggregate by its oldest component.
+                            let oldest = received.iter().try_fold(now, |oldest, at| {
+                                Some(oldest.min((*at)?))
+                            });
+                            let Some(oldest) = oldest.filter(|at| now.duration_since(*at) < Duration::from_secs(1)) else {
+                                *cache.lock().unwrap() = None;
+                                continue;
+                            };
+                            let sample = WingMeterSample { received: oldest, levels: combined.clone() };
+                            *cache.lock().unwrap() = Some(sample.clone());
+                            let _ = sender.send(sample);
+                        }
                     }
                 }
+                *cache.lock().unwrap() = None;
+                tokio::time::sleep(backoff.next_delay()).await;
             }
-            *cache.lock().unwrap() = None;
         });
         Ok(Self { latest, tx, task })
     }

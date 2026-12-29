@@ -11,6 +11,7 @@ use openfader_core::{
     AudioSpectrum, StripId, StripKind,
 };
 use openfader_transport::{
+    backoff::Backoff,
     wing::{WingBandSession, WING_BANDS},
     OscSession,
 };
@@ -85,6 +86,8 @@ struct Actor {
     loan: SharedLoan,
     newest: Newest,
     bands: Option<WingBandSession>,
+    band_backoff: Backoff,
+    band_retry_at: Instant,
     /// Nobody looks at the analyzer. Its source stays borrowed.
     resting: watch::Receiver<bool>,
     lease: Option<Lease>,
@@ -283,9 +286,19 @@ impl Actor {
     }
 
     async fn open_bands(&mut self) {
-        if self.bands.is_none() && !*self.resting.borrow() {
-            let connected = WingBandSession::connect(self.mixer, self.session.guard()).await;
-            self.bands = connected.ok();
+        if self.bands.is_none()
+            && !*self.resting.borrow()
+            && Instant::now() >= self.band_retry_at
+        {
+            match WingBandSession::connect(self.mixer, self.session.guard()).await {
+                Ok(bands) => {
+                    self.band_backoff.reset();
+                    self.bands = Some(bands);
+                }
+                Err(_) => {
+                    self.band_retry_at = Instant::now() + self.band_backoff.next_delay();
+                }
+            }
         }
     }
 
@@ -387,8 +400,12 @@ impl Actor {
                 Ok(()) = self.resting.changed() => self.look().await,
                 frame = next => match frame {
                     Some((at, bins_db)) => self.receive(at, bins_db),
-                    // The next look opens it again.
-                    None => self.bands = None,
+                    // The next look opens it again after the pause.
+                    None => {
+                        self.bands = None;
+                        self.band_retry_at = Instant::now() + self.band_backoff.next_delay();
+                        self.newest.clear();
+                    },
                 },
             }
         }
@@ -410,6 +427,8 @@ impl WingDriver {
                 loan: self.rta_loan.clone(),
                 newest,
                 bands: None,
+                band_backoff: Backoff::new(Duration::from_secs(1), Duration::from_secs(30)),
+                band_retry_at: now,
                 resting: self.rta_resting.subscribe(),
                 lease: None,
                 suspended: HashSet::new(),
