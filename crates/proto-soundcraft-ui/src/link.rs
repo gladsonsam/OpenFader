@@ -713,6 +713,7 @@ impl SoundcraftUiDriver {
     ) -> anyhow::Result<Arc<Traffic>> {
         let _guard = self.lifecycle.lock().await;
         *self.link.write().unwrap() = None;
+        *self.spectrum.lock().unwrap() = None;
         let live = Live::open(addr, access, self.hold.clone(), self.updates.clone())
             .await
             .with_context(|| format!("soundcraft-ui: cannot open {addr}"))?;
@@ -741,6 +742,7 @@ impl SoundcraftUiDriver {
     pub async fn disconnect_session(&self) -> anyhow::Result<()> {
         let _guard = self.lifecycle.lock().await;
         *self.link.write().unwrap() = None;
+        *self.spectrum.lock().unwrap() = None;
         Ok(())
     }
 

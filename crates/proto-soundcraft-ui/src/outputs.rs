@@ -347,7 +347,8 @@ impl Control {
         match self.shape {
             Shape::Range(min, max, ..) => (min..=max).contains(&value),
             Shape::Choices(labels) => {
-                value.fract() == 0.0 && value >= 0.0 && value < labels.len() as f32
+                let count = labels.len() as f32;
+                value.fract() == 0.0 && (0.0..count).contains(&value)
             }
         }
     }
@@ -376,7 +377,7 @@ impl Control {
         }
     }
 
-    fn writes(&self, value: f32, state: &State) -> anyhow::Result<Vec<(String, Value)>> {
+    fn writes(&self, value: f32) -> anyhow::Result<Vec<(String, Value)>> {
         ensure!(
             self.allowed(value),
             "soundcraft-ui: {value} out of range for {}",
@@ -402,7 +403,6 @@ impl Control {
             Shape::Choices(_) => ParamValue::Bool(value != 0.0),
         };
         let raw = self.codec.encode(&param)?;
-        let _ = state;
         Ok(self
             .keys
             .iter()
@@ -548,7 +548,7 @@ impl SoundcraftUiDriver {
                 control.is_shared(&state),
                 "Left and right of main differ on the mixer"
             );
-            control.writes(value, &state)?
+            control.writes(value)?
         };
         let pulse = control.kind == Kind::Pulse && value == 1.0;
         let mut last = None;

@@ -92,9 +92,9 @@ pub(crate) fn controls_for(live: &Live, state: &State) -> Vec<DestinationControl
     });
     let current = if text.is_empty() {
         Some(0.0)
-    } else if text == "m" {
+    } else if text.as_str() == "m" {
         Some(main_value)
-    } else if let Some(index) = text.strip_prefix("i.").and_then(|n| n.parse::<usize>().ok()) {
+    } else if let Some(index) = text.as_str().strip_prefix("i.").and_then(|n| n.parse::<usize>().ok()) {
         (index < usize::from(live.facts.inputs)).then_some(index as f32 + 1.0)
     } else {
         None
@@ -175,10 +175,10 @@ impl SoundcraftUiDriver {
         } else {
             let index = (value - 1.0).round();
             ensure!(
-                index >= 0.0 && index < f32::from(live.facts.inputs),
+                (0.0..f32::from(live.facts.inputs)).contains(&index),
                 "Analyzer source out of range"
             );
-            format!("i.{index}")
+            format!("i.{}", index as usize)
         };
         drop(state);
         if text != current_text(live)? {
@@ -257,9 +257,9 @@ impl SoundcraftUiDriver {
         let Some(Value::Text(text)) = state.get("var.rta") else {
             return Vec::new();
         };
-        let (strip, source) = if text == "m" {
+        let (strip, source) = if text.as_str() == "m" {
             (None, "Main".to_string())
-        } else if let Some(index) = text.strip_prefix("i.").and_then(|n| n.parse::<usize>().ok()) {
+        } else if let Some(index) = text.as_str().strip_prefix("i.").and_then(|n| n.parse::<usize>().ok()) {
             if index >= usize::from(live.facts.inputs) {
                 return Vec::new();
             }
