@@ -459,6 +459,7 @@ pub(super) fn meters_result(
                 .collect::<Vec<_>>()
         });
         let mut outputs = Vec::new();
+        let mut quiet_outputs = 0u64;
         for target in &output_targets {
             let skipped = filter
                 .as_ref()
@@ -467,11 +468,16 @@ pub(super) fn meters_result(
                 continue;
             }
             if let Some(stats) = sample.outputs.get(target) {
+                let peak = stats.peak_db().unwrap_or(FLOOR_DB);
+                if peak < FLOOR_DB && filter.is_none() {
+                    quiet_outputs += 1;
+                    continue;
+                }
                 let mut row = serde_json::Map::new();
                 row.insert("target".into(), json!(target));
                 row.insert(
                     "peak_db".into(),
-                    json!(round1(stats.peak_db().unwrap_or(FLOOR_DB))),
+                    json!(round1(peak)),
                 );
                 row.insert(
                     "average_db".into(),
@@ -494,6 +500,7 @@ pub(super) fn meters_result(
             }
         }
         out.insert("outputs".into(), json!(outputs));
+        out.insert("outputs_below_80_db".into(), json!(quiet_outputs));
     }
     Ok(Value::Object(out))
 }

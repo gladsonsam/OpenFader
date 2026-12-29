@@ -895,10 +895,14 @@ async fn execute_inner(
             .attach_to_command(Some("Local automation".into()))
             .await
     };
-    if needs_read && !sampling {
-        let _ = client
-            .send_json(r#"{"cmd":"hello","binary_meters":false,"quiet":true}"#)
-            .await;
+    // The full list of settings comes after the first hello.
+    if needs_read {
+        let hello = if sampling {
+            r#"{"cmd":"hello","binary_meters":false}"#
+        } else {
+            r#"{"cmd":"hello","binary_meters":false,"quiet":true}"#
+        };
+        let _ = client.send_json(hello).await;
     }
     let initial = drain(&mut client);
     let caps =
@@ -915,6 +919,13 @@ async fn execute_inner(
         return Ok(receipt(id, "completed", result, None));
     }
     if sampling {
+        // The diagnosis reports a missing connection itself.
+        anyhow::ensure!(
+            action == "diagnose"
+                || frame(&initial, "link")
+                    .is_some_and(|f| f["state"] == "connected" && f["offline"] != true),
+            "No connected mixer"
+        );
         let seconds = if action == "meters" {
             sample::sample_seconds(args)?
         } else {

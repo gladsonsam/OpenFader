@@ -151,6 +151,10 @@ fn mute_group_info(frames: &[Value], group: u8) -> (Option<bool>, Option<String>
     (muted, name)
 }
 
+fn group_label(group: u8) -> String {
+    format!("Mute group {}", u16::from(group) + 1)
+}
+
 fn routing_patch(frames: &[Value], strip: &StripInfo) -> Option<Option<String>> {
     let routing = frame(frames, "routing")?;
     let rows = routing["destinations"]
@@ -248,85 +252,89 @@ pub(super) fn diagnose(
         )),
     }
 
-    match group_mutes_row(initial, &strip) {
-        Some(row) => {
-            let mut names = Vec::new();
-            let mut unknown = false;
-            for group in row["groups"].as_array().into_iter().flatten() {
-                let Some(group) = group.as_u64().and_then(|value| u8::try_from(value).ok()) else {
-                    continue;
-                };
-                let (muted, name) = mute_group_info(initial, group);
-                let name = name.unwrap_or_else(|| format!("Mute group {}", group + 1));
-                match muted {
-                    Some(true) => names.push(name),
-                    Some(false) => {}
-                    None => unknown = true,
-                }
-            }
-            for dca in row["dcas"].as_array().into_iter().flatten() {
-                let Some(index) = dca.as_u64().and_then(|value| u16::try_from(value).ok()) else {
-                    continue;
-                };
-                let Some(dca_strip) = infos.iter().find(|row| row.ch == index) else {
-                    unknown = true;
-                    continue;
-                };
-                let dca_values = strip_values(initial, dca_strip);
-                match strip_muted(initial, dca_strip, &dca_values) {
-                    Some(true) => names.push(dca_strip.name.clone()),
-                    Some(false) => {}
-                    None => unknown = true,
-                }
-            }
-            if !names.is_empty() {
-                checks.push(check(
-                    "mute_groups",
-                    "problem",
-                    format!("muted by {}", names.join(", ")),
-                    Some(&strip.key),
-                ));
-            } else if unknown {
-                checks.push(check(
-                    "mute_groups",
-                    "unknown",
-                    "some mute-group or DCA mute states are unknown",
-                    Some(&strip.key),
-                ));
-            } else {
-                checks.push(check(
-                    "mute_groups",
-                    "ok",
-                    "no assigned mute group or DCA is muting this strip",
-                    Some(&strip.key),
-                ));
-            }
-        }
-        None => {
-            push_not_checked(
-                &mut not_checked,
+    // The rows name only groups and DCAs that are muting a strip now.
+    if let Some(row) = group_mutes_row(initial, &strip) {
+        let groups = row["groups"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_u64)
+            .filter_map(|group| u8::try_from(group).ok())
+            .map(|group| mute_group_info(initial, group).1.unwrap_or_else(|| group_label(group)));
+        let dcas = row["dcas"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_u64)
+            .filter_map(|ch| infos.iter().find(|row| u64::from(row.ch) == ch))
+            .map(|dca| dca.name.clone());
+        let names: Vec<String> = groups.chain(dcas).collect();
+        checks.push(check(
+            "mute_groups",
+            "problem",
+            format!("muted by {}", names.join(", ")),
+            Some(&strip.key),
+        ));
+    } else {
+        let count = caps["groups"]["mute_groups"].as_u64().unwrap_or(0);
+        let states: Vec<Option<bool>> = (0..count)
+            .filter_map(|group| u8::try_from(group).ok())
+            .map(|group| mute_group_info(initial, group).0)
+            .collect();
+        // Not every mixer reports which strips an active group holds.
+        if states.iter().all(|state| *state == Some(false)) {
+            checks.push(check(
                 "mute_groups",
-                "provider did not report mute-group or DCA membership",
-            );
+                "ok",
+                "no mute group is active",
+                Some(&strip.key),
+            ));
+        } else if states.contains(&None) {
             checks.push(check(
                 "mute_groups",
                 "unknown",
-                "mute-group and DCA membership was not reported",
+                "some mute-group states are unknown",
+                Some(&strip.key),
+            ));
+        } else if frame(initial, "group_mutes").is_some() {
+            checks.push(check(
+                "mute_groups",
+                "ok",
+                "no active mute group holds this strip",
+                Some(&strip.key),
+            ));
+        } else {
+            checks.push(check(
+                "mute_groups",
+                "unknown",
+                "a mute group is active, its strips were not reported",
                 Some(&strip.key),
             ));
         }
     }
 
-    let assigned_dcas: Vec<u16> = group_mutes_row(initial, &strip)
-        .and_then(|row| row["dcas"].as_array())
-        .map(|rows| {
-            rows.iter()
-                .filter_map(Value::as_u64)
-                .filter_map(|value| u16::try_from(value).ok())
-                .collect()
-        })
-        .unwrap_or_default();
-    if assigned_dcas.is_empty() {
+    let dcas: Vec<&StripInfo> = infos.iter().filter(|row| row.kind == "dca").collect();
+    let assigned = |index: usize| {
+        let field = format!("dca{}_assign", index + 1);
+        caps_param(caps, &field)
+            .filter(|def| def_applies(def, &strip))
+            .map(|_| values.get(&field).and_then(Value::as_bool))
+    };
+    let assigned_dcas: Vec<u16> = dcas
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| assigned(*index) == Some(Some(true)))
+        .map(|(_, dca)| dca.ch)
+        .collect();
+    let dca_unknown = (0..dcas.len()).any(|index| assigned(index) == Some(None));
+    if assigned_dcas.is_empty() && dca_unknown {
+        checks.push(check(
+            "dca_fader",
+            "unknown",
+            "DCA assignment of this strip is unknown",
+            Some(&strip.key),
+        ));
+    } else if assigned_dcas.is_empty() {
         checks.push(check(
             "dca_fader",
             "ok",
@@ -1076,7 +1084,7 @@ pub(super) fn check_mix(
                 continue;
             }
             let (_, name) = mute_group_info(initial, group);
-            let name = name.unwrap_or_else(|| format!("Mute group {}", group + 1));
+            let name = name.unwrap_or_else(|| group_label(group));
             findings.push(finding(
                 "warn",
                 "mute_group_active",
