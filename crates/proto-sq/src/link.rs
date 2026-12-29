@@ -3,11 +3,12 @@
 use crate::library::Library;
 use crate::midi::{self, Message};
 use crate::models::{self, ModelFacts};
+use crate::pad;
 use crate::numbers::Number;
 use crate::params::{self, Key, State};
 use crate::SqDriver;
 use anyhow::{anyhow, bail};
-use openfader_core::{MixerIdentity, MixerInfo, ParamUpdate};
+use openfader_core::{MixerIdentity, MixerInfo, ParamUpdate, StripId};
 use openfader_transport::discovery::DiscoveredDevice;
 use openfader_transport::read_only::{Access, Traffic};
 use std::collections::{HashSet, VecDeque};
@@ -280,6 +281,64 @@ impl Shared {
         self.ended.store(true, Ordering::Release);
         self.outbound.clear();
         let _ = self.stop.send(true);
+        self.set_app_health(false);
+    }
+
+    pub(crate) fn facts(&self) -> &'static ModelFacts {
+        self.facts
+    }
+
+    pub(crate) fn stopping(&self) -> bool {
+        self.ended.load(Ordering::Acquire) || *self.stop.borrow()
+    }
+
+    pub(crate) fn stop_receiver(&self) -> watch::Receiver<bool> {
+        self.stop.subscribe()
+    }
+
+    pub(crate) fn set_app_health(&self, healthy: bool) {
+        let changed = {
+            let mut state = self.store.lock().unwrap();
+            if state.app_healthy == healthy {
+                false
+            } else {
+                state.app_healthy = healthy;
+                state.revision = state.revision.wrapping_add(1);
+                true
+            }
+        };
+        if changed {
+            self.library.lock().unwrap().health_changed();
+        }
+    }
+
+    pub(crate) fn apply_app_values(
+        &self,
+        values: Vec<(StripId, &'static str, params::Value)>,
+    ) {
+        let found = {
+            let mut state = self.store.lock().unwrap();
+            let mut found = Vec::new();
+            for (strip, field, value) in values {
+                let key = Key {
+                    strip: strip.0,
+                    field,
+                };
+                found.extend(params::apply_logical(&mut state, self.facts, key, value));
+            }
+            found
+        };
+        if self.ready.load(Ordering::Acquire) {
+            params::announce(&self.updates, found, None);
+        }
+    }
+
+    pub(crate) fn notice_scene(&self, slot: u32) {
+        self.library.lock().unwrap().scene_noticed(slot);
+    }
+
+    pub(crate) fn set_scene_names(&self, names: Vec<String>) {
+        self.library.lock().unwrap().set_names(names);
     }
 }
 
@@ -292,6 +351,7 @@ pub(crate) struct Live {
     write_task: Option<JoinHandle<()>>,
     access: Access,
     hold: Arc<AtomicBool>,
+    pad: Option<pad::Pad>,
 }
 
 impl Drop for Live {
@@ -300,6 +360,9 @@ impl Drop for Live {
         self.read_task.abort();
         if let Some(task) = self.write_task.take() {
             task.abort();
+        }
+        if let Some(pad) = self.pad.take() {
+            pad.abort();
         }
     }
 }
@@ -362,7 +425,7 @@ impl Live {
         } else {
             facts.discovered_model().to_string()
         };
-        let live = Live {
+        let mut live = Live {
             facts,
             info: MixerInfo {
                 name,
@@ -376,6 +439,7 @@ impl Live {
             write_task: Some(write_task),
             access,
             hold,
+            pad: None,
         };
         if !drained {
             tokio::time::sleep(STARTUP_DRAIN).await;
@@ -393,6 +457,9 @@ impl Live {
         live.shared.ready.store(true, Ordering::Release);
         live.shared.questions.lock().unwrap().start_background();
         live.shared.wake.notify_one();
+        if facts.has_app {
+            live.pad = Some(pad::Pad::spawn(live.shared.clone(), live.addr.clone()));
+        }
         Ok(live)
     }
 
@@ -402,14 +469,16 @@ impl Live {
             if self.shared.ended.load(Ordering::Acquire) {
                 bail!("sq: connection closed before the mixer state arrived");
             }
-            let questions = self.shared.questions.lock().unwrap();
-            if questions.start_failed() {
+            let (failed, done) = {
+                let questions = self.shared.questions.lock().unwrap();
+                (questions.start_failed(), questions.is_ready_done())
+            };
+            if failed {
                 bail!("sq: the mixer did not answer the start questions");
             }
-            if questions.is_ready_done() {
+            if done {
                 return Ok(());
             }
-            drop(questions);
             if Instant::now() >= deadline {
                 bail!(
                     "sq: initial state incomplete after {} s",
@@ -464,11 +533,15 @@ impl Live {
     }
 
     pub(crate) fn set_app_health(&self, healthy: bool) {
-        let mut state = self.state();
-        if state.app_healthy != healthy {
-            state.app_healthy = healthy;
-            state.revision = state.revision.wrapping_add(1);
-        }
+        self.shared.set_app_health(healthy);
+    }
+
+    pub(crate) fn pad_send(&self, bytes: Vec<u8>) -> anyhow::Result<()> {
+        let pad = self
+            .pad
+            .as_ref()
+            .ok_or_else(|| anyhow!("sq: the app connection is not available"))?;
+        pad.send(bytes)
     }
 
     pub(crate) fn catalogue_revision(&self) -> u64 {
@@ -485,6 +558,9 @@ impl Live {
     pub(crate) async fn close(mut self) {
         self.shared.end();
         self.read_task.abort();
+        if let Some(pad) = self.pad.take() {
+            pad.abort();
+        }
         if let Some(task) = self.write_task.take() {
             let _ = tokio::time::timeout(SEND_LIMIT, task).await;
         }
@@ -726,10 +802,8 @@ async fn detect_family(
                         match controller {
                             0x63 => msb = value & 0x7F,
                             0x62 => lsb = value & 0x7F,
-                            0x26 => {
-                                if SQ_PROBES.contains(&(msb, lsb)) {
-                                    return Ok(models::ModelFamily::Sq);
-                                }
+                            0x26 if SQ_PROBES.contains(&(msb, lsb)) => {
+                                return Ok(models::ModelFamily::Sq);
                             }
                             _ => {}
                         }

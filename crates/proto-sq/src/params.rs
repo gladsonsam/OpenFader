@@ -6,6 +6,7 @@
 use crate::law::{self, LawProof, WireLaw};
 use crate::link::{Live, WriteKey};
 use crate::midi;
+use crate::pad;
 use crate::models::{self, ModelFacts};
 use crate::numbers::{
     self, Field as NumberField, Mute as NumberMute, Number, Output as NumberOutput, Sink, Source,
@@ -53,7 +54,33 @@ pub enum MidiField {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wire {
     Midi(MidiField),
-    App,
+    App(AppField),
+}
+
+/// A field of the app side's state block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AppField {
+    Name,
+    Gain,
+    Phantom,
+    Trim,
+    HpfOn,
+    HpfFreq,
+    GateOn,
+    GateThr,
+    CompOn,
+    CompRatio,
+    EqOn,
+    Eq1Gain,
+    Eq1Freq,
+    Eq2Gain,
+    Eq2Freq,
+    Eq3Gain,
+    Eq3Freq,
+    Eq4Gain,
+    Eq4Freq,
+    DelayOn,
+    DelayMs,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,6 +93,12 @@ pub enum Codec {
     Switch,
     /// Pan in the app range -100..100, stored as -1..1.
     Pan,
+    /// A fixed dB value.
+    Db,
+    /// A plain number in engineering units.
+    Number,
+    /// Text.
+    Text,
 }
 
 pub struct Row {
@@ -184,8 +217,173 @@ static BASICS: &[Row] = &[
     ),
 ];
 
+const APP_FAMILIES: &[Family] = &[Family::Ch, Family::FxRet, Family::Bus, Family::Main];
+const CH_FAMILIES: &[Family] = &[Family::Ch];
+
+static APP_ROWS: &[Row] = &[
+    row(
+        "name",
+        Wire::App(AppField::Name),
+        Codec::Text,
+        APP_FAMILIES,
+    )
+    .way(Way::App)
+    .models(models::SQ_MODELS),
+    row("gain", Wire::App(AppField::Gain), Codec::Db, CH_FAMILIES)
+        .way(Way::App)
+        .models(models::SQ_MODELS),
+    row(
+        "phantom",
+        Wire::App(AppField::Phantom),
+        Codec::Switch,
+        CH_FAMILIES,
+    )
+    .way(Way::App)
+    .models(models::SQ_MODELS),
+    row("trim", Wire::App(AppField::Trim), Codec::Db, CH_FAMILIES)
+        .way(Way::App)
+        .models(models::SQ_MODELS),
+    row(
+        "hpf_on",
+        Wire::App(AppField::HpfOn),
+        Codec::Switch,
+        CH_FAMILIES,
+    )
+    .way(Way::App)
+    .models(models::SQ_MODELS),
+    row(
+        "hpf_freq",
+        Wire::App(AppField::HpfFreq),
+        Codec::Number,
+        CH_FAMILIES,
+    )
+    .way(Way::App)
+    .models(models::SQ_MODELS),
+    row(
+        "gate_on",
+        Wire::App(AppField::GateOn),
+        Codec::Switch,
+        CH_FAMILIES,
+    )
+    .way(Way::App)
+    .models(models::SQ_MODELS),
+    row(
+        "gate_thr",
+        Wire::App(AppField::GateThr),
+        Codec::Db,
+        CH_FAMILIES,
+    )
+    .way(Way::App)
+    .models(models::SQ_MODELS),
+    row(
+        "comp_on",
+        Wire::App(AppField::CompOn),
+        Codec::Switch,
+        APP_FAMILIES,
+    )
+    .way(Way::App)
+    .models(models::SQ_MODELS),
+    row(
+        "comp_ratio",
+        Wire::App(AppField::CompRatio),
+        Codec::Number,
+        APP_FAMILIES,
+    )
+    .way(Way::App)
+    .models(models::SQ_MODELS),
+    row(
+        "eq_on",
+        Wire::App(AppField::EqOn),
+        Codec::Switch,
+        APP_FAMILIES,
+    )
+    .way(Way::App)
+    .models(models::SQ_MODELS),
+    row(
+        "eq1_gain",
+        Wire::App(AppField::Eq1Gain),
+        Codec::Db,
+        APP_FAMILIES,
+    )
+    .way(Way::App)
+    .models(models::SQ_MODELS),
+    row(
+        "eq1_freq",
+        Wire::App(AppField::Eq1Freq),
+        Codec::Number,
+        APP_FAMILIES,
+    )
+    .way(Way::App)
+    .models(models::SQ_MODELS),
+    row(
+        "eq2_gain",
+        Wire::App(AppField::Eq2Gain),
+        Codec::Db,
+        APP_FAMILIES,
+    )
+    .way(Way::App)
+    .models(models::SQ_MODELS),
+    row(
+        "eq2_freq",
+        Wire::App(AppField::Eq2Freq),
+        Codec::Number,
+        APP_FAMILIES,
+    )
+    .way(Way::App)
+    .models(models::SQ_MODELS),
+    row(
+        "eq3_gain",
+        Wire::App(AppField::Eq3Gain),
+        Codec::Db,
+        APP_FAMILIES,
+    )
+    .way(Way::App)
+    .models(models::SQ_MODELS),
+    row(
+        "eq3_freq",
+        Wire::App(AppField::Eq3Freq),
+        Codec::Number,
+        APP_FAMILIES,
+    )
+    .way(Way::App)
+    .models(models::SQ_MODELS),
+    row(
+        "eq4_gain",
+        Wire::App(AppField::Eq4Gain),
+        Codec::Db,
+        APP_FAMILIES,
+    )
+    .way(Way::App)
+    .models(models::SQ_MODELS),
+    row(
+        "eq4_freq",
+        Wire::App(AppField::Eq4Freq),
+        Codec::Number,
+        APP_FAMILIES,
+    )
+    .way(Way::App)
+    .models(models::SQ_MODELS),
+    row(
+        "delay_on",
+        Wire::App(AppField::DelayOn),
+        Codec::Switch,
+        CH_FAMILIES,
+    )
+    .way(Way::App)
+    .models(models::SQ_MODELS),
+    row(
+        "delay_ms",
+        Wire::App(AppField::DelayMs),
+        Codec::Number,
+        CH_FAMILIES,
+    )
+    .way(Way::App)
+    .models(models::SQ_MODELS),
+];
+
 static PARTS: &[&[Row]] = &[
     BASICS,
+    APP_ROWS,
     crate::groups::ROWS,
     crate::sends::ROWS,
     crate::sends::PAN_ROWS,
@@ -210,6 +408,9 @@ pub(crate) fn lookup(
         .ok_or_else(|| anyhow!("sq: strip {} does not exist on this model", strip.0))?;
     let row = row_for(id, family, facts)
         .ok_or_else(|| anyhow!("sq: {id} is not available on this strip"))?;
+    if row.way == Way::App && pad::handles(family, index).is_none() {
+        bail!("sq: {id} is not available on this strip");
+    }
     Ok((row, family, index))
 }
 
@@ -226,6 +427,8 @@ pub enum Value {
     Switch(bool),
     /// Pan or balance in -1..1.
     Pan(f32),
+    /// A number in engineering units that is not a level.
+    Number(f32),
     Text(String),
 }
 
@@ -269,6 +472,9 @@ fn build_table(facts: &ModelFacts) -> Table {
             };
             for row in rows() {
                 if !row.applies(family, facts) {
+                    continue;
+                }
+                if row.way == Way::App && pad::handles(family, index).is_none() {
                     continue;
                 }
                 let key = Key {
@@ -555,6 +761,18 @@ fn value_from_param(codec: Codec, value: &ParamValue) -> anyhow::Result<Value> {
             let pan = float_in(value, -100.0, 100.0)?;
             Ok(Value::Pan(pan / 100.0))
         }
+        Codec::Db => match value {
+            ParamValue::Float(number) if number.is_finite() => Ok(Value::Db(*number)),
+            _ => bail!("sq: expected a finite number"),
+        },
+        Codec::Number => match value {
+            ParamValue::Float(number) if number.is_finite() => Ok(Value::Number(*number)),
+            _ => bail!("sq: expected a finite number"),
+        },
+        Codec::Text => match value {
+            ParamValue::Text(text) => Ok(Value::Text(text.clone())),
+            _ => bail!("sq: expected text"),
+        },
     }
 }
 
@@ -573,6 +791,9 @@ fn value_to_param(codec: Codec, value: &Value) -> anyhow::Result<ParamValue> {
         }
         (Codec::Switch, Value::Switch(on)) => Ok(ParamValue::Bool(*on)),
         (Codec::Pan, Value::Pan(pan)) => Ok(ParamValue::Float(pan * 100.0)),
+        (Codec::Db, Value::Db(db)) => Ok(ParamValue::Float(*db)),
+        (Codec::Number, Value::Number(number)) => Ok(ParamValue::Float(*number)),
+        (Codec::Text, Value::Text(text)) => Ok(ParamValue::Text(text.clone())),
         _ => bail!("sq: value does not match its parameter"),
     }
 }
@@ -671,8 +892,10 @@ pub(crate) fn apply_nrpn(
     let Some(binding) = table.by_number.get(&number).copied() else {
         return Vec::new();
     };
+    let app_serves = strips::resolve(StripId(binding.key.strip), facts)
+        .is_some_and(|(family, index)| pad::handles(family, index).is_some());
     if binding.row.way == Way::App
-        || (binding.row.way == Way::Both && state.app_healthy)
+        || (binding.row.way == Way::Both && state.app_healthy && app_serves)
     {
         return Vec::new();
     }
@@ -719,6 +942,29 @@ pub(crate) fn apply_nrpn(
         ));
     }
     out
+}
+
+pub(crate) fn apply_logical(
+    state: &mut State,
+    facts: &ModelFacts,
+    key: Key,
+    value: Value,
+) -> Vec<Update> {
+    let table = table(facts);
+    let Some(&row) = table.by_key.get(&key) else {
+        return Vec::new();
+    };
+    state.failed.remove(&key);
+    let changed = state.values.get(&key) != Some(&value);
+    if changed && (state.values.contains_key(&key) || state.values.len() < MAX_VALUES) {
+        state.values.insert(key, value.clone());
+        if matches!(row.codec, Codec::Fader | Codec::Level) {
+            state.raw.remove(&key);
+        }
+        updates_for_key(facts, key, row, &value)
+    } else {
+        Vec::new()
+    }
 }
 
 pub(crate) fn mark_failed(state: &mut State, facts: &ModelFacts, failed: &[Number]) {
@@ -776,21 +1022,49 @@ pub(crate) fn write_row(
     let facts = live.facts;
     let (family, index) = strips::resolve(strip, facts)
         .ok_or_else(|| anyhow!("sq: strip {} does not exist on this model", strip.0))?;
+    if read_only(row.id) {
+        bail!("sq: {} is read-only", row.id);
+    }
+    let logical = value_from_param(row.codec, &value)?;
     let (app_healthy, current_law) = {
         let state = live.state();
         (state.app_healthy, state.proof.current())
     };
+    let b3 = pad::handles(family, index);
+    let use_app = match row.way {
+        Way::App => true,
+        Way::Both => app_healthy && b3.is_some(),
+        Way::Midi => false,
+    };
+    if use_app {
+        if row.way == Way::App && !app_healthy {
+            bail!("sq: {} needs the app connection", row.id);
+        }
+        let b3 = b3.ok_or_else(|| anyhow!("sq: {} is not available on the app connection", row.id))?;
+        let bytes = pad::set_frame(row.id, b3, &logical)?;
+        live.admit_write()?;
+        live.pad_send(bytes)?;
+        let key = Key {
+            strip: strip.0,
+            field: row.id,
+        };
+        let found = {
+            let mut state = live.state();
+            state.failed.remove(&key);
+            state.raw.remove(&key);
+            state.values.insert(key, logical.clone());
+            updates_for_key(facts, key, row, &logical)
+        };
+        announce(updates, found, written);
+        return Ok(());
+    }
     if row.way == Way::App {
         bail!("sq: {} needs the app connection", row.id);
-    }
-    if row.way == Way::Both && app_healthy {
-        bail!("sq: the app connection is not available");
     }
     let target = row_target(facts, row, family, index)
         .ok_or_else(|| anyhow!("sq: {} is not available on this strip", row.id))?;
     let number = numbers::target_number_for(facts.family, target)
         .ok_or_else(|| anyhow!("sq: {} has no mixer number", row.id))?;
-    let logical = value_from_param(row.codec, &value)?;
     let (vc, vf) = wire_value(row.codec, &logical, current_law)?;
     live.admit_write()?;
     let key = Key {
@@ -920,7 +1194,7 @@ fn derived(facts: &ModelFacts) -> &'static Derived {
 
 pub fn capabilities(facts: &ModelFacts, app_healthy: bool) -> &'static [&'static str] {
     let derived = derived(facts);
-    if app_healthy {
+    if app_healthy && facts.has_app {
         derived.ids_all
     } else {
         derived.ids_midi
@@ -931,8 +1205,39 @@ pub fn param_defs(_facts: &ModelFacts) -> &'static [ParamDef] {
     crate::sends::DEFS
 }
 
+const RANGES: [(&str, f32, f32); 4] = [
+    ("gain", 0.0, 60.0),
+    ("trim", -24.0, 24.0),
+    ("hpf_freq", 20.0, 2000.0),
+    ("delay_ms", 0.0, 341.0),
+];
+
 pub fn range_overrides(_facts: &ModelFacts) -> &'static [(&'static str, f32, f32)] {
-    &[]
+    &RANGES
+}
+
+/// App-only values that are reported but not written.
+pub fn read_only(param: &str) -> bool {
+    matches!(
+        param,
+        "name"
+            | "trim"
+            | "gate_on"
+            | "gate_thr"
+            | "comp_on"
+            | "comp_ratio"
+            | "eq_on"
+            | "eq1_gain"
+            | "eq1_freq"
+            | "eq2_gain"
+            | "eq2_freq"
+            | "eq3_gain"
+            | "eq3_freq"
+            | "eq4_gain"
+            | "eq4_freq"
+            | "delay_on"
+            | "delay_ms"
+    )
 }
 
 pub fn kind_ranges(_facts: &ModelFacts) -> &'static [ParamKindRange] {
@@ -981,10 +1286,13 @@ pub(crate) fn applicable_strips(
     (0..strips::strip_count(facts))
         .filter_map(|index| {
             let strip = StripId(index as u16);
-            let (family, _) = strips::resolve(strip, facts)?;
+            let (family, offset) = strips::resolve(strip, facts)?;
             let row = row_for(param, family, facts)?;
+            if row.way == Way::App && pad::handles(family, offset).is_none() {
+                return None;
+            }
             if let Some(state) = state {
-                if row.way == Way::App && !state.app_healthy {
+                if row.way == Way::App && (!state.app_healthy || !facts.has_app) {
                     return None;
                 }
                 let key = Key {

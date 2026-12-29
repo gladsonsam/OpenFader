@@ -73,6 +73,9 @@ impl_dyn_driver!(openfader_proto_sq::SqDriver {
         openfader_proto_sq::strips::place(family.key, offset, self.model_facts())
     }
     fn catalogue_revision(&self) -> u64 { self.state_revision() }
+    fn param_read_only(&self, param: &str) -> bool {
+        openfader_proto_sq::params::read_only(param)
+    }
 
     // ---- Sends ----
     fn send_destination(&self, slot: u16) -> Option<SendDestination> {

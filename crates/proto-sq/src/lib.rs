@@ -1,10 +1,11 @@
-//! Allen & Heath SQ mixer driver. MIDI over TCP, with an app side to come.
+//! Allen & Heath SQ mixer driver. MIDI and app connections over TCP.
 pub mod groups;
 pub mod law;
 pub mod library;
 pub mod midi;
 pub mod models;
 pub mod numbers;
+mod pad;
 pub mod params;
 pub mod sends;
 pub mod solo;

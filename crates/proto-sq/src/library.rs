@@ -23,6 +23,7 @@ pub(crate) struct Library {
     pub current: Option<u32>,
     pub loaded: u64,
     pub revision: u64,
+    names: Vec<String>,
 }
 
 impl Library {
@@ -32,12 +33,22 @@ impl Library {
             current: None,
             loaded: 0,
             revision: 0,
+            names: Vec::new(),
         }
     }
 
     pub(crate) fn scene_noticed(&mut self, slot: u32) {
         self.current = Some(slot);
         self.loaded += 1;
+        self.revision += 1;
+    }
+
+    pub(crate) fn set_names(&mut self, names: Vec<String>) {
+        self.names = names;
+        self.revision += 1;
+    }
+
+    pub(crate) fn health_changed(&mut self) {
         self.revision += 1;
     }
 }
@@ -51,10 +62,12 @@ struct View {
     current: Option<u32>,
     loaded: u64,
     capacity: u32,
+    names: Option<Vec<String>>,
 }
 
 impl View {
     fn of(live: &Live) -> Self {
+        let app_healthy = live.app_healthy();
         let library = live.library().lock().unwrap();
         Self {
             connected: true,
@@ -63,16 +76,32 @@ impl View {
             current: library.current,
             loaded: library.loaded,
             capacity: SCENES,
+            names: (app_healthy && library.names.len() == SCENES as usize)
+                .then(|| library.names.clone()),
         }
     }
 
     fn json(&self) -> Value {
         let slots: Vec<_> = if self.connected {
             (1..=SCENES)
-                .map(|slot| json!({"slot": slot, "name": scene_name(slot)}))
+                .map(|slot| {
+                    let name = self
+                        .names
+                        .as_ref()
+                        .and_then(|names| names.get((slot - 1) as usize))
+                        .filter(|name| !name.is_empty())
+                        .cloned()
+                        .unwrap_or_else(|| scene_name(slot));
+                    json!({"slot": slot, "name": name})
+                })
                 .collect()
         } else {
             Vec::new()
+        };
+        let limitations = if self.names.is_some() {
+            "Recall only. Scene names come from the mixer."
+        } else {
+            "Recall only. The mixer does not send scene names."
         };
         json!({
             "authority": "mixer",
@@ -86,7 +115,7 @@ impl View {
             "read_only_refresh": true,
             "slots": slots,
             "current": self.current,
-            "limitations": "Recall only. The mixer does not send scene names.",
+            "limitations": limitations,
         })
     }
 }
