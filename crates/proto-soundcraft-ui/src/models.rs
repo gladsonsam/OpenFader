@@ -8,6 +8,12 @@ pub const UI12: u8 = 1;
 pub const UI16: u8 = 2;
 pub const UI24: u8 = 4;
 pub const ALL_MODELS: u8 = UI12 | UI16 | UI24;
+/// Models with a fixed input per channel and the shorter setting lists.
+pub const SMALL: u8 = UI12 | UI16;
+/// Models with a patchable input per channel and every setting.
+pub const LARGE: u8 = UI24;
+/// Models with six aux mixes or more.
+pub const SIX_AUXES: u8 = UI16 | UI24;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Model {

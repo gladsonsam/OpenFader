@@ -1,5 +1,5 @@
 //! Input equaliser, filters and de-esser.
-use crate::models::UI24;
+use crate::models::LARGE;
 use crate::params::{row, Codec, ParamDef, Row};
 use crate::strips::Family;
 use openfader_core::params::{ParamDefault, ParamKind, ParamScope, SCOPES_INPUT};
@@ -90,7 +90,7 @@ pub static ROWS: &[Row] = &[
         EQ,
     )
     .range(20.0, 1000.0),
-    row("hpf_slope", "eq.hpf.slope", Codec::Step { max: 2 }, EQ).models(UI24),
+    row("hpf_slope", "eq.hpf.slope", Codec::Step { max: 2 }, EQ).models(LARGE),
     // 22050 Hz is off.
     row(
         LPF_FREQ,
@@ -101,7 +101,7 @@ pub static ROWS: &[Row] = &[
         },
         INPUTS,
     )
-    .models(UI24)
+    .models(LARGE)
     .def(number(
         LPF_FREQ,
         "low-pass",
@@ -110,7 +110,7 @@ pub static ROWS: &[Row] = &[
         22050.0,
     )),
     row(LPF_SLOPE, "eq.lpf.slope", Codec::Step { max: 2 }, INPUTS)
-        .models(UI24)
+        .models(LARGE)
         .def(ParamDef {
             kind: ParamKind::Enum,
             ..number(LPF_SLOPE, "low-pass slope", (0.0, 2.0), "", 0.0)

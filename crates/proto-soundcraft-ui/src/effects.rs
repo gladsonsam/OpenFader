@@ -1,6 +1,6 @@
 //! The effect slots `f.0` to `f.3`: type, settings, tempo and bypass.
 use crate::link::Live;
-use crate::models::{ModelFacts, ALL_MODELS, UI12, UI16, UI24};
+use crate::models::{ModelFacts, ALL_MODELS, LARGE, SMALL};
 use crate::wire::Value;
 use crate::SoundcraftUiDriver;
 use anyhow::{anyhow, ensure};
@@ -109,7 +109,7 @@ const fn room(min: f32, max: f32) -> [Setting; 7] {
             Wire::Par(5),
         ),
         Setting {
-            models: UI24,
+            models: LARGE,
             ..number(
                 "Pre-delay",
                 Some("PRE-DLY"),
@@ -228,7 +228,7 @@ pub static EFFECTS: [Effect; 4] = [
 
 impl Effect {
     pub fn slots(&self, facts: &ModelFacts) -> &'static [u8] {
-        if facts.model.bit() & (UI12 | UI16) != 0 {
+        if facts.model.bit() & SMALL != 0 {
             self.slots.0
         } else {
             self.slots.1

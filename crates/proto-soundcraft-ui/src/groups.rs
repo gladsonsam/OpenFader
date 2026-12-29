@@ -1,6 +1,6 @@
 //! Mute groups, subgroups and VCAs.
 use crate::link::Live;
-use crate::models::{ModelFacts, UI24};
+use crate::models::{ModelFacts, LARGE};
 use crate::params::{row, Codec, ParamDef, Row};
 use crate::strips::{self, Family};
 use crate::wire::Value;
@@ -26,7 +26,7 @@ const ALL: u32 = 1 << 23;
 const ALL_EFFECTS: u32 = 1 << 22;
 
 const fn vca(id: &'static str, number: u8) -> Row {
-    row(id, "vca", Codec::Member { number }, TO_VCA).models(UI24)
+    row(id, "vca", Codec::Member { number }, TO_VCA).models(LARGE)
 }
 
 const fn own_vca(id: &'static str, label: &'static str, number: u8) -> Row {
@@ -62,8 +62,8 @@ pub static ROWS: &[Row] = &[
     subgroup("_sg2", 1),
     subgroup("_sg3", 2),
     subgroup("_sg4", 3),
-    subgroup("_sg5", 4).models(UI24),
-    subgroup("_sg6", 5).models(UI24),
+    subgroup("_sg5", 4).models(LARGE),
+    subgroup("_sg6", 5).models(LARGE),
     vca("dca1_assign", 0),
     vca("dca2_assign", 1),
     vca("dca3_assign", 2),

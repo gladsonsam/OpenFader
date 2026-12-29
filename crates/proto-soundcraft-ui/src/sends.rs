@@ -1,5 +1,5 @@
 //! Sends to the aux buses and the effects.
-use crate::models::{ALL_MODELS, UI16, UI24};
+use crate::models::{ALL_MODELS, LARGE, SIX_AUXES};
 use crate::params::{row, Codec, Row, PAN};
 use crate::stereo::Reach;
 use crate::strips::Family;
@@ -83,8 +83,8 @@ macro_rules! auxes {
     ($make:ident ! ($($first:tt)*)) => {
         $make! { $($first)*
             1 0 ALL_MODELS; 2 1 ALL_MODELS; 3 2 ALL_MODELS; 4 3 ALL_MODELS;
-            5 4 UI16 | UI24; 6 5 UI16 | UI24;
-            7 6 UI24; 8 7 UI24; 9 8 UI24; 10 9 UI24;
+            5 4 SIX_AUXES; 6 5 SIX_AUXES;
+            7 6 LARGE; 8 7 LARGE; 9 8 LARGE; 10 9 LARGE;
         }
     };
 }
@@ -92,7 +92,7 @@ macro_rules! auxes {
 pub static AUX: &[Row] = auxes!(sends!("aux.", TO_AUX, ALL_MODELS,));
 pub static AUX_PAN: &[Row] = auxes!(pans!());
 // The small models do not report where a send to an effect is taken.
-pub static EFFECTS: &[Row] = sends! { "fx.", TO_EFFECTS, UI24,
+pub static EFFECTS: &[Row] = sends! { "fx.", TO_EFFECTS, LARGE,
     11 0 ALL_MODELS; 12 1 ALL_MODELS; 13 2 ALL_MODELS; 14 3 ALL_MODELS;
 };
 

@@ -1,6 +1,6 @@
 //! DCA, mute group and subgroup assignments and mute group masters.
 
-use crate::models::{ModelFacts, QU24, QU32, QUPAC, QUSB};
+use crate::models::{ModelFacts, LARGE};
 use crate::params::{self, row, Codec, Row, Vx, Wire};
 use crate::strips::{self, Family};
 use crate::QuDriver;
@@ -17,7 +17,6 @@ const ASSIGN_FAMILIES: &[Family] = &[
     Family::Main,
 ];
 const TO_GROUP: &[Family] = &[Family::Ch, Family::St, Family::FxRet];
-const GROUP_MODELS: u8 = QU24 | QU32 | QUPAC | QUSB;
 
 const fn dca(id: &'static str, group: u8) -> Row {
     row(
@@ -54,7 +53,7 @@ const fn subgroup(id: &'static str, group: u8) -> Row {
         Codec::Switch,
         TO_GROUP,
     )
-    .models(GROUP_MODELS)
+    .models(LARGE)
     .internal()
 }
 

@@ -1,5 +1,5 @@
 //! Gate and compressor.
-use crate::models::UI24;
+use crate::models::LARGE;
 use crate::params::{row, Codec, ParamDef, Row};
 use crate::strips::Family;
 use openfader_core::params::{ParamDefault, ParamKind, ParamScope, SCOPES_DYN};
@@ -29,7 +29,7 @@ pub static ROWS: &[Row] = &[
     row("gate_thr", "gate.thresh", THRESHOLD, DYNAMICS).range(-90.0, 6.0),
     row("gate_on", "gate.bypass", Codec::InvertedSwitch, DYNAMICS)
         .companion("gate.enabled", true)
-        .models(UI24),
+        .models(LARGE),
     // The mixer stores the depth, from -60 to 0 dB.
     row(
         "gate_range",
@@ -40,11 +40,11 @@ pub static ROWS: &[Row] = &[
         },
         DYNAMICS,
     )
-    .models(UI24)
+    .models(LARGE)
     .range(0.0, 60.0),
-    time("gate_att", "gate.attack", 1.0, 400.0).models(UI24),
-    time("gate_hold", "gate.hold", 1.0, 2000.0).models(UI24),
-    time("gate_rel", "gate.release", 5.0, 2000.0).models(UI24),
+    time("gate_att", "gate.attack", 1.0, 400.0).models(LARGE),
+    time("gate_hold", "gate.hold", 1.0, 2000.0).models(LARGE),
+    time("gate_rel", "gate.release", 5.0, 2000.0).models(LARGE),
     row("comp_on", "dyn.bypass", Codec::InvertedSwitch, DYNAMICS),
     row("comp_thr", "dyn.threshold", THRESHOLD, DYNAMICS).range(-90.0, 6.0),
     // The highest ratio is a limiter.

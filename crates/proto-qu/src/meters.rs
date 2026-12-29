@@ -73,7 +73,7 @@ impl Block {
     }
 }
 
-const QU16_LAYOUT: &[Block] = &[
+const INPUTS_16: &[Block] = &[
     Block::MonoInputs {
         first: 0,
         count: 16,
@@ -88,7 +88,7 @@ const QU16_LAYOUT: &[Block] = &[
     Block::FxReturns { first: 0, count: 4 },
 ];
 
-const QU24_LAYOUT: &[Block] = &[
+const INPUTS_24: &[Block] = &[
     Block::MonoInputs {
         first: 0,
         count: 24,
@@ -104,7 +104,7 @@ const QU24_LAYOUT: &[Block] = &[
     Block::FxReturns { first: 0, count: 4 },
 ];
 
-const QU32_LAYOUT: &[Block] = &[
+const INPUTS_32: &[Block] = &[
     Block::MonoInputs {
         first: 0,
         count: 24,
@@ -126,9 +126,9 @@ const QU32_LAYOUT: &[Block] = &[
 
 fn layout(facts: &ModelFacts) -> &'static [Block] {
     match (facts.inputs, facts.groups, facts.matrices) {
-        (16, 0, 0) => QU16_LAYOUT,
-        (24, 2, 2) => QU24_LAYOUT,
-        (32, 4, 2) => QU32_LAYOUT,
+        (16, 0, 0) => INPUTS_16,
+        (24, 2, 2) => INPUTS_24,
+        (32, 4, 2) => INPUTS_32,
         _ => &[],
     }
 }

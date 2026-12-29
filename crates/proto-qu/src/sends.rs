@@ -1,6 +1,6 @@
 //! Sends to the mixes, the effects and the matrices.
 
-use crate::models::{ModelFacts, ALL_MODELS, QU24, QU32, QUPAC, QUSB};
+use crate::models::{ModelFacts, ALL_MODELS, LARGE};
 use crate::params::{row, Codec, Row, Vx, Wire};
 use crate::strips::Family;
 use crate::QuDriver;
@@ -11,9 +11,6 @@ const TO_SEND: &[Family] = &[Family::Ch, Family::St, Family::FxRet, Family::Grp]
 const TO_PAN: &[Family] = &[Family::Ch, Family::St, Family::FxRet];
 /// The matrices take the outputs, not the inputs.
 const TO_MATRIX: &[Family] = &[Family::Grp, Family::Bus, Family::Main];
-/// All but the smallest have four effects and two matrices.
-const LARGE: u8 = QU24 | QU32 | QUPAC | QUSB;
-
 const PRE: f32 = 3.0;
 const POST: f32 = 4.0;
 const TAP: Codec = Codec::Choice(&[(0, POST), (1, PRE)]);

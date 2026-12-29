@@ -292,7 +292,7 @@ const FaderLaw quLaw = FaderLaw(
   topDb: topDb,
 );
 
-// Yamaha TF / DM3: straight lines between the documented position and dB
+// Yamaha: straight lines between the documented position and dB
 // points. Position 0 is off; everything below 0.01 is -138 dB.
 const List<List<double>> _yamahaPoints = [
   [0.01, -138],
@@ -338,7 +338,7 @@ double _yamahaFromDb(double db) {
 
 const FaderLaw yamahaLaw = FaderLaw(
   id: 'yamaha',
-  label: 'Yamaha TF / DM3',
+  label: 'Yamaha',
   toDb: _yamahaToDb,
   fromDb: _yamahaFromDb,
   floorDb: -139,

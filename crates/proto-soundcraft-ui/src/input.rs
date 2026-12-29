@@ -1,5 +1,5 @@
 //! Preamp, polarity, delay and source of the inputs.
-use crate::models::{ModelFacts, UI12, UI16, UI24};
+use crate::models::{ModelFacts, LARGE, SMALL};
 use crate::params::{self, row, Codec, ParamDef, Row};
 use crate::stereo::{self, Reach};
 use crate::strips::{self, Family};
@@ -72,13 +72,13 @@ pub static ROWS: &[Row] = &[
     row("polarity", "invert", Codec::Switch, INPUTS).reach(Reach::Own),
     row("delay_ms", "delay", Codec::Delay { max: 250.0 }, INPUTS)
         .range(0.0, 250.0)
-        .models(UI24)
+        .models(LARGE)
         .reach(Reach::Own),
     row("source", "src", SOURCE, INPUTS)
-        .models(UI24)
+        .models(LARGE)
         .reach(Reach::Own),
-    gain(-6.0, 57.0).models(UI24),
-    gain(-40.0, 50.0).models(UI12 | UI16),
+    gain(-6.0, 57.0).models(LARGE),
+    gain(-40.0, 50.0).models(SMALL),
     row("phantom", "phantom", Codec::Switch, PREAMPS)
         .at_socket()
         .reach(Reach::Own),
