@@ -1,5 +1,6 @@
 //! Allen & Heath Qu mixer driver. MIDI over TCP.
 pub mod dynamics;
+pub mod effects;
 pub mod eq;
 pub mod groups;
 pub mod input;

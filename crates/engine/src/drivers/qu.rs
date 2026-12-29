@@ -173,6 +173,97 @@ impl_dyn_driver!(openfader_proto_qu::QuDriver {
     fn live_solo_bank(&self) -> bool { true }
     async fn clear_solo(&self) -> anyhow::Result<()> { self.clear_solos() }
 
+    // ---- FX ----
+    fn fx_flavor(&self) -> FxFlavor {
+        if openfader_proto_qu::QuDriver::fx_available(self) { FxFlavor::Numbered } else { FxFlavor::None }
+    }
+    fn fx_slot_count(&self) -> usize {
+        openfader_proto_qu::QuDriver::fx_slot_count(self)
+    }
+    fn fx_return_strips(&self, slot: u8) -> Vec<String> {
+        if openfader_proto_qu::QuDriver::fx_available(self) {
+            vec![openfader_core::strip_key("fxret", u16::from(slot))]
+        } else {
+            Vec::new()
+        }
+    }
+    fn fx_type_caps(&self) -> Vec<crate::protocol::FxTypeCaps> {
+        if !openfader_proto_qu::QuDriver::fx_available(self) {
+            return Vec::new();
+        }
+        openfader_proto_qu::effects::caps()
+            .into_iter()
+            .map(|effect| {
+                let params = effect
+                    .params
+                    .into_iter()
+                    .map(|param| {
+                        let count = param.choices.len();
+                        let choices = param
+                            .choices
+                            .into_iter()
+                            .enumerate()
+                            .map(|(index, label)| crate::protocol::FxChoiceCaps {
+                                value: if count > 1 { index as f32 / (count - 1) as f32 } else { 0.0 },
+                                label,
+                            })
+                            .collect();
+                        crate::protocol::FxParamCaps {
+                            bank: None,
+                            position: None,
+                            choices,
+                            id: param.id,
+                            label: param.label.to_string(),
+                            native_label: None,
+                            unit: param.unit,
+                            min: param.min,
+                            max: param.max,
+                            default: param.default,
+                            scale: param.scale.to_string(),
+                            whole: param.whole,
+                        }
+                    })
+                    .collect();
+                crate::protocol::FxTypeCaps {
+                    number: Some(effect.number),
+                    slots: Vec::new(),
+                    id: effect.id,
+                    label: effect.label,
+                    params,
+                    tap_target: None,
+                    switches: Vec::new(),
+                }
+            })
+            .collect()
+    }
+    fn fx_type_name(&self, index: u8) -> Option<&'static str> {
+        Some(openfader_proto_qu::effects::name(index))
+    }
+    fn fx_type_index_of(&self, name: &str) -> Option<u8> {
+        openfader_proto_qu::effects::index(name)
+    }
+    fn fx_type_name_for_slot(&self, _slot: u8, index: u8) -> Option<&'static str> {
+        Some(openfader_proto_qu::effects::name(index))
+    }
+    fn fx_type_index_for_slot(&self, _slot: u8, name: &str) -> Option<u8> {
+        openfader_proto_qu::effects::index(name)
+    }
+    fn fx_type_param_count(&self, index: u8) -> Option<usize> {
+        Some(openfader_proto_qu::effects::param_count(index))
+    }
+    fn fx_type_param_count_for_slot(&self, slot: u8, index: u8) -> Option<usize> {
+        Some(openfader_proto_qu::effects::param_count_for_slot(slot, index))
+    }
+    async fn fx_type_index(&self, slot: u8) -> Option<u8> {
+        openfader_proto_qu::QuDriver::fx_type_at(self, slot)
+    }
+    async fn get_fx_param_with_type(&self, slot: u8, param: u8, effect: Option<u8>) -> anyhow::Result<f32> {
+        openfader_proto_qu::QuDriver::fx_read_param(self, slot, param, effect)
+    }
+    async fn fx_set_param(&self, slot: u8, id: &str, value: f32) -> anyhow::Result<()> {
+        openfader_proto_qu::QuDriver::fx_write_param(self, slot, id, value).await
+    }
+
     // ---- Meters ----
     fn poll_taps(&self) -> Option<Vec<TapLevels>> {
         let taps = self.meter_taps()?.into_iter();

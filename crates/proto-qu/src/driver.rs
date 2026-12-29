@@ -142,6 +142,10 @@ impl MixerDriver for QuDriver {
         Some(self.output_levels())
     }
 
+    async fn get_fx_param(&self, slot: u8, param: u8) -> anyhow::Result<f32> {
+        self.fx_read_param(slot, param, None)
+    }
+
     fn poll_dynamics_meters(&self) -> Option<Vec<openfader_core::DynamicsMeterFrame>> {
         Some(self.compressor_levels())
     }
