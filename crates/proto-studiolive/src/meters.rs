@@ -266,12 +266,7 @@ fn reduction_for(packet: &Packet, family: Family, block: u8, index: usize) -> Op
     };
     let values = packet.section(group, block)?;
     if family == Family::Main {
-        let raw = values
-            .iter()
-            .take(2)
-            .copied()
-            .filter(|raw| *raw != u16::MAX)
-            .max()?;
+        let raw = values.iter().take(2).copied().min()?;
         return Some(reduction_db(raw));
     }
     values.get(index).map(|raw| reduction_db(*raw))
