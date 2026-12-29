@@ -63,7 +63,7 @@ impl MixerDriver for StudioLiveDriver {
     }
 
     fn capabilities(&self) -> &'static [&'static str] {
-        params::capabilities()
+        params::capabilities_for(&self.model_facts())
     }
 
     fn param_defs(&self) -> &'static [ParamDef] {

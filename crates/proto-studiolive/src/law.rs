@@ -2,6 +2,7 @@
 
 pub const FLOOR_DB: f32 = -84.0;
 pub const TOP_DB: f32 = 10.0;
+pub const SEND_FLOOR_DB: f32 = -90.0;
 pub const UNITY_POSITION: f32 = 0.733_590_8;
 
 /// Fader position in 0..1 to dB. Position 0 is off.
@@ -35,6 +36,28 @@ pub fn db_to_position(db: f32) -> anyhow::Result<f32> {
     } else {
         Ok((unity + f64::from(db) / f64::from(TOP_DB) * (1.0 - unity)) as f32)
     }
+}
+
+/// Send level position 0..1 to dB. Top is +10 dB, silence is -90 dB.
+pub fn send_db(position: f32) -> f32 {
+    let db = fader_db(position);
+    if db.is_finite() {
+        db.max(SEND_FLOOR_DB)
+    } else {
+        SEND_FLOOR_DB
+    }
+}
+
+/// Send level dB to position 0..1. The bottom is off.
+pub fn send_position(db: f32) -> anyhow::Result<f32> {
+    anyhow::ensure!(
+        db.is_finite() && (SEND_FLOOR_DB..=TOP_DB).contains(&db),
+        "studiolive: send level {db} dB out of range {SEND_FLOOR_DB}..{TOP_DB}"
+    );
+    if db <= FLOOR_DB {
+        return Ok(0.0);
+    }
+    db_to_position(db)
 }
 
 /// Pan position 0..1 to -100..100.

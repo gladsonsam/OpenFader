@@ -51,6 +51,29 @@ impl_dyn_driver!(openfader_proto_studiolive::StudioLiveDriver {
         openfader_transport::session::dial_addr_with_port(ip, openfader_proto_studiolive::PORT)
     }
 
+    // ---- Sends ----
+    fn send_destination(&self, slot: u16) -> Option<SendDestination> {
+        self.destination(slot).map(|to| SendDestination {
+            key: to.key,
+            master_key: to.master_key,
+            label: to.label,
+            stereo: to.stereo,
+            allow_self: false,
+        })
+    }
+    fn param_recall_group(&self, param: &str) -> Option<&'static str> {
+        let (head, _) = param.split_once('_')?;
+        let slot = head.strip_prefix("send")?.parse::<u16>().ok()?;
+        let aux = self.model_facts().counts.aux as u16;
+        if slot >= 1 && slot <= aux {
+            Some("sends_bus")
+        } else if slot > aux && slot <= aux + openfader_proto_studiolive::sends::FX_SENDS {
+            Some("sends_fx")
+        } else {
+            None
+        }
+    }
+
     // ---- Polling and readback proof ----
     fn readback_confirms_writes(&self) -> bool { false }
     fn mutation_state_from_observations(&self) -> bool { true }

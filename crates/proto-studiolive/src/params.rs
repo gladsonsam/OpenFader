@@ -124,6 +124,8 @@ pub enum Codec {
     Switch,
     /// Pan wire 0..1 to -100..100.
     Pan,
+    /// Send level wire 0..1 to the send dB range.
+    SendLevel,
     /// Preamp gain wire 0..1 to 0..60 dB.
     Gain,
     /// High-pass wire 0..1 to 24..1008 Hz.
@@ -179,6 +181,7 @@ impl Codec {
                 }
             }
             Codec::Pan => Ok(ParamValue::Float(law::pan_from_position(position(value)?))),
+            Codec::SendLevel => Ok(ParamValue::Float(law::send_db(position(value)?))),
             Codec::Gain => Ok(ParamValue::Float(law::gain_db(position(value)?))),
             Codec::Hpf => Ok(ParamValue::Float(law::hpf_hz(position(value)?))),
             Codec::Delay => Ok(ParamValue::Float(law::delay_ms(position(value)?))),
@@ -235,6 +238,12 @@ impl Codec {
                     bail!("studiolive: expected a number");
                 };
                 Ok(Value::Number(f64::from(law::pan_to_position(*pan)?)))
+            }
+            Codec::SendLevel => {
+                let ParamValue::Float(db) = value else {
+                    bail!("studiolive: expected a number");
+                };
+                Ok(Value::Number(f64::from(law::send_position(*db)?)))
             }
             Codec::Gain => {
                 let ParamValue::Float(db) = value else {
@@ -293,6 +302,12 @@ pub enum Tail {
     MuteGroup,
     /// Mute group name `mutegroup/mutegroup<N>username`.
     MuteGroupName,
+    /// Send level path of a numbered send slot.
+    SendLevel { slot: u16 },
+    /// Send switch `assign_aux<N>` or `assign_fx<N>`.
+    SendOn { slot: u16 },
+    /// Stereo aux send pan shared by a linked pair.
+    SendPan { slot: u16 },
 }
 
 pub struct Row {
@@ -383,7 +398,7 @@ const LR_FAMILIES: &[Family] = &[
 const DELAY_FAMILIES: &[Family] = &[Family::Ch, Family::Ret, Family::FxRet];
 
 /// All parameters of this driver, one part per area of the mixer.
-static PARTS: &[&[Row]] = &[BASICS, crate::groups::ROWS, crate::solo::ROWS];
+static PARTS: &[&[Row]] = &[BASICS, crate::groups::ROWS, crate::solo::ROWS, crate::sends::ROWS];
 
 pub fn rows() -> impl Iterator<Item = &'static Row> {
     PARTS.iter().copied().flatten()
@@ -444,6 +459,10 @@ pub(crate) fn wire_key(row: &Row, strip: StripId, facts: &Facts) -> anyhow::Resu
             .ok()
             .and_then(groups::mute_group_name_path)
             .ok_or_else(|| anyhow!("studiolive: mute group not available")),
+        Tail::SendLevel { .. } | Tail::SendOn { .. } | Tail::SendPan { .. } => {
+            crate::sends::path_for(row.tail, strip, facts)
+                .ok_or_else(|| anyhow!("studiolive: {} is not available on this strip", row.id))
+        }
     }
 }
 
@@ -472,6 +491,12 @@ pub(crate) fn read(
             .ok_or_else(|| anyhow!("studiolive: {factory_key} not reported"))?;
         row.codec.decode(value)
     } else {
+        if let Tail::SendPan { slot } = row.tail {
+            ensure!(
+                crate::sends::pan_linked(strip, slot, facts, state),
+                "studiolive: send pan is not available on an unlinked aux pair"
+            );
+        }
         let key = wire_key(row, strip, facts)?;
         let value = state
             .get(&key)
@@ -505,6 +530,12 @@ pub(crate) fn encode_write(
     }
     if matches!(row.id, "source" | "link") {
         bail!("studiolive: {} is read only", row.id);
+    }
+    if let Tail::SendPan { slot } = row.tail {
+        ensure!(
+            crate::sends::pan_linked(strip, slot, facts, state),
+            "studiolive: send pan is not available on an unlinked aux pair"
+        );
     }
     let key = wire_key(row, strip, facts)?;
     ensure!(
@@ -546,6 +577,13 @@ pub fn updates_for_key(
             }
         }
         return out;
+    }
+    for (strip, id) in crate::sends::parse_key(key, facts) {
+        if let Some(row) = row_by_id(id) {
+            if let Ok(value) = read(row, strip, facts, state) {
+                out.push((strip, id, value));
+            }
+        }
     }
     let Some((parsed, suffix)) = strips::parse(key, facts) else {
         return out;
@@ -662,6 +700,43 @@ fn derived() -> &'static Derived {
 
 pub fn capabilities() -> &'static [&'static str] {
     &derived().capabilities
+}
+
+/// Capabilities for the counts of a session. Send slots follow the aux count.
+pub fn capabilities_for(facts: &Facts) -> &'static [&'static str] {
+    let aux = crate::sends::aux_count(facts);
+    let sends = crate::sends::send_count(facts);
+    static CACHE: OnceLock<std::sync::Mutex<Vec<((u16, u16), &'static [&'static str])>>> =
+        OnceLock::new();
+    let cache = CACHE.get_or_init(|| std::sync::Mutex::new(Vec::new()));
+    if let Ok(guard) = cache.lock() {
+        if let Some((_, list)) = guard.iter().find(|(key, _)| *key == (aux, sends)) {
+            return list;
+        }
+    }
+    let mut ids = Vec::new();
+    for &id in &derived().capabilities {
+        if let Some(rest) = id.strip_prefix("send") {
+            let Some((slot, leaf)) = rest.split_once('_') else {
+                continue;
+            };
+            let Ok(slot) = slot.parse::<u16>() else {
+                continue;
+            };
+            if slot > sends {
+                continue;
+            }
+            if leaf == "pan" && slot > aux {
+                continue;
+            }
+        }
+        ids.push(id);
+    }
+    let list: &'static [&'static str] = Box::leak(ids.into_boxed_slice());
+    if let Ok(mut guard) = cache.lock() {
+        guard.push(((aux, sends), list));
+    }
+    list
 }
 
 pub fn param_defs() -> &'static [ParamDef] {

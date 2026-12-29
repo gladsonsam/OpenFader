@@ -3,6 +3,7 @@ pub mod groups;
 pub mod law;
 pub mod models;
 pub mod params;
+pub mod sends;
 pub mod solo;
 pub mod strips;
 pub mod tree;
