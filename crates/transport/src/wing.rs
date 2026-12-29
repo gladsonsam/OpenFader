@@ -335,7 +335,7 @@ impl Drop for WingBandSession {
     }
 }
 
-/// One word for each band, in 1/256 dB.
+/// One word for each band, in 1/128 dB.
 fn decode_bands(data: &[u8], report: u32) -> Option<Vec<f32>> {
     let words = data.strip_prefix(&report.to_be_bytes())?;
     if words.len() != 2 * WING_BANDS {
@@ -344,7 +344,7 @@ fn decode_bands(data: &[u8], report: u32) -> Option<Vec<f32>> {
     let words = words.as_chunks::<2>().0.iter();
     Some(
         words
-            .map(|w| f32::from(i16::from_be_bytes(*w)) / 256.)
+            .map(|w| f32::from(i16::from_be_bytes(*w)) / 128.)
             .collect(),
     )
 }

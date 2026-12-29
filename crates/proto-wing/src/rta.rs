@@ -1,5 +1,5 @@
-//! Live analyzer: 120 bands of one source, which the console and all of its
-//! clients share (WING Remote Protocols, `/cfg/rta` and meter token 0xaa).
+//! Live analyzer: 120 bands of one source, in 1/128 dB, which the console and
+//! all of its clients share (WING Remote Protocols, `/cfg/rta` and meter token 0xaa).
 //!
 //! A client borrows the source while an equalizer is open and gives it back
 //! afterwards. A source that somebody else picked meanwhile stays.
