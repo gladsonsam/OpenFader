@@ -1311,6 +1311,16 @@ impl X32Driver {
         };
         *dispatched = true;
         dataset_op(session, "load", args, dataset, check).await?;
+        if bank == "r" {
+            // Some firmware answers success for a routing preset load and
+            // changes nothing. The stored routing cannot be read back.
+            return Ok((
+                "uncertain",
+                format!(
+                    "The mixer accepted the recall of routing preset {slot:03}, but it could not be confirmed."
+                ),
+            ));
+        }
         Ok((
             "confirmed",
             format!("The mixer accepted the recall of preset {bank} {slot:03}."),
