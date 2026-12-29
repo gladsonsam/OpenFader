@@ -22,6 +22,7 @@ mod preamp;
 mod presentation;
 mod recall;
 pub mod routing;
+pub mod scene_file;
 mod rta;
 pub mod sends;
 mod solo;
