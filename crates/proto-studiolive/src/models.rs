@@ -149,7 +149,7 @@ pub fn is_studio_live(raw: &str) -> bool {
 
 /// Models that have counts for offline use.
 pub fn offline_models() -> impl Iterator<Item = &'static TableModel> {
-    ALL.into_iter().filter(|model| model.counts.is_some())
+    ALL.iter().copied().filter(|model| model.counts.is_some())
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
