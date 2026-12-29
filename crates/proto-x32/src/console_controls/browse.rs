@@ -177,8 +177,12 @@ impl X32Driver {
                 continue;
             }
             if let specs::ConsoleControlKind::CardChoice { card_types, .. } = row.kind {
-                if !card_model.is_some_and(|model| card_types.contains(&model)) {
-                    items.push(descriptor(row, generation, browser_epoch, None, Some("Installed card identity is unavailable or this control belongs to a different card.".into())));
+                // A setting of another card does not exist here.
+                if card_model.is_some_and(|model| !card_types.contains(&model)) {
+                    continue;
+                }
+                if card_model.is_none() {
+                    items.push(descriptor(row, generation, browser_epoch, None, Some("The mixer did not report its card.".into())));
                     continue;
                 }
             }
