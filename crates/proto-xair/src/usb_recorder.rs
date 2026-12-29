@@ -165,13 +165,6 @@ impl Seen {
                 unavailable_reason: (!self.mounted).then(|| NO_STICK.into()),
                 ..Default::default()
             },
-            action("/transport", "Transport", transport, blocked(idle)),
-            action(
-                "/record",
-                "Start recording",
-                vec![choice(RECORDING, "Start recording")],
-                blocked((!stopped).then_some("Stop the recorder first")),
-            ),
             shown(
                 "/file",
                 "File",
@@ -190,6 +183,13 @@ impl Seen {
         } else if self.remaining >= 0 {
             items.push(shown("/remaining", "Remaining time", clock(self.remaining)));
         }
+        items.push(action("/transport", "Transport", transport, blocked(idle)));
+        items.push(action(
+            "/record",
+            "Start recording",
+            vec![choice(RECORDING, "Start recording")],
+            blocked((!stopped).then_some("Stop the recorder first")),
+        ));
         items.push(ConsoleControl {
             path: "/play_next".into(),
             label: "Play next file".into(),

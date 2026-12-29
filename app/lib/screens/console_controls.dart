@@ -499,31 +499,41 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
                             for (final item in items)
                               if (item.kind == ConsoleControlKind.action) item,
                           ];
-                          final values = [
-                            for (final item in items)
-                              if (item.kind != ConsoleControlKind.branch &&
-                                  item.kind != ConsoleControlKind.action)
-                                item,
-                          ];
+                          final leading = <ConsoleControlItem>[];
+                          final trailing = <ConsoleControlItem>[];
+                          var beforeActions = true;
+                          for (final item in items) {
+                            if (item.kind == ConsoleControlKind.action) {
+                              beforeActions = false;
+                            } else if (item.kind != ConsoleControlKind.branch) {
+                              (beforeActions ? leading : trailing).add(item);
+                            }
+                          }
                           final slivers = switch (store.layout) {
                             ConsoleControlLayout.recorder => [
+                              if (leading.isNotEmpty)
+                                _listGroup('Status', leading, end: refresh),
+                              if (actions.isNotEmpty)
+                                _transportGroup(
+                                  actions,
+                                  end: leading.isEmpty ? refresh : null,
+                                ),
+                              if (trailing.isNotEmpty)
+                                _listGroup(
+                                  'Values',
+                                  trailing,
+                                  end: leading.isEmpty && actions.isEmpty
+                                      ? refresh
+                                      : null,
+                                ),
                               if (pages.isNotEmpty)
                                 _group(
                                   'Pages',
                                   pages,
                                   box.maxWidth,
-                                  end: refresh,
-                                ),
-                              if (actions.isNotEmpty)
-                                _transportGroup(
-                                  actions,
-                                  end: pages.isEmpty ? refresh : null,
-                                ),
-                              if (values.isNotEmpty)
-                                _listGroup(
-                                  'Values',
-                                  values,
-                                  end: pages.isEmpty && actions.isEmpty
+                                  end: leading.isEmpty &&
+                                          actions.isEmpty &&
+                                          trailing.isEmpty
                                       ? refresh
                                       : null,
                                 ),
