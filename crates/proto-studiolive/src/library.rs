@@ -1,4 +1,4 @@
-//! Projects, scenes and channel presets stored on the mixer.
+//! Scenes stored on the mixer.
 use crate::link::Live;
 use crate::wire::{self, Value};
 use crate::StudioLiveDriver;
@@ -25,14 +25,6 @@ struct Entry {
 }
 
 impl Entry {
-    fn occupied_project(&self) -> bool {
-        self.dir
-            && !self.name.is_empty()
-            && !self.title.is_empty()
-            && self.title != EMPTY_TITLE
-            && !self.name.ends_with(".lock")
-    }
-
     fn occupied_scene(&self) -> bool {
         !self.dir
             && !self.name.is_empty()
@@ -41,14 +33,6 @@ impl Entry {
             && self.title != EMPTY_TITLE
     }
 
-    fn occupied_preset(&self) -> bool {
-        !self.dir
-            && !self.name.is_empty()
-            && !self.title.is_empty()
-            && self.title != EMPTY_TITLE
-            && !self.name.ends_with(".lock")
-            && !self.name.ends_with(".cnfg")
-    }
 }
 
 fn scene_slot(name: &str) -> Option<u32> {
@@ -100,9 +84,7 @@ struct Pending {
 }
 
 pub(crate) struct Library {
-    projects: Option<Vec<Entry>>,
     scenes: HashMap<String, Vec<Entry>>,
-    channel: Option<Vec<Entry>>,
     reads: HashMap<String, u64>,
     pending: HashMap<u16, Pending>,
     next_id: u16,
@@ -122,9 +104,7 @@ impl Default for Library {
 impl Library {
     pub(crate) fn new() -> Self {
         Self {
-            projects: None,
             scenes: HashMap::new(),
-            channel: None,
             reads: HashMap::new(),
             pending: HashMap::new(),
             next_id: 1,
@@ -251,16 +231,12 @@ impl Library {
         let parsed = parse_entries(data);
         match parsed {
             Ok(entries) => {
-                if resource == "Listpresets/proj" {
-                    self.projects = Some(entries);
-                } else if let Some(project) = resource.strip_prefix("Listpresets/proj/") {
+                if let Some(project) = resource.strip_prefix("Listpresets/proj/") {
                     if !project.is_empty() && !project.contains('/') {
                         self.scenes.insert(project.to_string(), entries);
                     } else {
                         self.error = Some("The mixer sent an invalid project name.".to_string());
                     }
-                } else if resource == "Listpresets/channel" {
-                    self.channel = Some(entries);
                 }
                 *self.reads.entry(resource.to_string()).or_insert(0) += 1;
                 self.error = None;
@@ -347,8 +323,6 @@ struct View {
     capacity: u32,
     slots: Vec<(u32, String)>,
     current: Option<u32>,
-    projects: Vec<(String, String)>,
-    presets: Vec<(String, String)>,
     project_title: Option<String>,
     scene_title: Option<String>,
     project_dir: Option<String>,
@@ -372,44 +346,17 @@ impl View {
             let base = name.rsplit('/').next()?;
             scene_slot(base)
         });
-        let (projects, presets, scenes, projects_seen, channel_seen, state_updates, stored, last_stored, error, revision) = {
+        let (scenes, state_updates, stored, last_stored, error, revision) = {
             let library = match live.library.lock() {
                 Ok(library) => library,
                 Err(_) => return Self::default(),
             };
-            let projects = library.projects.as_ref().map(|entries| {
-                entries
-                    .iter()
-                    .filter(|entry| entry.occupied_project())
-                    .map(|entry| {
-                        (
-                            entry.name.clone(),
-                            if entry.title.is_empty() {
-                                entry.name.clone()
-                            } else {
-                                entry.title.clone()
-                            },
-                        )
-                    })
-                    .collect::<Vec<_>>()
-            });
-            let presets = library.channel.as_ref().map(|entries| {
-                entries
-                    .iter()
-                    .filter(|entry| entry.occupied_preset())
-                    .map(|entry| (entry.name.clone(), entry.title.clone()))
-                    .collect::<Vec<_>>()
-            });
             let scenes = project_dir
                 .as_ref()
                 .and_then(|dir| library.scenes.get(dir))
                 .cloned();
             (
-                projects,
-                presets,
                 scenes,
-                library.projects.is_some(),
-                library.channel.is_some(),
                 library.state_updates,
                 library.stored,
                 library.last_stored.clone(),
@@ -428,19 +375,9 @@ impl View {
         if let (Some(slot), Some(title)) = (current, scene_title.clone()) {
             names.entry(slot).or_insert(title);
         }
-        let scenes_seen = project_dir
-            .as_ref()
-            .is_some_and(|dir| scenes.is_some());
-        let complete = if project_dir.is_some() {
-            projects_seen && scenes_seen
-        } else {
-            projects_seen
-        };
+        let complete = project_dir.is_some() && scenes.is_some();
         let slots: Vec<_> = names.into_iter().collect();
-        let received = projects_seen
-            || channel_seen
-            || !slots.is_empty()
-            || loaded_scene.is_some();
+        let received = complete || !slots.is_empty() || loaded_scene.is_some();
         let mut hasher = DefaultHasher::new();
         revision.hash(&mut hasher);
         loaded_scene.hash(&mut hasher);
@@ -455,8 +392,6 @@ impl View {
             capacity: SCENE_SLOTS,
             slots,
             current,
-            projects: projects.unwrap_or_default(),
-            presets: presets.unwrap_or_default(),
             project_title,
             scene_title,
             project_dir,
@@ -475,25 +410,12 @@ impl View {
             .iter()
             .map(|(slot, name)| json!({"slot": slot, "name": name}))
             .collect();
-        let projects: Vec<_> = self
-            .projects
-            .iter()
-            .map(|(name, title)| json!({"name": name, "title": title}))
-            .collect();
-        let presets: Vec<_> = self
-            .presets
-            .iter()
-            .map(|(name, title)| json!({"name": name, "title": title}))
-            .collect();
         let mut headers = Vec::new();
         if let Some(title) = self.project_title.as_ref() {
             headers.push(format!("Project: {title}"));
         }
         if let Some(title) = self.scene_title.as_ref() {
             headers.push(format!("Scene: {title}"));
-        }
-        if !self.projects.is_empty() {
-            headers.push(format!("Projects: {}", self.projects.len()));
         }
         let rows: Vec<_> = self
             .slots
@@ -533,9 +455,7 @@ impl View {
             "banks": banks,
             "current": self.current,
             "headers": headers,
-            "limitations": "Only scenes of the loaded project. Channel and project recall stay on the mixer.",
-            "projects": projects,
-            "presets": presets,
+            "limitations": "Scenes of the loaded project. Projects change on the mixer.",
         })
     }
 }
@@ -624,14 +544,6 @@ impl StudioLiveDriver {
                 library.error = None;
             }
             let mut requests = Vec::new();
-            let projects_resource = "Listpresets/proj".to_string();
-            let projects_before = live
-                .library
-                .lock()
-                .map(|library| library.read_count(&projects_resource))
-                .unwrap_or(0);
-            let projects_id = live.send_fr(&projects_resource, "")?;
-            requests.push((projects_id, projects_resource, projects_before, true));
             if let Some(project) = loaded_project_dir(live) {
                 let resource = format!("Listpresets/proj/{project}");
                 let before_count = live
@@ -642,14 +554,6 @@ impl StudioLiveDriver {
                 let id = live.send_fr(&resource, "")?;
                 requests.push((id, resource, before_count, true));
             }
-            let channel_resource = "Listpresets/channel".to_string();
-            let channel_before = live
-                .library
-                .lock()
-                .map(|library| library.read_count(&channel_resource))
-                .unwrap_or(0);
-            let channel_id = live.send_fr(&channel_resource, "")?;
-            requests.push((channel_id, channel_resource, channel_before, true));
             (before, requests)
         };
         let deadline = Instant::now() + ANSWER_LIMIT;
