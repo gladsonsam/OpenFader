@@ -11,10 +11,12 @@ use tokio::{
     io::AsyncReadExt,
     net::{TcpStream, UdpSocket},
     sync::{broadcast, mpsc},
-    task::{JoinHandle, JoinSet},
+    task::JoinHandle,
 };
 
 const BANDS_TOKEN: u8 = 0xaa;
+/// A meter reply must fit one UDP datagram.
+const MAX_METER_DATAGRAM: usize = 1472;
 /// The analyzer has this many bands.
 pub const WING_BANDS: usize = 120;
 
@@ -169,68 +171,67 @@ impl WingMeterSession {
         let udp = UdpSocket::bind(bind).await?;
         let port = udp.local_addr()?.port();
         let report = 0x4f46_0000 | port as u32;
-        // Keep each collection on its own control connection. This is valid
-        // for desks that support several IDs per connection and also works
-        // with peers that keep only one active report per TCP client.
+        // One control connection carries every collection, each under its own
+        // report id. Keep each collection's reply within one UDP datagram.
         let mut collections = Vec::new();
         let mut start = 0;
         while start < specs.len() {
-            let end = if specs.len() <= 16 {
-                specs.len()
-            } else {
-                (start + 1..specs.len())
-                    .find(|&i| i - start >= 16 || specs[i].token != specs[start].token)
-                    .unwrap_or(specs.len())
-            };
+            let mut end = start;
+            let mut words = 0;
+            while end < specs.len() {
+                let Some(spec_words) = specs[end].words() else {
+                    anyhow::bail!("WING: unsupported meter spec");
+                };
+                if end > start && 4 + 2 * (words + spec_words) > MAX_METER_DATAGRAM {
+                    break;
+                }
+                words += spec_words;
+                end += 1;
+            }
+            anyhow::ensure!(
+                4 + 2 * words <= MAX_METER_DATAGRAM,
+                "WING: meter collection too large"
+            );
             let id = report ^ ((collections.len() as u32) << 16);
             collections.push((id, start..end));
             start = end;
         }
         anyhow::ensure!(!collections.is_empty(), "WING: empty meter collection");
-        let mut connections = Vec::with_capacity(collections.len());
+        let mut tcp =
+            tokio::time::timeout(Duration::from_secs(2), TcpStream::connect(peer)).await??;
+        tcp.set_nodelay(true)?;
+        let mut requests = Vec::with_capacity(collections.len());
         for (id, range) in &collections {
             let request = meter_request(port, *id, &specs[range.clone()])?;
-            let mut tcp =
-                tokio::time::timeout(Duration::from_secs(2), TcpStream::connect(peer)).await??;
-            tcp.set_nodelay(true)?;
             let asked = guard.ask_for_meters(&mut tcp, &request);
             tokio::time::timeout(Duration::from_secs(1), asked).await??;
-            connections.push((tcp, request));
+            requests.push(request);
         }
         let latest = Arc::new(Mutex::new(None));
         let (tx, _) = broadcast::channel(64);
         let cache = latest.clone();
         let sender = tx.clone();
         let task = tokio::spawn(async move {
-            // JoinSet owns the connections: aborting this session aborts every
-            // worker, and loss of any one connection invalidates the aggregate.
-            let mut workers = JoinSet::new();
-            for (mut tcp, request) in connections {
-                let guard = guard.clone();
-                workers.spawn(async move {
-                    let mut tick = keepalive_ticker(Duration::from_secs(2));
-                    let mut control = [0u8; 1024];
-                    loop {
-                        tokio::select! {
-                            _ = tick.tick() => {
-                                let asked = guard.ask_for_meters(&mut tcp, &request);
-                                if !matches!(tokio::time::timeout(Duration::from_secs(1), asked).await, Ok(Ok(()))) { break; }
-                            }
-                            result = tcp.read(&mut control) => {
-                                if !matches!(result, Ok(n) if n > 0) { break; }
-                            }
-                        }
-                    }
-                });
-            }
+            let mut tick = keepalive_ticker(Duration::from_secs(2));
+            let mut control = [0u8; 1024];
             let mut data = [0u8; 8192];
             let mut combined = vec![WingLevel::default(); specs.len()];
             let mut received = vec![None::<Instant>; collections.len()];
-            loop {
+            'stream: loop {
                 tokio::select! {
-                    _ = workers.join_next() => break,
+                    _ = tick.tick() => {
+                        for request in &requests {
+                            let asked = guard.ask_for_meters(&mut tcp, request);
+                            if !matches!(tokio::time::timeout(Duration::from_secs(1), asked).await, Ok(Ok(()))) {
+                                break 'stream;
+                            }
+                        }
+                    }
+                    result = tcp.read(&mut control) => {
+                        if !matches!(result, Ok(n) if n > 0) { break 'stream; }
+                    }
                     packet = udp.recv_from(&mut data) => {
-                        let Ok((n, from)) = packet else { break };
+                        let Ok((n, from)) = packet else { break 'stream };
                         if from.ip() != peer.ip() { continue; }
                         let Some((index, (_, range), levels)) = collections.iter().enumerate().find_map(|(i, collection)| {
                             decode_meters(&data[..n], collection.0, &specs[collection.1.clone()]).map(|v| (i, collection, v))
