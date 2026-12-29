@@ -24,6 +24,8 @@ pub(crate) struct Library {
     /// How often it stored something, and loaded one.
     stored: u64,
     loaded: u64,
+    /// How often it told us of a snapshot we loaded, and the last name.
+    recalled: (u64, String),
     refusal: Option<&'static str>,
 }
 
@@ -39,7 +41,13 @@ impl Library {
                     .insert(show.to_string(), names.map(str::to_string).collect());
                 *self.read.entry(show.to_string()).or_default() += 1;
             }
-            "MSG" => self.refusal = refusal(rest).or(self.refusal),
+            "MSG" => {
+                if let Some(name) = rest.strip_prefix("$SNAPLOAD^") {
+                    self.recalled = (self.recalled.0 + 1, name.to_string());
+                } else {
+                    self.refusal = refusal(rest).or(self.refusal);
+                }
+            }
             "UPDATE_SHOWS" => {
                 self.stored += 1;
                 return true;
@@ -89,6 +97,7 @@ struct View {
     read: u64,
     stored: u64,
     loaded: u64,
+    recalled: (u64, String),
     refusal: Option<&'static str>,
 }
 
@@ -114,6 +123,7 @@ impl View {
             names,
             stored: library.stored,
             loaded: library.loaded,
+            recalled: library.recalled.clone(),
             refusal: library.refusal,
         }
     }
@@ -210,9 +220,11 @@ impl Change {
             Self::Rename(old, new) => listed && now.has(new) && !now.has(old),
             Self::Delete(name) => listed && !now.has(name),
             Self::Recall(name) => {
+                let named = now.recalled.0 > before.recalled.0 && now.recalled.1 == *name;
                 let mut slots = now.slots();
-                now.loaded > before.loaded
-                    && slots.any(|(slot, n)| n == name && now.current == Some(slot))
+                named
+                    || (now.loaded > before.loaded
+                        && slots.any(|(slot, n)| n == name && now.current == Some(slot)))
             }
         }
     }
