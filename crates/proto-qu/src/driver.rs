@@ -58,12 +58,36 @@ impl MixerDriver for QuDriver {
         strips::topology(self.model_facts())
     }
 
+    fn stereo_pairs(&self) -> Vec<[u16; 2]> {
+        crate::links::pairs(self)
+    }
+
+    async fn control_members(
+        &self,
+        strip: StripId,
+        param: &str,
+    ) -> anyhow::Result<Vec<StripId>> {
+        crate::links::control_members(self, strip, param)
+    }
+
+    async fn set_stereo_link(
+        &self,
+        source: StripId,
+        linked: bool,
+    ) -> anyhow::Result<Vec<(StripId, String, ParamValue)>> {
+        crate::links::set_stereo_link(self, source, linked).await
+    }
+
     fn strip_count(&self) -> usize {
         strips::strip_count(self.model_facts())
     }
 
     fn capabilities(&self) -> &'static [&'static str] {
-        params::capabilities(self.model_facts())
+        if self.pad().is_some_and(|pad| pad.ready()) {
+            params::capabilities(self.model_facts())
+        } else {
+            params::capabilities_without_link(self.model_facts())
+        }
     }
 
     fn param_defs(&self) -> &'static [ParamDef] {

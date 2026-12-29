@@ -44,6 +44,8 @@ pub enum Wire {
     },
     /// Text derived from the input source controls.
     Source,
+    /// Stereo link read and written over the extra connection.
+    Link,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -277,6 +279,7 @@ const LR_FAMILIES: &[Family] = &[
     Family::Mtx,
 ];
 const POLARITY_FAMILIES: &[Family] = &[Family::Ch, Family::St];
+const LINK_FAMILIES: &[Family] = &[Family::Ch];
 
 /// All rows of this piece.
 static BASICS: &[Row] = &[
@@ -327,6 +330,7 @@ static BASICS: &[Row] = &[
         Codec::Switch,
         POLARITY_FAMILIES,
     ),
+    row("link", Wire::Link, Codec::Switch, LINK_FAMILIES),
 ];
 
 static PARTS: &[&[Row]] = &[
@@ -435,6 +439,7 @@ pub(crate) fn read_row(row: &Row, ch: u8, state: &State) -> anyhow::Result<Param
         }
         Wire::Preamp { .. } => crate::input::read_preamp(row, ch, state),
         Wire::Source => crate::input::read_source(ch, state),
+        Wire::Link => bail!("qu: link state is not in the MIDI state"),
     }
 }
 
@@ -481,6 +486,7 @@ pub(crate) fn write_row(
         }
         Wire::Preamp { .. } => crate::input::write_preamp(row, ch, value, live, updates, written),
         Wire::Source => bail!("qu: the source of an input is read only"),
+        Wire::Link => bail!("qu: link is written over the extra connection"),
     }
 }
 
@@ -761,6 +767,18 @@ pub fn capabilities(facts: &ModelFacts) -> &'static [&'static str] {
     &derived(facts).capabilities
 }
 
+pub fn capabilities_without_link(facts: &ModelFacts) -> &'static [&'static str] {
+    static WITHOUT: [OnceLock<Vec<&'static str>>; 5] = [const { OnceLock::new() }; 5];
+    let items = WITHOUT[facts.model.index()].get_or_init(|| {
+        capabilities(facts)
+            .iter()
+            .copied()
+            .filter(|id| *id != "link")
+            .collect()
+    });
+    items.as_slice()
+}
+
 pub fn param_defs(facts: &ModelFacts) -> &'static [ParamDef] {
     &derived(facts).defs
 }
@@ -802,6 +820,14 @@ fn applicable_strips_with_state(id: &str, facts: &ModelFacts, state: Option<&Sta
 
 impl crate::QuDriver {
     pub fn applicable_strips(&self, param: &str) -> Vec<u16> {
+        if param == "link" {
+            if !self.pad().is_some_and(|pad| pad.ready()) {
+                return Vec::new();
+            }
+            let guard = self.link.read().unwrap();
+            let facts = guard.as_ref().map_or(self.planned, |live| live.facts);
+            return (0..facts.inputs).collect();
+        }
         let guard = self.link.read().unwrap();
         let (facts, state) = match guard.as_ref() {
             Some(live) => (live.facts, Some(live.state())),
@@ -811,6 +837,9 @@ impl crate::QuDriver {
     }
 
     pub(crate) fn param_read(&self, strip: StripId, param: &str) -> anyhow::Result<ParamValue> {
+        if param == "link" {
+            return crate::links::read(self, strip);
+        }
         let guard = self.link.read().unwrap();
         let live = guard.as_ref().ok_or_else(|| anyhow!("qu: not connected"))?;
         let facts = live.facts;
@@ -825,6 +854,9 @@ impl crate::QuDriver {
         param: &str,
         value: ParamValue,
     ) -> anyhow::Result<()> {
+        if param == "link" {
+            return crate::links::write(self, strip, &value);
+        }
         let guard = self.link.read().unwrap();
         let live = guard.as_ref().ok_or_else(|| anyhow!("qu: not connected"))?;
         let facts = live.facts;

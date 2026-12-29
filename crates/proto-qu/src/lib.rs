@@ -17,6 +17,7 @@ pub mod strips;
 
 mod driver;
 mod link;
+mod links;
 mod pad;
 
 use link::Live;
