@@ -425,10 +425,10 @@ impl SoundcraftUiDriver {
         &self,
         live: &Live,
         root: &str,
-        fields: &[(String, f64)],
+        fields: &[(String, Value)],
     ) -> anyhow::Result<()> {
         for (field, value) in fields {
-            live.write_value(&format!("{root}.{field}"), &Value::Number(*value))?;
+            live.write_value(&format!("{root}.{field}"), value)?;
         }
         for (field, _) in fields {
             self.announce(live, &format!("{root}.{field}"), None);
@@ -473,6 +473,10 @@ impl SoundcraftUiDriver {
                     setting.ok_or_else(|| anyhow!("soundcraft-ui: no such effect setting"))?;
                 plan(&state, &root, setting.wire, position.into())?
             };
+            let fields: Vec<_> = fields
+                .into_iter()
+                .map(|(field, value)| (field, Value::Number(value)))
+                .collect();
             self.write_effect(live, &root, &fields)
         })
     }
@@ -506,8 +510,8 @@ impl SoundcraftUiDriver {
         Ok(())
     }
 
-    /// In the order of the mixer's own page: silent, no effect, the settings
-    /// it starts with, the new effect, heard again.
+    /// In the order of the mixer's own page: silent, no effect, the old
+    /// preset cleared, the settings it starts with, the new effect, heard again.
     pub fn set_effect(&self, slot: u8, name: &str) -> anyhow::Result<()> {
         self.with_effects(|live| {
             let root = root(slot, live.facts)?;
@@ -515,7 +519,7 @@ impl SoundcraftUiDriver {
             let (index, effect) = found.ok_or_else(|| {
                 anyhow!("soundcraft-ui: effect {name:?} is not available in slot {slot}")
             })?;
-            {
+            let (has_mode, has_name) = {
                 let state = live.state();
                 for field in ["bypass", "fxtype"] {
                     stored(&state, &root, field)?;
@@ -523,11 +527,27 @@ impl SoundcraftUiDriver {
                 for n in 1..=effect.start.len() {
                     stored(&state, &root, &format!("par{n}"))?;
                 }
+                (
+                    state.contains_key(&format!("{root}.prmod")),
+                    state.contains_key(&format!("{root}.prname")),
+                )
+            };
+            let mut fields = vec![
+                ("bypass".to_string(), Value::Number(1.0)),
+                ("fxtype".into(), Value::Number(-1.0)),
+            ];
+            if has_mode {
+                fields.push(("prmod".into(), Value::Number(0.0)));
             }
-            let mut fields = vec![("bypass".to_string(), 1.0), ("fxtype".into(), -1.0)];
+            if has_name {
+                fields.push(("prname".into(), Value::Text(String::new())));
+            }
             let start = effect.start.iter().enumerate();
-            fields.extend(start.map(|(n, value)| (format!("par{}", n + 1), *value)));
-            fields.extend([("fxtype".into(), f64::from(index)), ("bypass".into(), 0.0)]);
+            fields.extend(start.map(|(n, value)| (format!("par{}", n + 1), Value::Number(*value))));
+            fields.extend([
+                ("fxtype".into(), Value::Number(f64::from(index))),
+                ("bypass".into(), Value::Number(0.0)),
+            ]);
             self.write_effect(live, &root, &fields)
         })
     }
