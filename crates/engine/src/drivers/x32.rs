@@ -805,6 +805,24 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
         }
     }
 
+    // ---- Native library and files ----
+    fn scene_file_codec(&self) -> Option<SceneFileCodec> {
+        use openfader_proto_x32::scene_file as file;
+        Some(SceneFileCodec {
+            format: file::FORMAT, label: file::LABEL, extensions: file::EXTENSIONS,
+            max_bytes: file::MAX_FILE_BYTES, inspect: file::inspect, preview: file::preview,
+            transfers: &[],
+        })
+    }
+    fn scene_file_capture_available(&self) -> bool {
+        self.can_capture_scene_file()
+    }
+    async fn capture_scene_file(
+        &self, check: &(dyn Fn() -> bool + Send + Sync),
+    ) -> anyhow::Result<String> {
+        self.capture_scene_text(check).await
+    }
+
     // ---- Recording and soundcheck ----
     async fn recorder_descriptor(&self) -> anyhow::Result<Option<RecorderDescriptor>> {
         let inventory = self.recorder_inventory().await?;

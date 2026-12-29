@@ -1,6 +1,7 @@
 //! Current mix/routing node archives and guarded import.
 
 use super::*;
+use std::collections::HashMap;
 
 /// `/node` read: request path without leading slash. The desk answers
 /// addressed `node` (no slash), which the shared session decoder drops
@@ -199,6 +200,63 @@ pub fn validate_archive(archive: &Value) -> anyhow::Result<Value> {
 }
 
 impl X32Driver {
+    /// Read the current mix as an X32 scene document. Node traffic shares the
+    /// write lane; every base node must answer, while later-firmware nodes are
+    /// written only when this mixer has them.
+    pub async fn capture_scene_text(
+        &self,
+        check: &(dyn Fn() -> bool + Send + Sync),
+    ) -> anyhow::Result<String> {
+        let session = self.session()?;
+        let _guard = self.writes.write().await;
+        self.ensure_current(&session)?;
+        anyhow::ensure!(check(), "x32 native: session changed before scene capture");
+        let paths: Vec<&'static str> = tables::SCENE_NODES
+            .iter()
+            .chain(tables::SCENE_NODES_LATER.iter())
+            .copied()
+            .collect();
+        let read = fan_out_simple(paths.clone(), |path: &'static str| {
+            let session = session.clone();
+            async move { (path, read_node(&session, path).await) }
+        })
+        .await;
+        let mut lines: HashMap<&'static str, String> = HashMap::new();
+        for (path, result) in read {
+            match result {
+                Ok(text) => {
+                    let line = text.trim_end();
+                    anyhow::ensure!(
+                        !line.contains(['\n', '\r'])
+                            && line.strip_prefix(path).is_some_and(|values| {
+                                values.is_empty() || values.starts_with(' ')
+                            }),
+                        "x32 native: scene node {path} has an unexpected reply"
+                    );
+                    lines.insert(path, line.to_string());
+                }
+                Err(error) if tables::SCENE_NODES.contains(&path) => {
+                    anyhow::bail!("x32 native: scene node {path} unreadable: {error:#}");
+                }
+                Err(_) => {}
+            }
+        }
+        let mut text = String::from("#4.0# \"OpenFader\" \"\" %000000000 1\n");
+        for path in paths {
+            if let Some(line) = lines.get(path) {
+                text.push_str(line);
+                text.push('\n');
+            }
+        }
+        anyhow::ensure!(
+            text.len() <= crate::scene_file::MAX_FILE_BYTES,
+            "Scene exceeds size limit"
+        );
+        self.ensure_current(&session)?;
+        anyhow::ensure!(check(), "x32 native: session changed during scene capture");
+        Ok(text)
+    }
+
     pub(super) async fn export_archive_into(
         &self,
         session: &Arc<OscSession>,
