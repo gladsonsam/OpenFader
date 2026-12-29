@@ -898,20 +898,31 @@ pub fn facts(model: &str) -> Option<&'static ModelFacts> {
         .find(|facts| facts.name == name.as_str() || facts.label.eq_ignore_ascii_case(trimmed))
 }
 
-/// Model named by the product name the mixer reports. Exact strings are not
-/// documented, so only the distinguishable letters and digits are used.
-pub fn identify(productname: &str) -> Option<&'static ModelFacts> {
-    let normalized: String = productname
+fn normalized_product(productname: &str) -> String {
+    productname
         .chars()
         .filter(|c| c.is_ascii_alphanumeric())
         .map(|c| c.to_ascii_uppercase())
-        .collect();
+        .collect()
+}
+
+/// Whether the product name only says DM7, so the input count has to choose.
+pub fn dm7_probe_needed(productname: &str) -> bool {
+    let normalized = normalized_product(productname);
+    normalized.contains("DM7")
+        && !normalized.contains("DM7C")
+        && !normalized.contains("COMPACT")
+}
+
+/// Model named by the product name the mixer reports. Exact strings are not
+/// documented, so only the distinguishable letters and digits are used.
+pub fn identify(productname: &str) -> Option<&'static ModelFacts> {
+    let normalized = normalized_product(productname);
     if normalized.contains("DM7") {
-        return Some(if normalized.contains("COMPACT") {
-            &DM7COMPACT_FACTS
-        } else {
-            &DM7_FACTS
-        });
+        if normalized.contains("DM7C") || normalized.contains("COMPACT") {
+            return Some(&DM7COMPACT_FACTS);
+        }
+        return None;
     }
     let candidates: [(&str, &'static ModelFacts); 10] = [
         ("TFRACK", &TFRACK_FACTS),

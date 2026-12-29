@@ -573,6 +573,9 @@ impl Live {
             .unwrap_or_default();
         let mut facts = if let Some(facts) = models::identify(&productname) {
             *facts
+        } else if models::dm7_probe_needed(&productname) {
+            let inputs_119 = self.probe(ProbeField::Input119).await?;
+            *models::from_dm7_inputs(inputs_119)
         } else {
             self.probe_fallback(&productname).await?
         };
@@ -1316,9 +1319,11 @@ async fn probe_identity(
     let mut normal = false;
     let mut sent_product = false;
     let mut sent_version = false;
+    let mut sent_probe = false;
     let mut next_run = tokio::time::Instant::now();
     let mut product: Option<String> = None;
     let mut version: Option<String> = None;
+    let mut inputs_119: Option<bool> = None;
     loop {
         let now = tokio::time::Instant::now();
         if now >= deadline {
@@ -1343,6 +1348,19 @@ async fn probe_identity(
                 break;
             }
             sent_version = true;
+        }
+        if normal
+            && sent_product
+            && !sent_probe
+            && product
+                .as_deref()
+                .is_some_and(models::dm7_probe_needed)
+        {
+            let command = wire::get("MIXER:Current/InCh/Fader/Level", 119, 0);
+            if !probe_write(&mut stream, &command, deadline).await {
+                break;
+            }
+            sent_probe = true;
         }
         while let Some(line) = lines.next_line() {
             match wire::parse(&line) {
@@ -1373,10 +1391,26 @@ async fn probe_identity(
                 Some(Incoming::Error { command }) if command == "devinfo" => {
                     return Err(anyhow!("yamaha: devinfo refused by {authority}"));
                 }
+                Some(Incoming::Answer { action, fields, .. })
+                    if action == "get"
+                        && fields.first().map(String::as_str)
+                            == Some("MIXER:Current/InCh/Fader/Level")
+                        && fields.get(1).and_then(|token| token.parse::<u16>().ok())
+                            == Some(119) =>
+                {
+                    inputs_119 = Some(true);
+                }
+                Some(Incoming::Error { command }) if command == "get" && sent_probe => {
+                    inputs_119 = Some(false);
+                }
                 _ => {}
             }
         }
-        if product.is_some() && (!want_version || version.is_some()) {
+        let probe_done = !product
+            .as_deref()
+            .is_some_and(models::dm7_probe_needed)
+            || inputs_119.is_some();
+        if product.is_some() && (!want_version || version.is_some()) && probe_done {
             break;
         }
         let now = tokio::time::Instant::now();
@@ -1395,12 +1429,18 @@ async fn probe_identity(
         }
     }
     let product = product.ok_or_else(|| anyhow!("yamaha: no product name from {authority}"))?;
-    let facts = models::identify(&product).ok_or_else(|| {
-        anyhow!(
-            "{}",
-            openfader_core::unsupported_model(models::FAMILY, &product)
-        )
-    })?;
+    let facts = match models::identify(&product) {
+        Some(facts) => facts,
+        None if models::dm7_probe_needed(&product) => {
+            models::from_dm7_inputs(inputs_119.unwrap_or(false))
+        }
+        None => {
+            return Err(anyhow!(
+                "{}",
+                openfader_core::unsupported_model(models::FAMILY, &product)
+            ));
+        }
+    };
     Ok(ProbeReply {
         facts,
         product,
