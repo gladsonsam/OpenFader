@@ -132,3 +132,91 @@ pub fn delay_position(ms: f32) -> anyhow::Result<f32> {
     );
     Ok(ms / DELAY_MAX_MS)
 }
+
+pub const EQ_GAIN_MAX_DB: f32 = 15.0;
+pub const EQ_FREQ_MIN_HZ: f32 = 36.0;
+pub const EQ_FREQ_MAX_HZ: f32 = 18_000.0;
+pub const EQ_Q_MIN: f32 = 0.10;
+pub const EQ_Q_MAX: f32 = 10.0;
+
+/// EQ gain position 0..1 to -15..+15 dB.
+pub fn eq_gain_db(position: f32) -> f32 {
+    (position.clamp(0.0, 1.0) - 0.5) * 30.0
+}
+
+/// EQ gain dB to position 0..1.
+pub fn eq_gain_position(db: f32) -> anyhow::Result<f32> {
+    anyhow::ensure!(
+        db.is_finite() && (-EQ_GAIN_MAX_DB..=EQ_GAIN_MAX_DB).contains(&db),
+        "studiolive: EQ gain {db} dB out of range -15..15"
+    );
+    Ok(db / 30.0 + 0.5)
+}
+
+/// EQ frequency position 0..1 to 36 Hz..18 kHz.
+pub fn eq_freq_hz(position: f32) -> f32 {
+    let p = f64::from(position.clamp(0.0, 1.0));
+    (f64::from(EQ_FREQ_MIN_HZ) * 500_f64.powf(p)) as f32
+}
+
+/// EQ frequency Hz to position 0..1.
+pub fn eq_freq_position(hz: f32) -> anyhow::Result<f32> {
+    anyhow::ensure!(
+        hz.is_finite() && (EQ_FREQ_MIN_HZ..=EQ_FREQ_MAX_HZ).contains(&hz),
+        "studiolive: EQ frequency {hz} Hz out of range 36..18000"
+    );
+    let position = (f64::from(hz) / f64::from(EQ_FREQ_MIN_HZ)).ln() / 500_f64.ln();
+    Ok(position as f32)
+}
+
+/// EQ Q position 0..1 to 0.10..10, clamped at the ends.
+pub fn eq_q(position: f32) -> f32 {
+    let p = f64::from(position.clamp(0.0, 1.0));
+    let q = 0.0272 * 522_f64.powf(p);
+    q.clamp(f64::from(EQ_Q_MIN), f64::from(EQ_Q_MAX)) as f32
+}
+
+/// EQ Q to position 0..1.
+pub fn eq_q_position(q: f32) -> anyhow::Result<f32> {
+    anyhow::ensure!(
+        q.is_finite() && (EQ_Q_MIN..=EQ_Q_MAX).contains(&q),
+        "studiolive: EQ Q {q} out of range 0.10..10"
+    );
+    let position = (f64::from(q) / 0.0272).ln() / 522_f64.ln();
+    Ok(position.clamp(0.0, 1.0) as f32)
+}
+
+/// EQ filter shape of the standard model. 1 is low shelf, 2 bell, 4 high shelf.
+pub fn eq_type_from_position(position: f32) -> anyhow::Result<f32> {
+    let p = position.clamp(0.0, 1.0);
+    let raw = f64::from(p) * 3.0;
+    let index = raw.round();
+    anyhow::ensure!(
+        (raw - index).abs() <= 0.15,
+        "studiolive: EQ filter type {p} is not a supported setting"
+    );
+    match index as i32 {
+        1 => Ok(1.0),
+        2 => Ok(4.0),
+        3 => Ok(2.0),
+        _ => anyhow::bail!("studiolive: low-pass EQ filter type is not supported"),
+    }
+}
+
+/// Position of an EQ filter shape in the standard model.
+pub fn eq_type_position(shape: f32) -> anyhow::Result<f32> {
+    anyhow::ensure!(
+        shape.is_finite(),
+        "studiolive: EQ filter type is not a number"
+    );
+    let index = if (shape - 1.0).abs() < 0.01 {
+        1.0
+    } else if (shape - 4.0).abs() < 0.01 {
+        2.0
+    } else if (shape - 2.0).abs() < 0.01 {
+        3.0
+    } else {
+        anyhow::bail!("studiolive: EQ filter type {shape} is not supported");
+    };
+    Ok(index / 3.0)
+}

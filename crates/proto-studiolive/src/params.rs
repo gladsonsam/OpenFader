@@ -138,6 +138,16 @@ pub enum Codec {
     Text,
     /// Read-only input source number as a label.
     Source,
+    /// EQ gain wire 0..1 to -15..15 dB.
+    EqGain,
+    /// EQ frequency wire 0..1 to 36..18000 Hz.
+    EqFreq,
+    /// EQ Q wire 0..1 to 0.1..10.
+    EqQ,
+    /// EQ filter type of the standard model.
+    EqType,
+    /// Bell-only EQ filter type.
+    EqTypeBell,
 }
 
 fn number(value: &Value) -> anyhow::Result<f64> {
@@ -221,6 +231,20 @@ impl Codec {
                     .to_string(),
                 ))
             }
+            Codec::EqGain => Ok(ParamValue::Float(law::eq_gain_db(position(value)?))),
+            Codec::EqFreq => Ok(ParamValue::Float(law::eq_freq_hz(position(value)?))),
+            Codec::EqQ => Ok(ParamValue::Float(law::eq_q(position(value)?))),
+            Codec::EqType => Ok(ParamValue::Float(law::eq_type_from_position(position(
+                value,
+            )?)?)),
+            Codec::EqTypeBell => {
+                let shape = law::eq_type_from_position(position(value)?)?;
+                ensure!(
+                    (shape - 2.0).abs() < 0.01,
+                    "studiolive: this EQ band only supports a bell filter"
+                );
+                Ok(ParamValue::Float(shape))
+            }
         }
     }
 
@@ -288,6 +312,40 @@ impl Codec {
                 Ok(Value::Text(text.clone()))
             }
             Codec::Source => bail!("studiolive: input source is read only"),
+            Codec::EqGain => {
+                let ParamValue::Float(db) = value else {
+                    bail!("studiolive: expected a number");
+                };
+                Ok(Value::Number(f64::from(law::eq_gain_position(*db)?)))
+            }
+            Codec::EqFreq => {
+                let ParamValue::Float(hz) = value else {
+                    bail!("studiolive: expected a number");
+                };
+                Ok(Value::Number(f64::from(law::eq_freq_position(*hz)?)))
+            }
+            Codec::EqQ => {
+                let ParamValue::Float(q) = value else {
+                    bail!("studiolive: expected a number");
+                };
+                Ok(Value::Number(f64::from(law::eq_q_position(*q)?)))
+            }
+            Codec::EqType => {
+                let ParamValue::Float(shape) = value else {
+                    bail!("studiolive: expected a number");
+                };
+                Ok(Value::Number(f64::from(law::eq_type_position(*shape)?)))
+            }
+            Codec::EqTypeBell => {
+                let ParamValue::Float(shape) = value else {
+                    bail!("studiolive: expected a number");
+                };
+                ensure!(
+                    (*shape - 2.0).abs() < 0.01,
+                    "studiolive: this EQ band only supports a bell filter"
+                );
+                Ok(Value::Number(f64::from(law::eq_type_position(*shape)?)))
+            }
         }
     }
 }
@@ -310,6 +368,13 @@ pub enum Tail {
     SendPan { slot: u16 },
 }
 
+/// Processor model whose scales are known for some controls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Model {
+    Eq,
+    Comp,
+}
+
 pub struct Row {
     pub id: &'static str,
     pub tail: Tail,
@@ -319,6 +384,7 @@ pub struct Row {
     pub def: Option<ParamDef>,
     pub public: bool,
     pub range: Option<(f32, f32)>,
+    pub model: Option<Model>,
 }
 
 pub const fn row(
@@ -336,6 +402,7 @@ pub const fn row(
         def: None,
         public: true,
         range: None,
+        model: None,
     }
 }
 
@@ -357,6 +424,11 @@ impl Row {
 
     pub const fn range(mut self, min: f32, max: f32) -> Self {
         self.range = Some((min, max));
+        self
+    }
+
+    pub const fn model(mut self, model: Model) -> Self {
+        self.model = Some(model);
         self
     }
 
@@ -398,7 +470,13 @@ const LR_FAMILIES: &[Family] = &[
 const DELAY_FAMILIES: &[Family] = &[Family::Ch, Family::Ret, Family::FxRet];
 
 /// All parameters of this driver, one part per area of the mixer.
-static PARTS: &[&[Row]] = &[BASICS, crate::groups::ROWS, crate::solo::ROWS, crate::sends::ROWS];
+static PARTS: &[&[Row]] = &[
+    BASICS,
+    crate::groups::ROWS,
+    crate::solo::ROWS,
+    crate::sends::ROWS,
+    crate::eq::ROWS,
+];
 
 pub fn rows() -> impl Iterator<Item = &'static Row> {
     PARTS.iter().copied().flatten()
@@ -466,6 +544,29 @@ pub(crate) fn wire_key(row: &Row, strip: StripId, facts: &Facts) -> anyhow::Resu
     }
 }
 
+fn model_supported(row: &Row, strip: StripId, facts: &Facts, state: &State) -> anyhow::Result<()> {
+    let Some(model) = row.model else {
+        return Ok(());
+    };
+    let (suffix, scale): (&str, f64) = match model {
+        Model::Eq => ("opt/eqmodel", 9.0),
+        Model::Comp => ("opt/compmodel", 10.0),
+    };
+    let key = strips::key(strip, suffix, facts)
+        .ok_or_else(|| anyhow!("studiolive: strip {} has no model", strip.0))?;
+    let value = state
+        .get(&key)
+        .ok_or_else(|| anyhow!("studiolive: {key} not reported"))?;
+    let raw = number(value)?;
+    let index = raw * scale;
+    ensure!(
+        (0.0..=1.0).contains(&raw) && (index - index.round()).abs() <= 0.25 && index.round() == 0.0,
+        "studiolive: {} model is not the standard model",
+        row.id
+    );
+    Ok(())
+}
+
 pub(crate) fn read(
     row: &Row,
     strip: StripId,
@@ -491,6 +592,7 @@ pub(crate) fn read(
             .ok_or_else(|| anyhow!("studiolive: {factory_key} not reported"))?;
         row.codec.decode(value)
     } else {
+        model_supported(row, strip, facts, state)?;
         if let Tail::SendPan { slot } = row.tail {
             ensure!(
                 crate::sends::pan_linked(strip, slot, facts, state),
@@ -531,6 +633,7 @@ pub(crate) fn encode_write(
     if matches!(row.id, "source" | "link") {
         bail!("studiolive: {} is read only", row.id);
     }
+    model_supported(row, strip, facts, state)?;
     if let Tail::SendPan { slot } = row.tail {
         ensure!(
             crate::sends::pan_linked(strip, slot, facts, state),
@@ -796,5 +899,10 @@ pub fn kind_ranges() -> &'static [ParamKindRange] {
 }
 
 pub fn presentations() -> &'static [ParamPresentation] {
-    &[]
+    static ALL: OnceLock<Vec<ParamPresentation>> = OnceLock::new();
+    ALL.get_or_init(|| {
+        let mut items = Vec::new();
+        items.extend_from_slice(crate::eq::PRESENTATIONS);
+        items
+    })
 }
