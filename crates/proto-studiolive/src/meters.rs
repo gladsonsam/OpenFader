@@ -54,7 +54,8 @@ impl Packet {
 pub(crate) fn parse_datagram(data: &[u8]) -> Option<Packet> {
     if data.len() < 12
         || !data.starts_with(&wire::MAGIC)
-        || &data[6..8] != &b"MS"[..]
+        || data[6] != b'M'
+        || data[7] != b'S'
     {
         return None;
     }
@@ -62,9 +63,9 @@ pub(crate) fn parse_datagram(data: &[u8]) -> Option<Packet> {
     if payload.len() < 8 {
         return None;
     }
-    let stream = if &payload[..4] == &b"levl"[..] {
+    let stream = if payload.starts_with(b"levl") {
         Stream::Level
-    } else if &payload[..4] == &b"redu"[..] {
+    } else if payload.starts_with(b"redu") {
         Stream::Reduction
     } else {
         return None;
