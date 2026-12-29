@@ -212,12 +212,12 @@ impl X32Driver {
             }
             "lib_save" | "lib_rename" | "lib_delete" | "libchan_copy" | "libfx_copy"
             | "librout_copy" | "libmon_copy" => {
-                // The slots count from 1, the indices of a copy from 0.
+                // Copy forms use the preset slot numbers the mixer shows.
                 let (bank, slot) = match op {
-                    "libchan_copy" => ("ch", slot.saturating_add(1)),
-                    "libfx_copy" => ("fx", slot.saturating_add(1)),
-                    "librout_copy" => ("r", slot.saturating_add(1)),
-                    "libmon_copy" => ("mon", slot.saturating_add(1)),
+                    "libchan_copy" => ("ch", slot),
+                    "libfx_copy" => ("fx", slot),
+                    "librout_copy" => ("r", slot),
+                    "libmon_copy" => ("mon", slot),
                     _ => (action["bank"].as_str().unwrap_or(""), slot),
                 };
                 let Ok(row) = read_lib_slot(session.clone(), bank.to_string(), slot).await else {

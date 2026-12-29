@@ -362,17 +362,17 @@ impl NativeState {
     }
 
     fn copy_form_descriptors(state: &NativeState, owned: bool) -> Vec<Value> {
-        let form = |id: &str, title: &str, source: &str, destination: &str, bank: &str,
-                    offset: i64, confirm: &str| {
+        let form = |id: &str, title: &str, from: &str, to: &str, min: i64, max: i64,
+                    bank: &str, confirm: &str| {
             json!({
                 "id": id, "op": id,
                 "title": title, "submit_label": "Copy",
                 "fields": [
-                    {"key": "src", "label": source, "min": 0, "max": 99},
-                    {"key": "dst", "label": destination, "min": 0, "max": 99},
+                    {"key": "src", "label": from, "min": min, "max": max},
+                    {"key": "dst", "label": to, "min": min, "max": max},
                 ],
                 "destination": {
-                    "field": "dst", "bank": bank, "offset": offset,
+                    "field": "dst", "bank": bank, "offset": 0,
                     "confirm_title": confirm,
                     "confirm_message": "What is stored there is lost.",
                 },
@@ -383,28 +383,30 @@ impl NativeState {
             forms.push(form(
                 "scene_copy",
                 "Copy scene",
-                "Source scene index (0-based)",
-                "Destination scene index (0-based)",
-                "scenes",
+                "From scene",
+                "To scene",
                 0,
+                99,
+                "scenes",
                 "Replace scene {slot}?",
             ));
         }
         if owned && state.complete && state.libs_supported == Some(true) {
-            for (op, title, bank, confirm) in [
-                ("libchan_copy", "Copy channel preset", "libs-ch", "Replace preset {slot}?"),
-                ("libfx_copy", "Copy FX preset", "libs-fx", "Replace preset {slot}?"),
-                ("librout_copy", "Copy routing preset", "libs-r", "Replace preset {slot}?"),
-                ("libmon_copy", "Copy monitor preset", "libs-mon", "Replace preset {slot}?"),
+            for (op, title, bank) in [
+                ("libchan_copy", "Copy channel preset", "libs-ch"),
+                ("libfx_copy", "Copy FX preset", "libs-fx"),
+                ("librout_copy", "Copy routing preset", "libs-r"),
+                ("libmon_copy", "Copy monitor preset", "libs-mon"),
             ] {
                 forms.push(form(
                     op,
                     title,
-                    "Source preset index (0-based)",
-                    "Destination preset index (0-based)",
-                    bank,
+                    "From preset",
+                    "To preset",
                     1,
-                    confirm,
+                    100,
+                    bank,
+                    "Replace preset {slot}?",
                 ));
             }
         }
@@ -555,7 +557,7 @@ fn lib_bank(bank: &str) -> anyhow::Result<&'static str> {
     }
 }
 
-/// Library slots are 1..100 on the wire leaves; dataset indices are 0-based.
+/// Library slots are 1..100 on the wire leaves; wire dataset positions count from 0.
 fn lib_slot(slot: i64) -> anyhow::Result<u8> {
     anyhow::ensure!(
         (1..=100).contains(&slot),
@@ -1464,8 +1466,8 @@ impl X32Driver {
         dispatched: &mut bool,
     ) -> anyhow::Result<(&'static str, String)> {
         // Protocol reference v4.09-02, dataset operations: /copy ,sii
-        // <dataset> source-index destination-index. Scene slots and library
-        // preset indices are both 0-based; snippets cannot be copied.
+        // <dataset> source destination. Users see scenes 0..99 and presets
+        // 1..100; the wire copy indices are 0..99; snippets cannot be copied.
         let (dataset, bank) = match op {
             "scene_copy" => ("scene", None),
             "libchan_copy" => ("libchan", Some("ch")),
@@ -1476,13 +1478,18 @@ impl X32Driver {
         };
         let src = action_i64(action, "src")?;
         let dst = action_i64(action, "dst")?;
+        let range = if bank.is_some() {
+            1..=LIB_SLOTS as i64
+        } else {
+            0..=(LIB_SLOTS as i64 - 1)
+        };
         anyhow::ensure!(
-            (0..LIB_SLOTS as i64).contains(&src),
-            "x32 native: copy source index 0..99"
+            range.contains(&src),
+            "x32 native: copy source is outside the slots the mixer shows"
         );
         anyhow::ensure!(
-            (0..LIB_SLOTS as i64).contains(&dst),
-            "x32 native: copy destination index 0..99"
+            range.contains(&dst),
+            "x32 native: copy destination is outside the slots the mixer shows"
         );
         anyhow::ensure!(
             src != dst,
@@ -1522,8 +1529,8 @@ impl X32Driver {
                 (destination_leaf, source_name)
             }
             Some(bank) => {
-                let source_slot = (src + 1) as u8;
-                let destination_slot = (dst + 1) as u8;
+                let source_slot = src as u8;
+                let destination_slot = dst as u8;
                 let source = self.expected_lib(expected, bank, source_slot)?;
                 let source_name = source["name"].as_str().unwrap_or("").to_string();
                 let source_leaf = format!("/-libs/{bank}/{source_slot:03}/name");
@@ -1554,18 +1561,30 @@ impl X32Driver {
         };
         anyhow::ensure!(check(), "x32 native: session changed before copy");
         *dispatched = true;
+        let (wire_src, wire_dst) = if bank.is_some() {
+            ((src - 1) as i32, (dst - 1) as i32)
+        } else {
+            (src as i32, dst as i32)
+        };
         dataset_op(
             session,
             "copy",
             vec![
                 OscType::String(dataset.into()),
-                OscType::Int(src as i32),
-                OscType::Int(dst as i32),
+                OscType::Int(wire_src),
+                OscType::Int(wire_dst),
             ],
             dataset,
             check,
         )
         .await?;
+        let label = match dataset {
+            "scene" => "scene",
+            "libchan" => "channel preset",
+            "libfx" => "FX preset",
+            "librout" => "routing preset",
+            _ => "monitor preset",
+        };
         let started = Instant::now();
         loop {
             let last = match read_string(session, &destination_leaf).await {
@@ -1575,21 +1594,14 @@ impl X32Driver {
             };
             if started.elapsed() >= COPY_READBACK {
                 anyhow::bail!(
-                    "x32 native: copy {dataset} {src} to {dst} did not read back {source_name:?} ({last})"
+                    "x32 native: copy {label} {src} to {dst} did not read back {source_name:?} ({last})"
                 );
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        let label = match dataset {
-            "scene" => "scene",
-            "libchan" => "channel preset",
-            "libfx" => "FX preset",
-            "librout" => "routing preset",
-            _ => "monitor preset",
-        };
         Ok((
             "confirmed",
-            format!("The mixer copied {label} {src:03} to {dst:03}; the name reads back at the target."),
+            format!("The mixer copied {label} {src} to {dst}; the name reads back at the target."),
         ))
     }
 }
