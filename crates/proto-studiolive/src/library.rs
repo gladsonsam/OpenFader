@@ -346,62 +346,56 @@ impl View {
             let base = name.rsplit('/').next()?;
             scene_slot(base)
         });
-        let (scenes, state_updates, stored, last_stored, error, revision) = {
-            let library = match live.library.lock() {
-                Ok(library) => library,
-                Err(_) => return Self::default(),
-            };
-            let scenes = project_dir
-                .as_ref()
-                .and_then(|dir| library.scenes.get(dir))
-                .cloned();
-            (
-                scenes,
-                library.state_updates,
-                library.stored,
-                library.last_stored.clone(),
-                library.error.clone(),
-                library.revision,
-            )
+        let mut view = Self {
+            connected: true,
+            generation,
+            revision: 0,
+            complete: false,
+            capacity: SCENE_SLOTS,
+            slots: Vec::new(),
+            current,
+            project_title: project_title.or_else(|| project_dir.clone()),
+            scene_title,
+            project_dir,
+            loaded_scene_name: loaded_scene,
+            state_updates: 0,
+            stored: 0,
+            last_stored: None,
+            error: None,
+            received: false,
         };
+        let library = match live.library.lock() {
+            Ok(library) => library,
+            Err(_) => return Self::default(),
+        };
+        let current_project = view.project_dir.clone();
+        let scenes = current_project
+            .as_ref()
+            .and_then(|dir| library.scenes.get(dir));
         let mut names: BTreeMap<u32, String> = BTreeMap::new();
-        if let Some(entries) = &scenes {
+        if let Some(entries) = scenes {
             for entry in entries.iter().filter(|entry| entry.occupied_scene()) {
                 if let Some(slot) = scene_slot(&entry.name) {
                     names.insert(slot, entry.title.clone());
                 }
             }
         }
-        if let (Some(slot), Some(title)) = (current, scene_title.clone()) {
+        if let (Some(slot), Some(title)) = (view.current, view.scene_title.clone()) {
             names.entry(slot).or_insert(title);
         }
-        let complete = project_dir.is_some() && scenes.is_some();
-        let slots: Vec<_> = names.into_iter().collect();
-        let received = complete || !slots.is_empty() || loaded_scene.is_some();
+        view.complete = current_project.is_some() && scenes.is_some();
+        view.slots = names.into_iter().collect();
+        view.received = view.complete || !view.slots.is_empty() || view.loaded_scene_name.is_some();
+        view.state_updates = library.state_updates;
+        view.stored = library.stored;
+        view.last_stored = library.last_stored.clone();
+        view.error = library.error.clone();
         let mut hasher = DefaultHasher::new();
-        revision.hash(&mut hasher);
-        loaded_scene.hash(&mut hasher);
+        library.revision.hash(&mut hasher);
+        view.loaded_scene_name.hash(&mut hasher);
         loaded_project.hash(&mut hasher);
-        let revision = hasher.finish() >> 11;
-        let project_title = project_title.or_else(|| project_dir.clone());
-        Self {
-            connected: true,
-            generation,
-            revision,
-            complete,
-            capacity: SCENE_SLOTS,
-            slots,
-            current,
-            project_title,
-            scene_title,
-            project_dir,
-            loaded_scene_name: loaded_scene,
-            state_updates,
-            stored,
-            last_stored,
-            error,
-            received,
-        }
+        view.revision = hasher.finish() >> 11;
+        view
     }
 
     fn json(&self) -> Json {
