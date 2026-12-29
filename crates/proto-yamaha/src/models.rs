@@ -131,6 +131,8 @@ pub struct ModelFacts {
     pub scenes_per_bank: u16,
     /// First scene number in a bank; whole numbers when [`Self::scene_text`].
     pub scene_start: u16,
+    /// Last scene number offered in a bank.
+    pub scene_last: u16,
     /// Scene numbers are text such as `1.00`.
     pub scene_text: bool,
     /// Command names for the scene operations.
@@ -430,6 +432,7 @@ static TF1_FACTS: ModelFacts = ModelFacts {
     scene_names: &BANKED_SCENES,
     scenes_per_bank: 100,
     scene_start: 0,
+    scene_last: 99,
     scene_text: false,
     scene_current: "sscurrent_ex",
     scene_info: "ssinfo_ex",
@@ -468,6 +471,7 @@ static TF3_FACTS: ModelFacts = ModelFacts {
     scene_names: &BANKED_SCENES,
     scenes_per_bank: 100,
     scene_start: 0,
+    scene_last: 99,
     scene_text: false,
     scene_current: "sscurrent_ex",
     scene_info: "ssinfo_ex",
@@ -506,6 +510,7 @@ static TF5_FACTS: ModelFacts = ModelFacts {
     scene_names: &BANKED_SCENES,
     scenes_per_bank: 100,
     scene_start: 0,
+    scene_last: 99,
     scene_text: false,
     scene_current: "sscurrent_ex",
     scene_info: "ssinfo_ex",
@@ -544,6 +549,7 @@ static TFRACK_FACTS: ModelFacts = ModelFacts {
     scene_names: &BANKED_SCENES,
     scenes_per_bank: 100,
     scene_start: 0,
+    scene_last: 99,
     scene_text: false,
     scene_current: "sscurrent_ex",
     scene_info: "ssinfo_ex",
@@ -582,6 +588,7 @@ static DM3_FACTS: ModelFacts = ModelFacts {
     scene_names: &BANKED_SCENES,
     scenes_per_bank: 100,
     scene_start: 0,
+    scene_last: 99,
     scene_text: false,
     scene_current: "sscurrent_ex",
     scene_info: "ssinfo_ex",
@@ -620,6 +627,7 @@ static CL1_FACTS: ModelFacts = ModelFacts {
     scene_names: &SINGLE_SCENE,
     scenes_per_bank: 301,
     scene_start: 0,
+    scene_last: 300,
     scene_text: false,
     scene_current: "sscurrent_ex",
     scene_info: "ssinfo_ex",
@@ -658,6 +666,7 @@ static CL3_FACTS: ModelFacts = ModelFacts {
     scene_names: &SINGLE_SCENE,
     scenes_per_bank: 301,
     scene_start: 0,
+    scene_last: 300,
     scene_text: false,
     scene_current: "sscurrent_ex",
     scene_info: "ssinfo_ex",
@@ -696,6 +705,7 @@ static CL5_FACTS: ModelFacts = ModelFacts {
     scene_names: &SINGLE_SCENE,
     scenes_per_bank: 301,
     scene_start: 0,
+    scene_last: 300,
     scene_text: false,
     scene_current: "sscurrent_ex",
     scene_info: "ssinfo_ex",
@@ -734,6 +744,7 @@ static QL1_FACTS: ModelFacts = ModelFacts {
     scene_names: &SINGLE_SCENE,
     scenes_per_bank: 301,
     scene_start: 0,
+    scene_last: 300,
     scene_text: false,
     scene_current: "sscurrent_ex",
     scene_info: "ssinfo_ex",
@@ -772,6 +783,7 @@ static QL5_FACTS: ModelFacts = ModelFacts {
     scene_names: &SINGLE_SCENE,
     scenes_per_bank: 301,
     scene_start: 0,
+    scene_last: 300,
     scene_text: false,
     scene_current: "sscurrent_ex",
     scene_info: "ssinfo_ex",
@@ -810,6 +822,7 @@ static DM7_FACTS: ModelFacts = ModelFacts {
     scene_names: &BANKED_SCENES,
     scenes_per_bank: 500,
     scene_start: 1,
+    scene_last: 499,
     scene_text: true,
     scene_current: "sscurrentt_ex",
     scene_info: "ssinfot_ex",
@@ -848,6 +861,7 @@ static DM7COMPACT_FACTS: ModelFacts = ModelFacts {
     scene_names: &BANKED_SCENES,
     scenes_per_bank: 500,
     scene_start: 1,
+    scene_last: 499,
     scene_text: true,
     scene_current: "sscurrentt_ex",
     scene_info: "ssinfot_ex",
@@ -994,31 +1008,41 @@ impl ModelFacts {
             .position(|color| color.word == word || color.report == word)
     }
 
+    fn scene_numbers_per_bank(&self) -> u16 {
+        self.scene_last
+            .checked_sub(self.scene_start)
+            .and_then(|span| span.checked_add(1))
+            .unwrap_or(0)
+    }
+
     pub fn scene_count(&self) -> u16 {
         u16::try_from(self.scene_names.len())
             .ok()
-            .and_then(|banks| banks.checked_mul(self.scenes_per_bank))
+            .and_then(|banks| banks.checked_mul(self.scene_numbers_per_bank()))
             .unwrap_or(0)
     }
 
     /// Bank and number of one place in the shared scene list.
     pub fn scene_ref(&self, slot: u16) -> Option<SceneRef> {
-        if slot >= self.scene_count() || self.scenes_per_bank == 0 {
+        let per_bank = self.scene_numbers_per_bank();
+        if slot >= self.scene_count() || per_bank == 0 {
             return None;
         }
         Some(SceneRef {
-            bank: u8::try_from(slot / self.scenes_per_bank).ok()?,
-            number: self.scene_start.checked_add(slot % self.scenes_per_bank)?,
+            bank: u8::try_from(slot / per_bank).ok()?,
+            number: self.scene_start.checked_add(slot % per_bank)?,
         })
     }
 
     pub fn scene_slot(&self, scene: SceneRef) -> Option<u16> {
         let offset = scene.number.checked_sub(self.scene_start)?;
-        if usize::from(scene.bank) >= self.scene_names.len() || offset >= self.scenes_per_bank {
+        if usize::from(scene.bank) >= self.scene_names.len()
+            || offset >= self.scene_numbers_per_bank()
+        {
             return None;
         }
         u16::from(scene.bank)
-            .checked_mul(self.scenes_per_bank)?
+            .checked_mul(self.scene_numbers_per_bank())?
             .checked_add(offset)
     }
 
@@ -1054,6 +1078,6 @@ impl ModelFacts {
         let bank = u8::try_from(self.scene_names.iter().position(|known| *known == name)?).ok()?;
         let number = self.parse_scene_number(fields.get(1)?)?;
         let offset = number.checked_sub(self.scene_start)?;
-        (offset < self.scenes_per_bank).then_some(SceneRef { bank, number })
+        (offset < self.scene_numbers_per_bank()).then_some(SceneRef { bank, number })
     }
 }
