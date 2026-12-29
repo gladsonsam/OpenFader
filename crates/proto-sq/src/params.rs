@@ -1291,6 +1291,9 @@ pub(crate) fn applicable_strips(
             if row.way == Way::App && pad::handles(family, offset).is_none() {
                 return None;
             }
+            if row.way != Way::App && matches!(row.wire, Wire::Midi(_)) {
+                row_target(facts, row, family, offset)?;
+            }
             if let Some(state) = state {
                 if row.way == Way::App && (!state.app_healthy || !facts.has_app) {
                     return None;
