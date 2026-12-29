@@ -412,6 +412,7 @@ pub(super) fn diagnose(
             ));
         } else {
             let state = send_state(caps, &strip, dest.slot, &values);
+            let has_on = send_capability(caps, &strip, dest.slot, "on").is_some();
             let level = state.get("level_db").and_then(Value::as_f64);
             let on = state.get("on").and_then(Value::as_bool);
             let tap = state
@@ -423,16 +424,17 @@ pub(super) fn diagnose(
             } else {
                 detail.push_str(", level unknown");
             }
-            if let Some(on) = on {
-                detail.push_str(&format!(", on {on}"));
-            } else {
-                detail.push_str(", on unknown");
+            match (has_on, on) {
+                (true, Some(on)) => detail.push_str(&format!(", on {on}")),
+                (true, None) => detail.push_str(", on unknown"),
+                (false, _) => {}
             }
             if let Some(tap) = tap {
                 detail.push_str(&format!(", tap {tap}"));
             }
-            let problem = on == Some(false) || level.is_some_and(|level| level <= -80.0);
-            let unknown = level.is_none() || on.is_none();
+            let problem =
+                (has_on && on == Some(false)) || level.is_some_and(|level| level <= -80.0);
+            let unknown = level.is_none() || (has_on && on.is_none());
             let result = if problem {
                 "problem"
             } else if unknown {
@@ -580,139 +582,6 @@ pub(super) fn diagnose(
         checks.push(check("destination", result, detail, Some("main")));
     }
 
-    let gate_advertised = caps_param(caps, "gate_on").is_some_and(|def| def_applies(def, &strip));
-    if !gate_advertised {
-        push_not_checked(
-            &mut not_checked,
-            "gate",
-            "provider does not advertise a gate for this strip",
-        );
-        checks.push(check(
-            "gate",
-            "unknown",
-            "provider does not advertise a gate for this strip",
-            Some(&strip.key),
-        ));
-    } else {
-        match values.get("gate_on").and_then(Value::as_bool) {
-            Some(false) => checks.push(check("gate", "ok", "gate is off", Some(&strip.key))),
-            None => checks.push(check(
-                "gate",
-                "unknown",
-                "gate on/off state is unknown",
-                Some(&strip.key),
-            )),
-            Some(true) => {
-                if caps["dynamics_meters"] != true {
-                    push_not_checked(
-                        &mut not_checked,
-                        "gate_meter",
-                        "provider does not advertise dynamics meters",
-                    );
-                    checks.push(check(
-                        "gate",
-                        "unknown",
-                        "gate is on; provider has no dynamics meter",
-                        Some(&strip.key),
-                    ));
-                } else if let Some(stats) = sample.gate.get(&strip.ch) {
-                    let reduction = stats.latest().or_else(|| stats.average());
-                    let age = stats.age_ms(now).filter(|age| *age > STALE_MS);
-                    match reduction {
-                        Some(db) if db > 1.0 => checks.push(check(
-                            "gate",
-                            "problem",
-                            format!(
-                                "gate is closed (reduction {}{})",
-                                db_text(db),
-                                age.map(|age| format!(", reading age {age} ms"))
-                                    .unwrap_or_default()
-                            ),
-                            Some(&strip.key),
-                        )),
-                        Some(db) => checks.push(check(
-                            "gate",
-                            "ok",
-                            format!("gate is on and open (reduction {})", db_text(db)),
-                            Some(&strip.key),
-                        )),
-                        None => checks.push(check(
-                            "gate",
-                            "unknown",
-                            "gate is on; no dynamics reduction reading arrived",
-                            Some(&strip.key),
-                        )),
-                    }
-                } else {
-                    checks.push(check(
-                        "gate",
-                        "unknown",
-                        "gate is on; no dynamics reading arrived",
-                        Some(&strip.key),
-                    ));
-                }
-            }
-        }
-    }
-
-    match strip_series(sample, caps, strip.ch) {
-        Some((stats, tap)) => {
-            let peak = stats.peak_db().unwrap_or(FLOOR_DB);
-            let age = stats.age_ms(now);
-            let source = tap.map(|tap| format!(" on {tap} tap")).unwrap_or_default();
-            if age.is_some_and(|age| age > STALE_MS) {
-                checks.push(check(
-                    "input_signal",
-                    "unknown",
-                    format!(
-                        "last meter reading{source} is {} old (peak {} over {} s)",
-                        age.unwrap_or(0),
-                        db_text(peak),
-                        sample.seconds
-                    ),
-                    Some(&strip.key),
-                ));
-            } else if peak < FLOOR_DB {
-                checks.push(check(
-                    "input_signal",
-                    "problem",
-                    format!(
-                        "no input signal above {} over {} s{source}",
-                        db_text(FLOOR_DB),
-                        sample.seconds
-                    ),
-                    Some(&strip.key),
-                ));
-            } else {
-                checks.push(check(
-                    "input_signal",
-                    "ok",
-                    format!(
-                        "input signal peak {} over {} s{source}",
-                        db_text(peak),
-                        sample.seconds
-                    ),
-                    Some(&strip.key),
-                ));
-            }
-        }
-        None => {
-            let metered = strip_metered(caps, strip.ch);
-            let detail = if metered {
-                format!("no meter reading arrived during {} s", sample.seconds)
-            } else {
-                "provider has no meter for this strip".to_owned()
-            };
-            push_not_checked(&mut not_checked, "input_signal", &detail);
-            checks.push(check(
-                "input_signal",
-                "unknown",
-                detail,
-                Some(&strip.key),
-            ));
-        }
-    }
-
     let routing_supported = caps["routing"]["supported"] == true;
     if !routing_supported {
         push_not_checked(
@@ -752,6 +621,174 @@ pub(super) fn diagnose(
                     "no routing row was observed for this strip",
                     Some(&strip.key),
                 ));
+            }
+        }
+    }
+
+    let mut signal_high = false;
+    let mut signal_unknown = false;
+    match strip_series(sample, caps, strip.ch) {
+        Some((stats, tap)) => {
+            let peak = stats.peak_db().unwrap_or(FLOOR_DB);
+            let age = stats.age_ms(now);
+            let source = tap.map(|tap| format!(" on {tap} tap")).unwrap_or_default();
+            if age.is_some_and(|age| age > STALE_MS) {
+                signal_unknown = true;
+                checks.push(check(
+                    "input_signal",
+                    "unknown",
+                    format!(
+                        "last meter reading{source} is {} ms old (peak {} over {} s)",
+                        age.unwrap_or(0),
+                        db_text(peak),
+                        sample.seconds
+                    ),
+                    Some(&strip.key),
+                ));
+            } else if peak < FLOOR_DB {
+                if tap == Some("post") && muted == Some(true) {
+                    signal_unknown = true;
+                    checks.push(check(
+                        "input_signal",
+                        "unknown",
+                        "post-fader meter is silent on a muted strip; input signal is unknown"
+                            .to_owned(),
+                        Some(&strip.key),
+                    ));
+                } else {
+                    checks.push(check(
+                        "input_signal",
+                        "problem",
+                        format!(
+                            "no input signal above {} over {} s{source}",
+                            db_text(FLOOR_DB),
+                            sample.seconds
+                        ),
+                        Some(&strip.key),
+                    ));
+                }
+            } else {
+                signal_high = true;
+                checks.push(check(
+                    "input_signal",
+                    "ok",
+                    format!(
+                        "input signal peak {} over {} s{source}",
+                        db_text(peak),
+                        sample.seconds
+                    ),
+                    Some(&strip.key),
+                ));
+            }
+        }
+        None => {
+            signal_unknown = true;
+            let metered = strip_metered(caps, strip.ch);
+            let detail = if metered {
+                format!("no meter reading arrived during {} s", sample.seconds)
+            } else {
+                "provider has no meter for this strip".to_owned()
+            };
+            push_not_checked(&mut not_checked, "input_signal", &detail);
+            checks.push(check(
+                "input_signal",
+                "unknown",
+                detail,
+                Some(&strip.key),
+            ));
+        }
+    }
+
+    let gate_advertised = caps_param(caps, "gate_on").is_some_and(|def| def_applies(def, &strip));
+    if !gate_advertised {
+        push_not_checked(
+            &mut not_checked,
+            "gate",
+            "provider does not advertise a gate for this strip",
+        );
+        checks.push(check(
+            "gate",
+            "unknown",
+            "provider does not advertise a gate for this strip",
+            Some(&strip.key),
+        ));
+    } else {
+        match values.get("gate_on").and_then(Value::as_bool) {
+            Some(false) => checks.push(check("gate", "ok", "gate is off", Some(&strip.key))),
+            None => checks.push(check(
+                "gate",
+                "unknown",
+                "gate on/off state is unknown",
+                Some(&strip.key),
+            )),
+            Some(true) => {
+                if caps["dynamics_meters"] != true {
+                    push_not_checked(
+                        &mut not_checked,
+                        "gate_meter",
+                        "provider does not advertise dynamics meters",
+                    );
+                    checks.push(check(
+                        "gate",
+                        "unknown",
+                        "gate is on; provider has no dynamics meter",
+                        Some(&strip.key),
+                    ));
+                } else if let Some(stats) = sample.gate.get(&strip.ch) {
+                    let reduction = stats.latest().or_else(|| stats.average());
+                    let age = stats.age_ms(now).filter(|age| *age > STALE_MS);
+                    match reduction {
+                        Some(db) if db > 1.0 => {
+                            let age_note = age
+                                .map(|age| format!(", reading age {age} ms"))
+                                .unwrap_or_default();
+                            if signal_high {
+                                checks.push(check(
+                                    "gate",
+                                    "problem",
+                                    format!(
+                                        "gate is closed (reduction {}{age_note})",
+                                        db_text(db)
+                                    ),
+                                    Some(&strip.key),
+                                ));
+                            } else if signal_unknown {
+                                checks.push(check(
+                                    "gate",
+                                    "unknown",
+                                    format!("gate is closed; input signal is unknown{age_note}"),
+                                    Some(&strip.key),
+                                ));
+                            } else {
+                                checks.push(check(
+                                    "gate",
+                                    "ok",
+                                    "gate is closed, no input signal",
+                                    Some(&strip.key),
+                                ));
+                            }
+                        }
+                        Some(db) => checks.push(check(
+                            "gate",
+                            "ok",
+                            format!("gate is on and open (reduction {})", db_text(db)),
+                            Some(&strip.key),
+                        )),
+                        None => checks.push(check(
+                            "gate",
+                            "unknown",
+                            "gate is on; no dynamics reduction reading arrived",
+                            Some(&strip.key),
+                        )),
+                    }
+                } else {
+                    checks.push(check(
+                        "gate",
+                        "unknown",
+                        "gate is on; no dynamics reading arrived",
+                        Some(&strip.key),
+                    ));
+                }
             }
         }
     }
