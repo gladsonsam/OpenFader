@@ -121,14 +121,6 @@ fn amplitude(raw: u16) -> f32 {
     raw as f32 / FULL_SCALE as f32
 }
 
-fn level_db(raw: u16) -> f32 {
-    if raw == 0 {
-        -120.0
-    } else {
-        (20.0 * (f64::from(raw) / FULL_SCALE).log10()) as f32
-    }
-}
-
 fn reduction_db(raw: u16) -> f32 {
     if raw == u16::MAX {
         0.0
@@ -491,11 +483,6 @@ impl StudioLiveDriver {
             }
         }
         out
-    }
-
-    /// Raw level in dBFS, for diagnostics and tests.
-    pub fn meter_db(raw: u16) -> f32 {
-        level_db(raw)
     }
 
     /// Whether a datagram came from the mixer IP this session dialled.
