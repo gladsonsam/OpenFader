@@ -624,7 +624,7 @@ impl StudioLiveDriver {
                 .map(|library| library.read_count(&channel_resource))
                 .unwrap_or(0);
             let channel_id = live.send_fr(&channel_resource, "")?;
-            requests.push((channel_id, channel_resource, channel_before, false));
+            requests.push((channel_id, channel_resource, channel_before, true));
             (before, requests)
         };
         let deadline = Instant::now() + ANSWER_LIMIT;
