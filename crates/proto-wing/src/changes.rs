@@ -19,7 +19,7 @@ use tokio::sync::broadcast::error::RecvError;
 
 const MUTE_GROUPS: u16 = 8;
 /// Source groups whose sockets carry a preamp or a mode.
-const SOURCES: &[&str] = &[
+pub(crate) const SOURCES: &[&str] = &[
     "LCL", "AUX", "A", "B", "C", "SC", "USB", "CRD", "MOD", "PLAY", "AES", "USR",
 ];
 /// What an input strip shows of the socket behind it.

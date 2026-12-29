@@ -28,12 +28,18 @@ const READS_APART: f64 = 4.0;
 const TRIES: usize = 3;
 /// The mixer does not answer now. The load reads everything after a loss.
 const SILENT: Duration = Duration::from_millis(500);
+/// How much slower the search runs while a proven change report covers it.
+const PUSH_SLOW: f64 = 2.0;
+/// Minimum time between hint-driven looks at one part.
+const HINT_GAP: Duration = Duration::from_millis(80);
+/// Most looks a change report may add at the same time.
+const HINT_LOOKS: usize = 4;
 
 type Leaf = (u16, &'static str);
 
 /// What a look or a read brought back.
 enum Found {
-    Changed(usize, Vec<(StripId, Option<&'static str>)>),
+    Changed(usize, Vec<(StripId, Option<&'static str>)>, u64),
     Unanswered(Leaf),
     Unseen(usize),
     Nothing,
@@ -56,6 +62,13 @@ pub(super) struct ChangeWatch {
     resting: bool,
     /// Parts to look at without a pause, because somebody looks again.
     hurry: usize,
+    /// The live change-report generation the hints below belong to.
+    hint_generation: u64,
+    hints: VecDeque<usize>,
+    hint_set: HashSet<usize>,
+    hint_last: HashMap<usize, Instant>,
+    /// A hinted look found a change on the live report connection.
+    push_proven: bool,
     looking: tokio::task::JoinSet<Found>,
     reading: tokio::task::JoinSet<Found>,
     waiting: VecDeque<Leaf>,
@@ -74,6 +87,27 @@ impl ChangeWatch {
         } else {
             self.waiting.push_back(leaf);
         }
+    }
+
+    fn add_hint(&mut self, part: usize, now: Instant) {
+        if self.hint_last.len() >= 256 {
+            self.hint_last
+                .retain(|_, at| now.saturating_duration_since(*at) < Duration::from_secs(5));
+        }
+        if self.hint_set.insert(part) {
+            self.hints.push_back(part);
+        }
+    }
+
+    fn due_hint(&mut self, now: Instant) -> Option<usize> {
+        let at = self.hints.iter().position(|part| {
+            self.hint_last
+                .get(part)
+                .is_none_or(|last| now.saturating_duration_since(*last) >= HINT_GAP)
+        })?;
+        let part = self.hints.remove(at)?;
+        self.hint_set.remove(&part);
+        Some(part)
     }
 
     fn unseen(&mut self, part: usize) {
@@ -105,6 +139,25 @@ impl Engine {
         {
             return;
         }
+        let (hint_generation, hinted, hint_overflow) = drv.take_change_hints();
+        if state.hint_generation != hint_generation {
+            state.hint_generation = hint_generation;
+            state.hints.clear();
+            state.hint_set.clear();
+            state.hint_last.clear();
+            state.push_proven = false;
+        }
+        let now = Instant::now();
+        if hint_generation != 0 {
+            if hint_overflow {
+                state.hurry = parts;
+            }
+            for part in hinted {
+                if part < parts {
+                    state.add_hint(part, now);
+                }
+            }
+        }
         if state.stopped {
             return self.read_apart(state, drv);
         }
@@ -126,9 +179,15 @@ impl Engine {
         }
         for found in found {
             match found {
-                Found::Changed(part, changes) => {
+                Found::Changed(part, changes, hinted_generation) => {
                     state.lost = 0;
                     state.tries.remove(&part);
+                    if hinted_generation != 0
+                        && hinted_generation == state.hint_generation
+                        && !changes.is_empty()
+                    {
+                        state.push_proven = true;
+                    }
                     // The load reads the values that belong to a first look.
                     if state.seen.insert(part) && loading || changes.is_empty() {
                         continue;
@@ -195,7 +254,6 @@ impl Engine {
         if state.asked && state.seen.len() == parts {
             self.search_works.store(generation, Ordering::Release);
         }
-        let now = Instant::now();
         let passed = state
             .last
             .replace(now)
@@ -210,10 +268,32 @@ impl Engine {
         if self.look_again.swap(false, Ordering::AcqRel) {
             state.hurry = parts;
         }
-        let round = if unseen {
+        if !loading {
+            while state.looking.len() < HINT_LOOKS {
+                let Some(part) = state.due_hint(now) else {
+                    break;
+                };
+                state.hint_last.insert(part, now);
+                let drv = Arc::clone(&drv);
+                let hinted_generation = state.hint_generation;
+                state.looking.spawn(async move {
+                    match drv.changed_settings(part).await {
+                        Ok(changes) => Found::Changed(part, changes, hinted_generation),
+                        Err(error) if is_timeout_error(&error) => Found::Unseen(part),
+                        Err(_) => Found::Nothing,
+                    }
+                });
+            }
+        }
+        let base = if unseen {
             LOOK_ROUND * UNSEEN
         } else {
             LOOK_ROUND
+        };
+        let round = if state.push_proven && state.hint_generation != 0 {
+            base * PUSH_SLOW
+        } else {
+            base
         };
         // While nobody looks, the ticks come more slowly too.
         state.looks = (state.looks + passed * parts as f64 / round).min(LOOKS_IN_ROUND as f64);
@@ -235,7 +315,7 @@ impl Engine {
             let drv = Arc::clone(&drv);
             state.looking.spawn(async move {
                 match drv.changed_settings(part).await {
-                    Ok(changes) => Found::Changed(part, changes),
+                    Ok(changes) => Found::Changed(part, changes, 0),
                     Err(error) if is_timeout_error(&error) => Found::Unseen(part),
                     Err(_) => Found::Nothing,
                 }

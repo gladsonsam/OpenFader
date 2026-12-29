@@ -116,6 +116,18 @@ impl Guard {
         self.sent();
         Ok(())
     }
+
+    /// Read-only native frames for the change connection.
+    pub(crate) async fn ask_for_native_read(
+        &self,
+        stream: &mut TcpStream,
+        request: &[u8],
+    ) -> io::Result<()> {
+        self.admit(|| crate::wing_push::is_read_request(request))?;
+        stream.write_all(request).await?;
+        self.sent();
+        Ok(())
+    }
 }
 
 /// The connected socket of a session. The bare socket stays private to this

@@ -81,9 +81,9 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
 
     // ---- Polling and readback proof ----
     fn needs_hydration(&self) -> bool { true }
-    // The desk pushes nothing to us, so polling is the only way to see a fader
-    // moved on its surface. Keep most of each tick for faders and mutes even
-    // while the long parameter queue drains.
+    // A fader moved on the surface is still read over OSC; the native change
+    // report only hints which part to read sooner. Keep most of each tick for
+    // faders and mutes even while the long parameter queue drains.
     fn poll_inflight(&self) -> usize { 16 }
     fn load_inflight(&self) -> usize { self.load_window() }
     fn param_section(&self, strip: StripId, param: &str) -> Option<String> { Self::param_section(self, strip, param) }
@@ -98,6 +98,7 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
     fn mutation_state_from_observations(&self) -> bool { true }
     fn poll_bg_share(&self, _inflight: usize, _tick: u64, remaining: usize) -> usize { remaining.min(1) }
     fn change_parts(&self) -> usize { Self::change_parts(self) }
+    fn take_change_hints(&self) -> (u64, Vec<usize>, bool) { Self::take_push_hints(self) }
     async fn changed_settings(&self, part: usize) -> anyhow::Result<Vec<(StripId, Option<&'static str>)>> { Self::changed_settings(self, part).await }
     fn unseen_params(&self) -> &'static [&'static str] { &openfader_proto_wing::KEY_LISTENS }
     fn unsearched_parts(&self) -> usize { self.output_ids().len() }

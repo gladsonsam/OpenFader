@@ -54,6 +54,7 @@ pub(crate) struct Link {
     pub(crate) inserts: Option<JoinHandle<()>>,
     pub(crate) scene: Option<JoinHandle<()>>,
     pub(crate) meters: Option<openfader_transport::wing::WingMeterSession>,
+    pub(crate) push: Option<openfader_transport::wing_push::WingPushSession>,
     pub(crate) gate_scales: crate::gain_reduction::GateScales,
     pub(crate) color_count: u8,
 }
@@ -195,6 +196,7 @@ impl WingDriver {
         self.inserts.end();
         self.snapshot_log.end();
         self.preamp_users.begin();
+        self.pushes.reset();
         self.observed.reset();
         self.remote_locked
             .store(false, std::sync::atomic::Ordering::Release);
@@ -262,8 +264,12 @@ impl WingDriver {
         let note_shared = self.note_shared();
         let note_inserts = self.note_inserts();
         let preamp_users = self.preamp_users.clone();
+        let pushes = self.pushes.clone();
         let observed = self.observed.clone();
-        session.set_write_observer(move |addr| preamp_users.wrote(addr))?;
+        session.set_write_observer(move |addr| {
+            preamp_users.wrote(addr);
+            pushes.wrote(addr);
+        })?;
         let updates = tokio::spawn(async move {
             let told = crate::told::told_by_address(&firmware);
             loop {
@@ -296,6 +302,12 @@ impl WingDriver {
                 None
             }
         };
+        let push = (access == Access::Full).then(|| {
+            openfader_transport::wing_push::WingPushSession::spawn(
+                std::net::SocketAddr::new(peer.ip(), 2222),
+                session.guard(),
+            )
+        });
         let generation = self
             .generation
             .load(std::sync::atomic::Ordering::Acquire);
@@ -325,6 +337,7 @@ impl WingDriver {
             inserts,
             scene,
             meters,
+            push,
             gate_scales,
             color_count,
         });

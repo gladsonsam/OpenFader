@@ -28,6 +28,7 @@ pub mod native;
 pub mod outputs;
 mod preamp_users;
 mod presentation;
+mod push;
 mod processors;
 mod routing;
 mod rta;
@@ -71,6 +72,7 @@ pub struct WingDriver {
     changes: changes::Changes,
     scene_writes: scene_check::SceneWrites,
     preamp_users: Arc<preamp_users::PreampUsers>,
+    pushes: push::SharedPushes,
     observed: Arc<input_processors::Observed>,
     outputs: outputs::Outputs,
     key_listen: key_listen::KeyListen,
@@ -112,6 +114,7 @@ impl WingDriver {
             changes: Default::default(),
             scene_writes: Default::default(),
             preamp_users: Default::default(),
+            pushes: Default::default(),
             observed: Default::default(),
             outputs: Default::default(),
             key_listen: Default::default(),

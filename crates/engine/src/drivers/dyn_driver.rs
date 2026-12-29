@@ -234,6 +234,11 @@ pub trait DynDriver: Send + Sync {
     fn change_parts(&self) -> usize {
         0
     }
+    /// Change hints from the mixer: live connection generation, part numbers,
+    /// and whether hints were dropped. Hints only schedule a fresh search.
+    fn take_change_hints(&self) -> (u64, Vec<usize>, bool) {
+        (0, Vec::new(), false)
+    }
     /// Look at one part with a single read and name what changed since the
     /// last look, for the engine to read again. `None` means every setting of
     /// that strip.

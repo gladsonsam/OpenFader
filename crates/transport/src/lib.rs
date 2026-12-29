@@ -14,6 +14,7 @@ pub mod read_only;
 pub mod session;
 pub mod tcp;
 pub mod wing;
+pub mod wing_push;
 
 pub use backoff::{backoff_delays, connect_with_backoff, Backoff};
 pub use discovery::{

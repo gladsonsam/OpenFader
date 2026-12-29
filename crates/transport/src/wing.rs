@@ -1,5 +1,6 @@
 //! WING native metering transport (Remote Protocols 3.0.5-1, pp. 82–87).
-//! OSC is used for control; the native TCP connection owns only channel 3.
+//! OSC is used for control; this connection owns only channel 3. Change hints
+//! use a separate connection in [`crate::wing_push`].
 use crate::{backoff::Backoff, read_only::Guard};
 use crate::session::keepalive_ticker;
 use std::{
