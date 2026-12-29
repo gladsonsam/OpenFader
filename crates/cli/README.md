@@ -152,14 +152,16 @@ the target installation before relying on automation.
 
 ## MCP
 
-Run `openfader-cli --mcp` as a stdio MCP server. Example client configuration:
+Run `openfader-cli --mcp` as a stdio MCP server. `--read-only` lists and accepts
+read-only tools only; confirmation is on by default and `--no-confirm` turns it
+off. Example client configuration:
 
 ```json
 {
   "mcpServers": {
     "openfader": {
       "command": "C:\\Users\\YOUR_USER\\AppData\\Local\\Programs\\OpenFader\\openfader-cli.exe",
-      "args": ["--mcp", "--timeout-ms", "60000"]
+      "args": ["--mcp", "--read-only", "--timeout-ms", "60000"]
     }
   }
 }
@@ -181,16 +183,29 @@ Compact tools:
   and the gain, phantom, high-pass, EQ, gate and compressor settings it has,
   each numeric value with its unit.
 - `describe {query?, target?}` lists writable settings with unit, range and
-  choices, optionally filtered by a word and a strip.
+  choices, optionally filtered by a word and a strip. With neither query nor
+  target it returns only each setting id and label.
 - `fader {target, value|db|change_db}` takes exactly one of position 0..1,
   level in dB, or relative change in dB. The answer contains before and after
-  level in dB and position 0..1 from the mixer readback. A provider without a
-  verified fader law refuses the dB forms.
+  level in dB and position 0..1 from the mixer readback. If no readback
+  arrives, `after` is null rather than the requested value. A provider without
+  a fader law refuses the dB forms.
 - `send {target, destination, db?|change_db?, on?, tap?}` sets a send in dB,
   on and tap choices together; all values are checked before the first write.
   The answer contains before and after levels in dB and states.
 - `sends {destination?|target?}` lists every send to one destination or from
   one strip with level in dB, on and tap.
+- `history {limit?}` lists the last automation changes newest first, up to 200
+  entries (default 50), with time, tool, target, field, before, after, epoch
+  and whether undoable. Unknown optional values are omitted; an unknown mute
+  stays null. It is read-only and works without a connected mixer.
+- `undo {steps?}` restores 1..20 recorded changes newest first (default 1).
+  Each change is restored only while the present value still equals the
+  recorded after value and the session epoch is unchanged. If a value changed
+  since, undo reports it and leaves the mixer alone. Non-undoable changes
+  (scene recalls, native snapshot recalls, scene saves and connection changes)
+  remain listed in history with a reason. Undo itself is recorded. History is
+  bounded to the last 200 entries in host memory and resets on host restart.
 
 Every strip target and send destination accepts the stable key or a name,
 ignoring case, accents and extra blanks first, then a unique part of a name,
@@ -198,7 +213,26 @@ then forms such as `channel 5`, `ch 5` or `bus 2`. Ambiguous names reject and
 list candidate keys and names; answers include the resolved key. `list` and
 `status` remain for compatibility; `overview` and `strip` are the short ones.
 The provider's own fader grid and readback determine the reported after value,
-and `caps.fader_law` advertises the law when one is verified.
+and `caps.fader_law` advertises the fader law when one exists.
+
+### MCP safe use
+
+`--read-only` makes the MCP server list and accept only read-only tools;
+mutating tools are rejected. Confirmation is on by default and applies only to
+`--mcp`; `--no-confirm` turns it off. A risky call returns
+`status: "confirmation_required"` with a one-time token valid for 60 seconds,
+plus a description and present/new values. Resubmit the same tool with the same
+arguments and `confirm: <token>` to execute it. A used, expired or mismatched
+token is rejected; tokens are kept only in the MCP process.
+
+Risky tools are `connect`, `disconnect`, `host_shutdown`, `scene_recall`,
+`snapshot_recall`, `local_api` POST, `engine_command`, main fader and main mute
+changes, phantom power on, and preamp gain increases detected from the
+provider's advertised `gain` setting with unit `dB`. A `fader` or `send` change
+upward by more than 6 dB also needs confirmation, as does an absolute dB change
+when the current level is unknown. The threshold is checked against the
+levels reported by `strip` and `sends`. `fader` position-only changes and other
+`param` writes outside the rules above are not treated as risky.
 
 ## Receipts, timeouts and authentication
 

@@ -11,7 +11,7 @@ use std::{path::PathBuf, time::Duration};
 const HELP: &str = "OpenFader — Control your mixer from any device
 
 Usage: openfader-cli [options] <command>
-       openfader-cli --mcp [--descriptor PATH] [--timeout-ms MS]
+       openfader-cli --mcp [--read-only] [--no-confirm] [--descriptor PATH] [--timeout-ms MS]
        openfader-cli --direct [direct-driver options] <command>
 
 The default client attaches to an existing private local host. It never starts
@@ -66,6 +66,9 @@ Options (before or after command):
   --timeout-ms MS                request timeout (default 10000)
   --request-id ID                command idempotency key (host lifetime)
   --mcp                          bounded stdio MCP with typed administrator tools
+  --read-only                    MCP lists and accepts read-only tools only
+  --confirm                      require a confirmation token for risky MCP tools (default)
+  --no-confirm                   MCP executes without confirmation tokens
   --direct                       explicitly run the legacy direct-driver demo
   -h, --help                     this help (use --direct --help for demo)
 
@@ -85,6 +88,8 @@ own request_id where supported; do not automatically retry uncertain writes.
 struct Options {
     json: bool,
     mcp: bool,
+    read_only: bool,
+    confirm: bool,
     meters: bool,
     descriptor: PathBuf,
     timeout: Duration,
@@ -95,6 +100,8 @@ fn options(argv: Vec<String>) -> Result<Options> {
     let mut out = Options {
         json: false,
         mcp: false,
+        read_only: false,
+        confirm: true,
         meters: false,
         descriptor: PathBuf::new(),
         timeout: Duration::from_secs(10),
@@ -106,6 +113,9 @@ fn options(argv: Vec<String>) -> Result<Options> {
         match arg.as_str() {
             "--json" => out.json = true,
             "--mcp" => out.mcp = true,
+            "--read-only" => out.read_only = true,
+            "--confirm" => out.confirm = true,
+            "--no-confirm" => out.confirm = false,
             "--meters" => out.meters = true,
             "--descriptor" => {
                 out.descriptor = PathBuf::from(
@@ -142,6 +152,11 @@ fn options(argv: Vec<String>) -> Result<Options> {
     if out.mcp && (!out.words.is_empty() || out.meters || out.json) {
         return Err(Failure::usage(
             "--mcp cannot be combined with commands, --meters or --json.",
+        ));
+    }
+    if !out.mcp && (out.read_only || !out.confirm) {
+        return Err(Failure::usage(
+            "--read-only and --no-confirm apply only to --mcp.",
         ));
     }
     Ok(out)
@@ -303,7 +318,13 @@ async fn run(argv: Vec<String>) -> Result<i32> {
         return Ok(0);
     }
     if options.mcp {
-        mcp::run(&options.descriptor, options.timeout).await?;
+        mcp::run(
+            &options.descriptor,
+            options.timeout,
+            options.read_only,
+            options.confirm,
+        )
+        .await?;
         return Ok(0);
     }
     if options.words == ["companion"] {

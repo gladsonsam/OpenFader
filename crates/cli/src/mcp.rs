@@ -2,14 +2,19 @@
 //! Implements handshake revisions 2024-11-05 through 2025-11-25.
 //! https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle
 use crate::{
-    host::{self, Host},
+    host::{self, Failure, Host},
     operations,
 };
 use serde_json::{json, Value};
-use std::{path::Path, time::Duration};
+use std::{
+    collections::HashMap,
+    path::Path,
+    time::{Duration, Instant},
+};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader};
 const MAX_MESSAGE: usize = crate::input::MAX_JSON;
 const VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+const CONFIRM_TTL: Duration = Duration::from_secs(60);
 
 fn error(id: Value, code: i64, message: &str) -> Value {
     json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})
@@ -17,11 +22,482 @@ fn error(id: Value, code: i64, message: &str) -> Value {
 fn result(id: Value, value: Value) -> Value {
     json!({"jsonrpc":"2.0","id":id,"result":value})
 }
-#[derive(Default)]
+#[derive(Clone)]
+struct Pending {
+    name: String,
+    args: String,
+    created: Instant,
+}
+struct ConfirmPlan {
+    description: String,
+    present: Value,
+    new: Value,
+}
 struct Session {
     initialized: bool,
     ready: bool,
+    read_only: bool,
+    confirm: bool,
+    pending: HashMap<String, Pending>,
 }
+impl Default for Session {
+    fn default() -> Self {
+        Self {
+            initialized: false,
+            ready: false,
+            read_only: false,
+            confirm: true,
+            pending: HashMap::new(),
+        }
+    }
+}
+
+fn canonical(value: &Value) -> String {
+    match value {
+        Value::Object(map) => {
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort();
+            let fields: Vec<String> = keys
+                .into_iter()
+                .map(|key| format!("{}:{}", json!(key), canonical(&map[key])))
+                .collect();
+            format!("{{{}}}", fields.join(","))
+        }
+        Value::Array(items) => {
+            let fields: Vec<String> = items.iter().map(canonical).collect();
+            format!("[{}]", fields.join(","))
+        }
+        _ => value.to_string(),
+    }
+}
+
+fn round_db(value: f64) -> f64 {
+    let rounded = (value * 10.0).round() / 10.0;
+    if rounded == 0.0 {
+        0.0
+    } else {
+        rounded
+    }
+}
+
+fn round_position(value: f64) -> f64 {
+    let rounded = (value * 1000.0).round() / 1000.0;
+    if rounded == 0.0 {
+        0.0
+    } else {
+        rounded
+    }
+}
+
+async fn read_tool(host: &Host, tool: &str, args: Value) -> host::Result<Value> {
+    let id = host::request_id()?;
+    let receipt = operations::execute(host, tool, args, id.as_str()).await?;
+    if receipt.get("ok") != Some(&json!(true)) {
+        let message = receipt["error"]
+            .as_str()
+            .unwrap_or("Read failed")
+            .to_owned();
+        return Err(Failure::usage(message));
+    }
+    Ok(receipt["result"].clone())
+}
+
+fn fader_present(strip: &Value) -> Value {
+    let mut out = serde_json::Map::new();
+    if let Some(db) = strip.get("level_db") {
+        out.insert("db".into(), db.clone());
+    }
+    if let Some(position) = strip.get("position") {
+        out.insert("position".into(), position.clone());
+    }
+    Value::Object(out)
+}
+
+fn fader_text(strip: &Value) -> String {
+    let db = strip.get("level_db").and_then(Value::as_f64);
+    let position = strip.get("position").and_then(Value::as_f64);
+    match (db, position) {
+        (Some(db), Some(position)) => format!("{db} dB (position {position})"),
+        (Some(db), None) => format!("{db} dB"),
+        (None, Some(position)) => format!("position {position}"),
+        (None, None) => "unknown".to_owned(),
+    }
+}
+
+fn send_present(row: &Value) -> Value {
+    let mut out = serde_json::Map::new();
+    for key in ["level_db", "on", "tap"] {
+        if let Some(value) = row.get(key) {
+            out.insert(key.into(), value.clone());
+        }
+    }
+    Value::Object(out)
+}
+
+async fn confirm_plan(host: &Host, name: &str, args: &Value) -> host::Result<Option<ConfirmPlan>> {
+    match name {
+        "scene_recall" => {
+            let description = match args["n"].as_u64() {
+                Some(n) => format!("Recall scene {n}."),
+                None => format!(
+                    "Recall scene {} in show {}.",
+                    args["name"].as_str().unwrap_or(""),
+                    args["show"].as_str().unwrap_or("")
+                ),
+            };
+            let present = read_tool(host, "scenes", json!({}))
+                .await
+                .ok()
+                .and_then(|result| {
+                    result["frames"].as_array().and_then(|frames| {
+                        frames
+                            .iter()
+                            .rev()
+                            .find(|frame| frame["type"] == "scenes")
+                            .and_then(|frame| frame["scenes"].as_array())
+                            .and_then(|scenes| {
+                                scenes
+                                    .iter()
+                                    .find(|scene| scene["current"] == true)
+                                    .cloned()
+                            })
+                    })
+                })
+                .unwrap_or(Value::Null);
+            let new = json!({
+                "n": args.get("n"),
+                "show": args.get("show"),
+                "name": args.get("name"),
+                "fade_ms": args.get("fade_ms"),
+            });
+            return Ok(Some(ConfirmPlan {
+                description,
+                present,
+                new,
+            }));
+        }
+        "snapshot_recall" => {
+            let present = read_tool(host, "snapshots", json!({}))
+                .await
+                .ok()
+                .and_then(|inventory| inventory.get("current").cloned())
+                .unwrap_or(Value::Null);
+            return Ok(Some(ConfirmPlan {
+                description: format!("Recall native snapshot slot {}.", args["slot"]),
+                present,
+                new: args["slot"].clone(),
+            }));
+        }
+        "host_shutdown" => {
+            return Ok(Some(ConfirmPlan {
+                description: "Shut down the local OpenFader host.".into(),
+                present: json!("running"),
+                new: json!("stopped"),
+            }));
+        }
+        "connect" => {
+            let description = format!("Connect to mixer {}.", args["driver"].as_str().unwrap_or(""));
+            let present = read_tool(host, "overview", json!({}))
+                .await
+                .ok()
+                .map(|overview| {
+                    json!({"link": overview["link"].clone(), "driver": overview["driver"].clone()})
+                })
+                .unwrap_or(Value::Null);
+            let new = json!({"driver": args["driver"].clone(), "addr": args.get("addr").cloned()});
+            return Ok(Some(ConfirmPlan {
+                description,
+                present,
+                new,
+            }));
+        }
+        "disconnect" => {
+            let present = read_tool(host, "overview", json!({}))
+                .await
+                .ok()
+                .map(|overview| {
+                    json!({"link": overview["link"].clone(), "driver": overview["driver"].clone()})
+                })
+                .unwrap_or(Value::Null);
+            return Ok(Some(ConfirmPlan {
+                description: "Disconnect the mixer.".into(),
+                present,
+                new: json!("disconnected"),
+            }));
+        }
+        "local_api" if args["method"] == "POST" => {
+            return Ok(Some(ConfirmPlan {
+                description: format!(
+                    "Send a POST request to the local host path {}.",
+                    args["path"].as_str().unwrap_or("")
+                ),
+                present: Value::Null,
+                new: args.get("body").cloned().unwrap_or_else(|| json!({})),
+            }));
+        }
+        "engine_command" => {
+            let command = args["command"].clone();
+            return Ok(Some(ConfirmPlan {
+                description: format!(
+                    "Run engine command {}.",
+                    command["cmd"].as_str().unwrap_or("")
+                ),
+                present: Value::Null,
+                new: command,
+            }));
+        }
+        _ => {}
+    }
+    match name {
+        "fader" => {
+            let Some(target) = args["target"].as_str() else {
+                return Ok(None);
+            };
+            let strip = read_tool(host, "strip", json!({"target": target})).await?;
+            let key = strip["key"].as_str().unwrap_or(target);
+            let name = strip["name"].as_str().unwrap_or("");
+            let present_db = strip.get("level_db").and_then(Value::as_f64);
+            let present = fader_present(&strip);
+            let (new, new_text) = if let Some(db) = args["db"].as_f64() {
+                (json!({"db": round_db(db)}), format!("{} dB", round_db(db)))
+            } else if let Some(change) = args["change_db"].as_f64() {
+                match present_db {
+                    Some(current) => {
+                        let next = round_db(current + change);
+                        (json!({"db": next}), format!("{next} dB"))
+                    }
+                    None => (
+                        json!({"change_db": change}),
+                        format!("{change:+} dB"),
+                    ),
+                }
+            } else if let Some(value) = args["value"].as_f64() {
+                let position = round_position(value);
+                (json!({"position": position}), format!("position {position}"))
+            } else {
+                return Ok(None);
+            };
+            let main = key == "main";
+            let upward = args["change_db"].as_f64().is_some_and(|delta| delta > 6.0)
+                || args["db"]
+                    .as_f64()
+                    .zip(present_db)
+                    .is_some_and(|(new, old)| new - old > 6.0);
+            let unknown_db = args.get("db").is_some() && present_db.is_none();
+            if !main && !upward && !unknown_db {
+                return Ok(None);
+            }
+            let description = if main {
+                format!(
+                    "Change main level from {} to {new_text}.",
+                    fader_text(&strip)
+                )
+            } else if unknown_db {
+                format!(
+                    "Set fader {key} ({name}) to {new_text}; its current level is unknown."
+                )
+            } else {
+                format!(
+                    "Raise fader {key} ({name}) by more than 6 dB, from {} to {new_text}.",
+                    fader_text(&strip)
+                )
+            };
+            Ok(Some(ConfirmPlan {
+                description,
+                present,
+                new,
+            }))
+        }
+        "mute" | "mute_toggle" => {
+            let Some(target) = args["target"].as_str() else {
+                return Ok(None);
+            };
+            let strip = read_tool(host, "strip", json!({"target": target})).await?;
+            if strip["key"].as_str() != Some("main") {
+                return Ok(None);
+            }
+            let present = strip.get("muted").cloned().unwrap_or(Value::Null);
+            let new = if name == "mute" {
+                args["muted"].as_bool()
+            } else {
+                args["expected_muted"].as_bool().map(|value| !value)
+            };
+            let Some(new) = new else {
+                return Ok(None);
+            };
+            let action = if new { "Mute" } else { "Unmute" };
+            Ok(Some(ConfirmPlan {
+                description: format!(
+                    "{action} the main output (present {}, new {new}).",
+                    present
+                        .as_bool()
+                        .map(|value| value.to_string())
+                        .unwrap_or_else(|| "unknown".to_owned())
+                ),
+                present,
+                new: json!(new),
+            }))
+        }
+        "send" => {
+            let Some(target) = args["target"].as_str() else {
+                return Ok(None);
+            };
+            let Some(destination) = args["destination"].as_str() else {
+                return Ok(None);
+            };
+            let strip = read_tool(host, "strip", json!({"target": target})).await?;
+            let key = strip["key"].as_str().unwrap_or(target);
+            let sends =
+                read_tool(host, "sends", json!({"destination": destination})).await?;
+            let destination_name = sends["destination_name"]
+                .as_str()
+                .or_else(|| sends["destination"].as_str())
+                .unwrap_or(destination);
+            let row = sends["sends"]
+                .as_array()
+                .and_then(|rows| rows.iter().find(|row| row["target"].as_str() == Some(key)));
+            let present = row.map(send_present).unwrap_or(Value::Null);
+            let present_db = row
+                .and_then(|row| row.get("level_db"))
+                .and_then(Value::as_f64);
+            let mut new = serde_json::Map::new();
+            let mut parts = Vec::new();
+            if let Some(db) = args["db"].as_f64() {
+                new.insert("level_db".into(), json!(round_db(db)));
+                parts.push(format!("level {} dB", round_db(db)));
+            } else if let Some(change) = args["change_db"].as_f64() {
+                if let Some(current) = present_db {
+                    let next = round_db(current + change);
+                    new.insert("level_db".into(), json!(next));
+                    parts.push(format!("level {next} dB"));
+                } else {
+                    new.insert("change_db".into(), json!(change));
+                    parts.push(format!("level {change:+} dB"));
+                }
+            }
+            if let Some(on) = args["on"].as_bool() {
+                new.insert("on".into(), json!(on));
+                parts.push(format!("on {on}"));
+            }
+            if let Some(tap) = args.get("tap") {
+                new.insert("tap".into(), tap.clone());
+                parts.push(format!("tap {tap}"));
+            }
+            if parts.is_empty() {
+                return Ok(None);
+            }
+            let upward = args["change_db"].as_f64().is_some_and(|delta| delta > 6.0)
+                || args["db"]
+                    .as_f64()
+                    .zip(present_db)
+                    .is_some_and(|(new, old)| new - old > 6.0);
+            let unknown_db = args.get("db").is_some() && present_db.is_none();
+            if !upward && !unknown_db {
+                return Ok(None);
+            }
+            let action = if unknown_db {
+                "Set"
+            } else {
+                "Raise"
+            };
+            let qualifier = if unknown_db {
+                "; its current level is unknown"
+            } else {
+                " by more than 6 dB"
+            };
+            Ok(Some(ConfirmPlan {
+                description: format!(
+                    "{action} send {key} to {destination_name}{qualifier}: {}.",
+                    parts.join(", ")
+                ),
+                present,
+                new: Value::Object(new),
+            }))
+        }
+        "param" => {
+            let Some(field) = args["field"].as_str() else {
+                return Ok(None);
+            };
+            if !matches!(field, "gain" | "phantom" | "fader" | "mute") {
+                return Ok(None);
+            }
+            let Some(target) = args["target"].as_str() else {
+                return Ok(None);
+            };
+            let strip = read_tool(host, "strip", json!({"target": target})).await?;
+            let key = strip["key"].as_str().unwrap_or(target);
+            let name = strip["name"].as_str().unwrap_or("");
+            if key == "main" && matches!(field, "fader" | "mute") {
+                let present = if field == "fader" {
+                    fader_present(&strip)
+                } else {
+                    strip.get("muted").cloned().unwrap_or(Value::Null)
+                };
+                let what = if field == "fader" { "level" } else { "mute" };
+                return Ok(Some(ConfirmPlan {
+                    description: format!("Change main {what} to {}.", args["value"]),
+                    present,
+                    new: args["value"].clone(),
+                }));
+            }
+            if matches!(field, "fader" | "mute") {
+                return Ok(None);
+            }
+            let describe =
+                read_tool(host, "describe", json!({"target": target, "query": field})).await?;
+            let Some(def) = describe["settings"]
+                .as_array()
+                .and_then(|rows| rows.iter().find(|row| row["id"].as_str() == Some(field)))
+            else {
+                return Ok(None);
+            };
+            if field == "phantom" {
+                if args["value"].as_bool() != Some(true) {
+                    return Ok(None);
+                }
+                let present = strip.get("phantom").cloned().unwrap_or(Value::Null);
+                return Ok(Some(ConfirmPlan {
+                    description: format!("Turn phantom power on for {key} ({name})."),
+                    present,
+                    new: json!(true),
+                }));
+            }
+            if field != "gain" || def["unit"].as_str() != Some("dB") {
+                return Ok(None);
+            }
+            let Some(new_value) = args["value"].as_f64() else {
+                return Ok(None);
+            };
+            let present = strip
+                .get("gain")
+                .and_then(|gain| gain.get("value"))
+                .cloned()
+                .unwrap_or(Value::Null);
+            let present_number = present.as_f64();
+            if present_number.is_some_and(|present| new_value <= present) {
+                return Ok(None);
+            }
+            let present_text = present_number
+                .map(|value| format!("{} dB", round_db(value)))
+                .unwrap_or_else(|| "unknown".to_owned());
+            let verb = if present_number.is_some() {
+                "Raise"
+            } else {
+                "Set"
+            };
+            Ok(Some(ConfirmPlan {
+                description: format!(
+                    "{verb} preamp gain on {key} ({name}) from {present_text} to {} dB.",
+                    round_db(new_value)
+                ),
+                present,
+                new: json!(round_db(new_value)),
+            }))
+        }
+        _ => Ok(None),
+    }
+}
+
 impl Session {
     async fn handle(&mut self, v: Value, path: &Path, timeout: Duration) -> Option<Value> {
         let id = v.get("id").cloned();
@@ -70,7 +546,7 @@ impl Session {
                 self.initialized = true;
                 result(
                     id,
-                    json!({"protocolVersion":version,"capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"OpenFader","version":env!("CARGO_PKG_VERSION")},"instructions":"Controls an existing local OpenFader host. Completed means engine completion, not hardware verification. Writes are never retried. If uncertain, inspect state and reuse request_id on the same host. Strip keys or unique names are accepted; ambiguous names list candidates, and answers include the resolved key. Use overview and strip for compact state, describe for setting units, ranges and choices, and dB forms only where the provider advertises a verified law."}),
+                    json!({"protocolVersion":version,"capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"OpenFader","version":env!("CARGO_PKG_VERSION")},"instructions":"Controls an existing local OpenFader host. Completed means engine completion, not hardware verification. Writes are never retried. If uncertain, inspect state and reuse request_id on the same host. Strip keys or unique names are accepted; ambiguous names list candidates, and answers include the resolved key. Use overview and strip for compact state, describe for setting units, ranges and choices, and dB forms only where the provider advertises a fader law."}),
                 )
             }
             _ if !self.ready => error(
@@ -82,19 +558,32 @@ impl Session {
                 if params.get("cursor").is_some() {
                     return Some(error(id, -32602, "Pagination cursor is not supported"));
                 }
-                let tools: Vec<Value> = operations::tools().into_iter().map(|t| {
-                    let mut properties = t.properties;
-                    { properties["request_id"] = json!({"type":"string","minLength":1,"maxLength":80,"description":"Optional idempotency key for this host lifetime. Reuse after uncertain outcomes with identical arguments."}); }
-                    json!({"name":t.name,"description":t.description,"inputSchema":{"type":"object","properties":properties,"required":t.required,"additionalProperties":false},"annotations":{"readOnlyHint":t.read,"destructiveHint":!t.read,"idempotentHint":t.read,"openWorldHint":false}})
-                }).collect();
+                let tools: Vec<Value> = operations::tools()
+                    .into_iter()
+                    .filter(|tool| !self.read_only || tool.read)
+                    .map(|t| {
+                        let mut properties = t.properties;
+                        properties["request_id"] = json!({"type":"string","minLength":1,"maxLength":80,"description":"Optional idempotency key for this host lifetime. Reuse after uncertain outcomes with identical arguments."});
+                        properties["confirm"] = json!({"type":"string","minLength":1,"maxLength":80,"description":"One-time token from a previous call with identical arguments when confirmation is required."});
+                        json!({"name":t.name,"description":t.description,"inputSchema":{"type":"object","properties":properties,"required":t.required,"additionalProperties":false},"annotations":{"readOnlyHint":t.read,"destructiveHint":!t.read,"idempotentHint":t.read,"openWorldHint":false}})
+                    })
+                    .collect();
                 result(id, json!({"tools":tools}))
             }
             "tools/call" => {
                 let Some(name) = params["name"].as_str() else {
                     return Some(error(id, -32602, "Tool name is required"));
                 };
-                if !operations::tools().iter().any(|t| t.name == name) {
+                let Some(tool) = operations::tools().into_iter().find(|tool| tool.name == name)
+                else {
                     return Some(error(id, -32602, "Unknown tool"));
+                };
+                if self.read_only && !tool.read {
+                    return Some(error(
+                        id,
+                        -32602,
+                        "Tool is unavailable in read-only mode",
+                    ));
                 }
                 let mut args = params
                     .get("arguments")
@@ -103,10 +592,26 @@ impl Session {
                 if !args.is_object() {
                     return Some(error(id, -32602, "Tool arguments must be an object"));
                 }
+                let supplied_confirm = args.as_object_mut().unwrap().remove("confirm");
+                let confirm_token = match supplied_confirm {
+                    None => None,
+                    Some(Value::String(token)) if !token.is_empty() && token.len() <= 80 => {
+                        Some(token)
+                    }
+                    Some(_) => {
+                        let failure = Failure::usage(
+                            "confirm must be a nonempty string up to 80 bytes.",
+                        );
+                        return Some(result(
+                            id,
+                            json!({"content":[{"type":"text","text":json!({"ok":false,"status":failure.status(),"error":failure.message}).to_string()}],"isError":true}),
+                        ));
+                    }
+                };
                 let supplied_id = args.as_object_mut().unwrap().remove("request_id");
                 let request_id = match supplied_id {
                     Some(Value::String(s)) if !s.is_empty() && s.len() <= 80 => Ok(s),
-                    Some(_) => Err(host::Failure::usage(
+                    Some(_) => Err(Failure::usage(
                         "request_id must be a nonempty string up to 80 bytes.",
                     )),
                     None => host::request_id(),
@@ -114,7 +619,55 @@ impl Session {
                 let execution = async {
                     operations::validate(name, &args)?;
                     let request_id = request_id?;
+                    if confirm_token.is_some() && !self.confirm {
+                        return Err(Failure::usage(
+                            "Confirmation is disabled for this MCP server.",
+                        ));
+                    }
+                    if let Some(token) = &confirm_token {
+                        let Some(pending) = self.pending.get(token).cloned() else {
+                            return Err(Failure::usage(
+                                "Confirmation token is unknown or expired.",
+                            ));
+                        };
+                        if pending.created.elapsed() > CONFIRM_TTL {
+                            self.pending.remove(token);
+                            return Err(Failure::usage(
+                                "Confirmation token is unknown or expired.",
+                            ));
+                        }
+                        if pending.name != name || pending.args != canonical(&args) {
+                            return Err(Failure::usage(
+                                "Confirmation token is for different arguments.",
+                            ));
+                        }
+                        self.pending.remove(token);
+                    }
                     let host = Host::discover(path, timeout).await?;
+                    if self.confirm && confirm_token.is_none() {
+                        if let Some(plan) = confirm_plan(&host, name, &args).await? {
+                            self.pending
+                                .retain(|_, pending| pending.created.elapsed() <= CONFIRM_TTL);
+                            let token = host::request_id()?;
+                            self.pending.insert(
+                                token.clone(),
+                                Pending {
+                                    name: name.to_owned(),
+                                    args: canonical(&args),
+                                    created: Instant::now(),
+                                },
+                            );
+                            return Ok(json!({
+                                "ok": true,
+                                "status": "confirmation_required",
+                                "confirm": token,
+                                "expires_ms": 60000,
+                                "description": plan.description,
+                                "present": plan.present,
+                                "new": plan.new,
+                            }));
+                        }
+                    }
                     operations::execute(&host, name, args, request_id.as_str()).await
                 }
                 .await;
@@ -170,10 +723,19 @@ pub(crate) async fn read_message<R: AsyncBufRead + Unpin>(
         }
     }
 }
-pub async fn run(path: &Path, timeout: Duration) -> host::Result<()> {
+pub async fn run(
+    path: &Path,
+    timeout: Duration,
+    read_only: bool,
+    confirm: bool,
+) -> host::Result<()> {
     let mut reader = BufReader::new(tokio::io::stdin());
     let mut writer = tokio::io::stdout();
-    let mut session = Session::default();
+    let mut session = Session {
+        read_only,
+        confirm,
+        ..Default::default()
+    };
     while let Some(line) = read_message(&mut reader)
         .await
         .map_err(|_| host::Failure::usage("Invalid or oversized MCP input."))?
