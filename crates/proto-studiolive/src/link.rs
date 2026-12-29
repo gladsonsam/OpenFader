@@ -1,5 +1,6 @@
 //! TCP link, state store, keep-alive, end detection, discovery and probe.
 
+use crate::library::Library;
 use crate::meters::{self, Meters};
 use crate::models::{self, Facts};
 use crate::params;
@@ -72,6 +73,7 @@ struct Shared {
     stop: watch::Sender<bool>,
     outbound: mpsc::Sender<Vec<u8>>,
     meters: Arc<Meters>,
+    library: Arc<Mutex<Library>>,
 }
 
 impl Shared {
@@ -97,6 +99,7 @@ pub(crate) struct Live {
     pub(crate) info: MixerInfo,
     pub(crate) addr: String,
     pub(crate) meters: Arc<Meters>,
+    pub(crate) library: Arc<Mutex<Library>>,
     shared: Arc<Shared>,
     read_task: JoinHandle<()>,
     write_task: JoinHandle<()>,
@@ -146,6 +149,7 @@ impl Live {
             .map_err(|error| anyhow!("studiolive: cannot read meter port: {error}"))?
             .port();
         let meters = Arc::new(Meters::new());
+        let library = Arc::new(Mutex::new(Library::new()));
         let offline = models::offline();
         let (read_half, write_half) = stream.into_split();
         let (out_tx, out_rx) = mpsc::channel(OUTBOUND_QUEUE);
@@ -167,6 +171,7 @@ impl Live {
             stop: stop_tx,
             outbound: out_tx,
             meters: meters.clone(),
+            library: library.clone(),
         });
         let write_task = tokio::spawn(writer_task(
             write_half,
@@ -189,6 +194,7 @@ impl Live {
             },
             addr: authority,
             meters,
+            library,
             shared,
             read_task,
             write_task,
@@ -210,6 +216,15 @@ impl Live {
         };
         live.shared.ready.store(true, Ordering::Release);
         let _ = live.queue_frame("UM", &meter_port.to_le_bytes());
+        let _ = live.send_fr("Listpresets/proj", "");
+        if let Some(Value::Text(project)) = live.get("presets/loaded_project_name") {
+            if let Some(dir) = project.strip_prefix("proj/") {
+                if !dir.is_empty() {
+                    let _ = live.send_fr(&format!("Listpresets/proj/{dir}"), "");
+                }
+            }
+        }
+        let _ = live.send_fr("Listpresets/channel", "");
         Ok(live)
     }
 
@@ -612,12 +627,21 @@ fn handle_frame(shared: &Shared, frame: wire::Frame, chunks: &mut wire::Chunks) 
             let tree = tree::parse_zlib(&blob)?;
             install_state(shared, tree)?;
         }
-    } else if frame.code == wire::JM
-        && wire::parse_jm(&frame.payload).ok().is_some_and(|value| {
-            value.get("id").and_then(serde_json::Value::as_str) == Some("SubscriptionReply")
-        })
-    {
-        shared.reply_in.store(true, Ordering::Release);
+    } else if frame.code == wire::JM {
+        if let Ok(value) = wire::parse_jm(&frame.payload) {
+            if value.get("id").and_then(serde_json::Value::as_str) == Some("SubscriptionReply") {
+                shared.reply_in.store(true, Ordering::Release);
+            }
+            if let Ok(mut library) = shared.library.lock() {
+                library.receive_jm(&value);
+            }
+        }
+    } else if frame.code == wire::FD {
+        if let Ok(chunk) = wire::parse_fd(&frame.payload) {
+            if let Ok(mut library) = shared.library.lock() {
+                library.receive_fd(chunk);
+            }
+        }
     }
     Ok(())
 }
@@ -650,6 +674,9 @@ fn install_state(shared: &Shared, tree: Tree) -> anyhow::Result<()> {
     };
     if let Ok(mut current) = shared.facts.lock() {
         *current = facts;
+    }
+    if let Ok(mut library) = shared.library.lock() {
+        library.receive_state();
     }
     shared.state_in.store(true, Ordering::Release);
     if shared.ready.load(Ordering::Acquire) && !changed.is_empty() {

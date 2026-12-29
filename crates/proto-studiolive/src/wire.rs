@@ -435,3 +435,88 @@ impl Chunks {
 pub fn valid_name(name: &str) -> bool {
     name.len() <= 32 && !name.chars().any(char::is_control)
 }
+
+/// Maximum reassembled FD body kept in memory.
+pub const MAX_FD_BYTES: usize = 4 << 20;
+
+pub struct FdChunk {
+    pub id: u16,
+    pub offset: usize,
+    pub total: usize,
+    pub data: Vec<u8>,
+}
+
+/// Parse one FD reply frame.
+pub fn parse_fd(payload: &[u8]) -> anyhow::Result<FdChunk> {
+    ensure!(payload.len() >= 14, "studiolive: FD header is too short");
+    let id = u16::from_le_bytes([payload[0], payload[1]]);
+    let offset = u32::from_le_bytes([payload[2], payload[3], payload[4], payload[5]]) as usize;
+    let total = u32::from_le_bytes([payload[6], payload[7], payload[8], payload[9]]) as usize;
+    let size = usize::from(u16::from_le_bytes([payload[12], payload[13]]));
+    ensure!(
+        total <= MAX_FD_BYTES,
+        "studiolive: FD body is too large"
+    );
+    ensure!(
+        size == payload.len() - 14,
+        "studiolive: FD size does not match its data"
+    );
+    ensure!(
+        total == 0 || offset.checked_add(size).is_some_and(|end| end <= total),
+        "studiolive: FD chunk lies beyond the body"
+    );
+    Ok(FdChunk {
+        id,
+        offset,
+        total,
+        data: payload[14..].to_vec(),
+    })
+}
+
+/// File request with a resource and optional argument.
+pub fn fr_request(id: u16, resource: &str, arg: &str) -> anyhow::Result<Vec<u8>> {
+    ensure!(
+        !resource.is_empty() && resource.len() <= MAX_KEY_BYTES,
+        "studiolive: FR resource is out of range"
+    );
+    ensure!(
+        arg.len() <= MAX_TEXT_BYTES,
+        "studiolive: FR argument is too long"
+    );
+    ensure!(
+        !resource.contains('\0') && !arg.contains('\0'),
+        "studiolive: FR text contains a terminator"
+    );
+    let mut payload = Vec::with_capacity(2 + resource.len() + arg.len() + 2);
+    payload.extend_from_slice(&id.to_le_bytes());
+    payload.extend_from_slice(resource.as_bytes());
+    payload.push(0);
+    payload.extend_from_slice(arg.as_bytes());
+    payload.push(0);
+    ensure!(
+        payload.len() + 12 <= MAX_FRAME_BYTES,
+        "studiolive: FR frame is too large"
+    );
+    Ok(payload)
+}
+
+/// Store the current state to a preset path.
+pub fn jm_store_preset(preset_file: &str) -> anyhow::Result<Vec<u8>> {
+    jm_payload(&serde_json::json!({
+        "id": "StorePreset",
+        "url": "presets",
+        "presetTarget": "",
+        "presetFile": preset_file,
+    }))
+}
+
+/// Recall a preset path.
+pub fn jm_restore_preset(preset_file: &str) -> anyhow::Result<Vec<u8>> {
+    jm_payload(&serde_json::json!({
+        "id": "RestorePreset",
+        "url": "presets",
+        "presetTarget": "",
+        "presetTargetSlave": 0,
+        "presetFile": preset_file,
+    }))
+}

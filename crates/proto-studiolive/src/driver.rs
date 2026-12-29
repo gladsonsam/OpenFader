@@ -341,6 +341,23 @@ impl MixerDriver for StudioLiveDriver {
     ) -> anyhow::Result<()> {
         self.write_output_control(target, control, value, expected, None)
     }
+
+    fn native_library(&self) -> Option<serde_json::Value> {
+        Some(self.library_inventory())
+    }
+
+    async fn native_library_action(
+        &self,
+        action: &serde_json::Value,
+        expected: &serde_json::Value,
+        check: openfader_core::native_library::Check<'_>,
+    ) -> anyhow::Result<serde_json::Value> {
+        self.library_action(action, expected, check).await
+    }
+
+    fn native_snapshots(&self) -> Option<openfader_core::NativeSnapshots> {
+        Some(self.library_snapshots())
+    }
 }
 
 impl StudioLiveDriver {
