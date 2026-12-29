@@ -829,7 +829,7 @@ static DM7_FACTS: ModelFacts = ModelFacts {
     scene_recall: "ssrecallt_ex",
     scene_store: "ssupdatet_ex",
     scene_index_notice: Some("sscurrent_ex"),
-    name_chars: 64,
+    name_chars: 8,
     gain_whole_db: true,
     meter_scale: MeterScale::Wide,
 };
@@ -868,7 +868,7 @@ static DM7COMPACT_FACTS: ModelFacts = ModelFacts {
     scene_recall: "ssrecallt_ex",
     scene_store: "ssupdatet_ex",
     scene_index_notice: Some("sscurrent_ex"),
-    name_chars: 64,
+    name_chars: 8,
     gain_whole_db: true,
     meter_scale: MeterScale::Wide,
 };
