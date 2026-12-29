@@ -126,6 +126,13 @@ impl ProbeField {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SceneCurrentRead {
+    Quiet,
+    Always,
+    IfChanged(Option<u32>),
+}
+
 #[derive(Clone, Debug)]
 enum Pending {
     Get {
@@ -150,7 +157,7 @@ enum Pending {
     SceneCurrent {
         command: &'static str,
         name: &'static str,
-        read_all: bool,
+        read: SceneCurrentRead,
     },
     SceneRecall {
         command: &'static str,
@@ -788,7 +795,7 @@ impl Live {
                 Pending::SceneCurrent {
                     command: facts.scene_current,
                     name,
-                    read_all: false,
+                    read: SceneCurrentRead::Quiet,
                 },
                 bytes,
             )?;
@@ -803,10 +810,26 @@ impl Live {
             Pending::SceneCurrent {
                 command: facts.scene_current,
                 name,
-                read_all: true,
+                read: SceneCurrentRead::Always,
             },
             bytes,
         )
+    }
+
+    fn request_scene_currents_after_notice(&self, before: Option<u32>) -> anyhow::Result<()> {
+        let facts = self.facts;
+        for &name in facts.scene_names {
+            let bytes = format!("{} {name}\n", facts.scene_current).into_bytes();
+            self.queue(
+                Pending::SceneCurrent {
+                    command: facts.scene_current,
+                    name,
+                    read: SceneCurrentRead::IfChanged(before),
+                },
+                bytes,
+            )?;
+        }
+        Ok(())
     }
 
     pub(crate) fn queue_scene_recall(&self, slot: u16) -> anyhow::Result<()> {
@@ -1120,11 +1143,20 @@ impl Shared {
                                 .scene_names
                                 .iter()
                                 .copied()
-                                .find(|known| *known == word)
+                                .find(|known| *known == word.as_str())
                         });
                         if let Some(name) = bank {
                             let _ = self.request_scene_current_again(name);
                         }
+                    } else if facts.scene_store_notice && action == facts.scene_store {
+                        let before = {
+                            let mut library = self.library.lock().unwrap();
+                            let before = library.current;
+                            library.begin_refresh();
+                            before
+                        };
+                        let _ = self.request_scene_currents_after_notice(before);
+                        self.dispatch_scene_names();
                     }
                 }
             }
@@ -1160,20 +1192,27 @@ impl Shared {
                 self.library.lock().unwrap().name_received(slot, name);
                 self.dispatch_scene_names();
             }
-            Some(Pending::SceneCurrent { read_all, .. }) => {
+            Some(Pending::SceneCurrent { read, .. }) => {
                 if let Some(facts) = facts {
                     let slot = library::parse_scene_ref(facts, fields)
                         .and_then(|scene| facts.scene_slot(scene));
-                    {
+                    let current = {
                         let mut library = self.library.lock().unwrap();
                         if let Some(slot) = slot {
                             library.scene_current(Some(u32::from(slot)));
                         } else if facts.scene_text {
                             library.scene_current(None);
                         }
-                    }
-                    if read_all {
-                        self.ask_all(facts);
+                        library.current
+                    };
+                    match read {
+                        SceneCurrentRead::Quiet => {}
+                        SceneCurrentRead::Always => self.ask_all(facts),
+                        SceneCurrentRead::IfChanged(before) => {
+                            if current != before {
+                                self.ask_all(facts);
+                            }
+                        }
                     }
                 }
             }

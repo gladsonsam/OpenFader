@@ -169,7 +169,7 @@ impl Library {
         self.name_queued.insert(slot);
     }
 
-    fn begin_refresh(&mut self) {
+    pub(crate) fn begin_refresh(&mut self) {
         let count = self.names.len() as u16;
         self.name_queue.clear();
         self.name_queued.clear();
