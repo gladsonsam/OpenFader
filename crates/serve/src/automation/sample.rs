@@ -458,13 +458,9 @@ pub(super) fn meters_result(
         });
         let mut outputs = Vec::new();
         for target in &output_targets {
-            let skipped = filter.as_ref().is_some_and(|keys| {
-                !keys.iter().any(|key| *key == target.as_str())
-                    && !infos.iter().any(|strip| {
-                        strip.key == *target
-                            && keys.iter().any(|key| *key == strip.key.as_str())
-                    })
-            });
+            let skipped = filter
+                .as_ref()
+                .is_some_and(|keys| keys.iter().all(|key| *key != target.as_str()));
             if skipped {
                 continue;
             }
