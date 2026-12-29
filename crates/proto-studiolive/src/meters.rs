@@ -4,7 +4,7 @@ use crate::strips::{self, Family};
 use crate::wire;
 use crate::StudioLiveDriver;
 use openfader_core::{
-    strip_key, DynamicsMeterFrame, MeterFrame, OutputMeterFrame, OutputMeterSnapshot, StripFamily,
+    strip_key, MeterFrame, OutputMeterFrame, OutputMeterSnapshot, StripFamily,
 };
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -426,51 +426,5 @@ impl StudioLiveDriver {
             age_ms: at.elapsed().as_millis() as u64,
             frames,
         }
-    }
-
-    pub(crate) fn dynamics_channels(&self) -> Vec<u16> {
-        let facts = self.model_facts();
-        let mut out = Vec::new();
-        for family in metered_families() {
-            let first = family.first(&facts);
-            let count = family.count(&facts);
-            for index in 0..count {
-                out.push((first + index) as u16);
-            }
-        }
-        out
-    }
-
-    pub(crate) fn dynamics_levels(&self) -> Vec<DynamicsMeterFrame> {
-        let Some(reduction) = self.reductions() else {
-            return Vec::new();
-        };
-        let facts = self.model_facts();
-        let mut out = Vec::new();
-        for family in metered_families() {
-            let first = family.first(&facts);
-            let count = family.count(&facts);
-            for index in 0..count {
-                let gate = if family == Family::Ch {
-                    reduction_for(&reduction, family, 1, index)
-                } else {
-                    None
-                };
-                let comp = reduction_for(&reduction, family, 2, index);
-                if gate.is_none() && comp.is_none() {
-                    continue;
-                }
-                out.push(DynamicsMeterFrame {
-                    ch: (first + index) as u16,
-                    gate_in: None,
-                    gate_reduction: gate,
-                    gate_out: None,
-                    comp_in: None,
-                    comp_reduction: comp,
-                    comp_out: None,
-                });
-            }
-        }
-        out
     }
 }

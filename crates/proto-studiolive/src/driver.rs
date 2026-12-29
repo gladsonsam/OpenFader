@@ -310,14 +310,6 @@ impl MixerDriver for StudioLiveDriver {
         Some(self.output_levels())
     }
 
-    fn poll_dynamics_meters(&self) -> Option<Vec<openfader_core::DynamicsMeterFrame>> {
-        Some(self.dynamics_levels())
-    }
-
-    fn dynamics_meter_channels(&self) -> Option<Vec<u16>> {
-        Some(self.dynamics_channels())
-    }
-
     fn destination_controls(&self) -> Vec<openfader_core::destinations::DestinationControl> {
         self.output_controls()
     }
