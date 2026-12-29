@@ -62,6 +62,16 @@ impl_dyn_driver!(openfader_proto_studiolive::StudioLiveDriver {
         })
     }
     fn param_recall_group(&self, param: &str) -> Option<&'static str> {
+        if param == "lr_assign" {
+            return Some("sends_main");
+        }
+        if matches!(
+            param,
+            openfader_proto_studiolive::dynamics::LIMITER_ON
+                | openfader_proto_studiolive::dynamics::LIMITER_THR
+        ) {
+            return Some("dyn");
+        }
         let (head, _) = param.split_once('_')?;
         let slot = head.strip_prefix("send")?.parse::<u16>().ok()?;
         let aux = self.model_facts().counts.aux as u16;
