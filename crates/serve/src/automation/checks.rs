@@ -126,7 +126,7 @@ fn main_state(
     (muted, position)
 }
 
-fn group_mutes_row(frames: &[Value], strip: &StripInfo) -> Option<&Value> {
+fn group_mutes_row<'a>(frames: &'a [Value], strip: &StripInfo) -> Option<&'a Value> {
     frame(frames, "group_mutes")
         .and_then(|row| row["rows"].as_array())
         .and_then(|rows| {
@@ -451,8 +451,7 @@ pub(super) fn diagnose(
             "target is the main output",
             Some(&strip.key),
         ));
-    } else if let Some(def) = caps_param(caps, "lr_assign").filter(|def| def_applies(def, &strip))
-    {
+    } else if caps_param(caps, "lr_assign").is_some_and(|def| def_applies(def, &strip)) {
         match values.get("lr_assign").and_then(Value::as_bool) {
             Some(true) => checks.push(check(
                 "assignment",

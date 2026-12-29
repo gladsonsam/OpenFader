@@ -39,8 +39,9 @@ impl Stats {
 
     pub(super) fn age_ms(&self, now: Instant) -> Option<u64> {
         self.last.map(|at| {
+            let since = now.saturating_duration_since(at).as_millis();
             self.source_age_ms
-                .saturating_add(at.elapsed().as_millis().min(u64::MAX as u128) as u64)
+                .saturating_add(since.min(u128::from(u64::MAX)) as u64)
         })
     }
 
@@ -78,7 +79,8 @@ impl ReductionStats {
 
     pub(super) fn age_ms(&self, now: Instant) -> Option<u64> {
         self.last_at
-            .map(|at| at.elapsed().as_millis().min(u64::MAX as u128) as u64)
+            .map(|at| now.saturating_duration_since(at).as_millis())
+            .map(|since| since.min(u128::from(u64::MAX)) as u64)
     }
 }
 

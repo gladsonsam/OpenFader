@@ -650,8 +650,7 @@ async fn recall_scene(
     client: &mut ClientHandle,
     initial: &[Value],
     (driver, epoch): (&str, u64),
-    (id, request): (&str, &Value),
-    args: &Value,
+    (id, request, args): (&str, &Value, &Value),
     turn: &Turn,
     dispatched: &mut bool,
 ) -> anyhow::Result<Value> {
@@ -1218,8 +1217,7 @@ async fn execute_inner(
             &mut client,
             &initial,
             (driver, epoch),
-            (id, request),
-            scene_args,
+            (id, request, scene_args),
             turn,
             dispatched,
         )
