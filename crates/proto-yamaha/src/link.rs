@@ -150,6 +150,7 @@ enum Pending {
     SceneCurrent {
         command: &'static str,
         name: &'static str,
+        read_all: bool,
     },
     SceneRecall {
         command: &'static str,
@@ -784,11 +785,25 @@ impl Live {
                 Pending::SceneCurrent {
                     command: facts.scene_current,
                     name,
+                    read_all: false,
                 },
                 bytes,
             )?;
         }
         Ok(())
+    }
+
+    fn request_scene_current_again(&self, name: &'static str) -> anyhow::Result<()> {
+        let facts = self.facts;
+        let bytes = format!("{} {name}\n", facts.scene_current).into_bytes();
+        self.queue(
+            Pending::SceneCurrent {
+                command: facts.scene_current,
+                name,
+                read_all: true,
+            },
+            bytes,
+        )
     }
 
     pub(crate) fn queue_scene_recall(&self, slot: u16) -> anyhow::Result<()> {
@@ -1096,6 +1111,17 @@ impl Shared {
                                 self.scene_recalled(Some(facts), slot);
                             }
                         }
+                    } else if facts.scene_index_notice == Some(action.as_str()) {
+                        let bank = fields.first().and_then(|word| {
+                            facts
+                                .scene_names
+                                .iter()
+                                .copied()
+                                .find(|known| *known == word)
+                        });
+                        if let Some(name) = bank {
+                            let _ = self.request_scene_current_again(name);
+                        }
                     }
                 }
             }
@@ -1131,15 +1157,20 @@ impl Shared {
                 self.library.lock().unwrap().name_received(slot, name);
                 self.dispatch_scene_names();
             }
-            Some(Pending::SceneCurrent { .. }) => {
+            Some(Pending::SceneCurrent { read_all, .. }) => {
                 if let Some(facts) = facts {
                     let slot = library::parse_scene_ref(facts, fields)
                         .and_then(|scene| facts.scene_slot(scene));
-                    let mut library = self.library.lock().unwrap();
-                    if let Some(slot) = slot {
-                        library.scene_current(Some(u32::from(slot)));
-                    } else if facts.scene_text {
-                        library.scene_current(None);
+                    {
+                        let mut library = self.library.lock().unwrap();
+                        if let Some(slot) = slot {
+                            library.scene_current(Some(u32::from(slot)));
+                        } else if facts.scene_text {
+                            library.scene_current(None);
+                        }
+                    }
+                    if read_all {
+                        self.ask_all(facts);
                     }
                 }
             }
