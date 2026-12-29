@@ -307,7 +307,10 @@ pub(crate) fn descriptor(path: String, def: &Definition) -> ConsoleControl {
         c.kind = CK::Action;
         c.choices.retain(|choice| match c.path.as_str() {
             "/$ctl/lib/$action" => choice.value == "GO",
-            "/play/$action" => matches!(choice.value.as_str(), Some("PLAY" | "PAUSE" | "STOP")),
+            "/play/$action" => matches!(
+                choice.value.as_str(),
+                Some("PLAY" | "PAUSE" | "STOP" | "NEXT" | "PREV")
+            ),
             "/rec/$action" => matches!(choice.value.as_str(), Some("REC" | "PAUSE" | "STOP")),
             _ => false,
         });

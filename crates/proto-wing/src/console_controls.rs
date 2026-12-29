@@ -63,18 +63,11 @@ impl WingDriver {
                 ("/play/$actlist", "$actlist"),
                 ("/play/$actfile", "$actfile"),
             ],
-            "/rec/$action" => {
-                let path = if native::child(&defs, "$path").is_some() {
-                    "/rec/$path"
-                } else {
-                    "/rec/path"
-                };
-                vec![
-                    ("/rec/$actstate", "$actstate"),
-                    (path, path.rsplit('/').next().unwrap()),
-                    ("/rec/$actfile", "$actfile"),
-                ]
-            }
+            "/rec/$action" => vec![
+                ("/rec/$actstate", "$actstate"),
+                ("/rec/$path", "$path"),
+                ("/rec/$actfile", "$actfile"),
+            ],
             _ => return Ok(None),
         };
         let mut context = serde_json::Map::new();
@@ -195,6 +188,9 @@ impl WingDriver {
         if path == "/recorder" || path.starts_with("/recorder/") {
             return self.card_recorder_node(path).await;
         }
+        if path == "/play/songs" || path.starts_with("/play/songs/") {
+            return self.player_songs_node(path).await;
+        }
         let session = self.session()?;
         let generation = self.generation.load(Ordering::Acquire);
         let defs = self.native_defs(&session, path).await?;
@@ -219,6 +215,17 @@ impl WingDriver {
                 ConsoleControl {
                     path: "/recorder".into(),
                     label: "Recorder".into(),
+                    kind: CK::Branch,
+                    ..Default::default()
+                },
+            );
+        }
+        if path == "/play" {
+            items.insert(
+                0,
+                ConsoleControl {
+                    path: "/play/songs".into(),
+                    label: "Songs".into(),
                     kind: CK::Branch,
                     ..Default::default()
                 },
@@ -252,6 +259,9 @@ impl WingDriver {
         );
         if req.path == "/recorder" || req.path.starts_with("/recorder/") {
             return self.card_recorder_write(req, check).await;
+        }
+        if req.path.starts_with("/play/songs/") {
+            return self.player_song_write(req, check).await;
         }
         self.ensure_writable()?;
         let session = self.session()?;
@@ -289,9 +299,19 @@ impl WingDriver {
                 .context("action context unavailable")?;
             if req.path == "/$ctl/lib/$action" {
                 reload = ctx.get("$actidx") == ctx.get("$actionidx");
+            } else if req.path == "/play/$action" {
+                match command {
+                    "PLAY" | "PAUSE" | "STOP" => {
+                        ensure!(
+                            ctx.get("$actstate").and_then(Value::as_str) != Some(command),
+                            "Action would not produce a verifiable state change"
+                        );
+                    }
+                    "NEXT" | "PREV" => {}
+                    _ => anyhow::bail!("unsupported action"),
+                }
             } else {
                 let target = match command {
-                    "PLAY" => "PLAY",
                     "REC" => "REC",
                     "PAUSE" => "PAUSE",
                     "STOP" => "STOP",
@@ -327,6 +347,21 @@ impl WingDriver {
         );
         ensure!(check(), "access or session changed");
         self.ensure_current(&session)?;
+        let track_step = before.kind == CK::Action
+            && req.path == "/play/$action"
+            && matches!(req.value.as_str(), Some("NEXT" | "PREV"));
+        let track_before = if track_step {
+            Some((
+                crate::media::read_play_index(&session)
+                    .await
+                    .map_err(anyhow::Error::msg)?,
+                crate::media::read_play_file(&session)
+                    .await
+                    .map_err(anyhow::Error::msg)?,
+            ))
+        } else {
+            None
+        };
         let result = async {
             // Advance the barrier under the cache lock before dispatch, so
             // earlier in-flight definition reads cannot restore old proof.
@@ -336,6 +371,25 @@ impl WingDriver {
             }
             session.send(&req.path, vec![arg]).await?;
             self.shared_reads.forget_recent();
+            if let Some((before_index, before_file)) = track_before.as_ref() {
+                let started = std::time::Instant::now();
+                loop {
+                    let index = crate::media::read_play_index(&session)
+                        .await
+                        .map_err(anyhow::Error::msg)?;
+                    let file = crate::media::read_play_file(&session)
+                        .await
+                        .map_err(anyhow::Error::msg)?;
+                    if index != *before_index || file != *before_file {
+                        break;
+                    }
+                    ensure!(
+                        started.elapsed() < std::time::Duration::from_secs(4),
+                        "The player did not change the song"
+                    );
+                    tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+                }
+            }
             let after = self
                 .observed_control(&session, generation, &req.path, def)
                 .await?;
@@ -359,6 +413,9 @@ impl WingDriver {
             );
             if before.kind == CK::Action {
                 let command = req.value.as_str().context("invalid action")?;
+                if track_step && matches!(command, "NEXT" | "PREV") {
+                    return Ok::<_, anyhow::Error>((after, false, false));
+                }
                 let target = match (req.path.as_str(), command) {
                     ("/play/$action", "PLAY") => Some("PLAY"),
                     ("/play/$action", "PAUSE") => Some("PAUSE"),

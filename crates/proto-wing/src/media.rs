@@ -30,6 +30,8 @@ const STATES: [&str; 4] = ["STOP", "PPAUSE", "PLAY", "REC"];
 const SD_STATES: [&str; 5] = ["NONE", "READY", "PROTECT", "ERASE", "ERROR"];
 const TRACKS: [&str; 3] = ["32", "16", "8"];
 const PLAY_MODES: [&str; 3] = ["PLAY", "A->B", "LOOP"];
+const MAX_SONGS: usize = 1024;
+const PLAY_STATES: [&str; 4] = ["STOP", "PLAY", "PAUSE", "ERROR"];
 
 type Field<T> = Result<T, String>;
 
@@ -285,6 +287,21 @@ pub(crate) fn describe_list(
         "unsupported or ambiguous list"
     );
     Ok(items)
+}
+
+pub(crate) async fn read_play_index(session: &Arc<OscSession>) -> Field<i32> {
+    read_int_field(session, "/play/$actidx", 0, MAX_SONGS as i32).await
+}
+
+pub(crate) async fn read_play_file(session: &Arc<OscSession>) -> Field<String> {
+    read_text_field(session, "/play/$actfile").await
+}
+
+async fn read_songs(session: &Arc<OscSession>) -> Field<Vec<String>> {
+    let text = describe_node(session, "/play")
+        .await
+        .map_err(|error| format!("{error:#}"))?;
+    describe_list(&text, "$songs", MAX_SONGS, 256).map_err(|error| format!("{error:#}"))
 }
 
 #[derive(Clone)]
@@ -1191,24 +1208,6 @@ async fn read_states(
     Ok(states)
 }
 
-async fn read_sdstates(
-    session: &Arc<OscSession>,
-    slots: &[u16],
-) -> Field<Vec<String>> {
-    let mut states = Vec::new();
-    for &slot in slots {
-        states.push(
-            read_enum_field(
-                session,
-                &format!("{}/$stat/sdstate", slot_base(slot)),
-                &SD_STATES,
-            )
-            .await?,
-        );
-    }
-    Ok(states)
-}
-
 async fn read_marker_counts(
     session: &Arc<OscSession>,
     slots: &[u16],
@@ -1916,3 +1915,153 @@ impl WingDriver {
 }
 
 
+impl WingDriver {
+    pub(crate) async fn player_songs_node(
+        &self,
+        path: &str,
+    ) -> anyhow::Result<ConsoleControlNode> {
+        ensure!(path == "/play/songs", "WING: unknown player page");
+        let session = self.session()?;
+        let generation = self.generation.load(Ordering::Acquire);
+        let songs = read_songs(&session)
+            .await
+            .map_err(|error| anyhow::anyhow!("Song list unavailable: {error}"))?;
+        let items = songs
+            .iter()
+            .enumerate()
+            .map(|(position, name)| {
+                let index = (position + 1) as i32;
+                let label = if name.is_empty() {
+                    format!("Song {index}")
+                } else {
+                    name.clone()
+                };
+                ConsoleControl {
+                    path: format!("/play/songs/{index:03}"),
+                    label,
+                    kind: Kind::Action,
+                    read_only: false,
+                    choices: vec![ConsoleControlChoice {
+                        label: "Play".into(),
+                        value: json!(index),
+                    }],
+                    revision: json!({
+                        "id": "play_song",
+                        "session": generation,
+                        "index": index,
+                        "name": name,
+                    }),
+                    ..Default::default()
+                }
+            })
+            .collect::<Vec<_>>();
+        let reason = items
+            .is_empty()
+            .then(|| "No songs on the USB drive.".to_string());
+        self.ensure_current(&session)?;
+        ensure!(
+            self.generation.load(Ordering::Acquire) == generation,
+            "WING session changed"
+        );
+        Ok(ConsoleControlNode {
+            path: path.into(),
+            label: "Songs".into(),
+            items,
+            unavailable_reason: reason,
+            layout: ConsoleControlLayout::List,
+        })
+    }
+
+    pub(crate) async fn player_song_write(
+        &self,
+        request: &ConsoleControlWrite,
+        check: Check<'_>,
+    ) -> anyhow::Result<ConsoleControlResult> {
+        let path = request.path.as_str();
+        let number = match path.strip_prefix("/play/songs/") {
+            Some(number)
+                if number.len() == 3
+                    && number.bytes().all(|b| b.is_ascii_digit()) =>
+            {
+                number
+            }
+            _ => return Ok(reject("Unknown player song")),
+        };
+        let index = match number.parse::<i32>() {
+            Ok(index) if (1..=MAX_SONGS as i32).contains(&index) => index,
+            _ => return Ok(reject("Unknown player song")),
+        };
+        if request.value.as_i64() != Some(i64::from(index)) {
+            return Ok(reject("Invalid player song action"));
+        }
+        self.ensure_writable()?;
+        let session = self.session()?;
+        let generation = self.generation.load(Ordering::Acquire);
+        let _guard = self.writes.write().await;
+        ensure!(check(), "access or session changed");
+        self.ensure_current(&session)?;
+        let revision = &request.revision;
+        ensure!(
+            revision.get("id").and_then(Value::as_str) == Some("play_song")
+                && revision.get("session").and_then(Value::as_u64) == Some(generation)
+                && revision.get("index").and_then(Value::as_i64) == Some(i64::from(index)),
+            "Stale player revision; refresh first."
+        );
+        let expected = match revision.get("name").and_then(Value::as_str) {
+            Some(value) => value.to_owned(),
+            None => return Ok(reject("Missing player revision; refresh first.")),
+        };
+        let songs = match read_songs(&session).await {
+            Ok(songs) => songs,
+            Err(error) => return Ok(reject(format!("Song list unavailable: {error}"))),
+        };
+        let Some(name) = songs.get((index - 1) as usize) else {
+            return Ok(reject("Song list changed; refresh first."));
+        };
+        if name != &expected {
+            return Ok(reject("Song list changed; refresh first."));
+        }
+        self.ensure_current(&session)?;
+        if !check() {
+            return Ok(reject("Console control authority expired."));
+        }
+        if let Err(error) = session
+            .send(
+                "/play",
+                vec![OscType::String(format!("$actionidx={index},$action=PLAY"))],
+            )
+            .await
+        {
+            return Ok(uncertain(format!(
+                "Player action was not confirmed: {error}"
+            )));
+        }
+        let source = session.clone();
+        let read = wait_for(
+            move || {
+                let session = source.clone();
+                async move {
+                    let state =
+                        read_enum_field(&session, "/play/$actstate", &PLAY_STATES).await?;
+                    let current = read_play_index(&session).await?;
+                    Ok((state, current))
+                }
+            },
+            |(state, current)| state == "PLAY" && *current == index,
+            |(state, current)| {
+                format!("Player reports {state} on track {current}, not PLAY on {index}.")
+            },
+        )
+        .await;
+        let result = match read {
+            Ok(_) => receipt(Status::Verified, format!("Song {index} started.")),
+            Err(error) => uncertain(error),
+        };
+        if self.ensure_current(&session).is_err() || !check() {
+            return Ok(uncertain(
+                "Session or authority changed after player action.",
+            ));
+        }
+        Ok(result)
+    }
+}
