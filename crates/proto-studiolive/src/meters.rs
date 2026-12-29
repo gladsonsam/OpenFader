@@ -4,10 +4,8 @@ use crate::strips::{self, Family};
 use crate::wire;
 use crate::StudioLiveDriver;
 use openfader_core::{
-    strip_key, DynamicsMeterFrame, MeterFrame, OutputMeterFrame, OutputMeterSnapshot,
-    StripFamily,
+    strip_key, DynamicsMeterFrame, MeterFrame, OutputMeterFrame, OutputMeterSnapshot, StripFamily,
 };
-use std::net::IpAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -52,11 +50,7 @@ impl Packet {
 
 /// Parse one `MS` UDP datagram from the mixer.
 pub(crate) fn parse_datagram(data: &[u8]) -> Option<Packet> {
-    if data.len() < 12
-        || !data.starts_with(&wire::MAGIC)
-        || data[6] != b'M'
-        || data[7] != b'S'
-    {
+    if data.len() < 12 || !data.starts_with(&wire::MAGIC) || data[6] != b'M' || data[7] != b'S' {
         return None;
     }
     let payload = &data[12..];
@@ -82,8 +76,10 @@ pub(crate) fn parse_datagram(data: &[u8]) -> Option<Packet> {
         return None;
     }
     let values = payload[8..values_end]
-        .chunks_exact(2)
-        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| u16::from_le_bytes(*pair))
         .collect::<Vec<_>>();
     let section_count = usize::from(payload[values_end]);
     let sections_end = values_end
@@ -174,9 +170,7 @@ impl Meters {
 
     fn fresh_levels(&self) -> Option<(Instant, Arc<Packet>)> {
         let last = self.last.lock().ok()?;
-        last.levels
-            .clone()
-            .filter(|(at, _)| at.elapsed() <= STALE)
+        last.levels.clone().filter(|(at, _)| at.elapsed() <= STALE)
     }
 
     fn fresh_reduction(&self) -> Option<(Instant, Arc<Packet>)> {
@@ -225,12 +219,7 @@ fn fill_levels(levels: &mut [f32], facts: &Facts, packet: &Packet) {
         };
         if family == Family::Main {
             if let Some(slot) = levels.get_mut(first) {
-                *slot = values
-                    .iter()
-                    .take(2)
-                    .copied()
-                    .max()
-                    .map_or(0.0, amplitude);
+                *slot = values.iter().take(2).copied().max().map_or(0.0, amplitude);
             }
             continue;
         }
@@ -279,7 +268,9 @@ pub(crate) fn input_level(family: &StripFamily) -> bool {
     family.key == Family::Ch.key()
 }
 
-pub(crate) struct Tap {
+/// Levels and reductions of one strip.
+#[derive(Clone)]
+pub struct Tap {
     pub before: f32,
     pub after: f32,
     pub gate_reduction_db: Option<f32>,
@@ -361,9 +352,7 @@ impl StudioLiveDriver {
                     Family::Main => {
                         let level = packet
                             .section(7, 0)
-                            .map(|v| {
-                                v.iter().take(2).copied().max().map_or(0.0, amplitude)
-                            })
+                            .map(|v| v.iter().take(2).copied().max().map_or(0.0, amplitude))
                             .unwrap_or(0.0);
                         (level, level)
                     }
@@ -483,10 +472,5 @@ impl StudioLiveDriver {
             }
         }
         out
-    }
-
-    /// Whether a datagram came from the mixer IP this session dialled.
-    pub(crate) fn accepted_source(source: IpAddr, mixer: IpAddr) -> bool {
-        source == mixer
     }
 }

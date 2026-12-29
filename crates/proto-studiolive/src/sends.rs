@@ -1,6 +1,6 @@
 //! Sends from every source strip to the aux mixes and FX buses.
 use crate::models::Facts;
-use crate::params::{self, Codec, ParamDef, Row, State, Tail};
+use crate::params::{self, row, Codec, ParamDef, Row, State, Tail};
 use crate::strips::{self, Family};
 use crate::wire::Value;
 use crate::{law, StudioLiveDriver};
@@ -144,20 +144,18 @@ macro_rules! defined_pan {
     };
 }
 
-pub static LEVEL_PLAIN: &[Row] = plain_level!(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16);
+pub static LEVEL_PLAIN: &[Row] =
+    plain_level!(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16);
 pub static LEVEL_DEFINED: &[Row] = defined_level!(
-    17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39,
-    40
+    17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40
 );
 pub static ON_PLAIN: &[Row] = plain_on!(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16);
 pub static ON_DEFINED: &[Row] = defined_on!(
-    17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39,
-    40
+    17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40
 );
 pub static PAN_PLAIN: &[Row] = plain_pan!(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16);
-pub static PAN_DEFINED: &[Row] = defined_pan!(
-    17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32
-);
+pub static PAN_DEFINED: &[Row] =
+    defined_pan!(17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SendField {
@@ -295,7 +293,7 @@ pub(crate) fn parse_key(key: &str, facts: &Facts) -> Vec<(StripId, &'static str)
         }
     } else if let Some(rest) = suffix.strip_prefix("aux") {
         if let Some(pair) = rest.strip_suffix("_pan").and_then(parse_pair) {
-            if pair + 1 <= aux {
+            if pair < aux {
                 push(&mut out, SendField::Pan, pair);
                 push(&mut out, SendField::Pan, pair + 1);
             }

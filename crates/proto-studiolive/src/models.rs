@@ -100,16 +100,8 @@ static MODELS: [TableModel; 10] = [
 
 /// Every known model, in the order people choose from.
 pub static ALL: [&TableModel; 10] = [
-    &MODELS[0],
-    &MODELS[1],
-    &MODELS[2],
-    &MODELS[3],
-    &MODELS[4],
-    &MODELS[5],
-    &MODELS[6],
-    &MODELS[7],
-    &MODELS[8],
-    &MODELS[9],
+    &MODELS[0], &MODELS[1], &MODELS[2], &MODELS[3], &MODELS[4], &MODELS[5], &MODELS[6], &MODELS[7],
+    &MODELS[8], &MODELS[9],
 ];
 
 fn normalize(text: &str) -> String {

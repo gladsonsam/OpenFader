@@ -68,7 +68,10 @@ impl Control {
         match self.shape {
             Shape::Range { min, max, .. } => Some(value.clamp(min, max)),
             Shape::Choices(choices) => {
-                if choices.iter().any(|(choice, _)| (*choice - value).abs() < 0.01) {
+                if choices
+                    .iter()
+                    .any(|(choice, _)| (*choice - value).abs() < 0.01)
+                {
                     Some(value)
                 } else {
                     None
@@ -88,7 +91,9 @@ impl Control {
             }
             Shape::Choices(choices) => {
                 ensure!(
-                    choices.iter().any(|(choice, _)| (*choice - value).abs() < 0.01),
+                    choices
+                        .iter()
+                        .any(|(choice, _)| (*choice - value).abs() < 0.01),
                     "studiolive: {value} is not a choice for {}",
                     self.id
                 );
@@ -187,7 +192,13 @@ fn key(strip: StripId, suffix: &str, facts: &Facts) -> Option<String> {
     strips::key(strip, suffix, facts)
 }
 
-fn model_is_standard(state: &State, strip: StripId, facts: &Facts, suffix: &str, scale: f64) -> bool {
+fn model_is_standard(
+    state: &State,
+    strip: StripId,
+    facts: &Facts,
+    suffix: &str,
+    scale: f64,
+) -> bool {
     let Some(key) = key(strip, suffix, facts) else {
         return false;
     };
@@ -215,7 +226,10 @@ fn output_controls_for(
 ) -> Option<(Output, Vec<Control>)> {
     let strip = strips::strip_of(family, index, facts)?;
     let root = |suffix: &str| key(strip, suffix, facts);
-    if root("eq/eqgain1").is_none() && root("comp/threshold").is_none() && root("busdelay").is_none() {
+    if root("eq/eqgain1").is_none()
+        && root("comp/threshold").is_none()
+        && root("busdelay").is_none()
+    {
         return None;
     }
     let target = match family {
@@ -270,62 +284,62 @@ fn output_controls_for(
                 continue;
             }
             push_control(
-        &mut controls,
-        state,
-        Control {
-            id: format!("eq{band}_gain"),
-            label: format!("Band {band} gain"),
-            surface: PEQ,
-            codec: Codec::EqGain,
-            shape: range(-15.0, 15.0, "dB", 1),
-            key: root(&format!("eq/eqgain{band}")).unwrap_or_default(),
-            switch: None,
-        },
-    );
+                &mut controls,
+                state,
+                Control {
+                    id: format!("eq{band}_gain"),
+                    label: format!("Band {band} gain"),
+                    surface: PEQ,
+                    codec: Codec::EqGain,
+                    shape: range(-15.0, 15.0, "dB", 1),
+                    key: root(&format!("eq/eqgain{band}")).unwrap_or_default(),
+                    switch: None,
+                },
+            );
             push_control(
-        &mut controls,
-        state,
-        Control {
-            id: format!("eq{band}_freq"),
-            label: format!("Band {band} freq"),
-            surface: PEQ,
-            codec: Codec::EqFreq,
-            shape: range(36.0, 18_000.0, "Hz", 0),
-            key: root(&format!("eq/eqfreq{band}")).unwrap_or_default(),
-            switch: None,
-        },
-    );
+                &mut controls,
+                state,
+                Control {
+                    id: format!("eq{band}_freq"),
+                    label: format!("Band {band} freq"),
+                    surface: PEQ,
+                    codec: Codec::EqFreq,
+                    shape: range(36.0, 18_000.0, "Hz", 0),
+                    key: root(&format!("eq/eqfreq{band}")).unwrap_or_default(),
+                    switch: None,
+                },
+            );
             push_control(
-        &mut controls,
-        state,
-        Control {
-            id: format!("eq{band}_q"),
-            label: format!("Band {band} Q"),
-            surface: PEQ,
-            codec: Codec::EqQ,
-            shape: range(0.10, 10.0, "", 2),
-            key: root(&format!("eq/eqq{band}")).unwrap_or_default(),
-            switch: None,
-        },
-    );
+                &mut controls,
+                state,
+                Control {
+                    id: format!("eq{band}_q"),
+                    label: format!("Band {band} Q"),
+                    surface: PEQ,
+                    codec: Codec::EqQ,
+                    shape: range(0.10, 10.0, "", 2),
+                    key: root(&format!("eq/eqq{band}")).unwrap_or_default(),
+                    switch: None,
+                },
+            );
             let shapes = match band {
                 1 => LOW_SHELF_BELL,
                 6 => BELL_HIGH_SHELF,
                 _ => BELL_ONLY,
             };
             push_control(
-        &mut controls,
-        state,
-        Control {
-            id: format!("eq{band}_type"),
-            label: format!("Band {band} type"),
-            surface: PEQ,
-            codec: Codec::EqType,
-            shape: Shape::Choices(shapes),
-            key: root(&format!("eq/eqtype{band}")).unwrap_or_default(),
-            switch: None,
-        },
-    );
+                &mut controls,
+                state,
+                Control {
+                    id: format!("eq{band}_type"),
+                    label: format!("Band {band} type"),
+                    surface: PEQ,
+                    codec: Codec::EqType,
+                    shape: Shape::Choices(shapes),
+                    key: root(&format!("eq/eqtype{band}")).unwrap_or_default(),
+                    switch: None,
+                },
+            );
         }
     }
 
@@ -344,83 +358,83 @@ fn output_controls_for(
     );
     if comp_standard {
         push_control(
-        &mut controls,
-        state,
-        Control {
-            id: "comp_thr".to_string(),
-            label: "Threshold".to_string(),
-            surface: COMP,
-            codec: Codec::CompThreshold,
-            shape: range(-56.0, 0.0, "dB", 1),
-            key: root("comp/threshold").unwrap_or_default(),
-            switch: None,
-        },
-    );
+            &mut controls,
+            state,
+            Control {
+                id: "comp_thr".to_string(),
+                label: "Threshold".to_string(),
+                surface: COMP,
+                codec: Codec::CompThreshold,
+                shape: range(-56.0, 0.0, "dB", 1),
+                key: root("comp/threshold").unwrap_or_default(),
+                switch: None,
+            },
+        );
         push_control(
-        &mut controls,
-        state,
-        Control {
-            id: "comp_makeup".to_string(),
-            label: "Makeup".to_string(),
-            surface: COMP,
-            codec: Codec::CompMakeup,
-            shape: range(0.0, 28.0, "dB", 1),
-            key: root("comp/gain").unwrap_or_default(),
-            switch: None,
-        },
-    );
+            &mut controls,
+            state,
+            Control {
+                id: "comp_makeup".to_string(),
+                label: "Makeup".to_string(),
+                surface: COMP,
+                codec: Codec::CompMakeup,
+                shape: range(0.0, 28.0, "dB", 1),
+                key: root("comp/gain").unwrap_or_default(),
+                switch: None,
+            },
+        );
         push_control(
-        &mut controls,
-        state,
-        Control {
-            id: "comp_ratio".to_string(),
-            label: "Ratio".to_string(),
-            surface: COMP,
-            codec: Codec::CompRatio,
-            shape: range(1.0, crate::law::LIMIT_RATIO, ":1", 2),
-            key: root("comp/ratio").unwrap_or_default(),
-            switch: None,
-        },
-    );
+            &mut controls,
+            state,
+            Control {
+                id: "comp_ratio".to_string(),
+                label: "Ratio".to_string(),
+                surface: COMP,
+                codec: Codec::CompRatio,
+                shape: range(1.0, crate::law::LIMIT_RATIO, ":1", 2),
+                key: root("comp/ratio").unwrap_or_default(),
+                switch: None,
+            },
+        );
         push_control(
-        &mut controls,
-        state,
-        Control {
-            id: "comp_att".to_string(),
-            label: "Attack".to_string(),
-            surface: COMP,
-            codec: Codec::CompAttack,
-            shape: range(0.2, 150.0, "ms", 1),
-            key: root("comp/attack").unwrap_or_default(),
-            switch: None,
-        },
-    );
+            &mut controls,
+            state,
+            Control {
+                id: "comp_att".to_string(),
+                label: "Attack".to_string(),
+                surface: COMP,
+                codec: Codec::CompAttack,
+                shape: range(0.2, 150.0, "ms", 1),
+                key: root("comp/attack").unwrap_or_default(),
+                switch: None,
+            },
+        );
         push_control(
-        &mut controls,
-        state,
-        Control {
-            id: "comp_rel".to_string(),
-            label: "Release".to_string(),
-            surface: COMP,
-            codec: Codec::CompRelease,
-            shape: range(2.5, 900.0, "ms", 0),
-            key: root("comp/release").unwrap_or_default(),
-            switch: None,
-        },
-    );
+            &mut controls,
+            state,
+            Control {
+                id: "comp_rel".to_string(),
+                label: "Release".to_string(),
+                surface: COMP,
+                codec: Codec::CompRelease,
+                shape: range(2.5, 900.0, "ms", 0),
+                key: root("comp/release").unwrap_or_default(),
+                switch: None,
+            },
+        );
         push_control(
-        &mut controls,
-        state,
-        Control {
-            id: "comp_knee".to_string(),
-            label: "Knee".to_string(),
-            surface: COMP,
-            codec: Codec::SoftKnee,
-            shape: Shape::Choices(HARD_SOFT),
-            key: root("comp/softknee").unwrap_or_default(),
-            switch: None,
-        },
-    );
+            &mut controls,
+            state,
+            Control {
+                id: "comp_knee".to_string(),
+                label: "Knee".to_string(),
+                surface: COMP,
+                codec: Codec::SoftKnee,
+                shape: Shape::Choices(HARD_SOFT),
+                key: root("comp/softknee").unwrap_or_default(),
+                switch: None,
+            },
+        );
     }
     push_control(
         &mut controls,

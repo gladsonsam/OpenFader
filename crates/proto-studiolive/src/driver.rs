@@ -150,7 +150,9 @@ impl MixerDriver for StudioLiveDriver {
                 bail!("studiolive: name requires text");
             };
             if !wire::valid_name(name) {
-                bail!("studiolive: name may not contain control characters and has at most 32 bytes");
+                bail!(
+                    "studiolive: name may not contain control characters and has at most 32 bytes"
+                );
             }
         }
         let guard = self.link.read().unwrap();
@@ -161,8 +163,7 @@ impl MixerDriver for StudioLiveDriver {
         let (key, raw, flags) = {
             let state = live.state();
             let (row, _) = params::lookup(param, strip, &facts)?;
-            let (key, raw) =
-                params::encode_write(row, strip, &facts, &state.values, &value)?;
+            let (key, raw) = params::encode_write(row, strip, &facts, &state.values, &value)?;
             (key, raw, row.pv_flags)
         };
         live.write_value_with(&key, &raw, flags)
@@ -170,7 +171,8 @@ impl MixerDriver for StudioLiveDriver {
 
     async fn set_fader(&self, strip: StripId, value: f32) -> anyhow::Result<()> {
         let value = validate_fader(value)?;
-        self.set_param(strip, "fader", ParamValue::Float(value)).await
+        self.set_param(strip, "fader", ParamValue::Float(value))
+            .await
     }
 
     async fn get_fader(&self, strip: StripId) -> anyhow::Result<f32> {

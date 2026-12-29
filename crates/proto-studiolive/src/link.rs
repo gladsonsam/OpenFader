@@ -123,27 +123,21 @@ impl Live {
         updates: broadcast::Sender<ParamUpdate>,
     ) -> anyhow::Result<Self> {
         let authority = normalize_addr(addr)?;
-        let stream = match tokio::time::timeout(
-            CONNECT_TIMEOUT,
-            TcpStream::connect(&authority),
-        )
-        .await
-        {
-            Ok(Ok(stream)) => stream,
-            Ok(Err(error)) => bail!("studiolive: cannot connect to {authority}: {error}"),
-            Err(_) => bail!("studiolive: no answer from {authority}"),
-        };
+        let stream =
+            match tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(&authority)).await {
+                Ok(Ok(stream)) => stream,
+                Ok(Err(error)) => bail!("studiolive: cannot connect to {authority}: {error}"),
+                Err(_) => bail!("studiolive: no answer from {authority}"),
+            };
         let _ = stream.set_nodelay(true);
         let mixer_ip = stream
             .peer_addr()
             .map_err(|error| anyhow!("studiolive: cannot read mixer address: {error}"))?
             .ip();
-        let meter_socket = tokio::net::UdpSocket::bind(SocketAddr::new(
-            IpAddr::V4(Ipv4Addr::UNSPECIFIED),
-            0,
-        ))
-        .await
-        .map_err(|error| anyhow!("studiolive: cannot bind meter port: {error}"))?;
+        let meter_socket =
+            tokio::net::UdpSocket::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0))
+                .await
+                .map_err(|error| anyhow!("studiolive: cannot bind meter port: {error}"))?;
         let meter_port = meter_socket
             .local_addr()
             .map_err(|error| anyhow!("studiolive: cannot read meter port: {error}"))?
@@ -179,12 +173,13 @@ impl Live {
             shared.clone(),
             stop_rx.clone(),
         ));
-        let read_task = tokio::spawn(reader_task(
-            read_half,
+        let read_task = tokio::spawn(reader_task(read_half, shared.clone(), stop_rx.clone()));
+        let meter_task = tokio::spawn(meter_receiver_task(
+            meter_socket,
+            mixer_ip,
             shared.clone(),
-            stop_rx.clone(),
+            stop_rx,
         ));
-        let meter_task = tokio::spawn(meter_receiver_task(meter_socket, mixer_ip, shared.clone(), stop_rx));
         let mut live = Self {
             info: MixerInfo {
                 name: offline.display_name(),
@@ -276,8 +271,7 @@ impl Live {
             .as_bytes()
             .try_into()
             .map_err(|_| anyhow!("studiolive: message code must be two bytes"))?;
-        if self.shared.access == Access::ReadOnly
-            && !wire::read_only_allowed(&code_bytes, payload)
+        if self.shared.access == Access::ReadOnly && !wire::read_only_allowed(&code_bytes, payload)
         {
             self.shared.traffic.count_refused();
             bail!("studiolive: this connection only reads the mixer");
@@ -292,6 +286,10 @@ impl Live {
             .outbound
             .try_send(bytes)
             .map_err(|_| anyhow!("studiolive: the mixer takes no more changes now"))
+    }
+
+    pub(crate) fn writes_held(&self) -> bool {
+        self.shared.hold.load(Ordering::Acquire)
     }
 
     pub(crate) fn write_value_with(
@@ -324,7 +322,10 @@ impl Live {
                 .get(key)
                 .cloned()
                 .ok_or_else(|| anyhow!("studiolive: {key} not reported by the mixer"))?;
-            store.told.entry(key.to_string()).or_insert_with(|| old.clone());
+            store
+                .told
+                .entry(key.to_string())
+                .or_insert_with(|| old.clone());
             if let Some(entries) = store.pending.get_mut(key) {
                 for entry in entries.iter_mut() {
                     entry.active = false;
@@ -396,8 +397,10 @@ async fn writer_task(
     shared: Arc<Shared>,
     mut stop: watch::Receiver<bool>,
 ) {
-    let mut alive =
-        tokio::time::interval_at(tokio::time::Instant::now() + KEEPALIVE_EVERY, KEEPALIVE_EVERY);
+    let mut alive = tokio::time::interval_at(
+        tokio::time::Instant::now() + KEEPALIVE_EVERY,
+        KEEPALIVE_EVERY,
+    );
     alive.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut fr_id: u16 = 1;
     loop {
@@ -485,7 +488,7 @@ async fn meter_receiver_task(
             received = socket.recv_from(&mut buffer) => {
                 match received {
                     Ok((count, from)) => {
-                        if !meters::accepted_source(from.ip(), mixer_ip) {
+                        if from.ip() != mixer_ip {
                             continue;
                         }
                         if let Some(packet) = meters::parse_datagram(&buffer[..count]) {
@@ -585,7 +588,11 @@ async fn reader_task(
     }
 }
 
-fn handle_frame(shared: &Shared, frame: wire::Frame, chunks: &mut wire::Chunks) -> anyhow::Result<()> {
+fn handle_frame(
+    shared: &Shared,
+    frame: wire::Frame,
+    chunks: &mut wire::Chunks,
+) -> anyhow::Result<()> {
     if frame.code == wire::PV {
         if let Some((key, value)) = wire::parse_pv(&frame.payload)
             .ok()
@@ -855,7 +862,10 @@ async fn probe_identity(addr: &str, budget: Duration) -> anyhow::Result<MixerIde
                 Some(tree::parse_zlib(wire::zb_blob(&frame.payload)?)?)
             } else if frame.code == wire::CK {
                 let chunk = wire::parse_ck(&frame.payload)?;
-                chunks.push(chunk)?.map(|blob| tree::parse_zlib(&blob)).transpose()?
+                chunks
+                    .push(chunk)?
+                    .map(|blob| tree::parse_zlib(&blob))
+                    .transpose()?
             } else {
                 None
             };
@@ -891,7 +901,10 @@ async fn bind_discovery() -> anyhow::Result<tokio::net::UdpSocket> {
     #[cfg(unix)]
     socket.set_reuse_port(true)?;
     socket.set_nonblocking(true)?;
-    let address = SocketAddr::new(IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED), wire::DISCOVERY_PORT);
+    let address = SocketAddr::new(
+        IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED),
+        wire::DISCOVERY_PORT,
+    );
     let address: socket2::SockAddr = address.into();
     socket.bind(&address)?;
     let std_socket: std::net::UdpSocket = socket.into();

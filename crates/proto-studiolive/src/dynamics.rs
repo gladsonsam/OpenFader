@@ -47,11 +47,21 @@ const fn limiter_def(
 }
 
 const LIMITER_ON_DEF: ParamDef = limiter_def(LIMITER_ON, "Limiter on", ParamKind::Bool, 0.0, 0.0);
-const LIMITER_THR_DEF: ParamDef =
-    limiter_def(LIMITER_THR, "Limiter threshold", ParamKind::Float, -28.0, 0.0);
+const LIMITER_THR_DEF: ParamDef = limiter_def(
+    LIMITER_THR,
+    "Limiter threshold",
+    ParamKind::Float,
+    -28.0,
+    0.0,
+);
 
 pub static ROWS: &[Row] = &[
-    row("gate_on", Tail::Strip("gate/on"), Codec::Switch, GATE_FAMILIES),
+    row(
+        "gate_on",
+        Tail::Strip("gate/on"),
+        Codec::Switch,
+        GATE_FAMILIES,
+    ),
     row(
         "gate_thr",
         Tail::Strip("gate/threshold"),
@@ -87,7 +97,12 @@ pub static ROWS: &[Row] = &[
         GATE_FAMILIES,
     )
     .range(0.0, 16_000.0),
-    row("comp_on", Tail::Strip("comp/on"), Codec::Switch, DYN_FAMILIES),
+    row(
+        "comp_on",
+        Tail::Strip("comp/on"),
+        Codec::Switch,
+        DYN_FAMILIES,
+    ),
     row(
         "comp_thr",
         Tail::Strip("comp/threshold"),

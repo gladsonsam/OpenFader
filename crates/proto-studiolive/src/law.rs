@@ -105,7 +105,10 @@ pub fn hpf_hz(position: f32) -> f32 {
 
 /// High-pass Hz to position 0..1.
 pub fn hpf_position(hz: f32) -> anyhow::Result<f32> {
-    anyhow::ensure!(hz.is_finite(), "studiolive: high-pass frequency is not a number");
+    anyhow::ensure!(
+        hz.is_finite(),
+        "studiolive: high-pass frequency is not a number"
+    );
     anyhow::ensure!(
         (HPF_MIN_HZ..=HPF_MAX_HZ).contains(&hz),
         "studiolive: high-pass {hz} Hz out of range {HPF_MIN_HZ}..{HPF_MAX_HZ}"
@@ -223,6 +226,25 @@ pub fn eq_type_position(shape: f32) -> anyhow::Result<f32> {
 
 pub const LIMIT_RATIO: f32 = 101.0;
 
+const GATE_RANGE_ANCHORS: [(f32, f32); 16] = [
+    (0.0, -84.0),
+    (0.1, -67.29),
+    (0.25, -46.5),
+    (0.5, -21.0),
+    (0.55, -17.43),
+    (0.6, -14.29),
+    (0.625, -14.0),
+    (0.65, -11.57),
+    (0.7, -9.43),
+    (0.75, -6.6),
+    (0.8, -5.38),
+    (0.85, -4.62),
+    (0.875, -4.23),
+    (0.9, -3.5),
+    (0.95, -1.43),
+    (1.0, 0.0),
+];
+
 const GATE_ATTACK_ANCHORS: [(f32, f32); 7] = [
     (0.0, 0.02),
     (0.01, 0.02),
@@ -246,7 +268,11 @@ fn anchor_value(anchors: &[(f32, f32)], position: f32) -> f32 {
         let (left, right) = (pair[0], pair[1]);
         if p <= right.0 {
             let span = right.0 - left.0;
-            let t = if span <= 0.0 { 0.0 } else { (p - left.0) / span };
+            let t = if span <= 0.0 {
+                0.0
+            } else {
+                (p - left.0) / span
+            };
             return left.1 + t * (right.1 - left.1);
         }
     }
@@ -271,7 +297,11 @@ fn anchor_position(anchors: &[(f32, f32)], value: f32) -> f32 {
         };
         if value >= low.1 && value <= high.1 {
             let span = high.1 - low.1;
-            let t = if span <= 0.0 { 0.0 } else { (value - low.1) / span };
+            let t = if span <= 0.0 {
+                0.0
+            } else {
+                (value - low.1) / span
+            };
             return low.0 + t * (high.0 - low.0);
         }
     }
@@ -292,9 +322,9 @@ pub fn gate_threshold_position(db: f32) -> anyhow::Result<f32> {
     Ok(db / 84.0 + 1.0)
 }
 
-/// Gate range wire 0..1 to 0..84 dB of reduction.
+/// Gate range wire 0..1 to the measured reduction, 84..0 dB.
 pub fn gate_range_db(position: f32) -> f32 {
-    (1.0 - position.clamp(0.0, 1.0)) * 84.0
+    0.0 - anchor_value(&GATE_RANGE_ANCHORS, position)
 }
 
 /// Gate range reduction to wire 0..1.
@@ -303,7 +333,7 @@ pub fn gate_range_position(db: f32) -> anyhow::Result<f32> {
         db.is_finite() && (0.0..=84.0).contains(&db),
         "studiolive: gate range {db} dB out of range 0..84"
     );
-    Ok(1.0 - db / 84.0)
+    Ok(anchor_position(&GATE_RANGE_ANCHORS, -db))
 }
 
 /// Gate attack wire 0..1 to the measured time table.

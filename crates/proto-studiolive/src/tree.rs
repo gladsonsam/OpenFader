@@ -18,8 +18,9 @@ pub struct Tree {
 }
 
 pub fn parse_zlib(blob: &[u8]) -> anyhow::Result<Tree> {
-    let unpacked = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(blob, MAX_UNPACKED_BYTES)
-        .map_err(|_| anyhow!("studiolive: state is not valid zlib"))?;
+    let unpacked =
+        miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(blob, MAX_UNPACKED_BYTES)
+            .map_err(|_| anyhow!("studiolive: state is not valid zlib"))?;
     ensure!(
         unpacked.len() <= MAX_UNPACKED_BYTES,
         "studiolive: state exceeds the size limit"
@@ -161,10 +162,7 @@ impl<'a> Parser<'a> {
                     }
                 }
                 "values" => {
-                    ensure!(
-                        self.byte()? == b'{',
-                        "studiolive: values is not an object"
-                    );
+                    ensure!(self.byte()? == b'{', "studiolive: values is not an object");
                     loop {
                         match self.peek()? {
                             b'}' => {

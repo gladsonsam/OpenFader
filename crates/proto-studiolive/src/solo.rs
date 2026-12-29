@@ -16,13 +16,8 @@ const SOLO_FAMILIES: &[Family] = &[
     Family::Dca,
 ];
 
-pub static ROWS: &[Row] = &[row(
-    "solo",
-    Tail::Strip("solo"),
-    Codec::Switch,
-    SOLO_FAMILIES,
-)
-.internal()];
+pub static ROWS: &[Row] =
+    &[row("solo", Tail::Strip("solo"), Codec::Switch, SOLO_FAMILIES).internal()];
 
 impl StudioLiveDriver {
     /// Every strip whose solo the mixer reported.
@@ -77,13 +72,8 @@ impl StudioLiveDriver {
         let (key, value, flags) = {
             let state = live.state();
             let (row, _) = params::lookup("solo", strip, &facts)?;
-            let (key, value) = params::encode_write(
-                row,
-                strip,
-                &facts,
-                &state.values,
-                &ParamValue::Bool(on),
-            )?;
+            let (key, value) =
+                params::encode_write(row, strip, &facts, &state.values, &ParamValue::Bool(on))?;
             (key, value, row.pv_flags)
         };
         live.write_value_with(&key, &value, flags)

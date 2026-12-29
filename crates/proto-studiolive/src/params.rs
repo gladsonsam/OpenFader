@@ -257,22 +257,18 @@ impl Codec {
                 );
                 Ok(ParamValue::Float(shape))
             }
-            Codec::GateThreshold => {
-                Ok(ParamValue::Float(law::gate_threshold_db(position(value)?)))
-            }
+            Codec::GateThreshold => Ok(ParamValue::Float(law::gate_threshold_db(position(value)?))),
             Codec::GateRange => Ok(ParamValue::Float(law::gate_range_db(position(value)?))),
             Codec::GateAttack => Ok(ParamValue::Float(law::gate_attack_ms(position(value)?))),
             Codec::GateRelease => Ok(ParamValue::Float(law::gate_release_ms(position(value)?))),
-            Codec::CompThreshold => {
-                Ok(ParamValue::Float(law::comp_threshold_db(position(value)?)))
-            }
+            Codec::CompThreshold => Ok(ParamValue::Float(law::comp_threshold_db(position(value)?))),
             Codec::CompMakeup => Ok(ParamValue::Float(law::comp_makeup_db(position(value)?))),
             Codec::CompRatio => Ok(ParamValue::Float(law::comp_ratio(position(value)?))),
             Codec::CompAttack => Ok(ParamValue::Float(law::comp_attack_ms(position(value)?))),
             Codec::CompRelease => Ok(ParamValue::Float(law::comp_release_ms(position(value)?))),
-            Codec::LimiterThreshold => Ok(ParamValue::Float(law::limiter_threshold_db(
-                position(value)?,
-            ))),
+            Codec::LimiterThreshold => Ok(ParamValue::Float(law::limiter_threshold_db(position(
+                value,
+            )?))),
             Codec::KeyFilter => Ok(ParamValue::Float(law::keyfilter_hz(position(value)?))),
             Codec::SoftKnee => {
                 let number = number(value)?;
@@ -441,7 +437,9 @@ impl Codec {
                 let ParamValue::Float(db) = value else {
                     bail!("studiolive: expected a number");
                 };
-                Ok(Value::Number(f64::from(law::limiter_threshold_position(*db)?)))
+                Ok(Value::Number(f64::from(law::limiter_threshold_position(
+                    *db,
+                )?)))
             }
             Codec::KeyFilter => {
                 let ParamValue::Float(hz) = value else {
@@ -502,12 +500,7 @@ pub struct Row {
     pub model: Option<Model>,
 }
 
-pub const fn row(
-    id: &'static str,
-    tail: Tail,
-    codec: Codec,
-    families: &'static [Family],
-) -> Row {
+pub const fn row(id: &'static str, tail: Tail, codec: Codec, families: &'static [Family]) -> Row {
     Row {
         id,
         tail,
@@ -610,22 +603,52 @@ pub fn rows() -> impl Iterator<Item = &'static Row> {
 }
 
 static BASICS: &[Row] = &[
-    row("fader", Tail::Strip("volume"), Codec::Position, ALL_FAMILIES),
+    row(
+        "fader",
+        Tail::Strip("volume"),
+        Codec::Position,
+        ALL_FAMILIES,
+    ),
     row("mute", Tail::Strip("mute"), Codec::Switch, ALL_FAMILIES),
     row("name", Tail::Strip("username"), Codec::Text, ALL_FAMILIES),
     row("color", Tail::Strip("color"), Codec::Color, WITHOUT_DCA).range(0.0, COLOR_MAX),
     row("pan", Tail::Strip("pan"), Codec::Pan, WITHOUT_DCA),
     row("link", Tail::Strip("link"), Codec::Switch, WITHOUT_DCA),
-    row("gain", Tail::Strip("preampgain"), Codec::Gain, INPUT_FAMILIES)
-        .range(0.0, law::GAIN_MAX_DB),
+    row(
+        "gain",
+        Tail::Strip("preampgain"),
+        Codec::Gain,
+        INPUT_FAMILIES,
+    )
+    .range(0.0, law::GAIN_MAX_DB),
     row("phantom", Tail::Strip("48v"), Codec::Switch, INPUT_FAMILIES),
-    row("polarity", Tail::Strip("polarity"), Codec::Switch, INPUT_FAMILIES),
-    row("hpf_freq", Tail::Strip("filter/hpf"), Codec::Hpf, WITHOUT_DCA)
-        .range(law::HPF_MIN_HZ, law::HPF_MAX_HZ),
+    row(
+        "polarity",
+        Tail::Strip("polarity"),
+        Codec::Switch,
+        INPUT_FAMILIES,
+    ),
+    row(
+        "hpf_freq",
+        Tail::Strip("filter/hpf"),
+        Codec::Hpf,
+        WITHOUT_DCA,
+    )
+    .range(law::HPF_MIN_HZ, law::HPF_MAX_HZ),
     row("lr_assign", Tail::Strip("lr"), Codec::Switch, LR_FAMILIES),
-    row("delay_ms", Tail::Strip("delay"), Codec::Delay, DELAY_FAMILIES)
-        .range(0.0, law::DELAY_MAX_MS),
-    row("source", Tail::Strip("inputsrc"), Codec::Source, INPUT_FAMILIES),
+    row(
+        "delay_ms",
+        Tail::Strip("delay"),
+        Codec::Delay,
+        DELAY_FAMILIES,
+    )
+    .range(0.0, law::DELAY_MAX_MS),
+    row(
+        "source",
+        Tail::Strip("inputsrc"),
+        Codec::Source,
+        INPUT_FAMILIES,
+    ),
 ];
 
 pub fn row_by_id(id: &str) -> Option<&'static Row> {
@@ -652,9 +675,8 @@ pub(crate) fn wire_key(row: &Row, strip: StripId, facts: &Facts) -> anyhow::Resu
         Tail::DcaMember { group } => {
             let (family, index) = strips::resolve(strip, facts)
                 .ok_or_else(|| anyhow!("studiolive: strip {} does not exist", strip.0))?;
-            groups::dca_member_path(group, family, index, facts).ok_or_else(|| {
-                anyhow!("studiolive: {} is not available on this strip", row.id)
-            })
+            groups::dca_member_path(group, family, index, facts)
+                .ok_or_else(|| anyhow!("studiolive: {} is not available on this strip", row.id))
         }
         Tail::MuteGroup => u8::try_from(strip.0)
             .ok()
@@ -751,10 +773,7 @@ pub(crate) fn encode_write(
         );
         let key = strips::key(strip, "username", facts)
             .ok_or_else(|| anyhow!("studiolive: strip {} has no key", strip.0))?;
-        ensure!(
-            state.contains_key(&key),
-            "studiolive: {key} not reported"
-        );
+        ensure!(state.contains_key(&key), "studiolive: {key} not reported");
         return Ok((key, Value::Text(name.clone())));
     }
     if matches!(row.id, "source" | "link") {
@@ -768,10 +787,7 @@ pub(crate) fn encode_write(
         );
     }
     let key = wire_key(row, strip, facts)?;
-    ensure!(
-        state.contains_key(&key),
-        "studiolive: {key} not reported"
-    );
+    ensure!(state.contains_key(&key), "studiolive: {key} not reported");
     Ok((key, row.codec.encode(value)?))
 }
 
@@ -936,8 +952,8 @@ pub fn capabilities() -> &'static [&'static str] {
 pub fn capabilities_for(facts: &Facts) -> &'static [&'static str] {
     let aux = crate::sends::aux_count(facts);
     let sends = crate::sends::send_count(facts);
-    static CACHE: OnceLock<std::sync::Mutex<Vec<((u16, u16), &'static [&'static str])>>> =
-        OnceLock::new();
+    type Known = ((u16, u16), &'static [&'static str]);
+    static CACHE: OnceLock<std::sync::Mutex<Vec<Known>>> = OnceLock::new();
     let cache = CACHE.get_or_init(|| std::sync::Mutex::new(Vec::new()));
     if let Ok(guard) = cache.lock() {
         if let Some(found) = guard.iter().find(|entry| entry.0 == (aux, sends)) {

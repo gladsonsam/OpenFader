@@ -96,12 +96,9 @@ pub fn frame_length(buffer: &[u8]) -> anyhow::Result<Option<usize>> {
 }
 
 pub fn decode_frame(bytes: &[u8]) -> anyhow::Result<Frame> {
-    let total = frame_length(bytes)?
-        .ok_or_else(|| anyhow!("studiolive: incomplete frame header"))?;
-    ensure!(
-        bytes.len() >= total,
-        "studiolive: incomplete frame body"
-    );
+    let total =
+        frame_length(bytes)?.ok_or_else(|| anyhow!("studiolive: incomplete frame header"))?;
+    ensure!(bytes.len() >= total, "studiolive: incomplete frame body");
     Ok(Frame {
         code: [bytes[6], bytes[7]],
         middle: [bytes[8], bytes[9], bytes[10], bytes[11]],
@@ -269,7 +266,8 @@ pub fn parse_jm(payload: &[u8]) -> anyhow::Result<serde_json::Value> {
 }
 
 pub fn jm_payload(value: &serde_json::Value) -> anyhow::Result<Vec<u8>> {
-    let bytes = serde_json::to_vec(value).map_err(|_| anyhow!("studiolive: JM cannot be encoded"))?;
+    let bytes =
+        serde_json::to_vec(value).map_err(|_| anyhow!("studiolive: JM cannot be encoded"))?;
     ensure!(
         bytes.len() <= MAX_FRAME_BYTES,
         "studiolive: JM text is too long"
@@ -380,10 +378,7 @@ pub fn parse_ck(payload: &[u8]) -> anyhow::Result<Chunk> {
     let end = offset
         .checked_add(size)
         .ok_or_else(|| anyhow!("studiolive: CK offset overflow"))?;
-    ensure!(
-        end <= total,
-        "studiolive: CK chunk lies beyond the state"
-    );
+    ensure!(end <= total, "studiolive: CK chunk lies beyond the state");
     Ok(Chunk {
         offset,
         total,
@@ -453,10 +448,7 @@ pub fn parse_fd(payload: &[u8]) -> anyhow::Result<FdChunk> {
     let offset = u32::from_le_bytes([payload[2], payload[3], payload[4], payload[5]]) as usize;
     let total = u32::from_le_bytes([payload[6], payload[7], payload[8], payload[9]]) as usize;
     let size = usize::from(u16::from_le_bytes([payload[12], payload[13]]));
-    ensure!(
-        total <= MAX_FD_BYTES,
-        "studiolive: FD body is too large"
-    );
+    ensure!(total <= MAX_FD_BYTES, "studiolive: FD body is too large");
     ensure!(
         size == payload.len() - 14,
         "studiolive: FD size does not match its data"

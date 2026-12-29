@@ -147,12 +147,7 @@ pub fn mute_group_parse(key: &str) -> Option<(StripId, &'static str)> {
 }
 
 /// Path of one DCA member switch; `group` is counted from 1.
-pub fn dca_member_path(
-    group: u8,
-    family: Family,
-    index: usize,
-    facts: &Facts,
-) -> Option<String> {
+pub fn dca_member_path(group: u8, family: Family, index: usize, facts: &Facts) -> Option<String> {
     if group == 0 || group > DCA_GROUPS || usize::from(group) > facts.counts.dcas {
         return None;
     }
@@ -253,13 +248,8 @@ impl StudioLiveDriver {
             let state = live.state();
             let row = params::row_by_id("_mute_group")
                 .ok_or_else(|| anyhow!("studiolive: mute group not available"))?;
-            let (key, value) = params::encode_write(
-                row,
-                strip,
-                &facts,
-                &state.values,
-                &ParamValue::Bool(muted),
-            )?;
+            let (key, value) =
+                params::encode_write(row, strip, &facts, &state.values, &ParamValue::Bool(muted))?;
             (key, value, row.pv_flags)
         };
         live.write_value_with(&key, &value, flags)

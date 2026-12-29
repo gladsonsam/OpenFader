@@ -32,7 +32,6 @@ impl Entry {
             && !self.title.is_empty()
             && self.title != EMPTY_TITLE
     }
-
 }
 
 fn scene_slot(name: &str) -> Option<u32> {
@@ -42,8 +41,7 @@ fn scene_slot(name: &str) -> Option<u32> {
 }
 
 fn parse_entries(data: &[u8]) -> anyhow::Result<Vec<Entry>> {
-    let value: Json =
-        serde_json::from_slice(data).map_err(|_| anyhow!("the reply is not JSON"))?;
+    let value: Json = serde_json::from_slice(data).map_err(|_| anyhow!("the reply is not JSON"))?;
     let files = value
         .get("files")
         .and_then(Json::as_array)
@@ -120,15 +118,12 @@ impl Library {
         for _ in 0..u16::MAX {
             let id = self.next_id.max(1);
             self.next_id = id.wrapping_add(1).max(1);
-            if !self.pending.contains_key(&id) {
-                self.pending.insert(
-                    id,
-                    Pending {
-                        resource: resource.to_string(),
-                        total: 0,
-                        data: Vec::new(),
-                    },
-                );
+            if let std::collections::hash_map::Entry::Vacant(free) = self.pending.entry(id) {
+                free.insert(Pending {
+                    resource: resource.to_string(),
+                    total: 0,
+                    data: Vec::new(),
+                });
                 return Some(id);
             }
         }
@@ -468,7 +463,9 @@ fn valid_preset_file(file: &str) -> bool {
         && file.ends_with(".scn")
         && !file.contains('\0')
         && !file.chars().any(char::is_control)
-        && file.split('/').all(|part| !part.is_empty() && part != "." && part != "..")
+        && file
+            .split('/')
+            .all(|part| !part.is_empty() && part != "." && part != "..")
         && file.len() <= MAX_PRESET_BYTES
 }
 
@@ -741,10 +738,16 @@ impl StudioLiveDriver {
                 String::new()
             };
             ensure!(!title.is_empty(), "A name is needed for an empty slot");
-            ensure!(title.len() <= MAX_PRESET_BYTES, "The scene name is too long");
+            ensure!(
+                title.len() <= MAX_PRESET_BYTES,
+                "The scene name is too long"
+            );
             let file = format!("{slot:02}.{title}.scn");
             let preset_file = format!("presets/proj/{project}/{file}");
-            ensure!(valid_preset_file(&preset_file), "The scene path is not valid");
+            ensure!(
+                valid_preset_file(&preset_file),
+                "The scene path is not valid"
+            );
             let relative = format!("proj/{project}/{file}");
             ensure!(
                 !live.writes_held(),
