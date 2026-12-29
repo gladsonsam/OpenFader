@@ -104,7 +104,7 @@ impl_dyn_driver!(openfader_proto_studiolive::StudioLiveDriver {
     fn param_numeric_default(&self, param: &str) -> Option<f32> {
         match param {
             "comp_knee" => Some(0.0),
-            "gate_range" => Some(-60.0),
+            "gate_range" => Some(60.0),
             _ => None,
         }
     }

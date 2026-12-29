@@ -65,7 +65,7 @@ pub static ROWS: &[Row] = &[
         Codec::GateRange,
         GATE_FAMILIES,
     )
-    .range(-84.0, 0.0),
+    .range(0.0, 84.0),
     row(
         "gate_att",
         Tail::Strip("gate/attack"),

@@ -223,25 +223,6 @@ pub fn eq_type_position(shape: f32) -> anyhow::Result<f32> {
 
 pub const LIMIT_RATIO: f32 = 101.0;
 
-const GATE_RANGE_ANCHORS: [(f32, f32); 16] = [
-    (0.0, -84.0),
-    (0.1, -67.29),
-    (0.25, -46.5),
-    (0.5, -21.0),
-    (0.55, -17.43),
-    (0.6, -14.29),
-    (0.625, -14.0),
-    (0.65, -11.57),
-    (0.7, -9.43),
-    (0.75, -6.6),
-    (0.8, -5.38),
-    (0.85, -4.62),
-    (0.875, -4.23),
-    (0.9, -3.5),
-    (0.95, -1.43),
-    (1.0, 0.0),
-];
-
 const GATE_ATTACK_ANCHORS: [(f32, f32); 7] = [
     (0.0, 0.02),
     (0.01, 0.02),
@@ -311,18 +292,18 @@ pub fn gate_threshold_position(db: f32) -> anyhow::Result<f32> {
     Ok(db / 84.0 + 1.0)
 }
 
-/// Gate range wire 0..1 to the measured attenuation table.
+/// Gate range wire 0..1 to 0..84 dB of reduction.
 pub fn gate_range_db(position: f32) -> f32 {
-    anchor_value(&GATE_RANGE_ANCHORS, position)
+    (1.0 - position.clamp(0.0, 1.0)) * 84.0
 }
 
-/// Gate range attenuation to wire 0..1.
+/// Gate range reduction to wire 0..1.
 pub fn gate_range_position(db: f32) -> anyhow::Result<f32> {
     anyhow::ensure!(
-        db.is_finite() && (-84.0..=0.0).contains(&db),
-        "studiolive: gate range {db} dB out of range -84..0"
+        db.is_finite() && (0.0..=84.0).contains(&db),
+        "studiolive: gate range {db} dB out of range 0..84"
     );
-    Ok(anchor_position(&GATE_RANGE_ANCHORS, db))
+    Ok(1.0 - db / 84.0)
 }
 
 /// Gate attack wire 0..1 to the measured time table.
