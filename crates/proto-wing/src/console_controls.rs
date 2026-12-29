@@ -261,6 +261,7 @@ impl WingDriver {
                 "unsupported native action"
             );
         }
+        let mut reload = false;
         if before.kind == CK::Action {
             let command = req.value.as_str().context("invalid action")?;
             let ctx = before
@@ -268,10 +269,7 @@ impl WingDriver {
                 .get("action_context")
                 .context("action context unavailable")?;
             if req.path == "/$ctl/lib/$action" {
-                ensure!(
-                    ctx.get("$actidx") != ctx.get("$actionidx"),
-                    "Selected scene is already active; reload cannot be independently confirmed"
-                );
+                reload = ctx.get("$actidx") == ctx.get("$actionidx");
             } else {
                 let target = match command {
                     "PLAY" => "PLAY",
@@ -388,7 +386,7 @@ impl WingDriver {
                         "scene action state could not be verified"
                     );
                 }
-                return Ok::<_, anyhow::Error>((after, false));
+                return Ok::<_, anyhow::Error>((after, false, reload));
             }
             let observed = after
                 .value
@@ -403,15 +401,19 @@ impl WingDriver {
                 after.value,
                 def.kind
             );
-            Ok::<_, anyhow::Error>((after, quantized))
+            Ok::<_, anyhow::Error>((after, quantized, false))
         }
         .await;
         Ok(match result {
-            Ok((control, quantized)) => ConsoleControlResult {
-                status: Status::Verified,
-                control: Some(control),
-                message: quantized
-                    .then(|| "Value was set to the console's nearest native step.".to_string()),
+            Ok((control, quantized, reload)) => ConsoleControlResult {
+                status: if reload { Status::Accepted } else { Status::Verified },
+                control: (!reload).then_some(control),
+                message: if reload {
+                    Some("Scene recall sent but not confirmed.".to_string())
+                } else {
+                    quantized
+                        .then(|| "Value was set to the console's nearest native step.".to_string())
+                },
             },
             Err(e) => ConsoleControlResult {
                 status: Status::Uncertain,
