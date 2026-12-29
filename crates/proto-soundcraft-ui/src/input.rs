@@ -18,8 +18,27 @@ const INSTRUMENT_SOCKETS: u16 = 2;
 /// Prefix of the sockets that have a preamp, where inputs can be patched.
 const SOCKET: &str = "hw.";
 
-const fn gain(min: f32, max: f32) -> Row {
-    row("gain", "gain", Codec::LinearRange { min, max }, PREAMPS)
+fn gain_table_decode(value: &Value) -> anyhow::Result<ParamValue> {
+    match Codec::Position.decode(value)? {
+        ParamValue::Float(position) => Ok(ParamValue::Float(crate::law::gain24_db(position))),
+        _ => bail!("soundcraft-ui: expected number"),
+    }
+}
+
+fn gain_table_encode(value: &ParamValue) -> anyhow::Result<Value> {
+    let ParamValue::Float(db) = value else {
+        bail!("soundcraft-ui: expected number");
+    };
+    Ok(Value::Number(f64::from(crate::law::gain24_position(*db)?)))
+}
+
+const GAIN_TABLE: Codec = Codec::Funcs {
+    decode: gain_table_decode,
+    encode: gain_table_encode,
+};
+
+const fn gain(codec: Codec, min: f32, max: f32) -> Row {
+    row("gain", "gain", codec, PREAMPS)
         .range(min, max)
         .at_socket()
         .reach(Reach::Own)
@@ -77,8 +96,16 @@ pub static ROWS: &[Row] = &[
     row("source", "src", SOURCE, INPUTS)
         .models(LARGE)
         .reach(Reach::Own),
-    gain(-6.0, 57.0).models(LARGE),
-    gain(-40.0, 50.0).models(SMALL),
+    gain(GAIN_TABLE, -6.0, 57.0).models(LARGE),
+    gain(
+        Codec::LinearRange {
+            min: -40.0,
+            max: 50.0,
+        },
+        -40.0,
+        50.0,
+    )
+    .models(SMALL),
     row("phantom", "phantom", Codec::Switch, PREAMPS)
         .at_socket()
         .reach(Reach::Own),
@@ -158,6 +185,15 @@ pub(crate) fn check_preamp(id: &str, root: &str, on: bool, state: &State) -> any
 }
 
 impl SoundcraftUiDriver {
+    /// Steps of the preamp gain on this model, when they are not uniform.
+    pub fn gain_detents(&self) -> Vec<(f32, u16)> {
+        if self.model_facts().gain_table {
+            crate::law::gain24_detents()
+        } else {
+            Vec::new()
+        }
+    }
+
     /// Every strip that a change of this setting reaches.
     pub fn affected(&self, strip: StripId, param: &str) -> Vec<StripId> {
         let guard = self.link.read().unwrap();

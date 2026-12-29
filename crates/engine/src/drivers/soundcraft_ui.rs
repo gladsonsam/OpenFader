@@ -70,6 +70,9 @@ impl_dyn_driver!(openfader_proto_soundcraft_ui::SoundcraftUiDriver {
     fn param_numeric_default(&self, param: &str) -> Option<f32> {
         openfader_proto_soundcraft_ui::defaults::numeric_default(param, self.model_facts())
     }
+    fn param_detents(&self, param: &str) -> Vec<(f32, u16)> {
+        if param == "gain" { self.gain_detents() } else { Vec::new() }
+    }
     fn catalogue_revision(&self) -> u64 { self.patch_revision() }
     fn param_read_only(&self, param: &str) -> bool { param == "source" }
 

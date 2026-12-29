@@ -81,6 +81,45 @@ pub fn gain_position(db: f32, min_db: f32, max_db: f32) -> anyhow::Result<f32> {
     Ok((db - min_db) / (max_db - min_db))
 }
 
+/// Ui24R preamp gain in dB for each of the 64 wire steps.
+const LARGE_GAINS: [f32; 64] = [
+    -6.0, -6.0, -4.0, -4.0, -2.0, -2.0, 0.0, 0.0, 2.0, 2.0, 4.0, 4.0, 6.0, 6.0, 8.0, 8.0, 10.0,
+    10.0, 12.0, 12.0, 14.0, 14.0, 16.0, 16.0, 18.0, 18.0, 20.0, 20.0, 22.0, 22.0, 24.0, 24.0, 26.0,
+    27.0, 28.0, 29.0, 30.0, 31.0, 32.0, 33.0, 34.0, 35.0, 36.0, 37.0, 38.0, 39.0, 40.0, 41.0, 42.0,
+    43.0, 44.0, 45.0, 46.0, 47.0, 48.0, 49.0, 50.0, 51.0, 52.0, 53.0, 54.0, 55.0, 56.0, 57.0,
+];
+
+/// Ui24R preamp gain in dB for a wire position 0..1.
+pub fn gain24_db(position: f32) -> f32 {
+    let step = (f64::from(position) * 64.0).floor() as i32;
+    LARGE_GAINS[step.clamp(0, 63) as usize]
+}
+
+/// Wire position in the middle of a step for a Ui24R gain in dB. A gain
+/// between two steps goes to the closest one below it.
+pub fn gain24_position(db: f32) -> anyhow::Result<f32> {
+    anyhow::ensure!(
+        db.is_finite() && (-6.0..=57.0).contains(&db),
+        "soundcraft-ui: gain {db} out of range -6..57 dB"
+    );
+    let wanted = f64::from(db);
+    let target = LARGE_GAINS
+        .iter()
+        .copied()
+        .filter(|gain| f64::from(*gain) <= wanted)
+        .fold(f32::NEG_INFINITY, f32::max);
+    let step = LARGE_GAINS
+        .iter()
+        .position(|gain| *gain == target)
+        .unwrap_or(0);
+    Ok(((step as f64 + 0.5) / 64.0) as f32)
+}
+
+/// Steps of the Ui24R gain control as (upper end in dB, intervals), from -6 dB.
+pub fn gain24_detents() -> Vec<(f32, u16)> {
+    vec![(24.0, 15), (26.0, 1), (57.0, 31)]
+}
+
 /// EQ and filter frequency in Hz for a position 0..1.
 pub fn frequency(position: f64) -> f64 {
     20.0 * 1102.5_f64.powf(position)
