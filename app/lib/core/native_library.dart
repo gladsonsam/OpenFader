@@ -73,18 +73,37 @@ class NativeCopyField {
   });
 }
 
+/// Where a copy form's destination lands in a described bank, and the
+/// confirmation an occupied destination needs before it is overwritten.
+class NativeCopyDestination {
+  final String field;
+  final String bank;
+  final int offset;
+  final String confirmTitle;
+  final String confirmMessage;
+  const NativeCopyDestination({
+    required this.field,
+    required this.bank,
+    required this.offset,
+    required this.confirmTitle,
+    required this.confirmMessage,
+  });
+}
+
 class NativeCopyForm {
   final String id;
   final String op;
   final String title;
   final String submitLabel;
   final List<NativeCopyField> fields;
+  final NativeCopyDestination? destination;
   const NativeCopyForm({
     required this.id,
     required this.op,
     required this.title,
     required this.submitLabel,
     required this.fields,
+    this.destination,
   });
 }
 
@@ -524,12 +543,46 @@ class NativeLibraryVm {
         parsedFields
             .add(NativeCopyField(key: key, label: label, min: min, max: max));
       }
+      NativeCopyDestination? destination;
+      if (entry.containsKey('destination')) {
+        final raw = entry['destination'];
+        if (raw is! Map<String, dynamic>) return null;
+        final field = raw['field'];
+        final bank = raw['bank'];
+        final offset = raw['offset'];
+        final confirmTitle = raw['confirm_title'];
+        final confirmMessage = raw['confirm_message'];
+        if (field is! String ||
+            !keys.contains(field) ||
+            bank is! String ||
+            bank.isEmpty ||
+            bank.length > 64 ||
+            offset is! int ||
+            offset < 0 ||
+            offset > 100 ||
+            confirmTitle is! String ||
+            confirmTitle.isEmpty ||
+            confirmTitle.length > 128 ||
+            confirmMessage is! String ||
+            confirmMessage.isEmpty ||
+            confirmMessage.length > 256) {
+          return null;
+        }
+        destination = NativeCopyDestination(
+          field: field,
+          bank: bank,
+          offset: offset,
+          confirmTitle: confirmTitle,
+          confirmMessage: confirmMessage,
+        );
+      }
       result.add(NativeCopyForm(
         id: id,
         op: op,
         title: title,
         submitLabel: submitLabel,
         fields: parsedFields,
+        destination: destination,
       ));
     }
     return result;

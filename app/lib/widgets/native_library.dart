@@ -1639,7 +1639,45 @@ class _DescriptorBanks extends StatelessWidget {
                     guard(() async {
                       final args = await onCopy(form);
                       if (args == null || !context.mounted) return;
-                      await onAction({'op': form.op, ...args});
+                      final action = {'op': form.op, ...args};
+                      final destination = form.destination;
+                      Map<String, dynamic>? occupied;
+                      var target = 0;
+                      if (destination != null) {
+                        final value = args[destination.field];
+                        if (value != null) {
+                          target = value + destination.offset;
+                          final bank = view.banks
+                              .where((bank) => bank.id == destination.bank)
+                              .firstOrNull;
+                          if (bank != null) {
+                            final key = bank.rowKey;
+                            occupied = bank.rows
+                                .where((row) => row[key] == target)
+                                .firstOrNull;
+                          }
+                        }
+                      }
+                      if (destination != null && occupied != null) {
+                        final stored = occupied;
+                        String fill(String template) => template
+                            .replaceAll('{slot}', '$target')
+                            .replaceAll(
+                              '{name}',
+                              (stored['name'] as String?) ?? '',
+                            )
+                            .replaceAll(
+                              '{dst}',
+                              '${args[destination.field] ?? ''}',
+                            );
+                        await onConfirm(
+                          action,
+                          fill(destination.confirmTitle),
+                          fill(destination.confirmMessage),
+                        );
+                        return;
+                      }
+                      await onAction(action);
                     }),
                   ),
             ],

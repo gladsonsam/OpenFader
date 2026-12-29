@@ -183,14 +183,14 @@ impl X32Driver {
         op: &str,
         action: &Value,
     ) -> bool {
-        let key = if op == "libchan_copy" { "dst" } else { "slot" };
+        let key = if op.ends_with("_copy") { "dst" } else { "slot" };
         let Some(slot) = action[key].as_u64().and_then(|slot| u8::try_from(slot).ok()) else {
             return false;
         };
         // An empty scene is named "-" in some places.
         let empty = |hasdata: bool, name: &str| !hasdata && (name.is_empty() || name == "-");
         match op {
-            "scene_save" | "scene_rename" | "scene_delete" => {
+            "scene_save" | "scene_rename" | "scene_delete" | "scene_copy" => {
                 let Ok(row) = read_scene_slot(session.clone(), slot).await else {
                     return false;
                 };
@@ -210,10 +210,14 @@ impl X32Driver {
                     true
                 })
             }
-            "lib_save" | "lib_rename" | "lib_delete" | "libchan_copy" => {
+            "lib_save" | "lib_rename" | "lib_delete" | "libchan_copy" | "libfx_copy"
+            | "librout_copy" | "libmon_copy" => {
                 // The slots count from 1, the indices of a copy from 0.
                 let (bank, slot) = match op {
                     "libchan_copy" => ("ch", slot.saturating_add(1)),
+                    "libfx_copy" => ("fx", slot.saturating_add(1)),
+                    "librout_copy" => ("r", slot.saturating_add(1)),
+                    "libmon_copy" => ("mon", slot.saturating_add(1)),
                     _ => (action["bank"].as_str().unwrap_or(""), slot),
                 };
                 let Ok(row) = read_lib_slot(session.clone(), bank.to_string(), slot).await else {

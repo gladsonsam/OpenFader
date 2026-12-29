@@ -49,6 +49,8 @@ const LEAF_TIMEOUT: Duration = Duration::from_millis(700);
 const SHOWDUMP_WINDOW: Duration = Duration::from_millis(1200);
 /// The dump is over when nothing more came for this long. What it lacks is read alone.
 const SHOWDUMP_QUIET: Duration = Duration::from_millis(300);
+/// A copied entry's name can appear a moment after the desk accepts the copy.
+const COPY_READBACK: Duration = Duration::from_secs(3);
 
 // ---------------------------------------------------------------------------
 // state
@@ -182,6 +184,7 @@ impl NativeState {
                 "scene_recall",
                 "scene_rename",
                 "scene_delete",
+                "scene_copy",
                 "snippet_save",
                 "snippet_recall",
                 "snippet_rename",
@@ -199,6 +202,9 @@ impl NativeState {
                 "lib_rename",
                 "lib_delete",
                 "libchan_copy",
+                "libfx_copy",
+                "librout_copy",
+                "libmon_copy",
             ]);
         }
         let mut scene_slots: Vec<Value> = if owned {
@@ -356,17 +362,53 @@ impl NativeState {
     }
 
     fn copy_form_descriptors(state: &NativeState, owned: bool) -> Vec<Value> {
-        if !(owned && state.complete && state.libs_supported == Some(true)) {
-            return Vec::new();
+        let form = |id: &str, title: &str, source: &str, destination: &str, bank: &str,
+                    offset: i64, confirm: &str| {
+            json!({
+                "id": id, "op": id,
+                "title": title, "submit_label": "Copy",
+                "fields": [
+                    {"key": "src", "label": source, "min": 0, "max": 99},
+                    {"key": "dst", "label": destination, "min": 0, "max": 99},
+                ],
+                "destination": {
+                    "field": "dst", "bank": bank, "offset": offset,
+                    "confirm_title": confirm,
+                    "confirm_message": "What is stored there is lost.",
+                },
+            })
+        };
+        let mut forms = Vec::new();
+        if owned && state.complete {
+            forms.push(form(
+                "scene_copy",
+                "Copy scene",
+                "Source scene index (0-based)",
+                "Destination scene index (0-based)",
+                "scenes",
+                0,
+                "Replace scene {slot}?",
+            ));
         }
-        vec![json!({
-            "id": "libchan_copy", "op": "libchan_copy",
-            "title": "Copy channel preset", "submit_label": "Copy",
-            "fields": [
-                {"key": "src", "label": "Source preset index (0-based)", "min": 0, "max": 99},
-                {"key": "dst", "label": "Destination preset index (0-based)", "min": 0, "max": 99},
-            ],
-        })]
+        if owned && state.complete && state.libs_supported == Some(true) {
+            for (op, title, bank, confirm) in [
+                ("libchan_copy", "Copy channel preset", "libs-ch", "Replace preset {slot}?"),
+                ("libfx_copy", "Copy FX preset", "libs-fx", "Replace preset {slot}?"),
+                ("librout_copy", "Copy routing preset", "libs-r", "Replace preset {slot}?"),
+                ("libmon_copy", "Copy monitor preset", "libs-mon", "Replace preset {slot}?"),
+            ] {
+                forms.push(form(
+                    op,
+                    title,
+                    "Source preset index (0-based)",
+                    "Destination preset index (0-based)",
+                    bank,
+                    1,
+                    confirm,
+                ));
+            }
+        }
+        forms
     }
 
     /// Local archive descriptor. Archives are OpenFader-side JSON copies of
@@ -397,7 +439,7 @@ impl NativeState {
     }
 }
 
-// An empty name does not prove that a slot is empty. The protocol cannot copy scenes or snippets, recall
+// An empty name does not prove that a slot is empty. The protocol cannot copy snippets, recall
 // or delete cues, or move files on the USB drive of the mixer.
 const LIMITATIONS: &str = "These entries are stored on the mixer, not in the OpenFader library. Files saved here are OpenFader files, not mixer USB files. Refresh before you change an entry.";
 
@@ -824,8 +866,8 @@ impl X32Driver {
                 self.op_lib_delete(&session, action, expected, check, &mut dispatched)
                     .await
             }
-            "libchan_copy" => {
-                self.op_libchan_copy(&session, action, expected, check, &mut dispatched)
+            "scene_copy" | "libchan_copy" | "libfx_copy" | "librout_copy" | "libmon_copy" => {
+                self.op_copy(&session, op, action, expected, check, &mut dispatched)
                     .await
             }
             _ => anyhow::bail!("x32 native: unsupported operation {op:?}"),
@@ -839,7 +881,8 @@ impl X32Driver {
                 || self.reread_entry(&session, state, op, action).await);
         if dispatched {
             // The mixer may not report what was asked for from here.
-            let slot = action["slot"].as_u64().and_then(|slot| u8::try_from(slot).ok());
+            let key = if op == "scene_copy" { "dst" } else { "slot" };
+            let slot = action[key].as_u64().and_then(|slot| u8::try_from(slot).ok());
             if let Some(slot) = slot.filter(|_| op.starts_with("scene_")) {
                 self.scene_names.lock().unwrap().read_again([slot]);
             }
@@ -1411,26 +1454,35 @@ impl X32Driver {
         }
     }
 
-    async fn op_libchan_copy(
+    async fn op_copy(
         &self,
         session: &Arc<OscSession>,
+        op: &str,
         action: &Value,
         expected: &Value,
         check: Check<'_>,
         dispatched: &mut bool,
     ) -> anyhow::Result<(&'static str, String)> {
         // Protocol reference v4.09-02, dataset operations: /copy ,sii
-        // libchan source-index destination-index. These are library slots,
-        // not live channel indices; no processing mask is documented.
+        // <dataset> source-index destination-index. Scene slots and library
+        // preset indices are both 0-based; snippets cannot be copied.
+        let (dataset, bank) = match op {
+            "scene_copy" => ("scene", None),
+            "libchan_copy" => ("libchan", Some("ch")),
+            "libfx_copy" => ("libfx", Some("fx")),
+            "librout_copy" => ("librout", Some("r")),
+            "libmon_copy" => ("libmon", Some("mon")),
+            _ => anyhow::bail!("x32 native: unsupported copy operation {op:?}"),
+        };
         let src = action_i64(action, "src")?;
         let dst = action_i64(action, "dst")?;
         anyhow::ensure!(
             (0..LIB_SLOTS as i64).contains(&src),
-            "x32 native: copy source preset index 0..99"
+            "x32 native: copy source index 0..99"
         );
         anyhow::ensure!(
             (0..LIB_SLOTS as i64).contains(&dst),
-            "x32 native: copy destination preset index 0..99"
+            "x32 native: copy destination index 0..99"
         );
         anyhow::ensure!(
             src != dst,
@@ -1440,44 +1492,104 @@ impl X32Driver {
             action.get("mask").is_none(),
             "x32 native: preset copy has no mask; reopen the copy form"
         );
-        let source = self.expected_lib(expected, "ch", (src + 1) as u8)?;
-        let source_name = source["name"].as_str().unwrap_or("");
-        let source_leaf = format!("/-libs/ch/{:03}/name", src + 1);
-        anyhow::ensure!(
-            read_string(session, &source_leaf).await? == source_name,
-            "x32 native: source preset changed; refresh first"
-        );
-        let destination_leaf = format!("/-libs/ch/{:03}/name", dst + 1);
-        let destination_name = read_string(session, &destination_leaf).await?;
-        if let Ok(destination) = self.expected_lib(expected, "ch", (dst + 1) as u8) {
-            anyhow::ensure!(
-                destination["name"].as_str() == Some(destination_name.as_str()),
-                "x32 native: destination preset changed; refresh first"
-            );
-        } else {
-            anyhow::ensure!(
-                (destination_name.is_empty() || destination_name == "-")
-                    && read_int(session, &format!("/-libs/ch/{:03}/hasdata", dst + 1)).await? == 0,
-                "x32 native: destination preset became occupied; refresh first"
-            );
-        }
+        let (destination_leaf, source_name) = match bank {
+            None => {
+                let source = expected["scenes"]
+                    .as_array()
+                    .and_then(|slots| slots.iter().find(|s| s["slot"] == src))
+                    .ok_or_else(|| anyhow::anyhow!("x32 native: source scene is empty; refresh first"))?;
+                let source_name = source["name"].as_str().unwrap_or("").to_string();
+                let source_leaf = format!("/-show/showfile/scene/{src:03}/name");
+                anyhow::ensure!(
+                    read_string(session, &source_leaf).await? == source_name,
+                    "x32 native: source scene changed; refresh first"
+                );
+                let destination_leaf = format!("/-show/showfile/scene/{dst:03}/name");
+                let destination_name = read_string(session, &destination_leaf).await?;
+                let destination = expected["scenes"]
+                    .as_array()
+                    .and_then(|slots| slots.iter().find(|s| s["slot"] == dst));
+                match destination {
+                    Some(row) => anyhow::ensure!(
+                        row["name"].as_str() == Some(destination_name.as_str()),
+                        "x32 native: destination scene changed; refresh first"
+                    ),
+                    None => anyhow::ensure!(
+                        destination_name.is_empty() || destination_name == "-",
+                        "x32 native: destination scene became occupied; refresh first"
+                    ),
+                }
+                (destination_leaf, source_name)
+            }
+            Some(bank) => {
+                let source_slot = (src + 1) as u8;
+                let destination_slot = (dst + 1) as u8;
+                let source = self.expected_lib(expected, bank, source_slot)?;
+                let source_name = source["name"].as_str().unwrap_or("").to_string();
+                let source_leaf = format!("/-libs/{bank}/{source_slot:03}/name");
+                anyhow::ensure!(
+                    read_string(session, &source_leaf).await? == source_name,
+                    "x32 native: source preset changed; refresh first"
+                );
+                let destination_leaf = format!("/-libs/{bank}/{destination_slot:03}/name");
+                let destination_name = read_string(session, &destination_leaf).await?;
+                match self.expected_lib(expected, bank, destination_slot) {
+                    Ok(destination) => anyhow::ensure!(
+                        destination["name"].as_str() == Some(destination_name.as_str()),
+                        "x32 native: destination preset changed; refresh first"
+                    ),
+                    Err(_) => anyhow::ensure!(
+                        (destination_name.is_empty() || destination_name == "-")
+                            && read_int(
+                                session,
+                                &format!("/-libs/{bank}/{destination_slot:03}/hasdata")
+                            )
+                            .await?
+                                == 0,
+                        "x32 native: destination preset became occupied; refresh first"
+                    ),
+                }
+                (destination_leaf, source_name)
+            }
+        };
         anyhow::ensure!(check(), "x32 native: session changed before copy");
         *dispatched = true;
         dataset_op(
             session,
             "copy",
             vec![
-                OscType::String("libchan".into()),
+                OscType::String(dataset.into()),
                 OscType::Int(src as i32),
                 OscType::Int(dst as i32),
             ],
-            "libchan",
+            dataset,
             check,
         )
         .await?;
+        let started = Instant::now();
+        loop {
+            let last = match read_string(session, &destination_leaf).await {
+                Ok(actual) if actual == source_name => break,
+                Ok(actual) => format!("reads back {actual:?}"),
+                Err(error) => format!("name unreadable: {error:#}"),
+            };
+            if started.elapsed() >= COPY_READBACK {
+                anyhow::bail!(
+                    "x32 native: copy {dataset} {src} to {dst} did not read back {source_name:?} ({last})"
+                );
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let label = match dataset {
+            "scene" => "scene",
+            "libchan" => "channel preset",
+            "libfx" => "FX preset",
+            "librout" => "routing preset",
+            _ => "monitor preset",
+        };
         Ok((
             "confirmed",
-            "The mixer accepted the copy of the channel preset.".to_string(),
+            format!("The mixer copied {label} {src:03} to {dst:03}; the name reads back at the target."),
         ))
     }
 }
