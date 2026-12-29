@@ -220,3 +220,281 @@ pub fn eq_type_position(shape: f32) -> anyhow::Result<f32> {
     };
     Ok(index / 3.0)
 }
+
+pub const LIMIT_RATIO: f32 = 101.0;
+
+const GATE_RANGE_ANCHORS: [(f32, f32); 16] = [
+    (0.0, -84.0),
+    (0.1, -67.29),
+    (0.25, -46.5),
+    (0.5, -21.0),
+    (0.55, -17.43),
+    (0.6, -14.29),
+    (0.625, -14.0),
+    (0.65, -11.57),
+    (0.7, -9.43),
+    (0.75, -6.6),
+    (0.8, -5.38),
+    (0.85, -4.62),
+    (0.875, -4.23),
+    (0.9, -3.5),
+    (0.95, -1.43),
+    (1.0, 0.0),
+];
+
+const GATE_ATTACK_ANCHORS: [(f32, f32); 7] = [
+    (0.0, 0.02),
+    (0.01, 0.02),
+    (0.1, 0.10),
+    (0.25, 0.47),
+    (0.5, 5.0),
+    (0.75, 50.1),
+    (1.0, 500.0),
+];
+
+fn anchor_value(anchors: &[(f32, f32)], position: f32) -> f32 {
+    let p = position.clamp(0.0, 1.0);
+    if p <= anchors[0].0 {
+        return anchors[0].1;
+    }
+    let last = anchors[anchors.len() - 1];
+    if p >= last.0 {
+        return last.1;
+    }
+    for pair in anchors.windows(2) {
+        let (left, right) = (pair[0], pair[1]);
+        if p <= right.0 {
+            let span = right.0 - left.0;
+            let t = if span <= 0.0 { 0.0 } else { (p - left.0) / span };
+            return left.1 + t * (right.1 - left.1);
+        }
+    }
+    last.1
+}
+
+fn anchor_position(anchors: &[(f32, f32)], value: f32) -> f32 {
+    let first = anchors[0];
+    if value <= first.1.min(anchors[anchors.len() - 1].1) {
+        return first.0;
+    }
+    let last = anchors[anchors.len() - 1];
+    if value >= last.1.max(first.1) {
+        return last.0;
+    }
+    for pair in anchors.windows(2) {
+        let (left, right) = (pair[0], pair[1]);
+        let (low, high) = if left.1 <= right.1 {
+            (left, right)
+        } else {
+            (right, left)
+        };
+        if value >= low.1 && value <= high.1 {
+            let span = high.1 - low.1;
+            let t = if span <= 0.0 { 0.0 } else { (value - low.1) / span };
+            return low.0 + t * (high.0 - low.0);
+        }
+    }
+    last.0
+}
+
+/// Gate threshold wire 0..1 to -84..0 dB.
+pub fn gate_threshold_db(position: f32) -> f32 {
+    (position.clamp(0.0, 1.0) - 1.0) * 84.0
+}
+
+/// Gate threshold dB to wire 0..1.
+pub fn gate_threshold_position(db: f32) -> anyhow::Result<f32> {
+    anyhow::ensure!(
+        db.is_finite() && (-84.0..=0.0).contains(&db),
+        "studiolive: gate threshold {db} dB out of range -84..0"
+    );
+    Ok(db / 84.0 + 1.0)
+}
+
+/// Gate range wire 0..1 to the measured attenuation table.
+pub fn gate_range_db(position: f32) -> f32 {
+    anchor_value(&GATE_RANGE_ANCHORS, position)
+}
+
+/// Gate range attenuation to wire 0..1.
+pub fn gate_range_position(db: f32) -> anyhow::Result<f32> {
+    anyhow::ensure!(
+        db.is_finite() && (-84.0..=0.0).contains(&db),
+        "studiolive: gate range {db} dB out of range -84..0"
+    );
+    Ok(anchor_position(&GATE_RANGE_ANCHORS, db))
+}
+
+/// Gate attack wire 0..1 to the measured time table.
+pub fn gate_attack_ms(position: f32) -> f32 {
+    anchor_value(&GATE_ATTACK_ANCHORS, position)
+}
+
+/// Gate attack time to wire 0..1.
+pub fn gate_attack_position(ms: f32) -> anyhow::Result<f32> {
+    anyhow::ensure!(
+        ms.is_finite() && (0.02..=500.0).contains(&ms),
+        "studiolive: gate attack {ms} ms out of range 0.02..500"
+    );
+    Ok(anchor_position(&GATE_ATTACK_ANCHORS, ms))
+}
+
+/// Gate release wire 0..1 to 50..2000 ms.
+pub fn gate_release_ms(position: f32) -> f32 {
+    let p = f64::from(position.clamp(0.0, 1.0));
+    (50.0 + 1950.0 * p.powf(1.583)) as f32
+}
+
+/// Gate release time to wire 0..1.
+pub fn gate_release_position(ms: f32) -> anyhow::Result<f32> {
+    anyhow::ensure!(
+        ms.is_finite() && (50.0..=2000.0).contains(&ms),
+        "studiolive: gate release {ms} ms out of range 50..2000"
+    );
+    let p = ((f64::from(ms) - 50.0) / 1950.0).powf(1.0 / 1.583);
+    Ok(p as f32)
+}
+
+/// Compressor threshold wire 0..1 to -56..0 dB.
+pub fn comp_threshold_db(position: f32) -> f32 {
+    (position.clamp(0.0, 1.0) - 1.0) * 56.0
+}
+
+/// Compressor threshold dB to wire 0..1.
+pub fn comp_threshold_position(db: f32) -> anyhow::Result<f32> {
+    anyhow::ensure!(
+        db.is_finite() && (-56.0..=0.0).contains(&db),
+        "studiolive: compressor threshold {db} dB out of range -56..0"
+    );
+    Ok(db / 56.0 + 1.0)
+}
+
+/// Compressor makeup wire 0..1 to 0..28 dB.
+pub fn comp_makeup_db(position: f32) -> f32 {
+    position.clamp(0.0, 1.0) * 28.0
+}
+
+/// Compressor makeup dB to wire 0..1.
+pub fn comp_makeup_position(db: f32) -> anyhow::Result<f32> {
+    anyhow::ensure!(
+        db.is_finite() && (0.0..=28.0).contains(&db),
+        "studiolive: compressor makeup {db} dB out of range 0..28"
+    );
+    Ok(db / 28.0)
+}
+
+fn comp_ratio_at(position: f64) -> f64 {
+    if position <= 0.0 {
+        return 1.0;
+    }
+    if position >= 1.0 {
+        return f64::from(LIMIT_RATIO);
+    }
+    let x = (position / (1.0 - position)).ln();
+    let ratio = 1.0 + (-0.0647 + 0.9332 * x - 0.0481 * x * x).exp();
+    ratio.clamp(1.0, f64::from(LIMIT_RATIO))
+}
+
+/// Compressor ratio wire 0..1 to the calibrated ratio curve.
+pub fn comp_ratio(position: f32) -> f32 {
+    comp_ratio_at(f64::from(position.clamp(0.0, 1.0))) as f32
+}
+
+/// Compressor ratio to wire 0..1.
+pub fn comp_ratio_position(ratio: f32) -> anyhow::Result<f32> {
+    anyhow::ensure!(
+        ratio.is_finite() && (1.0..=LIMIT_RATIO).contains(&ratio),
+        "studiolive: compressor ratio {ratio} out of range 1..{LIMIT_RATIO}"
+    );
+    if ratio <= 1.0 {
+        return Ok(0.0);
+    }
+    if ratio >= LIMIT_RATIO {
+        return Ok(1.0);
+    }
+    let target = f64::from(ratio);
+    let hi = 0.99_f64;
+    let max_finite = comp_ratio_at(hi);
+    if target >= max_finite {
+        return Ok(1.0);
+    }
+    let (mut low, mut high) = (0.0_f64, hi);
+    for _ in 0..48 {
+        let mid = (low + high) / 2.0;
+        if comp_ratio_at(mid) < target {
+            low = mid;
+        } else {
+            high = mid;
+        }
+    }
+    Ok(((low + high) / 2.0) as f32)
+}
+
+/// Compressor attack wire 0..1 to 0.2..150 ms.
+pub fn comp_attack_ms(position: f32) -> f32 {
+    let p = f64::from(position.clamp(0.0, 1.0));
+    (0.2 + 149.8 * p.powf(2.922)) as f32
+}
+
+/// Compressor attack time to wire 0..1.
+pub fn comp_attack_position(ms: f32) -> anyhow::Result<f32> {
+    anyhow::ensure!(
+        ms.is_finite() && (0.2..=150.0).contains(&ms),
+        "studiolive: compressor attack {ms} ms out of range 0.2..150"
+    );
+    let p = ((f64::from(ms) - 0.2) / 149.8).powf(1.0 / 2.922);
+    Ok(p as f32)
+}
+
+/// Compressor release wire 0..1 to 2.5..900 ms.
+pub fn comp_release_ms(position: f32) -> f32 {
+    let p = f64::from(position.clamp(0.0, 1.0));
+    (2.5 + 897.5 * p.powf(2.605)) as f32
+}
+
+/// Compressor release time to wire 0..1.
+pub fn comp_release_position(ms: f32) -> anyhow::Result<f32> {
+    anyhow::ensure!(
+        ms.is_finite() && (2.5..=900.0).contains(&ms),
+        "studiolive: compressor release {ms} ms out of range 2.5..900"
+    );
+    let p = ((f64::from(ms) - 2.5) / 897.5).powf(1.0 / 2.605);
+    Ok(p as f32)
+}
+
+/// Limiter threshold wire 0..1 to -28..0 dB.
+pub fn limiter_threshold_db(position: f32) -> f32 {
+    (position.clamp(0.0, 1.0) - 1.0) * 28.0
+}
+
+/// Limiter threshold dB to wire 0..1.
+pub fn limiter_threshold_position(db: f32) -> anyhow::Result<f32> {
+    anyhow::ensure!(
+        db.is_finite() && (-28.0..=0.0).contains(&db),
+        "studiolive: limiter threshold {db} dB out of range -28..0"
+    );
+    Ok(db / 28.0 + 1.0)
+}
+
+/// Key filter wire 0..1 to Hz, with zero off.
+pub fn keyfilter_hz(position: f32) -> f32 {
+    let p = position.clamp(0.0, 1.0);
+    if p <= 0.0 {
+        return 0.0;
+    }
+    let hz = 40.0 * 400_f64.powf(f64::from(p));
+    hz.min(16_000.0) as f32
+}
+
+/// Key filter Hz to wire 0..1, with zero off.
+pub fn keyfilter_position(hz: f32) -> anyhow::Result<f32> {
+    anyhow::ensure!(
+        hz.is_finite() && (0.0..=16_000.0).contains(&hz) && (hz == 0.0 || hz >= 40.0),
+        "studiolive: key filter {hz} Hz out of range 0 or 40..16000"
+    );
+    if hz == 0.0 {
+        return Ok(0.0);
+    }
+    let position = (f64::from(hz) / 40.0).ln() / 400_f64.ln();
+    Ok(position.clamp(0.0, 1.0) as f32)
+}

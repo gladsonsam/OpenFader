@@ -1,4 +1,5 @@
 //! PreSonus StudioLive Series III driver. UCNet over TCP.
+pub mod dynamics;
 pub mod eq;
 pub mod groups;
 pub mod law;

@@ -148,6 +148,18 @@ pub enum Codec {
     EqType,
     /// Bell-only EQ filter type.
     EqTypeBell,
+    GateThreshold,
+    GateRange,
+    GateAttack,
+    GateRelease,
+    CompThreshold,
+    CompMakeup,
+    CompRatio,
+    CompAttack,
+    CompRelease,
+    LimiterThreshold,
+    KeyFilter,
+    SoftKnee,
 }
 
 fn number(value: &Value) -> anyhow::Result<f64> {
@@ -244,6 +256,31 @@ impl Codec {
                     "studiolive: this EQ band only supports a bell filter"
                 );
                 Ok(ParamValue::Float(shape))
+            }
+            Codec::GateThreshold => {
+                Ok(ParamValue::Float(law::gate_threshold_db(position(value)?)))
+            }
+            Codec::GateRange => Ok(ParamValue::Float(law::gate_range_db(position(value)?))),
+            Codec::GateAttack => Ok(ParamValue::Float(law::gate_attack_ms(position(value)?))),
+            Codec::GateRelease => Ok(ParamValue::Float(law::gate_release_ms(position(value)?))),
+            Codec::CompThreshold => {
+                Ok(ParamValue::Float(law::comp_threshold_db(position(value)?)))
+            }
+            Codec::CompMakeup => Ok(ParamValue::Float(law::comp_makeup_db(position(value)?))),
+            Codec::CompRatio => Ok(ParamValue::Float(law::comp_ratio(position(value)?))),
+            Codec::CompAttack => Ok(ParamValue::Float(law::comp_attack_ms(position(value)?))),
+            Codec::CompRelease => Ok(ParamValue::Float(law::comp_release_ms(position(value)?))),
+            Codec::LimiterThreshold => Ok(ParamValue::Float(law::limiter_threshold_db(
+                position(value)?,
+            ))),
+            Codec::KeyFilter => Ok(ParamValue::Float(law::keyfilter_hz(position(value)?))),
+            Codec::SoftKnee => {
+                let number = number(value)?;
+                match number {
+                    0.0 => Ok(ParamValue::Float(0.0)),
+                    1.0 => Ok(ParamValue::Float(1.0)),
+                    _ => bail!("studiolive: knee value {number} out of range 0..1"),
+                }
             }
         }
     }
@@ -345,6 +382,84 @@ impl Codec {
                     "studiolive: this EQ band only supports a bell filter"
                 );
                 Ok(Value::Number(f64::from(law::eq_type_position(*shape)?)))
+            }
+            Codec::GateThreshold => {
+                let ParamValue::Float(db) = value else {
+                    bail!("studiolive: expected a number");
+                };
+                Ok(Value::Number(f64::from(law::gate_threshold_position(*db)?)))
+            }
+            Codec::GateRange => {
+                let ParamValue::Float(db) = value else {
+                    bail!("studiolive: expected a number");
+                };
+                Ok(Value::Number(f64::from(law::gate_range_position(*db)?)))
+            }
+            Codec::GateAttack => {
+                let ParamValue::Float(ms) = value else {
+                    bail!("studiolive: expected a number");
+                };
+                Ok(Value::Number(f64::from(law::gate_attack_position(*ms)?)))
+            }
+            Codec::GateRelease => {
+                let ParamValue::Float(ms) = value else {
+                    bail!("studiolive: expected a number");
+                };
+                Ok(Value::Number(f64::from(law::gate_release_position(*ms)?)))
+            }
+            Codec::CompThreshold => {
+                let ParamValue::Float(db) = value else {
+                    bail!("studiolive: expected a number");
+                };
+                Ok(Value::Number(f64::from(law::comp_threshold_position(*db)?)))
+            }
+            Codec::CompMakeup => {
+                let ParamValue::Float(db) = value else {
+                    bail!("studiolive: expected a number");
+                };
+                Ok(Value::Number(f64::from(law::comp_makeup_position(*db)?)))
+            }
+            Codec::CompRatio => {
+                let ParamValue::Float(ratio) = value else {
+                    bail!("studiolive: expected a number");
+                };
+                Ok(Value::Number(f64::from(law::comp_ratio_position(*ratio)?)))
+            }
+            Codec::CompAttack => {
+                let ParamValue::Float(ms) = value else {
+                    bail!("studiolive: expected a number");
+                };
+                Ok(Value::Number(f64::from(law::comp_attack_position(*ms)?)))
+            }
+            Codec::CompRelease => {
+                let ParamValue::Float(ms) = value else {
+                    bail!("studiolive: expected a number");
+                };
+                Ok(Value::Number(f64::from(law::comp_release_position(*ms)?)))
+            }
+            Codec::LimiterThreshold => {
+                let ParamValue::Float(db) = value else {
+                    bail!("studiolive: expected a number");
+                };
+                Ok(Value::Number(f64::from(law::limiter_threshold_position(*db)?)))
+            }
+            Codec::KeyFilter => {
+                let ParamValue::Float(hz) = value else {
+                    bail!("studiolive: expected a number");
+                };
+                Ok(Value::Number(f64::from(law::keyfilter_position(*hz)?)))
+            }
+            Codec::SoftKnee => {
+                let ParamValue::Float(value) = value else {
+                    bail!("studiolive: knee requires a number");
+                };
+                if (*value - 0.0).abs() < 0.01 {
+                    Ok(Value::Number(0.0))
+                } else if (*value - 1.0).abs() < 0.01 {
+                    Ok(Value::Number(1.0))
+                } else {
+                    bail!("studiolive: knee expects hard or soft")
+                }
             }
         }
     }
@@ -476,6 +591,7 @@ static PARTS: &[&[Row]] = &[
     crate::solo::ROWS,
     crate::sends::ROWS,
     crate::eq::ROWS,
+    crate::dynamics::ROWS,
 ];
 
 pub fn rows() -> impl Iterator<Item = &'static Row> {
@@ -903,6 +1019,7 @@ pub fn presentations() -> &'static [ParamPresentation] {
     ALL.get_or_init(|| {
         let mut items = Vec::new();
         items.extend_from_slice(crate::eq::PRESENTATIONS);
+        items.extend_from_slice(crate::dynamics::PRESENTATIONS);
         items
     })
 }
