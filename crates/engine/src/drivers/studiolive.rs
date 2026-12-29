@@ -65,11 +65,9 @@ impl_dyn_driver!(openfader_proto_studiolive::StudioLiveDriver {
         if param == "lr_assign" {
             return Some("sends_main");
         }
-        if matches!(
-            param,
-            openfader_proto_studiolive::dynamics::LIMITER_ON
-                | openfader_proto_studiolive::dynamics::LIMITER_THR
-        ) {
+        if param == openfader_proto_studiolive::dynamics::LIMITER_ON
+            || param == openfader_proto_studiolive::dynamics::LIMITER_THR
+        {
             return Some("dyn");
         }
         let (head, _) = param.split_once('_')?;
