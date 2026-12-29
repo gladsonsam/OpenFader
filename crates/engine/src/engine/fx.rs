@@ -98,7 +98,7 @@ impl Engine {
                     ret_label,
                     return_meter,
                     control_target: drv.fx_control_target(s.slot),
-                    level: level.filter(|v| !suspended && (0.0..=1.0).contains(v)),
+                    level: level.filter(|v| !suspended && v.is_finite() && *v >= 0.0),
                     params,
                 }
             })

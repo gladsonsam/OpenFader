@@ -302,7 +302,8 @@ pub fn strip_index_for_key(topology: &[StripFamily], key: &str) -> Option<usize>
     (n <= fam.count).then(|| fam.first + n - 1)
 }
 
-/// Per-tick meter levels, one entry per strip (linear 0.0..=1.0).
+/// Per-tick meter levels, one entry per strip (linear amplitude, 1.0 at 0 dB;
+/// a mixer may report above full scale as a value above 1.0).
 #[derive(Clone, Debug, PartialEq)]
 pub struct MeterFrame {
     pub levels: Vec<f32>,

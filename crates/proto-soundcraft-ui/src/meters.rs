@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// One step of a level byte, on a scale where 0 is -80 dB and 1 is 0 dB.
+/// Byte 240 is 0 dB and 255 is about +5 dB.
 const STEP: f64 = 0.004_167_508_166_392_142;
 const RANGE_DB: f64 = 80.0;
 /// Less gain reduction than this is none.
@@ -109,10 +110,12 @@ impl Reading {
     }
 }
 
+/// Level byte to dB. Above 0 dB this is positive.
 fn level_db(byte: u8) -> f32 {
-    (RANGE_DB * (f64::from(byte) * STEP - 1.0)).min(0.0) as f32
+    (RANGE_DB * (f64::from(byte) * STEP - 1.0)) as f32
 }
 
+/// Linear amplitude; above full scale this is above 1.0.
 fn amplitude(byte: u8) -> f32 {
     match byte {
         0 => 0.0,

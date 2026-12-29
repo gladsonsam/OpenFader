@@ -1696,7 +1696,7 @@ pub struct SceneEntry {
 /// One `fx` slot state row (R2). `params` maps param id -> normalized
 /// 0.0..=1.0 value in the slot type's table order. `return_meter` is
 /// the provider's stable strip key for live telemetry. `level` is the
-/// current return peak (0..1) only when a fresh sample is available.
+/// current return peak (linear amplitude) only when a fresh sample is available.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FxSlotState {
     pub slot: u8,
