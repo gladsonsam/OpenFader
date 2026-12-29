@@ -24,10 +24,18 @@ const LONGEST_DELAY_MS: f32 = 500.0;
 #[derive(Clone, Copy)]
 enum Shape {
     Range(f32, f32, &'static str, u8),
-    Choices([&'static str; 2]),
+    Choices(&'static [&'static str]),
 }
 
-const OFF_ON: Shape = Shape::Choices(["Off", "On"]);
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Plain,
+    AfsMode,
+    Pulse,
+}
+
+const OFF_ON: Shape = Shape::Choices(&["Off", "On"]);
+const AFS_MODES: Shape = Shape::Choices(&["Fixed", "Live", "Lock"]);
 
 type Setting = (&'static str, &'static str, &'static str, Codec, Shape);
 
@@ -67,7 +75,7 @@ const COMPRESSOR: [Setting; 6] = [
         "comp_knee",
         "Knee",
         "softknee",
-        (Codec::Switch, Shape::Choices(["Hard", "Soft"])),
+        (Codec::Switch, Shape::Choices(&["Hard", "Soft"])),
     ),
 ];
 
@@ -103,7 +111,9 @@ fn filter(
         codec: FILTER,
         shape: Shape::Range(20.0, 20000.0, "Hz", 0),
         keys,
+        also: Vec::new(),
         linked,
+        kind: Kind::Plain,
     }
 }
 
@@ -123,8 +133,11 @@ struct Control {
     shape: Shape,
     /// The first is shown, a change goes to all.
     keys: Vec<String>,
+    /// Extra keys of the same setting that are not mirrored sides.
+    also: Vec<String>,
     /// Says whether left and right are kept the same.
     linked: Option<&'static str>,
+    kind: Kind,
 }
 
 fn delay(id: &str, label: &'static str, key: String) -> Control {
@@ -137,7 +150,9 @@ fn delay(id: &str, label: &'static str, key: String) -> Control {
         },
         shape: Shape::Range(0.0, LONGEST_DELAY_MS, "ms", 1),
         keys: vec![key],
+        also: Vec::new(),
         linked: None,
+        kind: Kind::Plain,
     }
 }
 
@@ -149,7 +164,9 @@ fn switch(id: &str, label: &'static str, surface: &'static str, key: String) -> 
         codec: Codec::InvertedSwitch,
         shape: OFF_ON,
         keys: vec![key],
+        also: Vec::new(),
         linked: None,
+        kind: Kind::Plain,
     }
 }
 
@@ -175,10 +192,72 @@ fn graphic_eq(on: Vec<String>, roots: &[String], linked: Option<&'static str>) -
             codec,
             shape,
             keys: roots.iter().map(|root| format!("{root}.{band}")).collect(),
+            also: Vec::new(),
             linked,
+            kind: Kind::Plain,
         }
     });
     std::iter::once(on).chain(bands).collect()
+}
+
+fn feedback_controls(root: &str) -> Vec<Control> {
+    let base = format!("{root}.afs");
+    let key = |field: &str| format!("{base}.{field}");
+    let mut controls = Vec::new();
+    controls.push(Control {
+        id: "feedback_on".into(),
+        label: "Enabled",
+        surface: "output_feedback",
+        codec: Codec::Switch,
+        shape: OFF_ON,
+        keys: vec![key("enabled")],
+        also: Vec::new(),
+        linked: None,
+        kind: Kind::Plain,
+    });
+    controls.push(Control {
+        id: "fmode".into(),
+        label: "Filter mode",
+        surface: "output_feedback",
+        codec: Codec::Switch,
+        shape: AFS_MODES,
+        keys: vec![key("logic")],
+        also: vec![key("fmode")],
+        linked: None,
+        kind: Kind::AfsMode,
+    });
+    controls.push(Control {
+        id: "sensitivity".into(),
+        label: "Sensitivity",
+        surface: "output_feedback",
+        codec: Codec::LinearRange {
+            min: -6.0,
+            max: 6.0,
+        },
+        shape: Shape::Range(-6.0, 6.0, "dB", 1),
+        keys: vec![key("sensitivity")],
+        also: Vec::new(),
+        linked: None,
+        kind: Kind::Plain,
+    });
+    for (id, label, field) in [
+        ("clear_live", "Clear live", "clearlive"),
+        ("clear_fixed", "Clear fixed", "clearfixed"),
+        ("clear_all", "Clear all", "clearall"),
+    ] {
+        controls.push(Control {
+            id: id.into(),
+            label,
+            surface: "output_feedback",
+            codec: Codec::Switch,
+            shape: OFF_ON,
+            keys: vec![key(field)],
+            also: Vec::new(),
+            linked: None,
+            kind: Kind::Pulse,
+        });
+    }
+    controls
 }
 
 fn main_controls() -> Vec<Control> {
@@ -193,7 +272,9 @@ fn main_controls() -> Vec<Control> {
         codec,
         shape,
         keys: vec![format!("m.dyn.l.{field}"), format!("m.dyn.r.{field}")],
+        also: Vec::new(),
         linked: Some("m.dyn.linked"),
+        kind: Kind::Plain,
     }));
     controls.push(delay("delay_time_l", "Delay L", "m.delayL".into()));
     controls.push(delay("delay_time_r", "Delay R", "m.delayR".into()));
@@ -209,6 +290,7 @@ fn main_controls() -> Vec<Control> {
         vec!["m.eq.lpf.l".into(), "m.eq.lpf.r".into()],
         Some("m.eq.linked"),
     ));
+    controls.extend(feedback_controls("m"));
     controls
 }
 
@@ -232,6 +314,7 @@ fn outputs(facts: &ModelFacts, state: &State) -> Vec<(Output, Vec<Control>)> {
         controls.push(filter("hpf_freq", "High-pass", filters("hpf"), None));
         controls.push(filter("lpf_freq", "Low-pass", filters("lpf"), None));
         controls.push(delay("delay_time", "Delay", format!("{root}.delay")));
+        controls.extend(feedback_controls(&root));
         let output = Output {
             target: strip_key("bus", index + 1),
             label: format!("Aux {}", index + 1),
@@ -243,7 +326,7 @@ fn outputs(facts: &ModelFacts, state: &State) -> Vec<(Output, Vec<Control>)> {
         .chain(auxes)
         .collect();
     for (_, controls) in &mut outputs {
-        controls.retain(|c| c.keys.iter().all(|key| state.contains_key(key)));
+        controls.retain(|c| c.keys.iter().chain(&c.also).all(|key| state.contains_key(key)));
     }
     outputs
 }
@@ -257,7 +340,30 @@ impl Control {
         self.linked.is_none_or(is_linked) || sides.all(|side| Some(side) == first)
     }
 
+    fn allowed(&self, value: f32) -> bool {
+        if !value.is_finite() {
+            return false;
+        }
+        match self.shape {
+            Shape::Range(min, max, ..) => (min..=max).contains(&value),
+            Shape::Choices(labels) => {
+                value.fract() == 0.0 && value >= 0.0 && value < labels.len() as f32
+            }
+        }
+    }
+
     fn value(&self, state: &State) -> Option<f32> {
+        if self.kind == Kind::AfsMode {
+            let logic = matches!(
+                Codec::Switch.decode(state.get(&self.keys[0])?).ok()?,
+                ParamValue::Bool(true)
+            );
+            let fmode = matches!(
+                Codec::Switch.decode(state.get(self.also.first()?)?).ok()?,
+                ParamValue::Bool(true)
+            );
+            return Some(if !logic { 2.0 } else if !fmode { 0.0 } else { 1.0 });
+        }
         match (
             self.codec.decode(state.get(&self.keys[0])?).ok()?,
             self.shape,
@@ -270,27 +376,51 @@ impl Control {
         }
     }
 
-    fn encode(&self, value: f32) -> anyhow::Result<Value> {
-        let value = match self.shape {
-            Shape::Range(min, max, ..) => {
-                ensure!(
-                    (min..=max).contains(&value),
-                    "soundcraft-ui: {value} out of range for {}",
-                    self.id
-                );
-                ParamValue::Float(value)
+    fn writes(&self, value: f32, state: &State) -> anyhow::Result<Vec<(String, Value)>> {
+        ensure!(
+            self.allowed(value),
+            "soundcraft-ui: {value} out of range for {}",
+            self.id
+        );
+        if self.kind == Kind::AfsMode {
+            let logic = value == 0.0 || value == 1.0;
+            let fmode = value == 1.0;
+            let mut writes = vec![(
+                self.keys[0].clone(),
+                Value::Number(if logic { 1.0 } else { 0.0 }),
+            )];
+            if value < 2.0 {
+                writes.push((
+                    self.also[0].clone(),
+                    Value::Number(if fmode { 1.0 } else { 0.0 }),
+                ));
             }
-            Shape::Choices(_) if value == 0.0 || value == 1.0 => ParamValue::Bool(value == 1.0),
-            Shape::Choices(_) => bail!("soundcraft-ui: {} expects 0 or 1", self.id),
+            return Ok(writes);
+        }
+        let param = match self.shape {
+            Shape::Range(..) => ParamValue::Float(value),
+            Shape::Choices(_) => ParamValue::Bool(value != 0.0),
         };
-        self.codec.encode(&value)
+        let raw = self.codec.encode(&param)?;
+        let _ = state;
+        Ok(self
+            .keys
+            .iter()
+            .map(|key| (key.clone(), raw.clone()))
+            .collect())
     }
 
     /// Changes with everything that decides what is shown. Has 53 bits, as
     /// much as a browser reads exactly.
     fn revision(&self, state: &State) -> u64 {
         let mut hasher = DefaultHasher::new();
-        for key in self.keys.iter().map(String::as_str).chain(self.linked) {
+        for key in self
+            .keys
+            .iter()
+            .chain(&self.also)
+            .map(String::as_str)
+            .chain(self.linked)
+        {
             let number = match state.get(key) {
                 Some(Value::Number(number)) => Some(number.to_bits()),
                 _ => None,
@@ -305,10 +435,6 @@ impl Control {
             Some(Value::Text(name)) if !name.is_empty() => Some(name.clone()),
             _ => None,
         };
-        let choice = |(value, label): (f32, &str)| DestinationChoice {
-            value,
-            label: label.to_string(),
-        };
         let (range, choices) = match self.shape {
             Shape::Range(min, max, unit, decimals) => {
                 let range = DestinationRange {
@@ -320,14 +446,24 @@ impl Control {
                 };
                 (Some(range), Vec::new())
             }
-            Shape::Choices([zero, one]) => (None, vec![choice((0.0, zero)), choice((1.0, one))]),
+            Shape::Choices(labels) => (
+                None,
+                labels
+                    .iter()
+                    .enumerate()
+                    .map(|(value, label)| DestinationChoice {
+                        value: value as f32,
+                        label: (*label).to_string(),
+                    })
+                    .collect(),
+            ),
         };
         DestinationControl {
             active_when: None,
             read_only: !self.is_shared(state),
             revision: Some(self.revision(state)),
             generation: Some(generation),
-            preset: !self.id.ends_with("_on"),
+            preset: self.surface != "output_feedback" && !self.id.ends_with("_on"),
             members: Vec::new(),
             target: output.target.clone(),
             target_label: output.label.clone(),
@@ -392,8 +528,7 @@ impl SoundcraftUiDriver {
         });
         let (output, controls, control) = found
             .ok_or_else(|| anyhow!("soundcraft-ui: no output control {control} on {target}"))?;
-        let raw = control.encode(value)?;
-        {
+        let writes = {
             let state = live.state();
             if let Some(snapshot) = snapshot {
                 let block = controls.iter().filter(|c| c.surface == control.surface);
@@ -413,9 +548,18 @@ impl SoundcraftUiDriver {
                 control.is_shared(&state),
                 "Left and right of main differ on the mixer"
             );
+            control.writes(value, &state)?
+        };
+        let pulse = control.kind == Kind::Pulse && value == 1.0;
+        let mut last = None;
+        for (key, raw) in &writes {
+            live.write_value(key, raw)?;
+            last = Some(key.clone());
         }
-        for key in &control.keys {
-            live.write_value(key, &raw)?;
+        if pulse {
+            if let Some(key) = last {
+                live.pulse_reset(&key);
+            }
         }
         Ok(())
     }

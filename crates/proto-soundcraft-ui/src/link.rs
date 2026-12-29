@@ -264,6 +264,34 @@ impl Live {
         Ok(())
     }
 
+    /// A trigger key stays at 1 on the mixer; write 0 back after the echo.
+    pub(crate) fn pulse_reset(&self, key: &str) {
+        let sender = self.writer.lock().unwrap().as_ref().cloned();
+        let Some(sender) = sender else {
+            return;
+        };
+        let store = self.store.clone();
+        let hold = self.hold.clone();
+        let key = key.to_string();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            if hold.load(Ordering::Acquire) {
+                return;
+            }
+            let still_one = matches!(
+                store.lock().unwrap().get(&key),
+                Some(Value::Number(number)) if *number == 1.0
+            );
+            if !still_one {
+                return;
+            }
+            let command = wire::set_command(&key, &Value::Number(0.0));
+            if sender.try_send(Outbound::Command(command)).is_ok() {
+                store.lock().unwrap().insert(key, Value::Number(0.0));
+            }
+        });
+    }
+
     pub(crate) fn send_command(&self, command: &str) -> anyhow::Result<()> {
         if self.ended.load(Ordering::Acquire) {
             bail!("soundcraft-ui: connection is closed; reconnect first");

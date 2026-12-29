@@ -272,6 +272,7 @@ class _OutputProcessingPageState extends State<OutputProcessingPage> {
             'output_geq': selector == null ? 'Graphic EQ' : 'EQ',
             'output_comp': 'Comp',
             'output_delay': 'Delay',
+            'output_feedback': 'Feedback',
             'output_controls': 'Output',
           };
           final order = labels.keys.toList();
@@ -485,6 +486,7 @@ class _OutputProcessingPageState extends State<OutputProcessingPage> {
     'output_geq': Icons.equalizer,
     'output_comp': Icons.compress,
     'output_delay': Icons.timer_outlined,
+    'output_feedback': Icons.hearing,
     'output_controls': Icons.output,
   };
 
