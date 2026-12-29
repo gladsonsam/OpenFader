@@ -192,6 +192,9 @@ impl WingDriver {
     }
     pub async fn browse_node(&self, path: &str) -> anyhow::Result<ConsoleControlNode> {
         ensure!(valid_path(path), "invalid native node path");
+        if path == "/recorder" || path.starts_with("/recorder/") {
+            return self.card_recorder_node(path).await;
+        }
         let session = self.session()?;
         let generation = self.generation.load(Ordering::Acquire);
         let defs = self.native_defs(&session, path).await?;
@@ -209,6 +212,17 @@ impl WingDriver {
                 }
             };
             items.push(item);
+        }
+        if path == "/" && self.card_present(&session).await {
+            items.insert(
+                0,
+                ConsoleControl {
+                    path: "/recorder".into(),
+                    label: "Recorder".into(),
+                    kind: CK::Branch,
+                    ..Default::default()
+                },
+            );
         }
         self.ensure_current(&session)?;
         ensure!(
@@ -236,6 +250,9 @@ impl WingDriver {
             valid_path(&req.path) && req.path != "/",
             "invalid native path"
         );
+        if req.path == "/recorder" || req.path.starts_with("/recorder/") {
+            return self.card_recorder_write(req, check).await;
+        }
         self.ensure_writable()?;
         let session = self.session()?;
         let generation = self.generation.load(Ordering::Acquire);

@@ -21,6 +21,7 @@ mod inserts;
 mod key_listen;
 mod lifecycle;
 pub mod mapping;
+mod media;
 mod meters;
 mod mixer_setup;
 pub mod models;
