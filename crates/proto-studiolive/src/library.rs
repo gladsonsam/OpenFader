@@ -495,6 +495,29 @@ impl View {
         if !self.projects.is_empty() {
             headers.push(format!("Projects: {}", self.projects.len()));
         }
+        let rows: Vec<_> = self
+            .slots
+            .iter()
+            .map(|(slot, name)| json!({"slot": slot, "name": name, "stored": true}))
+            .collect();
+        let banks = if self.connected {
+            vec![json!({
+                "id": "scenes",
+                "title": "Scenes",
+                "row_key": "slot",
+                "slot_min": 1,
+                "slot_max": SCENE_SLOTS,
+                "rows": rows,
+                "save": {"op": "replace", "prompt_title": "Save scene"},
+                "recall": {
+                    "op": "recall",
+                    "confirm_title": "Recall scene?",
+                    "confirm_message": "Recall scene {slot} on the mixer. This changes live mixer settings."
+                }
+            })]
+        } else {
+            Vec::new()
+        };
         json!({
             "authority": "mixer",
             "label": "Scenes",
@@ -503,9 +526,11 @@ impl View {
             "revision": self.revision,
             "complete": self.complete,
             "capacity": self.capacity.max(1),
-            "operations": ["inspect", "refresh", "recall", "store"],
+            "operations": ["inspect", "refresh", "replace", "recall"],
             "read_only_refresh": true,
+            "name_max_bytes": 63,
             "slots": slots,
+            "banks": banks,
             "current": self.current,
             "headers": headers,
             "limitations": "Only scenes of the loaded project. Channel and project recall stay on the mixer.",
@@ -578,7 +603,7 @@ impl StudioLiveDriver {
             Some("inspect") => Ok(receipt("confirmed", "", self.library_inventory())),
             Some("refresh") => self.refresh_library(expected, check).await,
             Some("recall") => self.recall_library(action, expected, check).await,
-            Some("store") => self.store_library(action, expected, check).await,
+            Some("replace") => self.store_library(action, expected, check).await,
             _ => bail!("studiolive: unsupported scene operation"),
         }
     }
