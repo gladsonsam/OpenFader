@@ -62,8 +62,8 @@ pub enum Codec {
     Log { min: f32, max: f32 },
     /// Compression ratio.
     Ratio,
-    /// EQ width expressed as Q.
-    Q,
+    /// EQ width expressed as Q; `edge` is true for bands 1 and 4.
+    Q { edge: bool },
     /// Raw numbers with the value that each one stands for.
     Choice(&'static [(u8, f32)]),
     /// Text, handled by the name messages.
@@ -114,7 +114,7 @@ impl Codec {
             }
             Codec::Log { min, max } => Ok(ParamValue::Float(crate::law::from_log(*min, *max, raw))),
             Codec::Ratio => Ok(ParamValue::Float(crate::law::ratio(raw))),
-            Codec::Q => Ok(ParamValue::Float(crate::law::eq_q(raw))),
+            Codec::Q { edge } => Ok(ParamValue::Float(crate::law::eq_q(raw, *edge))),
             Codec::Choice(choices) => choices
                 .iter()
                 .find(|choice| choice.0 == raw)
@@ -170,11 +170,11 @@ impl Codec {
                 let ratio = float_in(value, 1.0, crate::law::LIMIT_RATIO)?;
                 Ok(crate::law::ratio_raw(ratio))
             }
-            Codec::Q => {
+            Codec::Q { edge } => {
                 let ParamValue::Float(q) = value else {
                     bail!("qu: Q requires a number");
                 };
-                crate::law::eq_q_raw(*q)
+                crate::law::eq_q_raw(*q, *edge)
             }
             Codec::Choice(choices) => {
                 let ParamValue::Float(number) = value else {
@@ -268,6 +268,7 @@ const ALL_FAMILIES: &[Family] = &[
     Family::Main,
 ];
 const PAN_FAMILIES: &[Family] = &[Family::Ch, Family::St, Family::FxRet];
+const BALANCE_FAMILIES: &[Family] = &[Family::Bus, Family::Grp, Family::Mtx, Family::Main];
 const LR_FAMILIES: &[Family] = &[
     Family::Ch,
     Family::St,
@@ -298,6 +299,15 @@ static BASICS: &[Row] = &[
         },
         Codec::Pan,
         PAN_FAMILIES,
+    ),
+    row(
+        "pan",
+        Wire::Nrpn {
+            id: 0x56,
+            vx: Vx::Fixed(0x07),
+        },
+        Codec::Pan,
+        BALANCE_FAMILIES,
     ),
     row(
         "lr_assign",
@@ -363,6 +373,9 @@ pub(crate) fn lookup(
         .ok_or_else(|| anyhow!("qu: strip {} does not exist on this model", strip.0))?;
     let row = row_for(id, family, facts)
         .ok_or_else(|| anyhow!("qu: {id} is not available on this strip"))?;
+    if !crate::input::row_applies(row, strip, facts, None) {
+        bail!("qu: {id} is not available on this strip");
+    }
     let ch = strips::ch_of(strip, facts)
         .ok_or_else(|| anyhow!("qu: strip {} has no channel", strip.0))?;
     Ok((row, ch))
@@ -579,7 +592,9 @@ pub(crate) fn updates_for_nrpn_key(state: &State, facts: &ModelFacts, key: Key) 
             continue;
         };
         if let Some((strip, family, index)) = resolved {
-            if !row.applies(family, facts) {
+            if !row.applies(family, facts)
+                || !crate::input::row_applies(row, strip, facts, Some(state))
+            {
                 continue;
             }
             out.push((strip, row.id, value.clone()));

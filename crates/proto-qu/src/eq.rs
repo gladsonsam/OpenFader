@@ -6,11 +6,12 @@ use crate::strips::Family;
 use openfader_core::params::{ParamChoice, ParamPresentation};
 
 const EQ_FAMILIES: &[Family] = &[Family::Ch, Family::St, Family::FxRet, Family::Grp];
-const INPUT_FAMILIES: &[Family] = &[Family::Ch, Family::St];
+const HPF_FAMILIES: &[Family] = &[Family::Ch, Family::St, Family::FxRet];
 
-pub(crate) const GAIN_POINTS: &[(f32, f32)] = &[(0.0, -12.0), (64.0, 0.0), (127.0, 12.0)];
+pub(crate) const GAIN_POINTS: &[(f32, f32)] = &[(0.0, -15.0), (64.0, 0.0), (127.0, 15.0)];
+pub(crate) const GEQ_GAIN_POINTS: &[(f32, f32)] = &[(0.0, -12.0), (64.0, 0.0), (127.0, 12.0)];
 pub(crate) const BAND1_TYPES: &[(u8, f32)] = &[(0x00, 2.0), (0x06, 1.0)];
-pub(crate) const BAND4_TYPES: &[(u8, f32)] = &[(0x00, 2.0), (0x06, 4.0)];
+pub(crate) const BAND4_TYPES: &[(u8, f32)] = &[(0x00, 2.0), (0x07, 4.0), (0x06, 4.0)];
 
 const EQ1_TYPE_CHOICES: &[ParamChoice] = &[
     ParamChoice {
@@ -60,7 +61,7 @@ const fn band_gain(id: &'static str, nrpn: u8) -> Row {
         Codec::Points(GAIN_POINTS),
         EQ_FAMILIES,
     )
-    .range(-12.0, 12.0)
+    .range(-15.0, 15.0)
 }
 
 const fn band_freq(id: &'static str, nrpn: u8) -> Row {
@@ -79,14 +80,14 @@ const fn band_freq(id: &'static str, nrpn: u8) -> Row {
     .range(20.0, 20000.0)
 }
 
-const fn band_q(id: &'static str, nrpn: u8) -> Row {
+const fn band_q(id: &'static str, nrpn: u8, edge: bool) -> Row {
     row(
         id,
         Wire::Nrpn {
             id: nrpn,
             vx: Vx::Fixed(0x07),
         },
-        Codec::Q,
+        Codec::Q { edge },
         EQ_FAMILIES,
     )
     .range(law::EQ_Q_MIN, law::EQ_Q_MAX)
@@ -104,7 +105,7 @@ pub static ROWS: &[Row] = &[
     ),
     band_gain("eq1_gain", 0x01),
     band_freq("eq1_freq", 0x02),
-    band_q("eq1_q", 0x03),
+    band_q("eq1_q", 0x03, true),
     row(
         "eq1_type",
         Wire::Nrpn {
@@ -116,13 +117,13 @@ pub static ROWS: &[Row] = &[
     ),
     band_gain("eq2_gain", 0x05),
     band_freq("eq2_freq", 0x06),
-    band_q("eq2_q", 0x07),
+    band_q("eq2_q", 0x07, false),
     band_gain("eq3_gain", 0x09),
     band_freq("eq3_freq", 0x0A),
-    band_q("eq3_q", 0x0B),
+    band_q("eq3_q", 0x0B, false),
     band_gain("eq4_gain", 0x0D),
     band_freq("eq4_freq", 0x0E),
-    band_q("eq4_q", 0x0F),
+    band_q("eq4_q", 0x0F, true),
     row(
         "eq4_type",
         Wire::Nrpn {
@@ -140,11 +141,11 @@ pub static ROWS: &[Row] = &[
         },
         Codec::Log {
             min: 20.0,
-            max: 20000.0,
+            max: 2000.0,
         },
-        INPUT_FAMILIES,
+        HPF_FAMILIES,
     )
-    .range(20.0, 20000.0),
+    .range(20.0, 2000.0),
     row(
         "hpf_on",
         Wire::Nrpn {
@@ -152,6 +153,6 @@ pub static ROWS: &[Row] = &[
             vx: Vx::Fixed(0x00),
         },
         Codec::Switch,
-        INPUT_FAMILIES,
+        HPF_FAMILIES,
     ),
 ];

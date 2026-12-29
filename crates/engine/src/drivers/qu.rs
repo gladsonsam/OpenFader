@@ -76,6 +76,13 @@ impl_dyn_driver!(openfader_proto_qu::QuDriver {
             rounding: openfader_core::FaderRounding::Nearest,
         })
     }
+    fn param_detents(&self, param: &str) -> Vec<(f32, u16)> {
+        if param == "comp_ratio" {
+            openfader_proto_qu::law::ratio_detents()
+        } else {
+            Vec::new()
+        }
+    }
 
     fn strip_place(&self, family: &StripFamily, offset: usize) -> Option<String> {
         openfader_proto_qu::strips::place(family.key, offset, self.model_facts())

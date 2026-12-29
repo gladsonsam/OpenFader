@@ -13,9 +13,10 @@ use tokio::sync::broadcast;
 
 const INPUTS: &[Family] = &[Family::Ch];
 const STEREO: &[Family] = &[Family::St];
-const ALL_INPUTS: &[Family] = &[Family::Ch, Family::St];
+const ALL_INPUTS: &[Family] = &[Family::Ch, Family::St, Family::FxRet];
 const GROUPS: &[Family] = &[Family::Grp];
-const INPUTS_AND_GROUPS: &[Family] = &[Family::Ch, Family::St, Family::Grp];
+const INSERTS: &[Family] = &[Family::Ch, Family::St, Family::Grp];
+const DELAYS: &[Family] = &[Family::Ch, Family::St, Family::FxRet, Family::Grp];
 
 pub const PAD: &str = "qu:pad";
 const USB_TRIM: u8 = 0x52;
@@ -115,7 +116,7 @@ pub static ROWS: &[Row] = &[
             vx: Vx::Fixed(0x07),
         },
         Codec::Switch,
-        INPUTS_AND_GROUPS,
+        INSERTS,
     ),
     row(
         "delay_on",
@@ -124,7 +125,7 @@ pub static ROWS: &[Row] = &[
             vx: Vx::Fixed(0x00),
         },
         Codec::Switch,
-        INPUTS_AND_GROUPS,
+        DELAYS,
     ),
     row(
         "delay_ms",
@@ -277,6 +278,15 @@ pub(crate) fn row_applies(
     facts: &ModelFacts,
     state: Option<&State>,
 ) -> bool {
+    // Only the stereo mixes have a balance.
+    if row.id == "pan"
+        && matches!(
+            strips::resolve(strip, facts),
+            Some((Family::Bus, index)) if index < usize::from(facts.mono_mixes)
+        )
+    {
+        return false;
+    }
     let Some(state) = state else {
         return true;
     };

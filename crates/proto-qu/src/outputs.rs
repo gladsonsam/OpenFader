@@ -76,8 +76,12 @@ const fn log(min: f32, max: f32, unit: &'static str, decimals: u8) -> (Codec, Sh
     )
 }
 
-const EQ_GAIN: (Codec, Shape) = (
+const PEQ_GAIN: (Codec, Shape) = (
     Codec::Points(eq::GAIN_POINTS),
+    Shape::Range(-15.0, 15.0, "dB", 1),
+);
+const GEQ_GAIN: (Codec, Shape) = (
+    Codec::Points(eq::GEQ_GAIN_POINTS),
     Shape::Range(-12.0, 12.0, "dB", 1),
 );
 
@@ -86,13 +90,17 @@ fn parametric_eq() -> Vec<Control> {
     for band in 1..=4_u8 {
         let first = (band - 1) * 4 + 1;
         let id = |field: &str| format!("eq{band}_{field}");
-        let q = (Codec::Q, Shape::Range(law::EQ_Q_MIN, law::EQ_Q_MAX, "", 2));
+        let edge = band == 1 || band == 4;
+        let q = (
+            Codec::Q { edge },
+            Shape::Range(law::EQ_Q_MIN, law::EQ_Q_MAX, "", 2),
+        );
         controls.extend([
             control(
                 PEQ,
                 (id("gain"), format!("Band {band} gain")),
                 first,
-                EQ_GAIN,
+                PEQ_GAIN,
             ),
             control(
                 PEQ,
@@ -124,7 +132,12 @@ fn graphic_eq() -> Vec<Control> {
     let bands = (0_u8..).zip(BANDS).map(|(band, label)| Control {
         vx: band,
         band: true,
-        ..control(GEQ, (format!("geq{}_gain", band + 1), label), 0x70, EQ_GAIN)
+        ..control(
+            GEQ,
+            (format!("geq{}_gain", band + 1), label),
+            0x70,
+            GEQ_GAIN,
+        )
     });
     std::iter::once(on).chain(bands).collect()
 }
