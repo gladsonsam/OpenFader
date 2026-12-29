@@ -213,6 +213,7 @@ pub enum Value {
     Text(String),
 }
 
+#[derive(Default)]
 pub(crate) struct State {
     pub(crate) values: HashMap<Key, Value>,
     pub(crate) raw: HashMap<Key, u16>,
@@ -220,19 +221,6 @@ pub(crate) struct State {
     pub(crate) proof: LawProof,
     pub(crate) app_healthy: bool,
     pub(crate) revision: u64,
-}
-
-impl Default for State {
-    fn default() -> Self {
-        Self {
-            values: HashMap::new(),
-            raw: HashMap::new(),
-            failed: HashSet::new(),
-            proof: LawProof::Unknown,
-            app_healthy: false,
-            revision: 0,
-        }
-    }
 }
 
 const MAX_VALUES: usize = 32_768;

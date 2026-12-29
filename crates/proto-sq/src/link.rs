@@ -10,7 +10,7 @@ use anyhow::{anyhow, bail};
 use openfader_core::{MixerIdentity, MixerInfo, ParamUpdate};
 use openfader_transport::discovery::DiscoveredDevice;
 use openfader_transport::read_only::{Access, Traffic};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashSet, VecDeque};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -546,11 +546,6 @@ async fn writer_task(
     let _ = tokio::time::timeout(SEND_LIMIT, sink.shutdown()).await;
 }
 
-struct Bank {
-    value: Option<u8>,
-    ignore_program_until: Option<Instant>,
-}
-
 async fn reader_task(
     mut stream: OwnedReadHalf,
     shared: Arc<Shared>,
@@ -561,10 +556,7 @@ async fn reader_task(
     let mut nrpn_msb = 0_u8;
     let mut nrpn_lsb = 0_u8;
     let mut nrpn_vc = 0_u8;
-    let mut bank = Bank {
-        value: None,
-        ignore_program_until: None,
-    };
+    let mut bank: Option<u8> = None;
     loop {
         tokio::select! {
             changed = stop_rx.changed() => {
@@ -610,7 +602,7 @@ async fn reader_task(
                                                 );
                                             }
                                         }
-                                        0x00 => bank.value = Some(value),
+                                        0x00 => bank = Some(value),
                                         _ => {}
                                     }
                                 }
@@ -618,25 +610,17 @@ async fn reader_task(
                                     if channel != 0 {
                                         continue;
                                     }
-                                    let now = Instant::now();
                                     let program = program & 0x7F;
-                                    if let Some(bank_value) = bank.value.take() {
+                                    if let Some(bank_value) = bank.take() {
                                         let scene = ((u32::from(bank_value & 0x03) << 7)
                                             + u32::from(program))
                                             + 1;
                                         if (1..=300).contains(&scene) {
-                                            bank.ignore_program_until =
-                                                Some(now + Duration::from_millis(100));
                                             shared.library.lock().unwrap().scene_noticed(scene);
                                             shared.outbound.clear_state_writes();
                                             shared.questions.lock().unwrap().restart_all();
                                             shared.wake.notify_one();
                                         }
-                                    } else if bank
-                                        .ignore_program_until
-                                        .is_some_and(|until| now <= until)
-                                    {
-                                        continue;
                                     }
                                 }
                             }

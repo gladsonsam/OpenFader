@@ -1,5 +1,9 @@
 //! NRPN numbers of the SQ MIDI protocol, from its base tables. Pure.
 
+use Field::{Assign, Level, Pan};
+use SinkKind::{FxSend as SKFxSend, Group as SKGroup, Main as SKMain, Matrix as SKMatrix, Mix as SKMix};
+use SourceKind::{Bus as SBus, Input as SInput, FxReturn as SFxReturn, Group as SGroup, Main as SMain};
+
 /// A two-byte NRPN number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Number {
@@ -133,9 +137,6 @@ const fn rel(source: SourceKind, sink: SinkKind, field: Field, msb: u8, lsb: u8)
     }
 }
 
-use Field::{Assign, Level, Pan};
-use SinkKind::{FxSend as SKFxSend, Group as SKGroup, Main as SKMain, Matrix as SKMatrix, Mix as SKMix};
-use SourceKind::{Bus as SBus, Input as SInput, FxReturn as SFxReturn, Group as SGroup, Main as SMain};
 
 const RELATIONS: &[Relation] = &[
     rel(SInput, SKMain, Level, 0x40, 0x00),
@@ -323,10 +324,10 @@ pub fn decode(number: Number) -> Option<Target> {
             return Some(Target::Mute(which));
         }
     }
-    if number.msb == 0x02 && number.lsb < DCAS as u8 {
+    if number.msb == 0x02 && usize::from(number.lsb) < DCAS {
         return Some(Target::Mute(Mute::Dca(usize::from(number.lsb))));
     }
-    if number.msb == 0x04 && number.lsb < MUTE_GROUPS as u8 {
+    if number.msb == 0x04 && usize::from(number.lsb) < MUTE_GROUPS {
         return Some(Target::Mute(Mute::MuteGroup(usize::from(number.lsb))));
     }
     if number.msb == 0x4F {
@@ -356,7 +357,8 @@ pub fn decode(number: Number) -> Option<Target> {
     let value = number.to_u16();
     for relation in RELATIONS {
         let span = source_count(relation.source) * sink_count(relation.sink);
-        if value >= relation.base && usize::from(value - relation.base) < span {
+        let end = relation.base.saturating_add(span as u16);
+        if (relation.base..end).contains(&value) {
             let offset = usize::from(value - relation.base);
             let source_index = offset / sink_count(relation.sink);
             let sink_index = offset % sink_count(relation.sink);

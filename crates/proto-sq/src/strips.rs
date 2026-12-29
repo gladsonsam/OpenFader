@@ -58,7 +58,7 @@ impl Family {
             Family::Ch => "In",
             Family::FxRet => "FX returns",
             Family::Grp => "Groups",
-            Family::Bus => "Bus",
+            Family::Bus => "Aux",
             Family::FxSnd => "FX sends",
             Family::Mtx => "Mtx",
             Family::Dca => "DCA",
