@@ -233,7 +233,7 @@ impl Pad {
     }
 
     pub(crate) fn send_link(&self, input: usize, linked: bool) -> anyhow::Result<()> {
-        ensure!(input < INPUTS && input % 2 == 0, "qu: input {input} has no stereo pair");
+        ensure!(input < INPUTS && input.is_multiple_of(2), "qu: input {input} has no stereo pair");
         let first = u8::try_from(input).map_err(|_| anyhow!("qu: input {input} out of range"))?;
         self.send_frame(link_frame(first, linked))
     }
@@ -627,8 +627,9 @@ async fn session(
                 Some(Frame::Closed) | None => break CLOSED,
                 Some(Frame::Bad) => break UNEXPECTED,
                 Some(Frame::Value(bytes)) => {
-                    if bytes[1] == 0x22 && bytes[2] == 0x15 {
-                        if write_session(&mut out_writer, &state_request()).await.is_err() { break CLOSED; }
+                    let changed = bytes[1] == 0x22 && bytes[2] == 0x15;
+                    if changed && write_session(&mut out_writer, &state_request()).await.is_err() {
+                        break CLOSED;
                     }
                 }
                 Some(Frame::General { kind, payload }) => match kind {
@@ -743,5 +744,7 @@ async fn run_pad(
     }
     let mut state = inner.lock().unwrap();
     state.set_ready(false);
-    state.reason = Some(CLOSED);
+    if state.reason != Some(MEASURED) {
+        state.reason = Some(CLOSED);
+    }
 }
