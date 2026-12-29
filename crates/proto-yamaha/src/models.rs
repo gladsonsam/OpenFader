@@ -75,10 +75,13 @@ pub struct SceneRef {
     pub number: u16,
 }
 
-/// One colour word of a model's palette. An unknown word reads as off.
+/// One colour of a model's palette: the word written to the mixer, the word
+/// it reports, and the label people see.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ColorSwatch {
     pub word: &'static str,
+    pub report: &'static str,
+    pub label: &'static str,
     pub rgb: Option<u32>,
 }
 
@@ -146,38 +149,56 @@ pub struct ModelFacts {
 static TF_COLORS: [ColorSwatch; 9] = [
     ColorSwatch {
         word: "Blue",
+        report: "Blue",
+        label: "Blue",
         rgb: Some(0x0000ff),
     },
     ColorSwatch {
         word: "Orange",
+        report: "Orange",
+        label: "Orange",
         rgb: Some(0xffa000),
     },
     ColorSwatch {
         word: "Yellow",
+        report: "Yellow",
+        label: "Yellow",
         rgb: Some(0xffff00),
     },
     ColorSwatch {
         word: "Purple",
+        report: "Purple",
+        label: "Purple",
         rgb: Some(0x800080),
     },
     ColorSwatch {
         word: "SkyBlue",
+        report: "SkyBlue",
+        label: "SkyBlue",
         rgb: Some(0x40b0ff),
     },
     ColorSwatch {
         word: "Pink",
+        report: "Pink",
+        label: "Pink",
         rgb: Some(0xff70b0),
     },
     ColorSwatch {
         word: "Red",
+        report: "Red",
+        label: "Red",
         rgb: Some(0xff0000),
     },
     ColorSwatch {
         word: "Green",
+        report: "Green",
+        label: "Green",
         rgb: Some(0x00e000),
     },
     ColorSwatch {
         word: "Off",
+        report: "Off",
+        label: "Off",
         rgb: None,
     },
 ];
@@ -185,46 +206,68 @@ static TF_COLORS: [ColorSwatch; 9] = [
 static DM3_COLORS: [ColorSwatch; 11] = [
     ColorSwatch {
         word: "Blue",
+        report: "Blue",
+        label: "Blue",
         rgb: Some(0x0000ff),
     },
     ColorSwatch {
         word: "Green",
+        report: "Green",
+        label: "Green",
         rgb: Some(0x00e000),
     },
     ColorSwatch {
         word: "Orange",
+        report: "Orange",
+        label: "Orange",
         rgb: Some(0xffa000),
     },
     ColorSwatch {
         word: "Pink",
+        report: "Pink",
+        label: "Pink",
         rgb: Some(0xff70b0),
     },
     ColorSwatch {
         word: "Purple",
+        report: "Purple",
+        label: "Purple",
         rgb: Some(0x800080),
     },
     ColorSwatch {
         word: "Red",
+        report: "Red",
+        label: "Red",
         rgb: Some(0xff0000),
     },
     ColorSwatch {
         word: "SkyBlue",
+        report: "SkyBlue",
+        label: "SkyBlue",
         rgb: Some(0x40b0ff),
     },
     ColorSwatch {
         word: "Yellow",
+        report: "Yellow",
+        label: "Yellow",
         rgb: Some(0xffff00),
     },
     ColorSwatch {
         word: "Cyan",
+        report: "Cyan",
+        label: "Cyan",
         rgb: Some(0x00ffff),
     },
     ColorSwatch {
         word: "Magenta",
+        report: "Magenta",
+        label: "Magenta",
         rgb: Some(0xff00ff),
     },
     ColorSwatch {
         word: "Off",
+        report: "Off",
+        label: "Off",
         rgb: None,
     },
 ];
@@ -232,38 +275,125 @@ static DM3_COLORS: [ColorSwatch; 11] = [
 static CLQL_COLORS: [ColorSwatch; 9] = [
     ColorSwatch {
         word: "Blue",
+        report: "Blue",
+        label: "Blue",
         rgb: Some(0x0000ff),
     },
     ColorSwatch {
         word: "Orange",
+        report: "Orange",
+        label: "Orange",
         rgb: Some(0xffa000),
     },
     ColorSwatch {
         word: "Yellow",
+        report: "Yellow",
+        label: "Yellow",
         rgb: Some(0xffff00),
     },
     ColorSwatch {
         word: "Purple",
+        report: "Purple",
+        label: "Purple",
         rgb: Some(0x800080),
     },
     ColorSwatch {
         word: "Cyan",
+        report: "Cyan",
+        label: "Cyan",
         rgb: Some(0x00ffff),
     },
     ColorSwatch {
         word: "Magenta",
+        report: "Magenta",
+        label: "Magenta",
         rgb: Some(0xff00ff),
     },
     ColorSwatch {
         word: "Red",
+        report: "Red",
+        label: "Red",
         rgb: Some(0xff0000),
     },
     ColorSwatch {
         word: "Green",
+        report: "Green",
+        label: "Green",
         rgb: Some(0x00e000),
     },
     ColorSwatch {
         word: "Off",
+        report: "Off",
+        label: "Off",
+        rgb: None,
+    },
+];
+
+static DM7_COLORS: [ColorSwatch; 11] = [
+    ColorSwatch {
+        word: "Blue",
+        report: "Blue",
+        label: "Blue",
+        rgb: Some(0x0000ff),
+    },
+    ColorSwatch {
+        word: "Orange",
+        report: "Orange",
+        label: "Orange",
+        rgb: Some(0xffa000),
+    },
+    ColorSwatch {
+        word: "Yellow",
+        report: "Yellow",
+        label: "Yellow",
+        rgb: Some(0xffff00),
+    },
+    ColorSwatch {
+        word: "Purple",
+        report: "Purple",
+        label: "Purple",
+        rgb: Some(0x800080),
+    },
+    ColorSwatch {
+        word: "SkyBlue",
+        report: "SkyBlue",
+        label: "Cyan",
+        rgb: Some(0x00ffff),
+    },
+    ColorSwatch {
+        word: "Pink",
+        report: "Pink",
+        label: "Magenta",
+        rgb: Some(0xff00ff),
+    },
+    ColorSwatch {
+        word: "Red",
+        report: "Red",
+        label: "Red",
+        rgb: Some(0xff0000),
+    },
+    ColorSwatch {
+        word: "Green",
+        report: "Green",
+        label: "Green",
+        rgb: Some(0x00e000),
+    },
+    ColorSwatch {
+        word: "LightGreen",
+        report: "LightGreen",
+        label: "Lt Green",
+        rgb: Some(0x80ff80),
+    },
+    ColorSwatch {
+        word: "White",
+        report: "White",
+        label: "White",
+        rgb: Some(0xffffff),
+    },
+    ColorSwatch {
+        word: "Off",
+        report: "OFF",
+        label: "Off",
         rgb: None,
     },
 ];
@@ -657,7 +787,7 @@ static DM7_FACTS: ModelFacts = ModelFacts {
     main_positions: 2,
     dcas: 24,
     mute_groups: 12,
-    colors: &CLQL_COLORS,
+    colors: &DM7_COLORS,
     mix_prefix: "Mix",
     mono_path: "St",
     mono_x: 2,
@@ -694,7 +824,7 @@ static DM7COMPACT_FACTS: ModelFacts = ModelFacts {
     main_positions: 2,
     dcas: 24,
     mute_groups: 12,
-    colors: &CLQL_COLORS,
+    colors: &DM7_COLORS,
     mix_prefix: "Mix",
     mono_path: "St",
     mono_x: 2,
@@ -845,12 +975,9 @@ pub fn display_name(model: &str) -> String {
 
 impl ModelFacts {
     pub fn color_index(&self, word: &str) -> Option<usize> {
-        self.colors.iter().position(|color| color.word == word)
-    }
-
-    pub fn off_index(&self) -> usize {
-        self.color_index("Off")
-            .unwrap_or(self.colors.len().saturating_sub(1))
+        self.colors
+            .iter()
+            .position(|color| color.word == word || color.report == word)
     }
 
     pub fn scene_count(&self) -> u16 {

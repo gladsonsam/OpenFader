@@ -219,7 +219,9 @@ impl Codec {
                 let WireValue::Text(word) = raw else {
                     bail!("yamaha: colour requires a word");
                 };
-                let index = facts.color_index(word).unwrap_or_else(|| facts.off_index());
+                let Some(index) = facts.color_index(word) else {
+                    bail!("yamaha: colour {word} is not on this model");
+                };
                 Ok(ParamValue::Float(index as f32))
             }
             Codec::Name => {
@@ -1213,7 +1215,7 @@ pub fn swatches(facts: &ModelFacts) -> &'static [openfader_core::params::ParamSw
                 .enumerate()
                 .map(|(index, color)| openfader_core::params::ParamSwatch {
                     value: index as f32,
-                    label: color.word,
+                    label: color.label,
                     rgb: color.rgb,
                 })
                 .collect()
@@ -1232,7 +1234,7 @@ pub fn presentations(facts: &ModelFacts) -> &'static [ParamPresentation] {
                 .enumerate()
                 .map(|(index, color)| ParamChoice {
                     value: index as f32,
-                    label: color.word,
+                    label: color.label,
                 })
                 .collect();
             let mut rows = vec![ParamPresentation {
