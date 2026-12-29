@@ -469,20 +469,7 @@ fn resolve_named<T: NamedItem>(
     if !exact_name.is_empty() {
         return one_named(&exact_name, query, what);
     }
-    let partial: Vec<&T> = items
-        .iter()
-        .filter(|item| item.partial_name_match(&folded))
-        .collect();
-    if !partial.is_empty() {
-        return one_named(&partial, query, what);
-    }
-    let alias_exact: Vec<&T> = items
-        .iter()
-        .filter(|item| item.aliases().iter().any(|alias| alias == &folded))
-        .collect();
-    if !alias_exact.is_empty() {
-        return one_named(&alias_exact, query, what);
-    }
+    // Before partial names: "ch 1" must not find a strip named "Ch 10".
     if let Some((prefix, number)) = parse_form(&folded) {
         let compact_prefix = prefix.replace(' ', "");
         let forms: Vec<&T> = items
@@ -497,6 +484,20 @@ fn resolve_named<T: NamedItem>(
         if !forms.is_empty() {
             return one_named(&forms, query, what);
         }
+    }
+    let partial: Vec<&T> = items
+        .iter()
+        .filter(|item| item.partial_name_match(&folded))
+        .collect();
+    if !partial.is_empty() {
+        return one_named(&partial, query, what);
+    }
+    let alias_exact: Vec<&T> = items
+        .iter()
+        .filter(|item| item.aliases().iter().any(|alias| alias == &folded))
+        .collect();
+    if !alias_exact.is_empty() {
+        return one_named(&alias_exact, query, what);
     }
     anyhow::bail!("No {} matches {query:?}. {help}", what.to_lowercase())
 }
