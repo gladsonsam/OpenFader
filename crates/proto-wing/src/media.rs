@@ -30,7 +30,7 @@ const STATES: [&str; 4] = ["STOP", "PPAUSE", "PLAY", "REC"];
 const SD_STATES: [&str; 5] = ["NONE", "READY", "PROTECT", "ERASE", "ERROR"];
 const TRACKS: [&str; 3] = ["32", "16", "8"];
 const PLAY_MODES: [&str; 3] = ["PLAY", "A->B", "LOOP"];
-const MAX_SONGS: usize = 1024;
+const MAX_SONGS: usize = 999;
 const PLAY_STATES: [&str; 4] = ["STOP", "PLAY", "PAUSE", "ERROR"];
 
 type Field<T> = Result<T, String>;
@@ -329,18 +329,27 @@ fn slot_base(slot: u16) -> String {
 
 async fn read_slot(session: &Arc<OscSession>, slot: u16) -> SlotStatus {
     let base = slot_base(slot);
-    let stat = format!("{base}/$stat");
-    let cfg = format!("{base}/cfg");
+    let [state, time, free, sessions, markers, sdstate, error] = [
+        "state",
+        "etime",
+        "sdfree",
+        "sessions",
+        "markers",
+        "sdstate",
+        "errormessage",
+    ]
+    .map(|leaf| format!("{base}/$stat/{leaf}"));
+    let [tracks, playmode] = ["rectracks", "playmode"].map(|leaf| format!("{base}/cfg/{leaf}"));
     let (state, time, free, sessions, markers, sdstate, error, tracks, playmode) = tokio::join!(
-        read_enum_field(session, &format!("{stat}/state"), &STATES),
-        read_ms_field(session, &format!("{stat}/etime")),
-        read_ms_field(session, &format!("{stat}/sdfree")),
-        read_int_field(session, &format!("{stat}/sessions"), 0, MAX_ITEMS as i32),
-        read_int_field(session, &format!("{stat}/markers"), 0, MAX_ITEMS as i32),
-        read_enum_field(session, &format!("{stat}/sdstate"), &SD_STATES),
-        read_text_field(session, &format!("{stat}/errormessage")),
-        read_enum_field(session, &format!("{cfg}/rectracks"), &TRACKS),
-        read_enum_field(session, &format!("{cfg}/playmode"), &PLAY_MODES),
+        read_enum_field(session, &state, &STATES),
+        read_ms_field(session, &time),
+        read_ms_field(session, &free),
+        read_int_field(session, &sessions, 0, MAX_ITEMS as i32),
+        read_int_field(session, &markers, 0, MAX_ITEMS as i32),
+        read_enum_field(session, &sdstate, &SD_STATES),
+        read_text_field(session, &error),
+        read_enum_field(session, &tracks, &TRACKS),
+        read_enum_field(session, &playmode, &PLAY_MODES),
     );
     SlotStatus {
         state,
