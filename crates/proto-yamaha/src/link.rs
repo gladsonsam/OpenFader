@@ -126,10 +126,12 @@ impl ProbeField {
     }
 }
 
+/// When the answer about the current scene makes us read every value again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SceneCurrentRead {
     Quiet,
     Always,
+    /// Only when it is another scene than this one.
     IfChanged(Option<u32>),
 }
 
@@ -803,35 +805,6 @@ impl Live {
         Ok(())
     }
 
-    fn request_scene_current_again(&self, name: &'static str) -> anyhow::Result<()> {
-        let facts = self.facts;
-        let bytes = format!("{} {name}\n", facts.scene_current).into_bytes();
-        self.queue(
-            Pending::SceneCurrent {
-                command: facts.scene_current,
-                name,
-                read: SceneCurrentRead::Always,
-            },
-            bytes,
-        )
-    }
-
-    fn request_scene_currents_after_notice(&self, before: Option<u32>) -> anyhow::Result<()> {
-        let facts = self.facts;
-        for &name in facts.scene_names {
-            let bytes = format!("{} {name}\n", facts.scene_current).into_bytes();
-            self.queue(
-                Pending::SceneCurrent {
-                    command: facts.scene_current,
-                    name,
-                    read: SceneCurrentRead::IfChanged(before),
-                },
-                bytes,
-            )?;
-        }
-        Ok(())
-    }
-
     pub(crate) fn queue_scene_recall(&self, slot: u16) -> anyhow::Result<()> {
         let facts = self.facts;
         let place = facts
@@ -1040,6 +1013,18 @@ impl Shared {
         }
     }
 
+    fn ask_scene_current(&self, facts: &ModelFacts, name: &'static str, read: SceneCurrentRead) {
+        let command = facts.scene_current;
+        self.outbound.queue(
+            Pending::SceneCurrent {
+                command,
+                name,
+                read,
+            },
+            format!("{command} {name}\n").into_bytes(),
+        );
+    }
+
     pub(crate) fn dispatch_scene_names(&self) {
         let facts = self.progress.lock().unwrap().facts;
         let Some(facts) = facts else {
@@ -1146,7 +1131,7 @@ impl Shared {
                                 .find(|known| *known == word.as_str())
                         });
                         if let Some(name) = bank {
-                            let _ = self.request_scene_current_again(name);
+                            self.ask_scene_current(facts, name, SceneCurrentRead::Always);
                         }
                     } else if facts.scene_store_notice && action == facts.scene_store {
                         let before = {
@@ -1155,7 +1140,13 @@ impl Shared {
                             library.begin_refresh();
                             before
                         };
-                        let _ = self.request_scene_currents_after_notice(before);
+                        for &name in facts.scene_names {
+                            self.ask_scene_current(
+                                facts,
+                                name,
+                                SceneCurrentRead::IfChanged(before),
+                            );
+                        }
                         self.dispatch_scene_names();
                     }
                 }
