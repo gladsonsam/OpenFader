@@ -404,7 +404,11 @@ impl XAirDriver {
             label: label.into(),
             items,
             unavailable_reason: None,
-            layout: Default::default(),
+            layout: if path == "/files" {
+                openfader_core::console_controls::ConsoleControlLayout::List
+            } else {
+                openfader_core::console_controls::ConsoleControlLayout::Recorder
+            },
         })
     }
 
