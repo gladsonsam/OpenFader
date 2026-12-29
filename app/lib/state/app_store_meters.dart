@@ -77,6 +77,10 @@ mixin _AppStoreMeters on _AppStoreContext {
   ValueListenable<OutputMeterVm> outputMeterFor(String target) => _outputMeters
       .putIfAbsent(target, () => MeterNote(engine.outputMeter(target)));
 
+  @override
+  bool outputIsMetered(String target) =>
+      engine.outputMeterTargets.contains(target);
+
   final _automixGain = MeterNote<double?>(null);
   final _stripAutomixGains = <int, MeterNote<double?>>{};
   final _dynamicsMeters = MeterNote<ChannelDynamicsMetersVm?>(null);

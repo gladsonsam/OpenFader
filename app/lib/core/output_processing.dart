@@ -60,6 +60,9 @@ abstract class OutputProcessingStore extends ChangeNotifier
   Map<String, String> get outputTargets;
   ValueListenable<OutputMeterVm> outputMeterFor(String target);
 
+  /// Whether the mixer reports a level for this output.
+  bool outputIsMetered(String target);
+
   /// The summed EQ curve of an output in dB, on the frequencies of the channel
   /// EQ graph. Null when the mixer does not tell enough to draw it.
   List<double>? outputEqResponse(String target);

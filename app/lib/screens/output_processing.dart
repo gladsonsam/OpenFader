@@ -196,7 +196,7 @@ class _OutputProcessingPageState extends State<OutputProcessingPage> {
                         },
                 ),
               ),
-              if (target != null)
+              if (target != null && store.outputIsMetered(target))
                 Expanded(
                   child: Padding(
                     padding: const EdgeInsets.symmetric(
