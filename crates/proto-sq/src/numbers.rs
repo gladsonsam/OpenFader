@@ -1,4 +1,6 @@
-//! NRPN numbers of the SQ MIDI protocol, from its base tables. Pure.
+//! NRPN numbers of the SQ and Qu-5/6/7 MIDI protocols, from their base tables. Pure.
+
+use crate::models::ModelFamily;
 
 use Field::{Assign, Level, Pan};
 use SinkKind::{FxSend as SKFxSend, Group as SKGroup, Main as SKMain, Matrix as SKMatrix, Mix as SKMix};
@@ -301,6 +303,40 @@ pub fn target_number(target: Target) -> Option<Number> {
             sink,
             field,
         } => relation(source, sink, field),
+        Target::OutputLevel(output) => output_level(output),
+        Target::OutputBalance(output) => output_balance(output),
+    }
+}
+
+/// Number of a source-to-sink field on this family's base table.
+pub fn relation_for(family: ModelFamily, source: Source, sink: Sink, field: Field) -> Option<Number> {
+    if family == ModelFamily::Qu {
+        if let (Source::Input(_), Sink::Group(group), Field::Assign) = (source, sink, field) {
+            return relation(source, Sink::Mix(group), Field::Assign);
+        }
+    }
+    relation(source, sink, field)
+}
+
+/// Number of one mute on this family's base table.
+pub fn mute_for(family: ModelFamily, which: Mute) -> Option<Number> {
+    if family == ModelFamily::Qu {
+        if let Mute::Group(group) = which {
+            return mute(Mute::Mix(group));
+        }
+    }
+    mute(which)
+}
+
+/// The number of one target on this family's base table.
+pub fn target_number_for(family: ModelFamily, target: Target) -> Option<Number> {
+    match target {
+        Target::Mute(which) => mute_for(family, which),
+        Target::Relation {
+            source,
+            sink,
+            field,
+        } => relation_for(family, source, sink, field),
         Target::OutputLevel(output) => output_level(output),
         Target::OutputBalance(output) => output_balance(output),
     }

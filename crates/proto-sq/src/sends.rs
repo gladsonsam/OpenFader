@@ -7,7 +7,7 @@ use crate::SqDriver;
 use openfader_core::params::{ParamDefault, ParamDef, ParamKind, ParamScope};
 use openfader_core::{strip_key, StripKind};
 
-const SOURCE_FAMILIES: &[Family] = &[Family::Ch, Family::FxRet, Family::Grp];
+const SOURCE_FAMILIES: &[Family] = &[Family::Ch, Family::St, Family::FxRet, Family::Grp];
 const MATRIX_FAMILIES: &[Family] = &[Family::Grp, Family::Bus, Family::Main];
 const MATRIX_SCOPES: &[StripKind] =
     &[StripKind::Custom("grp"), StripKind::Bus, StripKind::Main];

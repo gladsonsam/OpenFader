@@ -27,7 +27,7 @@ impl_dyn_driver!(openfader_proto_sq::SqDriver {
     fn is_hardware(&self) -> bool { true }
     fn claims_device(&self, id: &str, model: &str) -> bool {
         id.starts_with("sq-")
-            || model.eq_ignore_ascii_case(openfader_proto_sq::models::UNKNOWN_MODEL)
+            || openfader_proto_sq::models::is_unknown_model(model)
             || openfader_proto_sq::models::facts(model).is_some()
     }
     fn model_name(&self, model: &str) -> String {
@@ -68,6 +68,9 @@ impl_dyn_driver!(openfader_proto_sq::SqDriver {
     }
     fn param_applicable_strips(&self, param: &str) -> Option<Vec<u16>> {
         Some(self.applicable_strips(param))
+    }
+    fn strip_place(&self, family: &StripFamily, offset: usize) -> Option<String> {
+        openfader_proto_sq::strips::place(family.key, offset, self.model_facts())
     }
     fn catalogue_revision(&self) -> u64 { self.state_revision() }
 

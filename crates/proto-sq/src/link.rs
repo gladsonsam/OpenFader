@@ -41,6 +41,9 @@ const HEALTH_SILENCE: Duration = LOST_SILENCE;
 const IDENTITY_WAIT: Duration = Duration::from_secs(2);
 const MAX_WRITES: usize = 1024;
 const DISCOVERY_ANSWER: Duration = Duration::from_secs(2);
+const FAMILY_PROBE: Duration = Duration::from_millis(500);
+const IDENTITY_PROBE_SETTLE: Duration = Duration::from_millis(200);
+const SQ_PROBES: [(u8, u8); 4] = [(0x00, 0x2F), (0x00, 0x30), (0x00, 0x42), (0x00, 0x43)];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum WriteKey {
@@ -321,7 +324,14 @@ impl Live {
             Ok(Err(error)) => bail!("sq: cannot connect to {authority}: {error}"),
             Err(_) => bail!("sq: no answer from {authority}"),
         };
-        let (read_half, write_half) = stream.into_split();
+        let (mut read_half, mut write_half) = stream.into_split();
+        let (facts, drained) = if model_known {
+            (facts, false)
+        } else {
+            drain_stream(&mut read_half, STARTUP_DRAIN).await?;
+            let family = detect_family(&mut read_half, &mut write_half).await?;
+            (models::family_default(family), true)
+        };
         let traffic = Arc::new(Traffic::default());
         let (stop, stop_rx) = watch::channel(false);
         let shared = Arc::new(Shared {
@@ -343,20 +353,20 @@ impl Live {
         let write_task = tokio::spawn(writer_task(write_half, shared.clone(), stop_rx.clone()));
         let read_task = tokio::spawn(reader_task(read_half, shared.clone(), stop_rx));
         let model = if model_known {
-            facts.name
+            facts.name.to_string()
         } else {
-            models::UNKNOWN_MODEL
+            facts.discovered_model().to_string()
         };
         let name = if model_known {
             models::display_name(facts.name)
         } else {
-            models::UNKNOWN_MODEL.to_string()
+            facts.discovered_model().to_string()
         };
         let live = Live {
             facts,
             info: MixerInfo {
                 name,
-                model: model.to_string(),
+                model,
                 firmware: String::new(),
                 addr: authority.clone(),
             },
@@ -367,7 +377,9 @@ impl Live {
             access,
             hold,
         };
-        tokio::time::sleep(STARTUP_DRAIN).await;
+        if !drained {
+            tokio::time::sleep(STARTUP_DRAIN).await;
+        }
         if live.shared.ended.load(Ordering::Acquire) {
             bail!("sq: connection closed before the mixer answered");
         }
@@ -658,6 +670,76 @@ async fn reader_task(
     shared.end();
 }
 
+async fn drain_stream(
+    read_half: &mut OwnedReadHalf,
+    duration: Duration,
+) -> anyhow::Result<()> {
+    let deadline = Instant::now() + duration;
+    let mut buffer = [0_u8; 2048];
+    while Instant::now() < deadline {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            break;
+        }
+        match tokio::time::timeout(left, read_half.read(&mut buffer)).await {
+            Ok(Ok(0)) => bail!("sq: connection closed before the mixer answered"),
+            Ok(Err(error)) => bail!("sq: connection closed: {error}"),
+            Ok(Ok(_)) => {}
+            Err(_) => break,
+        }
+    }
+    Ok(())
+}
+
+async fn detect_family(
+    read_half: &mut OwnedReadHalf,
+    write_half: &mut OwnedWriteHalf,
+) -> anyhow::Result<models::ModelFamily> {
+    let mut request = Vec::new();
+    for (msb, lsb) in SQ_PROBES {
+        request.extend(midi::nrpn_get(0, msb, lsb));
+    }
+    match tokio::time::timeout(SEND_LIMIT, write_half.write_all(&request)).await {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => bail!("sq: cannot send to the mixer: {error}"),
+        Err(_) => bail!("sq: cannot send to the mixer"),
+    }
+    let deadline = tokio::time::Instant::now() + FAMILY_PROBE;
+    let mut parser = midi::Parser::new();
+    let mut buffer = [0_u8; 1024];
+    let mut msb = 0_u8;
+    let mut lsb = 0_u8;
+    loop {
+        let read = tokio::time::timeout_at(deadline, read_half.read(&mut buffer)).await;
+        match read {
+            Err(_) => return Ok(models::ModelFamily::Qu),
+            Ok(Ok(0)) => bail!("sq: connection closed before the mixer answered"),
+            Ok(Err(error)) => bail!("sq: connection closed: {error}"),
+            Ok(Ok(count)) => {
+                for message in parser.push(&buffer[..count]) {
+                    if let Message::ControlChange {
+                        channel: 0,
+                        controller,
+                        value,
+                    } = message
+                    {
+                        match controller {
+                            0x63 => msb = value & 0x7F,
+                            0x62 => lsb = value & 0x7F,
+                            0x26 => {
+                                if SQ_PROBES.contains(&(msb, lsb)) {
+                                    return Ok(models::ModelFamily::Sq);
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn normalize_addr(addr: &str) -> anyhow::Result<String> {
     let text = addr.trim();
     if text.is_empty() {
@@ -696,7 +778,10 @@ async fn probe_identity(addr: &str, budget: Duration) -> anyhow::Result<MixerIde
             Err(_) => break,
         }
     }
-    let request = midi::nrpn_get(0, 0x00, 0x44);
+    let mut request = midi::nrpn_get(0, 0x00, 0x44);
+    for (msb, lsb) in SQ_PROBES {
+        request.extend(midi::nrpn_get(0, msb, lsb));
+    }
     match tokio::time::timeout_at(deadline, stream.write_all(&request)).await {
         Ok(Ok(())) => {}
         Ok(Err(error)) => bail!("sq: cannot send to {authority}: {error}"),
@@ -707,10 +792,35 @@ async fn probe_identity(addr: &str, budget: Duration) -> anyhow::Result<MixerIde
     let mut msb = 0_u8;
     let mut lsb = 0_u8;
     let mut vc = 0_u8;
+    let mut got_main = false;
+    let mut got_sq = false;
+    let mut main_at: Option<tokio::time::Instant> = None;
     loop {
-        let read = tokio::time::timeout_at(deadline, stream.read(&mut buffer)).await;
+        if got_main && got_sq {
+            return Ok(MixerIdentity {
+                model: models::ModelFamily::Sq.name().to_string(),
+                firmware: String::new(),
+            });
+        }
+        let until = main_at
+            .map_or(deadline, |at| (at + IDENTITY_PROBE_SETTLE).min(deadline));
+        let read = tokio::time::timeout_at(until, stream.read(&mut buffer)).await;
         match read {
-            Ok(Ok(0)) | Err(_) => bail!("sq: no answer from {authority}"),
+            Ok(Ok(0)) | Err(_) => {
+                if got_sq {
+                    return Ok(MixerIdentity {
+                        model: models::ModelFamily::Sq.name().to_string(),
+                        firmware: String::new(),
+                    });
+                }
+                if got_main {
+                    return Ok(MixerIdentity {
+                        model: models::ModelFamily::Qu.name().to_string(),
+                        firmware: String::new(),
+                    });
+                }
+                bail!("sq: no answer from {authority}");
+            }
             Ok(Err(error)) => bail!("sq: connection to {authority} failed: {error}"),
             Ok(Ok(count)) => {
                 for message in parser.push(&buffer[..count]) {
@@ -720,15 +830,22 @@ async fn probe_identity(addr: &str, budget: Duration) -> anyhow::Result<MixerIde
                         value,
                     } = message
                     {
+                        let value = value & 0x7F;
                         match controller {
-                            0x63 => msb = value & 0x7F,
-                            0x62 => lsb = value & 0x7F,
-                            0x06 => vc = value & 0x7F,
-                            0x26 if msb == 0x00 && lsb == 0x44 && vc == 0 => {
-                                return Ok(MixerIdentity {
-                                    model: models::UNKNOWN_MODEL.to_string(),
-                                    firmware: String::new(),
-                                });
+                            0x63 => msb = value,
+                            0x62 => lsb = value,
+                            0x06 => vc = value,
+                            0x26 => {
+                                let number = Number::new(msb, lsb);
+                                if number.msb == 0x00 && number.lsb == 0x44 && vc == 0 {
+                                    got_main = true;
+                                    if main_at.is_none() {
+                                        main_at = Some(tokio::time::Instant::now());
+                                    }
+                                }
+                                if SQ_PROBES.contains(&(number.msb, number.lsb)) {
+                                    got_sq = true;
+                                }
                             }
                             _ => {}
                         }

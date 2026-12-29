@@ -2,6 +2,7 @@
 
 use crate::link::WriteKey;
 use crate::midi;
+use crate::models;
 use crate::numbers::{self, Mute as NumberMute, Number, Target};
 use crate::params::{self, row, Codec, Key, MidiField, Row, Value, Wire};
 use crate::strips::Family;
@@ -10,30 +11,49 @@ use anyhow::{anyhow, bail};
 use openfader_core::{ParamValue, StripId};
 
 const ASSIGN_SOURCES: &[Family] = &[Family::Ch, Family::FxRet];
+const RETURN_SOURCES: &[Family] = &[Family::FxRet];
 
-const fn subgroup(id: &'static str, group: u8) -> Row {
+const fn subgroup(
+    id: &'static str,
+    group: u8,
+    families: &'static [Family],
+    models: u8,
+) -> Row {
     row(
         id,
         Wire::Midi(MidiField::GroupAssign(group)),
         Codec::Switch,
-        ASSIGN_SOURCES,
+        families,
     )
+    .models(models)
     .internal()
 }
 
 pub static ROWS: &[Row] = &[
-    subgroup("_sg1", 0),
-    subgroup("_sg2", 1),
-    subgroup("_sg3", 2),
-    subgroup("_sg4", 3),
-    subgroup("_sg5", 4),
-    subgroup("_sg6", 5),
-    subgroup("_sg7", 6),
-    subgroup("_sg8", 7),
-    subgroup("_sg9", 8),
-    subgroup("_sg10", 9),
-    subgroup("_sg11", 10),
-    subgroup("_sg12", 11),
+    subgroup("_sg1", 0, ASSIGN_SOURCES, models::SQ_MODELS),
+    subgroup("_sg2", 1, ASSIGN_SOURCES, models::SQ_MODELS),
+    subgroup("_sg3", 2, ASSIGN_SOURCES, models::SQ_MODELS),
+    subgroup("_sg4", 3, ASSIGN_SOURCES, models::SQ_MODELS),
+    subgroup("_sg5", 4, ASSIGN_SOURCES, models::SQ_MODELS),
+    subgroup("_sg6", 5, ASSIGN_SOURCES, models::SQ_MODELS),
+    subgroup("_sg7", 6, ASSIGN_SOURCES, models::SQ_MODELS),
+    subgroup("_sg8", 7, ASSIGN_SOURCES, models::SQ_MODELS),
+    subgroup("_sg9", 8, ASSIGN_SOURCES, models::SQ_MODELS),
+    subgroup("_sg10", 9, ASSIGN_SOURCES, models::SQ_MODELS),
+    subgroup("_sg11", 10, ASSIGN_SOURCES, models::SQ_MODELS),
+    subgroup("_sg12", 11, ASSIGN_SOURCES, models::SQ_MODELS),
+    subgroup("_sg1", 0, RETURN_SOURCES, models::QU_MODELS),
+    subgroup("_sg2", 1, RETURN_SOURCES, models::QU_MODELS),
+    subgroup("_sg3", 2, RETURN_SOURCES, models::QU_MODELS),
+    subgroup("_sg4", 3, RETURN_SOURCES, models::QU_MODELS),
+    subgroup("_sg5", 4, RETURN_SOURCES, models::QU_MODELS),
+    subgroup("_sg6", 5, RETURN_SOURCES, models::QU_MODELS),
+    subgroup("_sg7", 6, RETURN_SOURCES, models::QU_MODELS),
+    subgroup("_sg8", 7, RETURN_SOURCES, models::QU_MODELS),
+    subgroup("_sg9", 8, RETURN_SOURCES, models::QU_MODELS),
+    subgroup("_sg10", 9, RETURN_SOURCES, models::QU_MODELS),
+    subgroup("_sg11", 10, RETURN_SOURCES, models::QU_MODELS),
+    subgroup("_sg12", 11, RETURN_SOURCES, models::QU_MODELS),
 ];
 
 const SUBGROUP_IDS: [&str; 12] = [

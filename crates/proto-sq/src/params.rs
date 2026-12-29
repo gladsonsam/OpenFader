@@ -106,22 +106,29 @@ impl Row {
         self
     }
 
+    pub const fn models(mut self, models: u8) -> Self {
+        self.models = models;
+        self
+    }
+
     pub(crate) fn applies(&self, family: Family, facts: &ModelFacts) -> bool {
         self.families.contains(&family) && self.models & facts.model.bit() != 0
     }
 }
 
-const ALL_FAMILIES: &[Family] = &[
+const MUTE_FAMILIES: &[Family] = &[
     Family::Ch,
+    Family::St,
     Family::FxRet,
-    Family::Grp,
     Family::Bus,
     Family::FxSnd,
     Family::Mtx,
     Family::Dca,
     Family::Main,
 ];
-const SOURCE_FAMILIES: &[Family] = &[Family::Ch, Family::FxRet, Family::Grp];
+const GROUP_FAMILIES: &[Family] = &[Family::Grp];
+const SOURCE_FAMILIES: &[Family] =
+    &[Family::Ch, Family::St, Family::FxRet, Family::Grp];
 const OUTPUT_FAMILIES: &[Family] =
     &[Family::Bus, Family::FxSnd, Family::Mtx, Family::Dca, Family::Main];
 const BALANCE_FAMILIES: &[Family] = &[Family::Bus, Family::Mtx, Family::Main];
@@ -145,9 +152,17 @@ static BASICS: &[Row] = &[
         "mute",
         Wire::Midi(MidiField::Mute),
         Codec::Switch,
-        ALL_FAMILIES,
+        MUTE_FAMILIES,
     )
     .way(Way::Both),
+    row(
+        "mute",
+        Wire::Midi(MidiField::Mute),
+        Codec::Switch,
+        GROUP_FAMILIES,
+    )
+    .way(Way::Both)
+    .models(models::SQ_MODELS),
     row(
         "pan",
         Wire::Midi(MidiField::PanToLr),
@@ -159,7 +174,8 @@ static BASICS: &[Row] = &[
         Wire::Midi(MidiField::OutputBalance),
         Codec::Pan,
         BALANCE_FAMILIES,
-    ),
+    )
+    .models(models::SQ_MODELS),
     row(
         "lr_assign",
         Wire::Midi(MidiField::LrAssign),
@@ -236,7 +252,7 @@ struct Table {
     by_number: HashMap<Number, Binding>,
 }
 
-static TABLES: [OnceLock<Table>; 3] = [const { OnceLock::new() }; 3];
+static TABLES: [OnceLock<Table>; 6] = [const { OnceLock::new() }; 6];
 
 fn table(facts: &ModelFacts) -> &'static Table {
     TABLES[facts.model.index()].get_or_init(|| build_table(facts))
@@ -266,10 +282,10 @@ fn build_table(facts: &ModelFacts) -> Table {
                 if !matches!(row.wire, Wire::Midi(_)) || row.way == Way::App {
                     continue;
                 }
-                let Some(target) = row_target(row, family, index) else {
+                let Some(target) = row_target(facts, row, family, index) else {
                     continue;
                 };
-                let Some(number) = numbers::target_number(target) else {
+                let Some(number) = numbers::target_number_for(facts.family, target) else {
                     continue;
                 };
                 by_number.entry(number).or_insert(Binding { key, row });
@@ -282,6 +298,7 @@ fn build_table(facts: &ModelFacts) -> Table {
 fn source_of(family: Family, index: usize) -> Option<Source> {
     match family {
         Family::Ch => Some(Source::Input(index)),
+        Family::St if index < 3 => Some(Source::Input(0x20 + 2 * index)),
         Family::FxRet => Some(Source::FxReturn(index)),
         Family::Grp => Some(Source::Group(index)),
         Family::Bus => Some(Source::Bus(index)),
@@ -293,6 +310,7 @@ fn source_of(family: Family, index: usize) -> Option<Source> {
 fn mute_of(family: Family, index: usize) -> Option<NumberMute> {
     match family {
         Family::Ch => Some(NumberMute::Input(index)),
+        Family::St if index < 3 => Some(NumberMute::Input(0x20 + 2 * index)),
         Family::FxRet => Some(NumberMute::FxReturn(index)),
         Family::Grp => Some(NumberMute::Group(index)),
         Family::Bus => Some(NumberMute::Mix(index)),
@@ -333,11 +351,16 @@ fn send_sink(slot: u8) -> Option<Sink> {
     }
 }
 
-fn row_target(row: &Row, family: Family, index: usize) -> Option<Target> {
+fn row_target(
+    facts: &ModelFacts,
+    row: &Row,
+    family: Family,
+    index: usize,
+) -> Option<Target> {
     let Wire::Midi(field) = row.wire else {
         return None;
     };
-    match field {
+    let target = match field {
         MidiField::Mute => mute_of(family, index).map(Target::Mute),
         MidiField::LevelToLr => source_of(family, index).map(|source| Target::Relation {
             source,
@@ -391,7 +414,18 @@ fn row_target(row: &Row, family: Family, index: usize) -> Option<Target> {
                 field: NumberField::Assign,
             })
         }
+    }?;
+    if let Target::Relation {
+        source: Source::Group(group),
+        sink: Sink::Mix(mix),
+        ..
+    } = target
+    {
+        if group == mix && !facts.group_to_own_mix {
+            return None;
+        }
     }
+    Some(target)
 }
 
 /// Questions for the parts that must be ready before the connection is.
@@ -400,28 +434,28 @@ pub(crate) fn ready_questions(facts: &ModelFacts) -> Vec<Number> {
     for family in strips::ALL_FAMILIES {
         for index in 0..family.count(facts) {
             if let Some(row) = row_for("mute", family, facts) {
-                add_number(&mut out, row_target(row, family, index));
+                add_number(facts, &mut out, row_target(facts, row, family, index));
             }
         }
     }
     for group in 0..usize::from(facts.mute_groups) {
         if let Some(number) =
-            numbers::target_number(Target::Mute(NumberMute::MuteGroup(group)))
+            numbers::target_number_for(facts.family, Target::Mute(NumberMute::MuteGroup(group)))
         {
             out.push(number);
         }
     }
-    for family in [Family::Ch, Family::FxRet, Family::Grp] {
+    for family in [Family::Ch, Family::St, Family::FxRet, Family::Grp] {
         for index in 0..family.count(facts) {
             if let Some(row) = row_for("fader", family, facts) {
-                add_number(&mut out, row_target(row, family, index));
+                add_number(facts, &mut out, row_target(facts, row, family, index));
             }
         }
     }
     for family in [Family::Bus, Family::FxSnd, Family::Mtx, Family::Dca, Family::Main] {
         for index in 0..family.count(facts) {
             if let Some(row) = row_for("fader", family, facts) {
-                add_number(&mut out, row_target(row, family, index));
+                add_number(facts, &mut out, row_target(facts, row, family, index));
             }
         }
     }
@@ -434,14 +468,14 @@ pub(crate) fn background_questions(facts: &ModelFacts) -> Vec<Number> {
     for family in strips::ALL_FAMILIES {
         for index in 0..family.count(facts) {
             if let Some(row) = row_for("pan", family, facts) {
-                add_number(&mut out, row_target(row, family, index));
+                add_number(facts, &mut out, row_target(facts, row, family, index));
             }
         }
     }
-    for family in [Family::Ch, Family::FxRet, Family::Grp] {
+    for family in [Family::Ch, Family::St, Family::FxRet, Family::Grp] {
         for index in 0..family.count(facts) {
             if let Some(row) = row_for("lr_assign", family, facts) {
-                add_number(&mut out, row_target(row, family, index));
+                add_number(facts, &mut out, row_target(facts, row, family, index));
             }
         }
     }
@@ -449,30 +483,35 @@ pub(crate) fn background_questions(facts: &ModelFacts) -> Vec<Number> {
         .iter()
         .chain(crate::sends::PAN_ROWS.iter())
     {
-        if !row.public || !matches!(row.wire, Wire::Midi(_)) {
+        if !row.public
+            || row.models & facts.model.bit() == 0
+            || !matches!(row.wire, Wire::Midi(_))
+        {
             continue;
         }
         for family in row.families {
             for index in 0..family.count(facts) {
-                add_number(&mut out, row_target(row, *family, index));
+                add_number(facts, &mut out, row_target(facts, row, *family, index));
             }
         }
     }
     for row in crate::groups::ROWS {
-        if !matches!(row.wire, Wire::Midi(_)) {
+        if row.models & facts.model.bit() == 0
+            || !matches!(row.wire, Wire::Midi(_))
+        {
             continue;
         }
         for family in row.families {
             for index in 0..family.count(facts) {
-                add_number(&mut out, row_target(row, *family, index));
+                add_number(facts, &mut out, row_target(facts, row, *family, index));
             }
         }
     }
     out
 }
 
-fn add_number(out: &mut Vec<Number>, target: Option<Target>) {
-    if let Some(number) = target.and_then(numbers::target_number) {
+fn add_number(facts: &ModelFacts, out: &mut Vec<Number>, target: Option<Target>) {
+    if let Some(number) = target.and_then(|target| numbers::target_number_for(facts.family, target)) {
         out.push(number);
     }
 }
@@ -747,9 +786,9 @@ pub(crate) fn write_row(
     if row.way == Way::Both && app_healthy {
         bail!("sq: the app connection is not available");
     }
-    let target = row_target(row, family, index)
+    let target = row_target(facts, row, family, index)
         .ok_or_else(|| anyhow!("sq: {} is not available on this strip", row.id))?;
-    let number = numbers::target_number(target)
+    let number = numbers::target_number_for(facts.family, target)
         .ok_or_else(|| anyhow!("sq: {} has no mixer number", row.id))?;
     let logical = value_from_param(row.codec, &value)?;
     let (vc, vf) = wire_value(row.codec, &logical, current_law)?;
@@ -873,7 +912,7 @@ fn derive(facts: &ModelFacts) -> Derived {
     }
 }
 
-static DERIVED: [OnceLock<Derived>; 3] = [const { OnceLock::new() }; 3];
+static DERIVED: [OnceLock<Derived>; 6] = [const { OnceLock::new() }; 6];
 
 fn derived(facts: &ModelFacts) -> &'static Derived {
     DERIVED[facts.model.index()].get_or_init(|| derive(facts))
