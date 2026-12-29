@@ -203,6 +203,10 @@ Compact tools:
   mute, mute groups/DCAs, faders, assignment or send, destination/main, gate,
   signal and source patch; it returns the first problem and what was not
   checked.
+- `check_mix` lists read-only findings for signal on muted strips, high or
+  clipping peaks, main mute, phantom without signal, duplicate names, solo,
+  active mute groups and average compressor reduction above 12 dB, plus what
+  was not checked.
 - `history {limit?}` lists the last automation changes newest first, up to 200
   entries (default 50), with time, tool, target, field, before, after, epoch
   and whether undoable. Unknown optional values are omitted; an unknown mute

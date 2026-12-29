@@ -789,11 +789,11 @@ async fn execute_inner(
         && args.get("value").is_some()
         && args.get("db").is_none()
         && args.get("change_db").is_none();
-    let sampling = matches!(action, "meters" | "diagnose");
+    let sampling = matches!(action, "meters" | "diagnose" | "check_mix");
     let needs_read = matches!(
         action,
         "overview" | "strip" | "describe" | "sends" | "send" | "undo" | "meters"
-            | "diagnose"
+            | "diagnose" | "check_mix"
     ) || (action == "fader" && !fader_value_only);
     let mut client = if needs_read {
         engine
@@ -833,6 +833,7 @@ async fn execute_inner(
         let result = match action {
             "meters" => sample::meters_result(args, &initial, &sampled)?,
             "diagnose" => checks::diagnose(args, &initial, &sampled, engine.fader_law())?,
+            "check_mix" => checks::check_mix(&initial, &sampled, engine.fader_law())?,
             _ => anyhow::bail!("Unknown sampling action"),
         };
         return Ok(receipt(id, "completed", result, None));

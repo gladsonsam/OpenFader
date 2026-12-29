@@ -1,5 +1,7 @@
 //! Read-only sound diagnosis and mix checks from observed frames and samples.
-use super::names::{build_strip_infos, resolve_destination, resolve_strip, StripInfo};
+use super::names::{
+    build_strip_infos, fold_text, resolve_destination, resolve_strip, StripInfo,
+};
 use super::read::{
     caps_param, def_applies, level_db, params_for_strip, send_capability, send_state, strip_muted,
     strip_position,
@@ -7,6 +9,7 @@ use super::read::{
 use super::sample::{strip_metered, strip_series, Sample, FLOOR_DB, STALE_MS};
 use super::*;
 use openfader_core::FaderLaw;
+use std::collections::HashMap;
 
 fn round1(value: f64) -> f64 {
     let rounded = (value * 10.0).round() / 10.0;
@@ -27,6 +30,23 @@ fn check(name: &str, result: &str, detail: impl Into<String>, key: Option<&str>)
         row.insert("key".into(), json!(key));
     }
     Value::Object(row)
+}
+
+fn finding(
+    severity: &str,
+    code: &str,
+    key: &str,
+    name: &str,
+    message: impl Into<String>,
+) -> Value {
+    let message: String = message.into();
+    json!({
+        "severity": severity,
+        "code": code,
+        "key": key,
+        "name": name,
+        "message": message,
+    })
 }
 
 fn push_not_checked(list: &mut Vec<Value>, check_name: &str, reason: &str) {
@@ -79,8 +99,8 @@ fn fader_status(
 fn main_state(
     frames: &[Value],
     infos: &[StripInfo],
-    law: Option<FaderLaw>,
-) -> (Option<bool>, Option<f32>, bool) {
+    _law: Option<FaderLaw>,
+) -> (Option<bool>, Option<f32>) {
     let strip = main_strip(infos);
     let values = strip
         .as_ref()
@@ -103,8 +123,7 @@ fn main_state(
                 .and_then(|main| main["fader"].as_f64())
                 .map(|value| value as f32)
         });
-    let _ = law;
-    (muted, position, strip.is_some())
+    (muted, position)
 }
 
 fn group_mutes_row(frames: &[Value], strip: &StripInfo) -> Option<&Value> {
@@ -515,7 +534,7 @@ pub(super) fn diagnose(
             ));
         }
     } else {
-        let (muted, position, _) = main_state(initial, &infos, law);
+        let (muted, position) = main_state(initial, &infos, law);
         let mut problems = Vec::new();
         let mut unknown = Vec::new();
         match muted {
@@ -766,6 +785,323 @@ pub(super) fn diagnose(
     }
     out.insert("checks".into(), json!(checks));
     out.insert("likely_cause".into(), likely_cause);
+    out.insert("not_checked".into(), json!(not_checked));
+    Ok(Value::Object(out))
+}
+
+/// List mix findings supported by observed provider data.
+pub(super) fn check_mix(
+    initial: &[Value],
+    sample: &Sample,
+    law: Option<FaderLaw>,
+) -> anyhow::Result<Value> {
+    let caps = frame(initial, "caps").ok_or_else(|| anyhow::anyhow!("Capabilities unavailable"))?;
+    let infos = build_strip_infos(initial);
+    let now = Instant::now();
+    let mut findings = Vec::new();
+    let mut not_checked = Vec::new();
+    let values_by_key: HashMap<String, std::collections::BTreeMap<String, Value>> = infos
+        .iter()
+        .map(|strip| (strip.key.clone(), strip_values(initial, strip)))
+        .collect();
+    let strip_for_ch = |ch: u16| infos.iter().find(|strip| strip.ch == ch).cloned();
+
+    let dynamics_ok = caps["dynamics_meters"] == true;
+    for strip in &infos {
+        let values = values_by_key.get(&strip.key).cloned().unwrap_or_default();
+        let series = strip_series(sample, caps, strip.ch);
+        let muted = strip_muted(initial, strip, &values);
+        if let Some((stats, _)) = series {
+            let peak = stats.peak_db().unwrap_or(FLOOR_DB);
+            let age = stats.age_ms(now).filter(|age| *age > STALE_MS);
+            let age_note = age
+                .map(|age| format!(" (reading age {age} ms)"))
+                .unwrap_or_default();
+            if muted == Some(true) && peak >= FLOOR_DB {
+                findings.push(finding(
+                    "warn",
+                    "signal_on_muted",
+                    &strip.key,
+                    &strip.name,
+                    format!(
+                        "signal at {} on a muted strip{age_note}",
+                        db_text(peak)
+                    ),
+                ));
+            }
+            if peak >= 0.0 {
+                findings.push(finding(
+                    "critical",
+                    "peak_at_0db",
+                    &strip.key,
+                    &strip.name,
+                    format!("peak at {} (0 dB or above){age_note}", db_text(peak)),
+                ));
+            } else if peak > -3.0 {
+                findings.push(finding(
+                    "warn",
+                    "peak_above_minus_3db",
+                    &strip.key,
+                    &strip.name,
+                    format!("peak at {} (above -3 dB){age_note}", db_text(peak)),
+                ));
+            }
+        }
+        let phantom_advertised =
+            caps_param(caps, "phantom").is_some_and(|def| def_applies(def, strip));
+        if phantom_advertised && values.get("phantom").and_then(Value::as_bool) == Some(true) {
+            match series {
+                Some((stats, _)) => {
+                    let peak = stats.peak_db().unwrap_or(FLOOR_DB);
+                    if peak < FLOOR_DB {
+                        let age = stats.age_ms(now).filter(|age| *age > STALE_MS);
+                        findings.push(finding(
+                            "warn",
+                            "phantom_no_signal",
+                            &strip.key,
+                            &strip.name,
+                            format!(
+                                "phantom power is on without input signal{}",
+                                age.map(|age| format!(" (reading age {age} ms)"))
+                                    .unwrap_or_default()
+                            ),
+                        ));
+                    }
+                }
+                None => push_not_checked(
+                    &mut not_checked,
+                    "phantom_no_signal",
+                    "provider has no meter for a strip with phantom power on",
+                ),
+            }
+        } else if !phantom_advertised {
+            push_not_checked(
+                &mut not_checked,
+                "phantom_no_signal",
+                "provider does not advertise phantom power on all strips",
+            );
+        }
+    }
+
+    let output_targets: Vec<String> = if !sample.output_targets.is_empty() {
+        sample.output_targets.clone()
+    } else {
+        frame(initial, "state")
+            .and_then(|state| state["output_meter_targets"].as_array())
+            .map(|targets| {
+                targets
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    for target in output_targets {
+        if let Some(stats) = sample.outputs.get(&target) {
+            let peak = stats.peak_db().unwrap_or(FLOOR_DB);
+            let age_note = stats
+                .fresh_age(now)
+                .map(|age| format!(" (reading age {age} ms)"))
+                .unwrap_or_default();
+            if peak >= 0.0 {
+                findings.push(finding(
+                    "critical",
+                    "peak_at_0db",
+                    &target,
+                    &target,
+                    format!("output peak at {} (0 dB or above){age_note}", db_text(peak)),
+                ));
+            } else if peak > -3.0 {
+                findings.push(finding(
+                    "warn",
+                    "peak_above_minus_3db",
+                    &target,
+                    &target,
+                    format!("output peak at {} (above -3 dB){age_note}", db_text(peak)),
+                ));
+            }
+        }
+    }
+
+    let (main_muted, _) = main_state(initial, &infos, law);
+    match main_muted {
+        Some(true) => findings.push(finding(
+            "warn",
+            "main_muted",
+            "main",
+            "Main",
+            "main output is muted",
+        )),
+        Some(false) => {}
+        None => push_not_checked(
+            &mut not_checked,
+            "main_muted",
+            "main mute state was not observed",
+        ),
+    }
+
+    let mut names: HashMap<String, Vec<&StripInfo>> = HashMap::new();
+    for strip in &infos {
+        let folded = fold_text(&strip.name);
+        if folded.is_empty() {
+            continue;
+        }
+        names.entry(folded).or_default().push(strip);
+    }
+    for group in names.values().filter(|group| group.len() > 1) {
+        let first = group[0];
+        for strip in group.iter().skip(1) {
+            findings.push(finding(
+                "warn",
+                "duplicate_name",
+                &strip.key,
+                &strip.name,
+                format!(
+                    "same name as {} ({})",
+                    first.name, first.key
+                ),
+            ));
+        }
+    }
+
+    let mut solos: HashMap<u16, bool> = HashMap::new();
+    for strip in &infos {
+        if let Some(solo) = values_by_key
+            .get(&strip.key)
+            .and_then(|values| values.get("solo"))
+            .and_then(Value::as_bool)
+        {
+            solos.insert(strip.ch, solo);
+        }
+    }
+    for item in initial {
+        if item["type"] == "solo" {
+            if let (Some(ch), Some(soloed)) = (
+                item["ch"].as_u64().and_then(|ch| u16::try_from(ch).ok()),
+                item["soloed"].as_bool(),
+            ) {
+                solos.insert(ch, soloed);
+            }
+        }
+    }
+    if solos.is_empty() {
+        let reason = if caps["groups"]["clear_solo_scope"].is_null() {
+            "provider does not advertise solo state"
+        } else {
+            "no per-strip solo state was observed"
+        };
+        push_not_checked(&mut not_checked, "solo", reason);
+    } else {
+        for (ch, soloed) in solos {
+            if !soloed {
+                continue;
+            }
+            if let Some(strip) = strip_for_ch(ch) {
+                findings.push(finding(
+                    "warn",
+                    "solo_on",
+                    &strip.key,
+                    &strip.name,
+                    "solo is still on",
+                ));
+            }
+        }
+    }
+
+    let advertised_groups = caps["groups"]["mute_groups"].as_u64().unwrap_or(0);
+    if advertised_groups == 0 {
+        push_not_checked(
+            &mut not_checked,
+            "mute_groups",
+            "provider does not advertise mute groups",
+        );
+    } else {
+        let mut groups: HashMap<u8, bool> = HashMap::new();
+        for item in initial {
+            if item["type"] == "mute_group" {
+                if let (Some(group), Some(muted)) = (
+                    item["group"].as_u64().and_then(|value| u8::try_from(value).ok()),
+                    item["muted"].as_bool(),
+                ) {
+                    groups.insert(group, muted);
+                }
+            }
+        }
+        if groups.is_empty() {
+            push_not_checked(
+                &mut not_checked,
+                "mute_groups",
+                "no mute-group state was observed",
+            );
+        }
+        for (group, muted) in groups {
+            if !muted {
+                continue;
+            }
+            let (_, name) = mute_group_info(initial, group);
+            let name = name.unwrap_or_else(|| format!("Mute group {}", group + 1));
+            findings.push(finding(
+                "warn",
+                "mute_group_active",
+                &format!("mgroup/{:02}", group + 1),
+                &name,
+                "mute group is active",
+            ));
+        }
+    }
+
+    if !dynamics_ok {
+        push_not_checked(
+            &mut not_checked,
+            "compressor_reduction",
+            "provider does not advertise dynamics meters",
+        );
+    } else {
+        let mut any = false;
+        for (ch, stats) in &sample.comp {
+            let Some(average) = stats.average() else {
+                continue;
+            };
+            any = true;
+            if average > 12.0 {
+                let (key, name) = match strip_for_ch(*ch) {
+                    Some(strip) => (strip.key, strip.name),
+                    None => (format!("ch/{:02}", *ch + 1), format!("Channel {}", *ch + 1)),
+                };
+                findings.push(finding(
+                    "warn",
+                    "comp_reduction_high",
+                    &key,
+                    &name,
+                    format!(
+                        "average compressor reduction {} is above 12 dB",
+                        db_text(average)
+                    ),
+                ));
+            }
+        }
+        if !any {
+            push_not_checked(
+                &mut not_checked,
+                "compressor_reduction",
+                "no compressor reduction meter arrived",
+            );
+        }
+    }
+    if !infos
+        .iter()
+        .any(|strip| strip_series(sample, caps, strip.ch).is_some())
+    {
+        push_not_checked(&mut not_checked, "meters", "provider sent no strip meter frames");
+    }
+    push_not_checked(
+        &mut not_checked,
+        "tone_balance",
+        "no tonal or balance judgement is made",
+    );
+    let mut out = serde_json::Map::new();
+    out.insert("findings".into(), json!(findings));
     out.insert("not_checked".into(), json!(not_checked));
     Ok(Value::Object(out))
 }
