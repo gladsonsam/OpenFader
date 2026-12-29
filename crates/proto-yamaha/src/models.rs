@@ -161,6 +161,8 @@ pub struct ModelFacts {
     pub gain_whole_db: bool,
     /// Scale of the meter bytes.
     pub meter_scale: MeterScale,
+    /// Whether the model has the binary editor connection with gate and compressor.
+    pub editor_connection: bool,
 }
 
 static TF_COLORS: [ColorSwatch; 9] = [
@@ -255,6 +257,7 @@ static TF1_FACTS: ModelFacts = ModelFacts {
     name_chars: 8,
     gain_whole_db: false,
     meter_scale: MeterScale::Standard,
+    editor_connection: false,
 };
 
 static TF3_FACTS: ModelFacts = ModelFacts {
@@ -294,6 +297,7 @@ static TF3_FACTS: ModelFacts = ModelFacts {
     name_chars: 8,
     gain_whole_db: false,
     meter_scale: MeterScale::Standard,
+    editor_connection: false,
 };
 
 static TF5_FACTS: ModelFacts = ModelFacts {
@@ -333,6 +337,7 @@ static TF5_FACTS: ModelFacts = ModelFacts {
     name_chars: 8,
     gain_whole_db: false,
     meter_scale: MeterScale::Standard,
+    editor_connection: false,
 };
 
 static TFRACK_FACTS: ModelFacts = ModelFacts {
@@ -372,6 +377,7 @@ static TFRACK_FACTS: ModelFacts = ModelFacts {
     name_chars: 8,
     gain_whole_db: false,
     meter_scale: MeterScale::Standard,
+    editor_connection: false,
 };
 
 static DM3_FACTS: ModelFacts = ModelFacts {
@@ -411,6 +417,7 @@ static DM3_FACTS: ModelFacts = ModelFacts {
     name_chars: 8,
     gain_whole_db: false,
     meter_scale: MeterScale::Standard,
+    editor_connection: false,
 };
 
 static CL1_FACTS: ModelFacts = ModelFacts {
@@ -450,6 +457,7 @@ static CL1_FACTS: ModelFacts = ModelFacts {
     name_chars: 8,
     gain_whole_db: false,
     meter_scale: MeterScale::Standard,
+    editor_connection: false,
 };
 
 static CL3_FACTS: ModelFacts = ModelFacts {
@@ -489,6 +497,7 @@ static CL3_FACTS: ModelFacts = ModelFacts {
     name_chars: 8,
     gain_whole_db: false,
     meter_scale: MeterScale::Standard,
+    editor_connection: false,
 };
 
 static CL5_FACTS: ModelFacts = ModelFacts {
@@ -528,6 +537,7 @@ static CL5_FACTS: ModelFacts = ModelFacts {
     name_chars: 8,
     gain_whole_db: false,
     meter_scale: MeterScale::Standard,
+    editor_connection: false,
 };
 
 static QL1_FACTS: ModelFacts = ModelFacts {
@@ -567,6 +577,7 @@ static QL1_FACTS: ModelFacts = ModelFacts {
     name_chars: 8,
     gain_whole_db: false,
     meter_scale: MeterScale::Standard,
+    editor_connection: false,
 };
 
 static QL5_FACTS: ModelFacts = ModelFacts {
@@ -606,6 +617,7 @@ static QL5_FACTS: ModelFacts = ModelFacts {
     name_chars: 8,
     gain_whole_db: false,
     meter_scale: MeterScale::Standard,
+    editor_connection: false,
 };
 
 static DM7_FACTS: ModelFacts = ModelFacts {
@@ -645,6 +657,7 @@ static DM7_FACTS: ModelFacts = ModelFacts {
     name_chars: 8,
     gain_whole_db: true,
     meter_scale: MeterScale::Wide,
+    editor_connection: true,
 };
 
 static DM7COMPACT_FACTS: ModelFacts = ModelFacts {
@@ -684,6 +697,7 @@ static DM7COMPACT_FACTS: ModelFacts = ModelFacts {
     name_chars: 8,
     gain_whole_db: true,
     meter_scale: MeterScale::Wide,
+    editor_connection: true,
 };
 
 /// Every model, in the order people choose from.

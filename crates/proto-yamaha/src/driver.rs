@@ -64,6 +64,9 @@ impl MixerDriver for YamahaDriver {
     }
 
     fn capabilities(&self) -> &'static [&'static str] {
+        if let Some(caps) = self.editor_capabilities() {
+            return caps;
+        }
         let facts = self.model_facts();
         params::capabilities(&facts)
     }

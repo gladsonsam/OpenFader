@@ -1055,6 +1055,10 @@ fn derive(facts: &ModelFacts) -> Derived {
         .copied()
         .filter(|row| row.row.public)
         .collect();
+    let mut editor_ranges: Vec<(&'static str, f32, f32)> = Vec::new();
+    if facts.editor_connection {
+        editor_ranges.extend_from_slice(crate::editor::params::RANGES);
+    }
     let mut ids: Vec<&'static str> = Vec::new();
     for row in &model_rows {
         push_new(&mut ids, row.row.id);
@@ -1130,6 +1134,9 @@ fn derive(facts: &ModelFacts) -> Derived {
         {
             kinds.push(ParamKindRange { id, kind, min, max });
         }
+    }
+    for entry in editor_ranges {
+        push_new(&mut ranges, entry);
     }
     Derived {
         capabilities: ids,
@@ -1245,6 +1252,9 @@ pub fn presentations(facts: &ModelFacts) -> &'static [ParamPresentation] {
             rows.extend_from_slice(crate::sends::PRESENTATIONS);
             rows.extend_from_slice(crate::sends::extra_presentations(facts));
             rows.extend_from_slice(crate::eq::presentations(facts));
+            if facts.editor_connection {
+                rows.extend_from_slice(crate::editor::params::presentations());
+            }
             rows
         })
         .as_slice()
@@ -1285,6 +1295,9 @@ fn applicable_strips_with_state(
 
 impl YamahaDriver {
     pub fn applicable_strips(&self, param: &str) -> Vec<u16> {
+        if crate::editor::params::is_param(param) {
+            return self.editor_applicable(param).unwrap_or_default();
+        }
         let guard = self.link.read().unwrap();
         let (facts, state) = match guard.as_ref() {
             Some(live) => (live.facts, Some(live.state())),
@@ -1295,6 +1308,9 @@ impl YamahaDriver {
     }
 
     pub(crate) fn param_read(&self, strip: StripId, param: &str) -> anyhow::Result<ParamValue> {
+        if crate::editor::params::is_param(param) {
+            return self.editor_read(strip, param);
+        }
         let guard = self.link.read().unwrap();
         let live = guard
             .as_ref()
@@ -1316,6 +1332,9 @@ impl YamahaDriver {
         param: &str,
         value: ParamValue,
     ) -> anyhow::Result<()> {
+        if crate::editor::params::is_param(param) {
+            return self.editor_write(strip, param, value);
+        }
         let guard = self.link.read().unwrap();
         let live = guard
             .as_ref()

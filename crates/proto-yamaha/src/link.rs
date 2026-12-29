@@ -1,5 +1,6 @@
 //! TCP link, state store, sync, heartbeats, end detection and identification.
 
+use crate::editor::link::Editor;
 use crate::library::{self, Library};
 use crate::meters::{self, MeterPath, Meters};
 use crate::models::{self, ModelFacts};
@@ -486,6 +487,7 @@ pub(crate) struct Live {
     pub(crate) facts: ModelFacts,
     pub(crate) info: MixerInfo,
     pub(crate) addr: String,
+    pub(crate) editor: Option<Editor>,
     shared: Arc<Shared>,
     read_task: JoinHandle<()>,
     write_task: Option<JoinHandle<()>>,
@@ -553,6 +555,7 @@ impl Live {
                 addr: authority.clone(),
             },
             addr: authority,
+            editor: None,
             shared,
             read_task,
             write_task: Some(write_task),
@@ -614,6 +617,20 @@ impl Live {
             .clone()
             .unwrap_or_default();
         self.facts = facts;
+        let editor_addr = if facts.editor_connection {
+            crate::editor::link::editor_addr(&self.addr)
+        } else {
+            None
+        };
+        if let Some(addr) = editor_addr {
+            self.editor = Some(Editor::spawn(
+                addr,
+                facts,
+                self.updates.clone(),
+                self.traffic.clone(),
+                self.stop.subscribe(),
+            ));
+        }
         self.info = MixerInfo {
             name: models::display_name(facts.name),
             model: facts.name.to_string(),

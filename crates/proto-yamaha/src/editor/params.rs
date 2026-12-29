@@ -1,12 +1,13 @@
 //! Gate and compressor values of the editor connection: paths, scaling and readback.
 
 use super::wire::{self, Message, Node, Prop, Raw};
-use crate::models::ModelFacts;
+use crate::models::{self, ModelFacts};
 use crate::strips::{self, Family};
 use anyhow::{anyhow, bail};
 use openfader_core::params::{ParamChoice, ParamPresentation};
 use openfader_core::{ParamUpdate, ParamValue, StripId};
 use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
 use std::time::Instant;
 use tokio::sync::broadcast;
 
@@ -31,7 +32,7 @@ const COMP_IDS: &[&str] = &[
 /// Range of every dynamics parameter on the DM7, in the units of the app.
 pub(crate) const RANGES: &[(&str, f32, f32)] = &[
     ("gate_thr", -72.0, 0.0),
-    ("gate_range", 0.0, 72.0),
+    ("gate_range", 0.0, CLOSED),
     ("gate_att", 0.0, 120.0),
     ("gate_hold", 0.02, 1960.0),
     ("gate_rel", 3.34, 42700.0),
@@ -44,9 +45,12 @@ pub(crate) const RANGES: &[(&str, f32, f32)] = &[
 ];
 
 const RATIO_INFINITY: f32 = 101.0;
+/// Shown for a gate that closes completely. The deepest number is 72 dB.
+const CLOSED: f32 = 73.0;
+const CLOSED_RAW: i64 = -32768;
 
 const GATE_THR_RANGE: (f32, f32) = (-72.0, 0.0);
-const GATE_RANGE_RANGE: (f32, f32) = (0.0, 72.0);
+const GATE_RANGE_RANGE: (f32, f32) = (0.0, CLOSED);
 const GATE_ATT_RANGE: (f32, f32) = (0.0, 120.0);
 const GATE_HOLD_RANGE: (f32, f32) = (0.02, 1960.0);
 const GATE_REL_RANGE: (f32, f32) = (3.34, 42700.0);
@@ -184,7 +188,9 @@ fn family_layout(root: &Node, name: &str) -> Option<FamilyLayout> {
     if dynamics.leaf {
         return None;
     }
-    let actor = dynamics.child("ActorSelect").or_else(|| dynamics.child("Select"))?;
+    let actor = dynamics
+        .child("ActorSelect")
+        .or_else(|| dynamics.child("Select"))?;
     let select = dynamics.child("Select").unwrap_or(actor);
     if !actor.leaf || !select.leaf {
         return None;
@@ -228,7 +234,6 @@ pub(crate) struct Store {
     announced: HashMap<(u16, &'static str), ParamValue>,
     revision: u64,
     mask: u8,
-    caps: Option<(u8, &'static [&'static str])>,
     updates: broadcast::Sender<ParamUpdate>,
 }
 
@@ -243,7 +248,6 @@ impl Store {
             announced: HashMap::new(),
             revision: 0,
             mask: 0,
-            caps: None,
             updates,
         }
     }
@@ -269,26 +273,24 @@ impl Store {
         }
     }
 
-    pub fn capabilities(&mut self) -> &'static [&'static str] {
+    pub fn capabilities(&self) -> &'static [&'static str] {
+        type Slots = [OnceLock<Vec<&'static str>>; 4];
+        static LISTS: [Slots; models::COUNT] =
+            [const { [const { OnceLock::new() }; 4] }; models::COUNT];
         let base = crate::params::capabilities(&self.facts);
         if self.mask == 0 {
             return base;
         }
-        if let Some((mask, caps)) = self.caps {
-            if mask == self.mask {
-                return caps;
+        LISTS[self.facts.model.index()][usize::from(self.mask & 3)].get_or_init(|| {
+            let mut list = base.to_vec();
+            if self.mask & 1 != 0 {
+                list.extend_from_slice(GATE_IDS);
             }
-        }
-        let mut list = base.to_vec();
-        if self.mask & 1 != 0 {
-            list.extend_from_slice(GATE_IDS);
-        }
-        if self.mask & 2 != 0 {
-            list.extend_from_slice(COMP_IDS);
-        }
-        let slice: &'static [&'static str] = Box::leak(list.into_boxed_slice());
-        self.caps = Some((self.mask, slice));
-        slice
+            if self.mask & 2 != 0 {
+                list.extend_from_slice(COMP_IDS);
+            }
+            list
+        })
     }
 
     pub fn applicable(&self, param: &str) -> Vec<u16> {
@@ -369,7 +371,7 @@ impl Store {
                         u32::from(x),
                         u32::from(slot),
                         u32::from(view.bank),
-                        u32::from(index),
+                        index,
                         0,
                     ],
                 ),
@@ -464,8 +466,7 @@ impl Store {
         let Some(values) = range_values(msg) else {
             return;
         };
-        let varies = (0..start.len().min(end.len()))
-            .find(|index| start[*index] != end[*index]);
+        let varies = (0..start.len().min(end.len())).find(|index| start[*index] != end[*index]);
         let mut dirty = HashSet::new();
         let mut offer = false;
         for (offset, value) in values.into_iter().enumerate() {
@@ -484,13 +485,7 @@ impl Store {
             if subs.len() < end.len() {
                 subs.resize(end.len(), 0);
             }
-            self.apply_leaf(
-                &index_path,
-                &subs,
-                Raw::Int(value),
-                &mut dirty,
-                &mut offer,
-            );
+            self.apply_leaf(&index_path, &subs, Raw::Int(value), &mut dirty, &mut offer);
         }
         self.commit(dirty, offer);
     }
@@ -585,7 +580,7 @@ impl Store {
     fn recompute_mask(&mut self) {
         let mut mask = 0u8;
         for owner in self.all_owners() {
-            for section in sections_for_owner(owner) {
+            for &section in sections_for_owner(owner) {
                 if self.view(owner, section).is_ok() {
                     mask |= match section {
                         Section::Gate => 1,
@@ -622,7 +617,7 @@ impl Store {
         let Some(strip) = owner_strip(&self.facts, owner) else {
             return;
         };
-        for section in sections_for_owner(owner) {
+        for &section in sections_for_owner(owner) {
             let ids = section.ids();
             match self.view(owner, section) {
                 Ok(view) => {
@@ -679,13 +674,10 @@ impl Store {
             Some(Raw::Text(text)) => text.trim().to_string(),
             _ => return Err("dynamics type is not reported".into()),
         };
-        let kind = if type_name.eq_ignore_ascii_case("GATE")
-            || type_name.eq_ignore_ascii_case("DUCKING")
-        {
+        // Ducking and expander have the same values but do something else.
+        let kind = if type_name.eq_ignore_ascii_case("GATE") {
             DynKind::Gate
-        } else if type_name.eq_ignore_ascii_case("PM Comp")
-            || type_name.eq_ignore_ascii_case("EXPANDER")
-        {
+        } else if type_name.eq_ignore_ascii_case("PM Comp") {
             DynKind::LegacyComp
         } else if type_name.eq_ignore_ascii_case("Classic Comp") {
             DynKind::ClassicComp
@@ -717,7 +709,7 @@ impl Store {
             DynKind::Other => 0,
         };
         let mut params = [0i64; 6];
-        for index in 0..count {
+        for (index, param) in params.iter_mut().enumerate().take(count) {
             let raw = self
                 .values
                 .get(&RawKey::Param {
@@ -729,7 +721,7 @@ impl Store {
             let Raw::Int(value) = raw else {
                 return Err("dynamics values are not reported".into());
             };
-            params[index] = *value;
+            *param = *value;
         }
         Ok(View {
             kind,
@@ -845,12 +837,10 @@ pub(crate) fn snapshot_blob(msg: &Message) -> Option<&[u8]> {
     if !empty_prop(msg.props.get(4)) {
         return None;
     }
-    for blob in msg.props.iter().filter_map(Prop::bytes) {
-        if wire::parse_blob(blob).is_some_and(|(root, _)| root.name == "Mixing") {
-            return Some(blob);
-        }
-    }
-    None
+    msg.props
+        .iter()
+        .filter_map(Prop::bytes)
+        .find(|blob| wire::parse_blob(blob).is_some_and(|(root, _)| root.name == "Mixing"))
 }
 
 fn empty_prop(prop: Option<&Prop>) -> bool {
@@ -967,14 +957,7 @@ fn classify_in(
         if u16::from(index) >= family.param_count {
             return None;
         }
-        return Some((
-            RawKey::Param {
-                owner,
-                bank,
-                index,
-            },
-            false,
-        ));
+        return Some((RawKey::Param { owner, bank, index }, false));
     }
     None
 }
@@ -1055,13 +1038,13 @@ fn decode_value(view: &View, param: &str) -> anyhow::Result<ParamValue> {
         "gate_att" => ParamValue::Float(view.params[1] as f32),
         "gate_range" => {
             let raw = view.params[2];
-            if raw == -32768 {
-                bail!("yamaha: gate range is -infinity");
-            }
-            if !(-7200..=0).contains(&raw) {
+            if raw == CLOSED_RAW {
+                ParamValue::Float(CLOSED)
+            } else if (-7200..=0).contains(&raw) {
+                ParamValue::Float((-raw) as f32 / 100.0)
+            } else {
                 bail!("yamaha: gate range {raw} out of range");
             }
-            ParamValue::Float((-raw) as f32 / 100.0)
         }
         "gate_hold" => ParamValue::Float(view.params[3] as f32 / 1000.0),
         "gate_rel" => ParamValue::Float(view.params[4] as f32 / 1000.0),
@@ -1134,10 +1117,15 @@ fn encode_value(view: &View, param: &str, value: &ParamValue) -> anyhow::Result<
             Target::Param(1),
             checked_range(number, GATE_ATT_RANGE, "gate attack")?.round() as i64,
         ),
-        "gate_range" => (
-            Target::Param(2),
-            -checked_db(number, GATE_RANGE_RANGE, "gate range")?,
-        ),
+        "gate_range" => {
+            let depth = checked_db(number, GATE_RANGE_RANGE, "gate range")?;
+            let raw = if depth > 7250 {
+                CLOSED_RAW
+            } else {
+                -depth.min(7200)
+            };
+            (Target::Param(2), raw)
+        }
         "gate_hold" => (
             Target::Param(3),
             (checked_range(number, GATE_HOLD_RANGE, "gate hold")? * 1000.0).round() as i64,
@@ -1230,15 +1218,27 @@ fn checked_db(value: f32, range: (f32, f32), name: &str) -> anyhow::Result<i64> 
 
 /// Presentation additions for the dynamics controls.
 pub(crate) fn presentations() -> &'static [ParamPresentation] {
-    static PRESENTATIONS: [ParamPresentation; 2] = [
+    static PRESENTATIONS: [ParamPresentation; 3] = [
+        ParamPresentation {
+            id: "gate_range",
+            when: None,
+            choices: &[],
+            value_labels: &[ParamChoice {
+                value: CLOSED,
+                label: "\u{221e}",
+            }],
+            limiter_value: None,
+            hidden: false,
+            curve: None,
+        },
         ParamPresentation {
             id: "comp_ratio",
             when: None,
-            choices: &[ParamChoice {
+            choices: &[],
+            value_labels: &[ParamChoice {
                 value: RATIO_INFINITY,
                 label: "\u{221e}:1",
             }],
-            value_labels: &[],
             limiter_value: Some(RATIO_INFINITY),
             hidden: false,
             curve: None,

@@ -58,7 +58,7 @@ impl FrameStream {
                 self.pending[6],
                 self.pending[7],
             ]) as usize;
-            if length < 9 || length > MAX_FRAME_BYTES {
+            if !(9..=MAX_FRAME_BYTES).contains(&length) {
                 return Err(());
             }
             if self.pending.len() < 8 + length {
@@ -103,7 +103,6 @@ impl Prop {
             _ => None,
         }
     }
-
 }
 
 #[derive(Clone, Debug)]
@@ -113,10 +112,12 @@ pub(crate) struct Message {
     pub props: Vec<Prop>,
 }
 
+/// `values` are packed, `width` bytes each. The frame carries their number.
 fn prop(category: u8, width: u8, values: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(5 + values.len());
+    let count = values.len() / usize::from(width);
     out.push((category << 4) | width);
-    out.extend_from_slice(&(values.len() as u32).to_be_bytes());
+    out.extend_from_slice(&(count as u32).to_be_bytes());
     out.extend_from_slice(values);
     out
 }
@@ -197,7 +198,12 @@ fn hello(name: &str, topic: &str) -> Vec<u8> {
         topic,
         FLAG_HELLO,
         1,
-        &[prop_str(name), prop_bytes(&[0x80]), prop_u16(0), prop_str(name)],
+        &[
+            prop_str(name),
+            prop_bytes(&[0x80]),
+            prop_u16(0),
+            prop_str(name),
+        ],
     )
 }
 
@@ -207,7 +213,12 @@ fn subscribe(name: &str, topic: &str) -> Vec<u8> {
         topic,
         FLAG_SUBSCRIBE,
         1,
-        &[prop_bytes(&[0]), prop_str(name), prop_bytes(&tok), prop_bytes(&tok)],
+        &[
+            prop_bytes(&[0]),
+            prop_str(name),
+            prop_bytes(&tok),
+            prop_bytes(&tok),
+        ],
     )
 }
 
@@ -340,14 +351,12 @@ pub(crate) fn decode(body: &[u8]) -> Option<Message> {
                 let value = match (category, w) {
                     (1, 1) => i64::from(slice[0]),
                     (1, 2) => i64::from(u16::from_be_bytes([slice[0], slice[1]])),
-                    (1, 4) => i64::from(u32::from_be_bytes([
-                        slice[0], slice[1], slice[2], slice[3],
-                    ])),
+                    (1, 4) => {
+                        i64::from(u32::from_be_bytes([slice[0], slice[1], slice[2], slice[3]]))
+                    }
                     (2, 1) => i64::from(slice[0] as i8),
                     (2, 2) => i64::from(i16::from_be_bytes([slice[0], slice[1]])),
-                    _ => i64::from(i32::from_be_bytes([
-                        slice[0], slice[1], slice[2], slice[3],
-                    ])),
+                    _ => i64::from(i32::from_be_bytes([slice[0], slice[1], slice[2], slice[3]])),
                 };
                 values.push(value);
             }
@@ -471,7 +480,7 @@ fn parse_leaf(buf: &[u8], offset: usize, index: usize) -> Option<Node> {
     let category = buf[offset + 3];
     let width = i16::from_le_bytes(buf[offset + 4..offset + 6].try_into().ok()?);
     let count = i16::from_le_bytes(buf[offset + 6..offset + 8].try_into().ok()?);
-    if width < 0 || width > 4096 || !(1..=MAX_COUNT as i16).contains(&count) {
+    if !(0..=4096).contains(&width) || !(1..=MAX_COUNT as i16).contains(&count) {
         return None;
     }
     Some(Node {
@@ -510,13 +519,17 @@ impl<'a> Cursor<'a> {
     }
 }
 
+/// Path, element numbers and leaf of a value.
+type Keep<'a> = dyn FnMut(&[usize], &[usize], &Node) -> bool + 'a;
+type Out<'a> = dyn FnMut(&[usize], &[usize], Raw) + 'a;
+
 /// Walks every leaf of a value block, reading only the leaves `keep` selects.
 pub(crate) fn walk_values(
     buf: &[u8],
     start: usize,
     root: &Node,
-    keep: &mut dyn FnMut(&[usize], &[usize], &Node) -> bool,
-    out: &mut dyn FnMut(&[usize], &[usize], Raw),
+    keep: &mut Keep<'_>,
+    out: &mut Out<'_>,
 ) -> Result<(), ()> {
     let mut cursor = Cursor {
         buf: buf.get(start..).ok_or(())?,
@@ -532,8 +545,8 @@ fn decode_branch(
     node: &Node,
     path: &mut Vec<usize>,
     subs: &mut Vec<usize>,
-    keep: &mut dyn FnMut(&[usize], &[usize], &Node) -> bool,
-    out: &mut dyn FnMut(&[usize], &[usize], Raw),
+    keep: &mut Keep<'_>,
+    out: &mut Out<'_>,
 ) -> Result<(), ()> {
     let mut in_run = false;
     let mut chunk: &[u8] = &[];
@@ -543,22 +556,22 @@ fn decode_branch(
         let is_bool = leaf.category == 2 && leaf.width == 0;
         if is_bool {
             if !in_run {
-                let bytes = (leaf.count + 7) / 8;
+                let bytes = leaf.count.div_ceil(8);
                 chunk = cursor.chunk(bytes).ok_or(())?;
                 bit_pos = 0;
                 in_run = true;
             }
             for j in 0..leaf.count {
                 if bit_pos / 8 >= chunk.len() {
-                    let bytes = (leaf.count + 7) / 8;
+                    let bytes = leaf.count.div_ceil(8);
                     chunk = cursor.chunk(bytes).ok_or(())?;
                     bit_pos = 0;
                 }
                 let bit = (chunk[bit_pos / 8] >> (bit_pos % 8)) & 1;
                 bit_pos += 1;
                 subs.push(j);
-                if keep(path, subs, leaf) {
-                    out(path, subs, Raw::Int(i64::from(bit)));
+                if keep(&path[..], &subs[..], leaf) {
+                    out(&path[..], &subs[..], Raw::Int(i64::from(bit)));
                 }
                 subs.pop();
             }
@@ -566,7 +579,7 @@ fn decode_branch(
             in_run = false;
             for j in 0..leaf.count {
                 subs.push(j);
-                read_leaf(cursor, leaf, path, &subs[..], keep, out)?;
+                read_leaf(cursor, leaf, &path[..], &subs[..], keep, out)?;
                 subs.pop();
             }
         }
@@ -589,8 +602,8 @@ fn read_leaf(
     leaf: &Node,
     path: &[usize],
     subs: &[usize],
-    keep: &mut dyn FnMut(&[usize], &[usize], &Node) -> bool,
-    out: &mut dyn FnMut(&[usize], &[usize], Raw),
+    keep: &mut Keep<'_>,
+    out: &mut Out<'_>,
 ) -> Result<(), ()> {
     let wanted = keep(path, subs, leaf);
     if leaf.category == 0 {
