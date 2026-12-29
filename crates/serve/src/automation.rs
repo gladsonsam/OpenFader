@@ -21,6 +21,7 @@ use crate::{
     AppState,
 };
 
+mod checks;
 mod history;
 mod lanes;
 mod levels;
@@ -788,10 +789,11 @@ async fn execute_inner(
         && args.get("value").is_some()
         && args.get("db").is_none()
         && args.get("change_db").is_none();
-    let sampling = action == "meters";
+    let sampling = matches!(action, "meters" | "diagnose");
     let needs_read = matches!(
         action,
         "overview" | "strip" | "describe" | "sends" | "send" | "undo" | "meters"
+            | "diagnose"
     ) || (action == "fader" && !fader_value_only);
     let mut client = if needs_read {
         engine
@@ -821,10 +823,18 @@ async fn execute_inner(
         let result = read::read_tool(action, args, &initial, engine.fader_law())?;
         return Ok(receipt(id, "completed", result, None));
     }
-    if action == "meters" {
-        let seconds = sample::sample_seconds(args)?;
+    if sampling {
+        let seconds = if action == "meters" {
+            sample::sample_seconds(args)?
+        } else {
+            2
+        };
         let sampled = sample::collect(&mut client, &initial, seconds).await;
-        let result = sample::meters_result(args, &initial, &sampled)?;
+        let result = match action {
+            "meters" => sample::meters_result(args, &initial, &sampled)?,
+            "diagnose" => checks::diagnose(args, &initial, &sampled, engine.fader_law())?,
+            _ => anyhow::bail!("Unknown sampling action"),
+        };
         return Ok(receipt(id, "completed", result, None));
     }
     if action == "engine" {

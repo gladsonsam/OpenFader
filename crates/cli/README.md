@@ -199,6 +199,10 @@ Compact tools:
   (default 2), returning peak and average dB per strip, counting strips below
   -80 dB unless asked, including output meters and gate/compressor reduction
   where advertised, and stating readings older than 1 s.
+- `diagnose {target, destination?}` runs ordered read-only checks for link,
+  mute, mute groups/DCAs, faders, assignment or send, destination/main, gate,
+  signal and source patch; it returns the first problem and what was not
+  checked.
 - `history {limit?}` lists the last automation changes newest first, up to 200
   entries (default 50), with time, tool, target, field, before, after, epoch
   and whether undoable. Unknown optional values are omitted; an unknown mute
