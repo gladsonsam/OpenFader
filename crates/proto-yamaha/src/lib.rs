@@ -1,4 +1,5 @@
 //! Yamaha TF, DM3 and DM7 mixer driver. Text protocol over TCP.
+mod editor;
 pub mod eq;
 pub mod groups;
 pub mod law;
