@@ -130,6 +130,7 @@ struct QuestionState {
     all: Vec<Number>,
     started: bool,
     ready_done: bool,
+    start_failed: bool,
 }
 
 impl QuestionState {
@@ -144,6 +145,7 @@ impl QuestionState {
             all,
             started: false,
             ready_done: false,
+            start_failed: false,
         }
     }
 
@@ -174,6 +176,10 @@ impl QuestionState {
 
     fn is_ready_done(&self) -> bool {
         self.ready_done
+    }
+
+    fn start_failed(&self) -> bool {
+        self.start_failed
     }
 
     fn take_next(&mut self, now: Instant) -> Option<Number> {
@@ -238,9 +244,14 @@ impl QuestionState {
             return Vec::new();
         }
         let ready_stage = wave.ready_stage;
+        let failed_start = ready_stage && wave.answered.len() * 2 < wave.all.len();
         self.active = None;
         if ready_stage {
-            self.ready_done = true;
+            if failed_start {
+                self.start_failed = true;
+            } else {
+                self.ready_done = true;
+            }
         }
         unanswered
     }
@@ -379,9 +390,14 @@ impl Live {
             if self.shared.ended.load(Ordering::Acquire) {
                 bail!("sq: connection closed before the mixer state arrived");
             }
-            if self.shared.questions.lock().unwrap().is_ready_done() {
+            let questions = self.shared.questions.lock().unwrap();
+            if questions.start_failed() {
+                bail!("sq: the mixer did not answer the start questions");
+            }
+            if questions.is_ready_done() {
                 return Ok(());
             }
+            drop(questions);
             if Instant::now() >= deadline {
                 bail!(
                     "sq: initial state incomplete after {} s",
