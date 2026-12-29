@@ -1,5 +1,8 @@
 //! Connecting, identity, and reads that belong to one connection.
-use crate::{mapping::Mapping, models, WingDriver};
+use crate::{
+    mapping::{Mapping, WireKind},
+    models, WingDriver,
+};
 use anyhow::{ensure, Context};
 use openfader_core::{MixerInfo, ParamUpdate, ParamValue};
 use openfader_transport::{
@@ -16,6 +19,31 @@ use tokio::{sync::broadcast, task::JoinHandle};
 /// By then the search for changes has told the inserts of every strip. Only a
 /// mixer without that search needs a request for each.
 const INSERTS_AFTER: Duration = Duration::from_secs(20);
+const REMOTE_LOCK: &str = "/$ctl/osc/ronly";
+
+fn remote_lock_mapping() -> Mapping {
+    Mapping {
+        path: REMOTE_LOCK.into(),
+        kind: WireKind::Int(0, 1),
+        model: None,
+    }
+}
+
+fn parse_remote_lock(msg: &rosc::OscMessage) -> Option<bool> {
+    match remote_lock_mapping().decode(msg).ok()? {
+        ParamValue::Float(0.) => Some(false),
+        ParamValue::Float(1.) => Some(true),
+        _ => None,
+    }
+}
+
+async fn read_remote_lock(session: &Arc<OscSession>) -> Option<bool> {
+    let msg = session
+        .query_optional_timeout(REMOTE_LOCK, crate::QUERY_TIMEOUT)
+        .await
+        .ok()?;
+    parse_remote_lock(&msg)
+}
 
 pub(crate) struct Link {
     pub(crate) session: Arc<OscSession>,
@@ -53,6 +81,15 @@ impl WingDriver {
         );
         Ok(())
     }
+    pub(crate) fn ensure_writable(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            !self
+                .remote_locked
+                .load(std::sync::atomic::Ordering::Acquire),
+            "Remote control is locked on the mixer"
+        );
+        Ok(())
+    }
     pub(crate) async fn read(&self, m: &Mapping) -> anyhow::Result<ParamValue> {
         let session = self.session()?;
         let msg = self.shared_reads.read(&session, &m.path).await?;
@@ -82,10 +119,25 @@ impl WingDriver {
     pub async fn check_control_health(&self) -> anyhow::Result<()> {
         let session = self.session()?;
         let main = crate::mapping::mapping(openfader_core::StripId(64), "fader")?;
-        let reply = session
-            .query_health(&main.path, crate::QUERY_TIMEOUT, crate::shared_reads::is_value)
-            .await?;
+        let polls_lock = self
+            .remote_lock_supported
+            .load(std::sync::atomic::Ordering::Acquire);
+        let lock_read = async {
+            if !polls_lock {
+                return None;
+            }
+            read_remote_lock(&session).await
+        };
+        let (reply, lock) = tokio::join!(
+            session.query_health(&main.path, crate::QUERY_TIMEOUT, crate::shared_reads::is_value),
+            lock_read,
+        );
+        let reply = reply?;
         self.ensure_current(&session)?;
+        if let Some(locked) = lock {
+            self.remote_locked
+                .store(locked, std::sync::atomic::Ordering::Release);
+        }
         main.decode(&reply)?;
         *self.last_control.lock().unwrap() = Some(Instant::now());
         Ok(())
@@ -143,6 +195,10 @@ impl WingDriver {
         self.snapshot_log.end();
         self.preamp_users.begin();
         self.observed.reset();
+        self.remote_locked
+            .store(false, std::sync::atomic::Ordering::Release);
+        self.remote_lock_supported
+            .store(false, std::sync::atomic::Ordering::Release);
         *self.last_control.lock().unwrap() = None;
     }
     /// Connect over a session that refuses everything but reads.
@@ -162,14 +218,15 @@ impl WingDriver {
         let session = Arc::new(OscSession::connect_as(peer, None, access).await?);
         let traffic = session.traffic();
         session.retry_reads();
-        let response = session
-            .query_timeout("/?", Duration::from_secs(2))
-            .await
-            .map_err(|_| {
-                anyhow::anyhow!(
-                    "no reply from {peer} - check the mixer is powered, on this network, and the IP is correct"
-                )
-            })?;
+        let (response, lock) = tokio::join!(
+            session.query_timeout("/?", Duration::from_secs(2)),
+            read_remote_lock(&session),
+        );
+        let response = response.map_err(|_| {
+            anyhow::anyhow!(
+                "no reply from {peer} - check the mixer is powered, on this network, and the IP is correct"
+            )
+        })?;
         let [OscType::String(raw)] = response.args.as_slice() else {
             anyhow::bail!("WING: invalid identity response")
         };
@@ -180,6 +237,10 @@ impl WingDriver {
         self.rta.stop().await;
         self.stop_signals().await;
         self.drop_link();
+        self.remote_locked
+            .store(lock == Some(true), std::sync::atomic::Ordering::Release);
+        self.remote_lock_supported
+            .store(lock.is_some(), std::sync::atomic::Ordering::Release);
         let info = MixerInfo {
             name: told.name.into(),
             model: told.model.into(),

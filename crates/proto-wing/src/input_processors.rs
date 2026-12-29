@@ -313,6 +313,9 @@ impl WingDriver {
         check: RecallCheck<'_>,
         admit: RecallCheck<'_>,
     ) -> anyhow::Result<Value> {
+        if write.is_some() {
+            self.ensure_writable()?;
+        }
         let session = self.session()?;
         let generation = self.generation.load(Ordering::Acquire);
         // Many answers are awaited here, and the other strips must not wait for

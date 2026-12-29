@@ -262,6 +262,7 @@ impl WingDriver {
         epoch: u64,
         check: &(dyn Fn() -> bool + Send + Sync),
     ) -> anyhow::Result<DestinationControl> {
+        self.ensure_writable()?;
         let _lane = self.key_listen.lane.lock().await;
         ensure!(
             !writer.is_empty() && matches!(value, 0. | 1.),

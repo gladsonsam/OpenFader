@@ -133,6 +133,7 @@ impl WingDriver {
         })
     }
     pub async fn set_delay_value(&self, strip: StripId, tagged: &str) -> anyhow::Result<()> {
+        self.ensure_writable()?;
         let (unit, value) = tagged
             .split_once(':')
             .context("WING: delay value requires a unit tag")?;
@@ -186,6 +187,7 @@ impl WingDriver {
         param: &str,
         value: ParamValue,
     ) -> anyhow::Result<()> {
+        self.ensure_writable()?;
         let mapping = if param == "delay_on" {
             leaf(strip, "on", WireKind::Bool)?
         } else {

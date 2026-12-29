@@ -89,8 +89,8 @@ impl Desk {
             loop {
                 let (n, peer) = socket.recv_from(&mut data).await.unwrap();
                 for msg in osc::flatten(osc::decode_packet(&data[..n]).unwrap()) {
-                    // The driver also asks for the active scene.
-                    if msg.addr.starts_with("/$ctl/lib/") {
+                    // The driver also asks for the active scene and the remote lock.
+                    if msg.addr.starts_with("/$ctl/") {
                         continue;
                     }
                     let reply = if msg.addr == "/?" {

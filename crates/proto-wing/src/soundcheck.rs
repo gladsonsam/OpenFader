@@ -494,6 +494,7 @@ impl WingDriver {
         desired: i32,
         check: &(dyn Fn(&[StripId]) -> anyhow::Result<()> + Send + Sync),
     ) -> anyhow::Result<serde_json::Value> {
+        self.ensure_writable()?;
         ensure!(
             valid_key(key) && writable(key),
             "Invalid or unguarded WING soundcheck write"

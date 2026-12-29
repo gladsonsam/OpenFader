@@ -261,6 +261,7 @@ impl WingDriver {
         expected: &RouteState,
         check: &(dyn Fn() -> bool + Send + Sync),
     ) -> anyhow::Result<()> {
+        self.ensure_writable()?;
         let (group, n) = self.output_at(id)?;
         let node = if source == "-" {
             "grp=OFF".to_string()

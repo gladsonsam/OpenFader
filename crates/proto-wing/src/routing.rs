@@ -295,6 +295,7 @@ impl WingDriver {
         group: &str,
         index: u8,
     ) -> anyhow::Result<String> {
+        self.ensure_writable()?;
         route_prefix(strip, target)?;
         if group != "OFF" {
             self.check_source(group, index)?;

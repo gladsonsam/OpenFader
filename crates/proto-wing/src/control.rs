@@ -194,6 +194,7 @@ impl WingDriver {
         expected: &std::collections::BTreeMap<String, ParamValue>,
         check: Option<Check<'_>>,
     ) -> anyhow::Result<()> {
+        self.ensure_writable()?;
         if matches!(param, "source_a" | "source_b") {
             let ParamValue::Float(value) = value else {
                 anyhow::bail!("WING: source requires numeric source ID")
@@ -491,6 +492,7 @@ impl WingDriver {
         (self.read_window() / 4).max(8)
     }
     pub async fn clear_solos(&self) -> anyhow::Result<()> {
+        self.ensure_writable()?;
         let session = self.session()?;
         let mut left = (0..STRIPS as u16)
             .map(|strip| Ok(format!("{}/$solo", root(StripId(strip))?.0)))

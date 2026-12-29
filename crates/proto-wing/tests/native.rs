@@ -172,8 +172,8 @@ async fn live_definition_query_selects_exact_child_and_rejects_ambiguous_metadat
             let (n, peer) = socket.recv_from(&mut data).await.unwrap();
             let messages = osc::flatten(osc::decode_packet(&data[..n]).unwrap());
             for msg in messages {
-                // The driver also asks for the active scene.
-                if msg.addr.starts_with("/$ctl/lib/") {
+                // The driver also asks for the active scene and the remote lock.
+                if msg.addr.starts_with("/$ctl/") {
                     continue;
                 }
                 let args = if msg.addr == "/?" {

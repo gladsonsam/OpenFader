@@ -233,6 +233,7 @@ impl WingDriver {
         snapshot: &[DestinationControl],
         check: &(dyn Fn() -> bool + Send + Sync),
     ) -> anyhow::Result<DestinationControl> {
+        self.ensure_writable()?;
         ensure!(
             control == openfader_core::effect_inserts::CONTROL,
             "WING: unknown effect control {control:?}"

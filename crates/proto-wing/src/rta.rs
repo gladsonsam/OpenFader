@@ -454,6 +454,7 @@ impl WingDriver {
         action: SpectrumAction,
         authorize: SpectrumAuthorization,
     ) -> anyhow::Result<Option<SpectrumSelection>> {
+        self.ensure_writable()?;
         self.rta.select(owner, strip, action, authorize).await
     }
 }

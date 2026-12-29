@@ -195,6 +195,7 @@ impl WingDriver {
             .context("WING: unknown FX model")
     }
     pub async fn set_fx_model(&self, slot: u8, model: &str) -> anyhow::Result<()> {
+        self.ensure_writable()?;
         ensure!((1..=16).contains(&slot), "WING: FX slot out of range");
         let model = MODELS
             .iter()
@@ -354,6 +355,7 @@ impl WingDriver {
         value: f32,
         expected: Option<u8>,
     ) -> anyhow::Result<()> {
+        self.ensure_writable()?;
         let session = self.session()?;
         let _guard = self.writes.write().await;
         self.ensure_current(&session)?;

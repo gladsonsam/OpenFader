@@ -344,6 +344,7 @@ impl WingDriver {
                 return Ok(true);
             }
             self.ensure_current(session)?;
+            self.ensure_writable()?;
             check()?;
             session.send(&written.path, vec![arg.clone()]).await?;
         }

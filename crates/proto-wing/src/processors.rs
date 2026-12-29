@@ -481,6 +481,7 @@ impl WingDriver {
         snapshot: &Snapshot,
         check: Check<'_>,
     ) -> anyhow::Result<()> {
+        self.ensure_writable()?;
         self.check_schema(snapshot)?;
         let session = self.session()?;
         let generation = self.generation.load(Ordering::Acquire);
@@ -621,6 +622,7 @@ impl WingDriver {
                 check() && self.generation.load(Ordering::Acquire) == generation,
                 "scene session or access changed"
             );
+            self.ensure_writable()?;
             self.ensure_current(session)
         };
         let writing = || {

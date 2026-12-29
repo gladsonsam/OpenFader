@@ -32,6 +32,7 @@ impl NamedMixer for WingDriver {
         name: &str,
         check: &(dyn Fn() -> anyhow::Result<()> + Send + Sync),
     ) -> anyhow::Result<()> {
+        self.ensure_writable()?;
         self.session()?
             .send_checked(NAME, vec![OscType::String(name.into())], check)
             .await

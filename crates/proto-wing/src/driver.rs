@@ -516,6 +516,7 @@ impl MixerDriver for WingDriver {
     }
     async fn set_mute_group(&self, group: u8, v: bool) -> anyhow::Result<()> {
         ensure!(group < 8, "mute group out of range");
+        self.ensure_writable()?;
         self.session()?
             .send(
                 &format!("/mgrp/{}/mute", group + 1),

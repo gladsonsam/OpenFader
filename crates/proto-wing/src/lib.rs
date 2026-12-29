@@ -52,7 +52,7 @@ pub use sidechain::{listen as key_listen_of, loads_later, KEY_LISTENS};
 use lifecycle::Link;
 use openfader_core::ParamUpdate;
 use std::{
-    sync::{atomic::AtomicU64, Arc, Mutex, RwLock},
+    sync::{atomic::{AtomicBool, AtomicU64}, Arc, Mutex, RwLock},
     time::{Duration, Instant},
 };
 use tokio::sync::{broadcast, watch};
@@ -89,6 +89,9 @@ pub struct WingDriver {
     updates: broadcast::Sender<ParamUpdate>,
     last_control: Arc<Mutex<Option<Instant>>>,
     name_changes: watch::Sender<openfader_core::mixer_name::Change>,
+    /// What the mixer's OSC remote lock last answered.
+    remote_locked: AtomicBool,
+    remote_lock_supported: AtomicBool,
 }
 impl Default for WingDriver {
     fn default() -> Self {
@@ -124,6 +127,8 @@ impl WingDriver {
             updates: broadcast::channel(2048).0,
             last_control: Arc::new(Mutex::new(None)),
             name_changes: watch::channel(Default::default()).0,
+            remote_locked: AtomicBool::new(false),
+            remote_lock_supported: AtomicBool::new(false),
         }
     }
     /// A driver that describes this model without a connection.

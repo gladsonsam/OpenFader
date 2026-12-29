@@ -166,6 +166,7 @@ impl WingDriver {
         Ok(!def.read_only && known)
     }
     pub async fn set_source_mode(&self, strip: StripId, tagged_value: &str) -> anyhow::Result<()> {
+        self.ensure_writable()?;
         let (token, old, new) =
             tagged(tagged_value).context("WING: source mode requires source-tagged text")?;
         let session = self.session()?;
@@ -334,6 +335,7 @@ impl WingDriver {
         param: &str,
         tagged: &str,
     ) -> anyhow::Result<()> {
+        self.ensure_writable()?;
         let (token, value) = tagged
             .split_once(':')
             .context("WING: source settings require source-tagged text")?;

@@ -438,6 +438,7 @@ impl WingDriver {
         expected: f32,
         snapshot: &[DestinationControl],
     ) -> anyhow::Result<DestinationControl> {
+        self.ensure_writable()?;
         let session = self.session()?;
         let _guard = self.writes.read().await;
         self.ensure_current(&session)?;

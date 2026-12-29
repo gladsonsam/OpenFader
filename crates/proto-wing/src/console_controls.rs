@@ -235,6 +235,7 @@ impl WingDriver {
             valid_path(&req.path) && req.path != "/",
             "invalid native path"
         );
+        self.ensure_writable()?;
         let session = self.session()?;
         let generation = self.generation.load(Ordering::Acquire);
         let _guard = self.writes.write().await;
