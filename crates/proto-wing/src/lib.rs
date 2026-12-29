@@ -94,6 +94,8 @@ pub struct WingDriver {
     /// What the mixer's OSC remote lock last answered.
     remote_locked: AtomicBool,
     remote_lock_supported: AtomicBool,
+    /// Send pan links read from the mixer, by strip and send slot.
+    send_pan_links: Mutex<control::SendPanLinks>,
 }
 impl Default for WingDriver {
     fn default() -> Self {
@@ -132,6 +134,7 @@ impl WingDriver {
             name_changes: watch::channel(Default::default()).0,
             remote_locked: AtomicBool::new(false),
             remote_lock_supported: AtomicBool::new(false),
+            send_pan_links: Default::default(),
         }
     }
     /// A driver that describes this model without a connection.

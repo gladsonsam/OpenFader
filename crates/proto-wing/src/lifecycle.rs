@@ -198,6 +198,7 @@ impl WingDriver {
         self.preamp_users.begin();
         self.pushes.reset();
         self.observed.reset();
+        self.reset_send_pan_links();
         self.remote_locked
             .store(false, std::sync::atomic::Ordering::Release);
         self.remote_lock_supported

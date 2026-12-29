@@ -27,6 +27,43 @@ pub(crate) fn boolean(v: ParamValue) -> anyhow::Result<bool> {
     }
 }
 
+/// Send pan links read from the mixer, by strip and send slot.
+#[derive(Default)]
+pub(crate) struct SendPanLinks {
+    entries: std::collections::HashMap<(StripId, u16), u8>,
+    revision: u64,
+}
+
+impl SendPanLinks {
+    fn set(&mut self, strip: StripId, slot: u16, link: u8) {
+        let key = (strip, slot);
+        let changed = if link == 0 {
+            self.entries.remove(&key).is_some()
+        } else {
+            self.entries.insert(key, link) != Some(link)
+        };
+        if changed {
+            self.revision = self.revision.wrapping_add(1);
+        }
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.revision = self.revision.wrapping_add(1);
+    }
+}
+
+/// The send slot whose pan parameter this is, if it has a pan link.
+pub(crate) fn send_pan_slot(param: &str) -> Option<u16> {
+    let rest = param.strip_prefix("send")?;
+    let (slot, leaf) = rest.split_once('_')?;
+    if leaf != "pan" {
+        return None;
+    }
+    let slot: u16 = slot.parse().ok()?;
+    (1..=24).contains(&slot).then_some(slot)
+}
+
 /// A bus send slot that would feed the bus itself.
 fn self_send(strip: StripId, param: &str) -> anyhow::Result<bool> {
     Ok(root(strip)?.1 == openfader_core::StripKind::Bus
@@ -53,6 +90,87 @@ fn ensure_model(current: &ParamValue, model: &str) -> anyhow::Result<()> {
 }
 
 impl WingDriver {
+    /// Read plink values from a strip node dump, without another query per send.
+    pub(crate) fn learn_send_pan_links(&self, strip: StripId, text: &str) {
+        let Ok((_, kind)) = root(strip) else {
+            return;
+        };
+        if !matches!(
+            kind,
+            openfader_core::StripKind::In | openfader_core::StripKind::Ret
+        ) {
+            return;
+        }
+        let Some(settings) = crate::changes::known_settings(text) else {
+            return;
+        };
+        let mut links = self.send_pan_links.lock().unwrap();
+        for (key, value) in settings {
+            let Some(rest) = key.strip_prefix("send/") else {
+                continue;
+            };
+            let Some((target, leaf)) = rest.split_once('/') else {
+                continue;
+            };
+            if leaf != "plink" {
+                continue;
+            }
+            let Some(slot) = (match target.strip_prefix("MX") {
+                Some(number) => number
+                    .parse::<u16>()
+                    .ok()
+                    .filter(|n| (1..=8).contains(n))
+                    .map(|n| 16 + n),
+                None => target
+                    .parse::<u16>()
+                    .ok()
+                    .filter(|n| (1..=16).contains(n)),
+            }) else {
+                continue;
+            };
+            let Ok(link) = value.trim().parse::<u8>() else {
+                continue;
+            };
+            if link <= 2 {
+                links.set(strip, slot, link);
+            }
+        }
+    }
+
+    pub(crate) fn reset_send_pan_links(&self) {
+        self.send_pan_links.lock().unwrap().clear();
+    }
+
+    /// Another number whenever the set of offered send pans changes.
+    pub fn catalogue_revision(&self) -> u64 {
+        self.send_pan_links.lock().unwrap().revision
+    }
+
+    /// Which strips still have a usable pan for this send parameter.
+    pub fn applicable_strips(&self, param: &str) -> Option<Vec<u16>> {
+        let slot = send_pan_slot(param)?;
+        let links = self.send_pan_links.lock().unwrap();
+        Some(
+            (0..48u16)
+                .filter(|&index| {
+                    !matches!(
+                        links.entries.get(&(StripId(index), slot)),
+                        Some(&1) | Some(&2)
+                    )
+                })
+                .collect(),
+        )
+    }
+
+    fn send_pan_link_reason(&self, strip: StripId, param: &str) -> Option<&'static str> {
+        let slot = send_pan_slot(param)?;
+        match self.send_pan_links.lock().unwrap().entries.get(&(strip, slot)) {
+            Some(&1) => Some("Send pan follows the channel pan."),
+            Some(&2) => Some("Send pan follows the channel pan reversed."),
+            _ => None,
+        }
+    }
+
     async fn loaded_model(&self, strip: StripId, block: &str) -> anyhow::Result<ParamValue> {
         self.read(&model_mapping(strip, block)?).await
     }
@@ -134,6 +252,9 @@ impl WingDriver {
         // A bus cannot feed itself; the family-wide send catalogue also
         // contains these per-strip holes, so never capture them for recall.
         if self_send(strip, param)? {
+            return Ok(false);
+        }
+        if self.send_pan_link_reason(strip, param).is_some() {
             return Ok(false);
         }
         let m = match mapping(strip, param) {
@@ -251,6 +372,9 @@ impl WingDriver {
             crate::sidechain::listen(param).is_none(),
             "WING: use the key listen button"
         );
+        if let Some(reason) = self.send_pan_link_reason(strip, param) {
+            anyhow::bail!("WING: {}", reason.trim_end_matches('.'));
+        }
         let session = self.session()?;
         let shared = self.writes.read().await;
         let strip_turn = self

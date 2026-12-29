@@ -3,13 +3,14 @@
 //! tags once for all groups.
 use crate::{
     groups::{self, group_assignment, tag_mapping},
-    mapping::{mapping, Mapping},
+    mapping::{mapping, root, Mapping},
     WingDriver,
 };
 use anyhow::Context;
 use openfader_core::{MixerDriver, ParamValue, StripId};
 
 const TAGS: &str = "tags";
+const PLINKS: &str = "plinks";
 
 impl WingDriver {
     /// What `param` is read together with. `None` keeps the single read.
@@ -17,6 +18,13 @@ impl WingDriver {
         if group_assignment(param).is_some() {
             tag_mapping(strip).ok()?;
             return Some(format!("{} {TAGS}", strip.0));
+        }
+        if crate::control::send_pan_slot(param).is_some()
+            && root(strip)
+                .ok()
+                .is_some_and(|(_, kind)| matches!(kind, openfader_core::StripKind::In | openfader_core::StripKind::Ret))
+        {
+            return Some(format!("{} {PLINKS}", strip.0));
         }
         // Settings of another model of the same block do not exist now, and
         // the mixer would not answer.
@@ -46,12 +54,33 @@ impl WingDriver {
                 })
                 .collect();
         }
-        let needed = shared.split_once(' ').context("WING: no such section")?;
+        let links = shared == PLINKS;
+        if links {
+            // One strip dump carries every send's pan link, so no extra query
+            // is made for each send.
+            let session = self.session()?;
+            let path = root(strip)?.0;
+            if let Ok(text) = crate::changes::node_text(&session, &path).await {
+                if self.ensure_current(&session).is_ok() {
+                    self.learn_send_pan_links(strip, &text);
+                }
+            }
+        }
+        let needed = if links {
+            None
+        } else {
+            Some(shared.split_once(' ').context("WING: no such section")?)
+        };
         let fields: Vec<(&'static str, Mapping)> = offered
             .iter()
             .filter_map(|&id| {
+                if links {
+                    crate::control::send_pan_slot(id)?;
+                    let m = mapping(strip, id).ok()?;
+                    return Some((id, m));
+                }
                 let m = mapping(strip, id).ok()?;
-                (m.model? == needed).then_some((id, m))
+                (m.model? == needed?).then_some((id, m))
             })
             .collect();
         let (_, first) = fields.first().context("WING: no such section")?;

@@ -179,6 +179,9 @@ impl WingDriver {
             }
             texts.last.insert(part, text.clone())
         };
+        if let Part::Strip(strip) = &looked {
+            self.learn_send_pan_links(*strip, &text);
+        }
         if let (Part::Strip(strip), Some(settings)) = (&looked, settings(&text)) {
             self.learn_inserts(*strip, &settings, begun);
         }

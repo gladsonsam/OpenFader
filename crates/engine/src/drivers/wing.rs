@@ -119,6 +119,8 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
         if param == "gain" { self.gain_steps() } else { Vec::new() }
     }
     fn extra_param_strips(&self, id: &str) -> Vec<StripId> { Self::extra_param_strips(self, id) }
+    fn param_applicable_strips(&self, param: &str) -> Option<Vec<u16>> { Self::applicable_strips(self, param) }
+    fn catalogue_revision(&self) -> u64 { Self::catalogue_revision(self) }
     fn scope_restrictions(&self) -> Vec<(&'static str, &'static [StripKind])> { Self::param_scopes() }
 
     // ---- Parameter reads and writes ----
