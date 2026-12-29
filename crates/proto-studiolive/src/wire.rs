@@ -330,7 +330,7 @@ pub fn read_only_allowed(code: &[u8; 2], payload: &[u8]) -> bool {
             return false;
         }
         let verb = &payload[2..6];
-        verb == b"List".as_slice() || verb == b"Ftbr".as_slice()
+        return verb == b"List".as_slice() || verb == b"Ftbr".as_slice();
     }
     false
 }

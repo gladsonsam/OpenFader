@@ -542,12 +542,12 @@ fn handle_frame(shared: &Shared, frame: wire::Frame, chunks: &mut wire::Chunks) 
             let tree = tree::parse_zlib(&blob)?;
             install_state(shared, tree)?;
         }
-    } else if frame.code == wire::JM {
-        if wire::parse_jm(&frame.payload).ok().is_some_and(|value| {
+    } else if frame.code == wire::JM
+        && wire::parse_jm(&frame.payload).ok().is_some_and(|value| {
             value.get("id").and_then(serde_json::Value::as_str) == Some("SubscriptionReply")
-        }) {
-            shared.reply_in.store(true, Ordering::Release);
-        }
+        })
+    {
+        shared.reply_in.store(true, Ordering::Release);
     }
     Ok(())
 }
