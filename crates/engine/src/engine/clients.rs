@@ -141,6 +141,7 @@ impl Engine {
             } else {
                 (self.known_state_message().await, None, None, Vec::new())
             };
+            let command_snapshot = joins == Joins::Command;
 
             {
                 // No async work under these locks. Prefix, current cache replay
@@ -163,6 +164,8 @@ impl Engine {
                 let mut clients = self.clients.write().unwrap();
                 if known && whole {
                     (info, routing, masters) = self.known_desk();
+                } else if known && command_snapshot {
+                    masters = self.known_command_masters();
                 }
                 self.policy_revisions.write().unwrap().insert(id.clone(), 0);
                 self.live_edits
@@ -237,6 +240,8 @@ impl Engine {
                             | Event::Caps { .. }
                             | Event::Link { .. }
                             | Event::Scenes { .. }
+                            | Event::MuteGroup { .. }
+                            | Event::Main { .. }
                             | Event::SyncEpoch { .. }
                     );
                     if !whole && !needed {

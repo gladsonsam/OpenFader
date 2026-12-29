@@ -14,7 +14,7 @@ impl Engine {
         self.active.read().unwrap().clone()
     }
 
-    /// Verified fader position ↔ dB law of the active driver, or `None`.
+    /// Fader position ↔ dB law of the active driver, or `None`.
     pub fn fader_law(&self) -> Option<openfader_core::FaderLaw> {
         self.active_drv().fader_law()
     }

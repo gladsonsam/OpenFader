@@ -588,11 +588,11 @@ impl FaderScale {
     }
 }
 
-/// Verified fader position ↔ dB conversion of one driver.
+/// Fader position ↔ dB law of one driver.
 ///
 /// A position of 0 is off: [`position_to_db`](Self::position_to_db) returns
 /// `None` there. Every position above 0 maps to `lowest_db` or louder. `None`
-/// from [`MixerDriver::fader_law`] means the driver has no verified law.
+/// from [`MixerDriver::fader_law`] means the driver has no fader law.
 #[derive(Clone, Copy, Debug)]
 pub struct FaderLaw {
     lowest_db: f32,
@@ -718,8 +718,8 @@ pub trait MixerDriver: Send + Sync {
     }
 
     // ---- channel strips ----
-    /// Verified fader position ↔ dB conversion, or `None` when the provider
-    /// has no verified law. Position 0 is off.
+    /// Fader position ↔ dB conversion, or `None` when the provider has no
+    /// fader law. Position 0 is off.
     fn fader_law(&self) -> Option<FaderLaw> {
         None
     }

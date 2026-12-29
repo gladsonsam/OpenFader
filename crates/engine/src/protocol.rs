@@ -1475,7 +1475,7 @@ pub struct FilesCaps {
     pub supported: bool,
 }
 
-/// Advertised fader position ↔ dB law. Absence means no verified law.
+/// Advertised fader position ↔ dB law. Absence means no fader law.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FaderLawCaps {
     /// Quietest level above off, in dB.
@@ -2080,7 +2080,7 @@ pub enum Event {
         /// unsupported (same back-compat default).
         #[serde(default, skip_serializing_if = "NativeSnapshotsCaps::is_unsupported")]
         native_snapshots: NativeSnapshotsCaps,
-        /// Provider fader law when verified; absent when the provider has none.
+        /// Provider fader law; absent when the provider has none.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         fader_law: Option<FaderLawCaps>,
     },

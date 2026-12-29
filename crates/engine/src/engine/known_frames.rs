@@ -141,6 +141,18 @@ impl Engine {
         )
     }
 
+    /// Master mute frames already observed, for a fast command attachment.
+    pub(super) fn known_command_masters(&self) -> Vec<Event> {
+        let known = self.known_frames.lock().unwrap();
+        known
+            .frames
+            .range(..ROUTING)
+            .map(|(_, (_, event))| event)
+            .filter(|event| matches!(event, Event::MuteGroup { .. } | Event::Main { .. }))
+            .cloned()
+            .collect()
+    }
+
     /// Tells a joining device that nothing is still to come.
     pub(super) fn known_load(&self) -> Option<Event> {
         self.known_frames.lock().unwrap().loaded.clone()

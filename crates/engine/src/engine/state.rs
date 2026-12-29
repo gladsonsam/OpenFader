@@ -3,6 +3,16 @@
 use super::*;
 
 impl Engine {
+    /// Last cached observed value for a strip field, without querying the mixer.
+    pub fn cached_param_json(&self, key: &str, field: &str) -> Option<Value> {
+        let driver = self.active_driver();
+        let topology = self.driver_topology(&driver);
+        let index = openfader_core::strip_index_for_key(&topology, key)?;
+        let ch = u16::try_from(index).ok()?;
+        let cache = self.param_cache.read().unwrap();
+        cache.get(&ch)?.get(field).cloned()
+    }
+
     /// Full `state` event for the active driver, optionally tagged with the
     /// mutation writer (`by` is `None` for snapshots).
     pub(super) async fn state_message(&self, by: Option<&str>) -> Event {

@@ -186,7 +186,15 @@ impl Placed {
             drop(turn);
             return job.reject(LATE);
         }
-        let result = execute(engine, sim_only, &job.id, &job.request, &turn).await;
+        let result = execute(
+            engine,
+            sim_only,
+            &job.id,
+            &job.request,
+            &turn,
+            &job.history,
+        )
+        .await;
         // Before the answer: the next press must find nothing that runs.
         drop(turn);
         job.end(result);
