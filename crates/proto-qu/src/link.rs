@@ -141,6 +141,7 @@ pub(crate) struct Live {
     ready: Arc<AtomicBool>,
     pub(crate) meters: Arc<Meters>,
     pub(crate) library: Arc<Mutex<Library>>,
+    pub(crate) pad: Option<Arc<crate::pad::Pad>>,
 }
 
 impl Drop for Live {
@@ -238,6 +239,7 @@ impl Live {
             ready,
             meters,
             library,
+            pad: None,
         };
         live.wait_ready().await?;
         let facts = live
@@ -255,6 +257,10 @@ impl Live {
             addr: live.addr.clone(),
         };
         live.ready.store(true, Ordering::Release);
+        let host = host_of(&live.addr);
+        let pad = Arc::new(crate::pad::Pad::start(&host, crate::pad::PORT, facts));
+        pad.wait_settled(Duration::from_millis(2500)).await;
+        live.pad = Some(pad);
         live.queue_write(WriteKey::Meter, midi::meter_request(live.channel(), true))?;
         Ok(live)
     }
@@ -654,6 +660,16 @@ fn handle_sysex(
         }
     }
     true
+}
+
+fn host_of(authority: &str) -> String {
+    if let Ok(addr) = authority.parse::<SocketAddr>() {
+        return addr.ip().to_string();
+    }
+    match authority.rsplit_once(':') {
+        Some((host, port)) if port.parse::<u16>().is_ok() => host.to_string(),
+        _ => authority.to_string(),
+    }
 }
 
 fn normalize_addr(addr: &str) -> anyhow::Result<String> {

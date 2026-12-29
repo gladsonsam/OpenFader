@@ -59,6 +59,8 @@ pub struct ModelFacts {
     pub matrices: u16,
     pub dcas: u16,
     pub mute_groups: u16,
+    /// Firmware measured with the extra mixer connection, where one was.
+    pub pad_firmware: Option<&'static str>,
 }
 
 static QU16_FACTS: ModelFacts = ModelFacts {
@@ -77,6 +79,7 @@ static QU16_FACTS: ModelFacts = ModelFacts {
     matrices: 0,
     dcas: 4,
     mute_groups: 4,
+    pad_firmware: None,
 };
 
 static QU24_FACTS: ModelFacts = ModelFacts {
@@ -95,6 +98,7 @@ static QU24_FACTS: ModelFacts = ModelFacts {
     matrices: 2,
     dcas: 4,
     mute_groups: 4,
+    pad_firmware: None,
 };
 
 static QU32_FACTS: ModelFacts = ModelFacts {
@@ -113,6 +117,7 @@ static QU32_FACTS: ModelFacts = ModelFacts {
     matrices: 2,
     dcas: 4,
     mute_groups: 4,
+    pad_firmware: None,
 };
 
 static QUPAC_FACTS: ModelFacts = ModelFacts {
@@ -131,6 +136,7 @@ static QUPAC_FACTS: ModelFacts = ModelFacts {
     matrices: 2,
     dcas: 4,
     mute_groups: 4,
+    pad_firmware: None,
 };
 
 static QUSB_FACTS: ModelFacts = ModelFacts {
@@ -149,6 +155,7 @@ static QUSB_FACTS: ModelFacts = ModelFacts {
     matrices: 2,
     dcas: 4,
     mute_groups: 4,
+    pad_firmware: Some("1.97"),
 };
 
 /// Every model, in the order people choose from.

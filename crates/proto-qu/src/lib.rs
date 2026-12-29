@@ -17,6 +17,7 @@ pub mod strips;
 
 mod driver;
 mod link;
+mod pad;
 
 use link::Live;
 use openfader_core::ParamUpdate;
