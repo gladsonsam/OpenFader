@@ -207,6 +207,11 @@ Compact tools:
   clipping peaks, main mute, phantom without signal, duplicate names, solo,
   active mute groups and average compressor reduction above 12 dB, plus what
   was not checked.
+- `scenes {raw?}` lists local scenes compactly with number, name, note and
+  current; `raw: true` returns the raw frames including scene strips.
+  `scene_recall` accepts a number, a uniquely matched name, or show and name;
+  `scene_save` accepts a number and name, a uniquely matched local name, or
+  show and name. Ambiguous names list candidates.
 - `history {limit?}` lists the last automation changes newest first, up to 200
   entries (default 50), with time, tool, target, field, before, after, epoch
   and whether undoable. Unknown optional values are omitted; an unknown mute

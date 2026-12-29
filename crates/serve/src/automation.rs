@@ -651,10 +651,10 @@ async fn recall_scene(
     initial: &[Value],
     (driver, epoch): (&str, u64),
     (id, request): (&str, &Value),
+    args: &Value,
     turn: &Turn,
     dispatched: &mut bool,
 ) -> anyhow::Result<Value> {
-    let args = &request["args"];
     let made = made(request).unwrap_or_else(Instant::now);
     let named = args.get("show").is_some();
     anyhow::ensure!(
@@ -734,8 +734,83 @@ async fn recall_scene(
 fn scene_label(args: &Value) -> String {
     if let Some(show) = args["show"].as_str() {
         format!("{show} / {}", args["name"].as_str().unwrap_or(""))
+    } else if let Some(name) = args["name"].as_str() {
+        format!("scene {} ({name})", args["n"].as_u64().unwrap_or(0))
     } else {
         format!("scene {}", args["n"].as_u64().unwrap_or(0))
+    }
+}
+
+fn resolve_scene_by_name(frames: &[Value], query: &str) -> anyhow::Result<Value> {
+    let scenes = frame(frames, "scenes")
+        .and_then(|frame| frame["scenes"].as_array())
+        .ok_or_else(|| anyhow::anyhow!("Scene catalogue unavailable"))?;
+    let folded = names::fold_text(query);
+    anyhow::ensure!(!folded.is_empty(), "Scene name is empty.");
+    let exact: Vec<&Value> = scenes
+        .iter()
+        .filter(|scene| {
+            scene["name"]
+                .as_str()
+                .is_some_and(|name| names::fold_text(name) == folded)
+        })
+        .collect();
+    let matches: Vec<&Value> = if exact.is_empty() {
+        scenes
+            .iter()
+            .filter(|scene| {
+                scene["name"]
+                    .as_str()
+                    .is_some_and(|name| names::fold_text(name).contains(&folded))
+            })
+            .collect()
+    } else {
+        exact
+    };
+    if matches.len() == 1 {
+        return Ok(Value::clone(matches[0]));
+    }
+    if matches.is_empty() {
+        anyhow::bail!(
+            "No scene matches {query:?}. Use scenes to see scene numbers and names."
+        );
+    }
+    let listed: Vec<String> = matches
+        .iter()
+        .map(|scene| {
+            format!(
+                "{}: {}",
+                scene["number"].as_u64().unwrap_or(0),
+                scene["name"].as_str().unwrap_or("")
+            )
+        })
+        .collect();
+    anyhow::bail!(
+        "Scene {query:?} matches several: {}. Use the scene number or show and name.",
+        listed.join(", ")
+    );
+}
+
+fn resolve_scene_args(action: &str, frames: &[Value], args: &Value) -> anyhow::Result<Value> {
+    if args.get("n").is_some() || args.get("show").is_some() {
+        return Ok(Value::clone(args));
+    }
+    let Some(name) = args.get("name").and_then(Value::as_str) else {
+        return Ok(Value::clone(args));
+    };
+    let scene = resolve_scene_by_name(frames, name)?;
+    let number = scene["number"]
+        .as_u64()
+        .ok_or_else(|| anyhow::anyhow!("Scene number unavailable"))?;
+    let existing = scene["name"].as_str().unwrap_or(name);
+    if action == "scene_save" {
+        Ok(json!({"n": number, "name": existing}))
+    } else {
+        let mut out = json!({"n": number});
+        if let Some(fade) = args.get("fade_ms") {
+            out["fade_ms"] = Value::clone(fade);
+        }
+        Ok(out)
     }
 }
 
@@ -963,6 +1038,7 @@ async fn execute_inner(
             (status == "uncertain").then(|| "Toggle dispatched once; hardware readback is not independently confirmed. Inspect feedback and do not repeat with a new request ID.".to_owned())));
     }
     if action == "scene_list" {
+        let raw = args["raw"].as_bool().unwrap_or(false);
         let mut reader = engine
             .attach_to_read(Some("Local automation".into()))
             .await;
@@ -976,7 +1052,27 @@ async fn execute_inner(
             })
             .cloned()
             .collect();
-        return Ok(receipt(id, "completed", json!({"frames":frames}), None));
+        if raw {
+            return Ok(receipt(id, "completed", json!({"frames":frames}), None));
+        }
+        let scenes: Vec<Value> = frame(&frames, "scenes")
+            .and_then(|frame| frame["scenes"].as_array())
+            .into_iter()
+            .flatten()
+            .map(|scene| {
+                let mut row = serde_json::Map::new();
+                row.insert("number".into(), Value::clone(&scene["number"]));
+                row.insert("name".into(), Value::clone(&scene["name"]));
+                if let Some(note) = scene.get("note").filter(|note| !note.is_null()) {
+                    row.insert("note".into(), Value::clone(note));
+                } else if let Some(saved_at) = scene.get("saved_at").filter(|value| !value.is_null()) {
+                    row.insert("note".into(), Value::clone(saved_at));
+                }
+                row.insert("current".into(), Value::clone(&scene["current"]));
+                Value::Object(row)
+            })
+            .collect();
+        return Ok(receipt(id, "completed", json!({"scenes":scenes}), None));
     }
     if matches!(
         action,
@@ -1091,13 +1187,22 @@ async fn execute_inner(
         )
         .await;
     }
+    let scene_args = if matches!(action, "scene_recall" | "scene_save") {
+        Some(resolve_scene_args(action, &initial, args)?)
+    } else {
+        None
+    };
     if action == "scene_recall" {
+        let scene_args = scene_args
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("Scene arguments unavailable"))?;
         let result = recall_scene(
             engine,
             &mut client,
             &initial,
             (driver, epoch),
             (id, request),
+            scene_args,
             turn,
             dispatched,
         )
@@ -1106,7 +1211,7 @@ async fn execute_inner(
             history::record_not_undoable(
                 history,
                 "scene_recall",
-                Some(scene_label(args)),
+                Some(scene_label(scene_args)),
                 epoch,
                 "scene recall",
             );
@@ -1163,6 +1268,7 @@ async fn execute_inner(
         }
         "disconnect" => json!({"cmd":"disconnect"}),
         "scene_save" => {
+            let args = scene_args.as_ref().unwrap_or(args);
             let library = send(
                 engine,
                 &mut client,
@@ -1281,7 +1387,7 @@ async fn execute_inner(
             history::record_not_undoable(
                 history,
                 "scene_save",
-                Some(scene_label(args)),
+                Some(scene_label(scene_args.as_ref().unwrap_or(args))),
                 epoch,
                 "scene save",
             );
@@ -1550,10 +1656,8 @@ mod tests {
         assert_eq!(recall["status"], "confirmed", "{recall}");
         let scenes = request(&service, "local-list", "scene_list", json!({})).await;
         assert!(
-            frame(scenes["result"]["frames"].as_array().unwrap(), "scenes").unwrap()["scenes"]
-                .as_array()
-                .unwrap()
-                .is_empty()
+            scenes["result"]["scenes"].as_array().unwrap().is_empty(),
+            "compact scene list has no entries: {scenes}"
         );
         let oversized = request(
             &service,

@@ -210,7 +210,10 @@ fn parse(words: &[String]) -> Result<(String, Value)> {
         ["snapshot", "list"] => ("snapshot_list", json!({})),
         ["snapshot", "recall", slot] => ("snapshot_recall", json!({"slot":integer(slot)?})),
         ["scene", "list"] | ["scenes"] => ("scenes", json!({})),
-        ["scene", "recall", n] => ("scene_recall", json!({"n":integer(n)?})),
+        ["scene", "recall", n] => match integer(n) {
+            Ok(n) => ("scene_recall", json!({"n":n})),
+            Err(_) => ("scene_recall", json!({"name":n})),
+        },
         ["scene", "recall", first, second] => {
             if let Ok(n) = first.parse::<u64>() {
                 ("scene_recall", json!({"n":n,"fade_ms":integer(second)?}))
@@ -223,6 +226,7 @@ fn parse(words: &[String]) -> Result<(String, Value)> {
             json!({"show":show,"name":name,"fade_ms":integer(fade)?}),
         ),
         ["scene", "stop"] => ("scene_recall_stop", json!({})),
+        ["scene", "save", name] => ("scene_save", json!({"name":name})),
         ["scene", "save", first, name] => {
             if let Ok(n) = first.parse::<u64>() {
                 ("scene_save", json!({"n":n,"name":name}))

@@ -84,13 +84,13 @@ pub fn tools() -> Vec<Tool> {
         tool("history", "List recent automation changes, newest first, with time in milliseconds, tool, target, field, before, after, epoch and whether undoable. Optional limit gives 1..200 entries (default 50).", json!({"limit":{"type":"integer","minimum":1,"maximum":200}}), vec![], true),
         tool("undo", "Restore steps recent changes newest first, in 1..20 steps (default 1), only while the present value still equals the recorded after value and the epoch is unchanged. If something changed since, it says so and leaves the mixer.", json!({"steps":{"type":"integer","minimum":1,"maximum":20}}), vec![], false),
         tool("snapshots", "Observe the current native snapshot list and capability status.", json!({}), vec![], true),
-        tool("scenes", "Refresh the scene catalogue using the host's provider adapter.", json!({}), vec![], true),
+        tool("scenes", "List local scenes compactly with number, name, note and current; raw true returns the raw scenes, shows and library frames including scene strips.", json!({"raw":boolean}), vec![], true),
         tool("snapshot_list", "Refresh the native snapshot catalogue.", json!({}), vec![], true),
         tool("snapshot_history", "Read durable observed native-snapshot history using an optional prior cursor object; gaps and limitations remain explicit.", json!({"cursor":{"type":"object"}}), vec![], true),
         tool("snapshot_recall", "Recall a native slot. Completed means engine completion, not verified hardware behavior.", json!({"slot":{"type":"integer","minimum":0,"maximum":4294967295u64}}), vec!["slot"], false),
-        tool("scene_recall", "Recall a numbered scene (n) or a named scene (show and name), with fade_ms in milliseconds; a mute or fader set during the fade acts at once and stays.", json!({"n":number,"show":{"type":"string","minLength":1},"name":{"type":"string","minLength":1},"fade_ms":{"type":"integer","minimum":0,"maximum":60000}}), vec![], false),
+        tool("scene_recall", "Recall a numbered scene (n), a local scene matched uniquely by name, or a named scene in a show (show and name), with fade_ms in milliseconds; ambiguous names list candidates and a mute or fader set during a fade acts at once and stays.", json!({"n":number,"show":{"type":"string","minLength":1},"name":{"type":"string","minLength":1},"fade_ms":{"type":"integer","minimum":0,"maximum":60000}}), vec![], false),
         tool("scene_recall_stop", "Stop a scene recall that a command or key started. The levels stay where they are then.", json!({}), vec![], false),
-        tool("scene_save", "Save a numbered scene with name, or a named scene in a show.", json!({"n":number,"show":{"type":"string","minLength":1},"name":{"type":"string","minLength":1}}), vec!["name"], false),
+        tool("scene_save", "Save a numbered scene with name, overwrite a local scene matched uniquely by name, or save a named scene in a show.", json!({"n":number,"show":{"type":"string","minLength":1},"name":{"type":"string","minLength":1}}), vec!["name"], false),
         tool("mute", "Set an explicit strip mute state.", json!({"target":target,"muted":boolean}), vec!["target","muted"], false),
         tool("mute_group", "Set an explicit mute group state. Group numbering is one based; supported counts come from status.", json!({"group":{"type":"integer","minimum":1,"maximum":65535},"muted":boolean}), vec!["group","muted"], false),
         tool("mute_toggle", "Conditionally toggle an observed strip mute against expected_muted; a changed state rejects, though external controllers can still race. Never retry with a new ID after uncertainty.", json!({"target":target,"expected_muted":boolean}), vec!["target","expected_muted"], false),
@@ -259,11 +259,18 @@ pub fn validate(name: &str, args: &Value) -> Result<()> {
     }
     if matches!(name, "scene_recall" | "scene_save") {
         let numbered = object.contains_key("n");
-        let named = object.contains_key("show");
-        if numbered == named || (named && !object.contains_key("name")) {
-            return Err(Failure::usage("Supply n OR show and name for a scene."));
+        let show = object.contains_key("show");
+        let named = object.contains_key("name");
+        if numbered && show
+            || !numbered && !show && !named
+            || show && !named
+            || name == "scene_save" && !named
+        {
+            return Err(Failure::usage(
+                "Supply n, show and name, or a local scene name for a scene.",
+            ));
         }
-        if name == "scene_recall" && numbered && object.contains_key("name") {
+        if name == "scene_recall" && numbered && named {
             return Err(Failure::usage(
                 "Numbered scene recall takes n, without name.",
             ));
