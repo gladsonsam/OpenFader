@@ -168,7 +168,8 @@ impl QuestionState {
     fn restart_all(&mut self) {
         self.background = None;
         let ready_stage = !self.ready_done;
-        self.active = Some(Wave::new(self.all.clone(), ready_stage));
+        let all = self.all.clone();
+        self.active = Some(Wave::new(all, ready_stage));
     }
 
     fn is_ready_done(&self) -> bool {
@@ -844,7 +845,11 @@ impl SqDriver {
         Some(DiscoveredDevice {
             driver: "sq",
             addr,
-            model: identity.model,
+            model: if self.planned_known {
+                self.planned.name.to_string()
+            } else {
+                identity.model
+            },
             raw: identity.firmware,
         })
     }
