@@ -377,6 +377,9 @@ impl SoundcraftUiDriver {
         if target == "automix" {
             return self.write_automix_control(control, value, expected, snapshot);
         }
+        if target == "rta" {
+            return self.write_rta_control(control, value, expected, snapshot);
+        }
         let guard = self.link.read().unwrap();
         let live = guard
             .as_ref()

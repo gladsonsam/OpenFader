@@ -683,6 +683,9 @@ class SoundcraftUiProviderPolicy extends MixerProviderPolicy {
     };
   }
   @override
+  bool channelSpectrumTarget(Iterable<DestinationControlVm> controls) =>
+      controls.any((row) => row.surface == 'output_rta' && row.target == 'rta');
+  @override
   bool isDspField(String leaf) =>
       RegExp(r'^soundcraft-ui:(lpf_|deesser_)').hasMatch(leaf);
   @override

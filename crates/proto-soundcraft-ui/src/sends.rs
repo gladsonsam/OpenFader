@@ -261,9 +261,9 @@ pub fn presentations(facts: &ModelFacts) -> &'static [ParamPresentation] {
     static SMALL: OnceLock<&'static [ParamPresentation]> = OnceLock::new();
     static LARGE: OnceLock<&'static [ParamPresentation]> = OnceLock::new();
     if facts.postproc {
-        *LARGE.get_or_init(|| presentation_list(true))
+        LARGE.get_or_init(|| presentation_list(true))
     } else {
-        *SMALL.get_or_init(|| presentation_list(false))
+        SMALL.get_or_init(|| presentation_list(false))
     }
 }
 

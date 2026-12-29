@@ -11,6 +11,7 @@ pub mod meters;
 pub mod models;
 pub mod outputs;
 pub mod params;
+mod rta;
 pub mod sends;
 pub mod solo;
 pub mod stereo;
@@ -36,6 +37,7 @@ pub struct SoundcraftUiDriver {
     lifecycle: tokio::sync::Mutex<()>,
     updates: broadcast::Sender<ParamUpdate>,
     hold: Arc<AtomicBool>,
+    spectrum: std::sync::Mutex<Option<rta::Loan>>,
 }
 
 impl Default for SoundcraftUiDriver {
@@ -52,6 +54,7 @@ impl SoundcraftUiDriver {
             lifecycle: tokio::sync::Mutex::new(()),
             updates: broadcast::channel(8192).0,
             hold: Arc::new(AtomicBool::new(false)),
+            spectrum: std::sync::Mutex::new(None),
         }
     }
 

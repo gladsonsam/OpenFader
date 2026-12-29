@@ -14,6 +14,9 @@ use std::time::{Duration, Instant};
 
 /// One step of a level byte, on a scale where 0 is -80 dB and 1 is 0 dB.
 /// Byte 240 is 0 dB and 255 is about +5 dB.
+/// Measured step of the analyzer. Its lowest value is set to that of the
+/// level meters, which read the same signal within 2 dB.
+const RTA_STEP_DB: f32 = 0.375;
 const STEP: f64 = 0.004_167_508_166_392_142;
 const RANGE_DB: f64 = 80.0;
 /// Less gain reduction than this is none.
@@ -143,6 +146,8 @@ fn strip_levels(levels: &Levels, facts: &ModelFacts) -> MeterFrame {
 pub(crate) struct Meters {
     last: Mutex<Option<(Instant, Arc<Levels>)>>,
     vua: Mutex<Option<Arc<Vec<f32>>>>,
+    rta: Mutex<Option<(Instant, Arc<Vec<f32>>)>>,
+    rta_epoch: AtomicU64,
     listeners: tokio::sync::broadcast::Sender<MeterFrame>,
     /// Counts the connections.
     pub(crate) generation: u64,
@@ -154,6 +159,8 @@ impl Meters {
         Self {
             last: Mutex::new(None),
             vua: Mutex::new(None),
+            rta: Mutex::new(None),
+            rta_epoch: AtomicU64::new(1),
             listeners: tokio::sync::broadcast::channel(32).0,
             generation: GENERATION.fetch_add(1, Ordering::Relaxed),
         }
@@ -190,6 +197,38 @@ impl Meters {
     pub(crate) fn automix_gain(&self, index: usize) -> Option<f32> {
         let values = self.vua.lock().unwrap().clone()?;
         values.get(index).copied()
+    }
+
+    pub(crate) fn receive_rta(&self, payload: &str) -> bool {
+        let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(payload) else {
+            return false;
+        };
+        if bytes.len() != 122 {
+            return false;
+        }
+        let bins = bytes
+            .iter()
+            .map(|byte| f32::from(*byte) * RTA_STEP_DB - RANGE_DB as f32)
+            .collect();
+        *self.rta.lock().unwrap() = Some((Instant::now(), Arc::new(bins)));
+        true
+    }
+
+    pub(crate) fn clear_rta(&self) {
+        *self.rta.lock().unwrap() = None;
+        self.rta_epoch.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub(crate) fn rta(&self) -> Option<(Instant, Arc<Vec<f32>>, u64)> {
+        let last = self.rta.lock().unwrap();
+        let (at, bins) = last.clone()?;
+        (at.elapsed() <= STALE).then(|| {
+            (
+                at,
+                bins,
+                self.rta_epoch.load(Ordering::Relaxed),
+            )
+        })
     }
 
     fn fresh(&self) -> Option<(Instant, Arc<Levels>)> {

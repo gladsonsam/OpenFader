@@ -406,9 +406,18 @@ async fn reader_task(
                         }
                         continue;
                     }
+                    if let Some(payload) = line.strip_prefix("RTA^") {
+                        if !meters.receive_rta(payload) {
+                            stats.parse_errors.fetch_add(1, Ordering::Relaxed);
+                        }
+                        continue;
+                    }
                     let read_again = library.lock().unwrap().receive(line);
                     match wire::parse_line(line) {
                         Line::State { key, value } => {
+                            if key == "var.rta" {
+                                meters.clear_rta();
+                            }
                             let news = ready.load(Ordering::Acquire).then_some(&updates);
                             handle_state(&store, &state_changed, news, &stats, key, value);
                         }

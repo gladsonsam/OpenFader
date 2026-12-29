@@ -347,6 +347,7 @@ impl MixerDriver for SoundcraftUiDriver {
     fn destination_controls(&self) -> Vec<openfader_core::destinations::DestinationControl> {
         let mut controls = self.output_controls();
         controls.extend(self.automix_controls());
+        controls.extend(self.rta_controls());
         controls
     }
 
@@ -407,6 +408,18 @@ impl MixerDriver for SoundcraftUiDriver {
 
     async fn set_fx_param(&self, slot: u8, param: u8, value: f32) -> anyhow::Result<()> {
         self.set_effect_setting(slot, param, value)
+    }
+
+    fn poll_spectrum(&self) -> Vec<openfader_core::AudioSpectrum> {
+        self.spectrum_frames()
+    }
+
+    async fn set_spectrum_target(
+        &self,
+        owner: &str,
+        strip: Option<StripId>,
+    ) -> anyhow::Result<()> {
+        self.follow_spectrum(owner, strip)
     }
 
     fn metered_strips(&self, family: &StripFamily) -> usize {
