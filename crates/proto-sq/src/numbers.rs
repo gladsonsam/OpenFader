@@ -310,22 +310,20 @@ pub fn target_number(target: Target) -> Option<Number> {
 
 /// Number of a source-to-sink field on this family's base table.
 pub fn relation_for(family: ModelFamily, source: Source, sink: Sink, field: Field) -> Option<Number> {
-    if family == ModelFamily::Qu {
-        if let (Source::Input(_), Sink::Group(group), Field::Assign) = (source, sink, field) {
-            return relation(source, Sink::Mix(group), Field::Assign);
+    match (family, source, sink, field) {
+        (ModelFamily::Qu, Source::Input(_), Sink::Group(group), Field::Assign) => {
+            relation(source, Sink::Mix(group), Field::Assign)
         }
+        _ => relation(source, sink, field),
     }
-    relation(source, sink, field)
 }
 
 /// Number of one mute on this family's base table.
 pub fn mute_for(family: ModelFamily, which: Mute) -> Option<Number> {
-    if family == ModelFamily::Qu {
-        if let Mute::Group(group) = which {
-            return mute(Mute::Mix(group));
-        }
+    match (family, which) {
+        (ModelFamily::Qu, Mute::Group(group)) => mute(Mute::Mix(group)),
+        _ => mute(which),
     }
-    mute(which)
 }
 
 /// The number of one target on this family's base table.
