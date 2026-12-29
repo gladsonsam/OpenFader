@@ -12,11 +12,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// One step of a level byte, on a scale where 0 is -80 dB and 1 is 0 dB.
-/// Byte 240 is 0 dB and 255 is about +5 dB.
 /// Measured step of the analyzer. Its lowest value is set to that of the
 /// level meters, which read the same signal within 2 dB.
 const RTA_STEP_DB: f32 = 0.375;
+/// One step of a level byte, on a scale where 0 is -80 dB and 1 is 0 dB.
+/// Byte 240 is 0 dB and 255 is about +5 dB.
 const STEP: f64 = 0.004_167_508_166_392_142;
 const RANGE_DB: f64 = 80.0;
 /// Less gain reduction than this is none.
