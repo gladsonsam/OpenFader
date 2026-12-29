@@ -1050,6 +1050,7 @@ async fn execute_inner(
         };
         history::record(
             history,
+            id,
             tool,
             &target,
             field,
@@ -1468,7 +1469,7 @@ async fn execute_inner(
         } else {
             None
         };
-        history::record(history, action, &target, &field, history_before, after, epoch);
+        history::record(history, id, action, &target, &field, history_before, after, epoch);
     }
     let mut result = json!({"frames":frames,"hardware_verified":false,
         "note":"Engine command completed. Accepted echoes and retained state are not independent hardware verification."});

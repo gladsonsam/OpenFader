@@ -20,6 +20,8 @@ struct Entry {
     before: Option<Value>,
     after: Option<Value>,
     epoch: u64,
+    /// Changes of one request count as one step.
+    call: String,
     undoable: bool,
     reason: Option<String>,
 }
@@ -89,10 +91,24 @@ impl History {
         let inner = self.inner.lock().unwrap();
         inner.iter().rev().cloned().collect()
     }
+
+    fn mark_undone(&self, call: &str, target: &str, field: &str) {
+        let mut inner = self.inner.lock().unwrap();
+        for entry in inner.iter_mut().filter(|entry| {
+            entry.call == call
+                && entry.target.as_deref() == Some(target)
+                && entry.field.as_deref() == Some(field)
+        }) {
+            entry.undoable = false;
+            entry.reason = Some("undone".to_owned());
+        }
+    }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn record(
     history: &History,
+    call: &str,
     tool: &str,
     target: &str,
     field: &str,
@@ -106,6 +122,8 @@ pub(super) fn record(
         }
     }
     let (undoable, reason) = match (&before, &after) {
+        // A second undo goes further back instead of repeating the change.
+        (Some(_), Some(_)) if tool == "undo" => (false, Some("undo".to_owned())),
         (Some(_), Some(_)) => (true, None),
         (None, Some(_)) => (false, Some("before value unknown".to_owned())),
         (Some(_), None) => (false, Some("after value unknown".to_owned())),
@@ -119,6 +137,7 @@ pub(super) fn record(
         before,
         after,
         epoch,
+        call: call.to_owned(),
         undoable,
         reason,
     });
@@ -139,6 +158,7 @@ pub(super) fn record_not_undoable(
         before: None,
         after: None,
         epoch,
+        call: String::new(),
         undoable: false,
         reason: Some(reason.to_owned()),
     });
@@ -291,12 +311,23 @@ pub(super) async fn apply_undo(
         .filter(|entry| entry.undoable && entry.before.is_some() && entry.after.is_some())
         .collect();
     anyhow::ensure!(!available.is_empty(), "Nothing to undo.");
+    let mut calls: Vec<&str> = Vec::new();
+    for entry in &available {
+        if !calls.contains(&entry.call.as_str()) {
+            calls.push(&entry.call);
+        }
+    }
     anyhow::ensure!(
-        available.len() >= steps as usize,
-        "Only {} undoable changes are recorded.",
-        available.len()
+        calls.len() >= steps as usize,
+        "Only {} undoable steps are recorded.",
+        calls.len()
     );
-    let selected: Vec<Entry> = available.into_iter().take(steps as usize).collect();
+    calls.truncate(steps as usize);
+    let selected: Vec<Entry> = available
+        .iter()
+        .filter(|entry| calls.contains(&entry.call.as_str()))
+        .cloned()
+        .collect();
     let mut simulated: HashMap<String, Option<Value>> = HashMap::new();
     for entry in &selected {
         let target = entry
@@ -370,8 +401,10 @@ pub(super) async fn apply_undo(
             "Mixer session changed during operation; inspect state"
         );
         let after = current_value_in(&frames, initial, target, field);
+        history.mark_undone(&entry.call, target, field);
         record(
             history,
+            id,
             "undo",
             target,
             field,

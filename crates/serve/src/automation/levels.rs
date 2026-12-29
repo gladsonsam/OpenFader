@@ -105,6 +105,7 @@ pub(super) async fn apply_fader(
     };
     history::record(
         history,
+        id,
         "fader",
         &strip.key,
         "fader",
@@ -327,6 +328,7 @@ pub(super) async fn apply_send(
         }
         history::record(
             history,
+            id,
             "send",
             &strip.key,
             field,
