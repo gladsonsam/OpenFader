@@ -273,14 +273,14 @@ async fn confirm_plan(host: &Host, name: &str, args: &Value) -> host::Result<Opt
                 return Ok(Some(ConfirmPlan {
                     description: format!("Save scene {scene_name} in show {show}."),
                     present: Value::Null,
-                    new: Value::clone(args),
+                    new: args.clone(),
                 }));
             }
             if let Some(number) = args["n"].as_u64() {
                 return Ok(Some(ConfirmPlan {
                     description: format!("Save scene {number} as {scene_name}."),
                     present: Value::Null,
-                    new: Value::clone(args),
+                    new: args.clone(),
                 }));
             }
             let mut number = None;
@@ -342,7 +342,7 @@ async fn confirm_plan(host: &Host, name: &str, args: &Value) -> host::Result<Opt
             return Ok(Some(ConfirmPlan {
                 description,
                 present: Value::Null,
-                new: Value::clone(args),
+                new: args.clone(),
             }));
         }
         "engine_command" => {
@@ -398,7 +398,7 @@ async fn confirm_plan(host: &Host, name: &str, args: &Value) -> host::Result<Opt
                 return Ok(Some(ConfirmPlan {
                     description: format!("Run recorder action {action}."),
                     present,
-                    new: json!({"action": action, "args": args.get("args").cloned().unwrap_or(Value::clone(args))}),
+                    new: json!({"action": action, "args": args.get("args").cloned().unwrap_or(args.clone())}),
                 }));
             }
         }

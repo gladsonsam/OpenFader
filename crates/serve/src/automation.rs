@@ -774,7 +774,7 @@ fn resolve_scene_by_name(
         })
         .collect();
     if exact.len() == 1 {
-        return Ok(Value::clone(exact[0]));
+        return Ok(exact[0].clone());
     }
     if exact.len() > 1 {
         anyhow::bail!(
@@ -791,7 +791,7 @@ fn resolve_scene_by_name(
         })
         .collect();
     if partial.len() == 1 && !exact_only {
-        return Ok(Value::clone(partial[0]));
+        return Ok(partial[0].clone());
     }
     if !partial.is_empty() {
         if exact_only {
@@ -810,10 +810,10 @@ fn resolve_scene_by_name(
 
 fn resolve_scene_args(action: &str, frames: &[Value], args: &Value) -> anyhow::Result<Value> {
     if args.get("n").is_some() || args.get("show").is_some() {
-        return Ok(Value::clone(args));
+        return Ok(args.clone());
     }
     let Some(name) = args.get("name").and_then(Value::as_str) else {
-        return Ok(Value::clone(args));
+        return Ok(args.clone());
     };
     let scene = resolve_scene_by_name(frames, name, action == "scene_save")?;
     let number = scene["number"]
@@ -825,7 +825,7 @@ fn resolve_scene_args(action: &str, frames: &[Value], args: &Value) -> anyhow::R
     } else {
         let mut out = json!({"n": number, "name": existing});
         if let Some(fade) = args.get("fade_ms") {
-            out["fade_ms"] = Value::clone(fade);
+            out["fade_ms"] = fade.clone();
         }
         Ok(out)
     }
@@ -1078,14 +1078,14 @@ async fn execute_inner(
             .flatten()
             .map(|scene| {
                 let mut row = serde_json::Map::new();
-                row.insert("number".into(), Value::clone(&scene["number"]));
-                row.insert("name".into(), Value::clone(&scene["name"]));
+                row.insert("number".into(), scene["number"].clone());
+                row.insert("name".into(), scene["name"].clone());
                 if let Some(note) = scene.get("note").filter(|note| !note.is_null()) {
-                    row.insert("note".into(), Value::clone(note));
+                    row.insert("note".into(), note.clone());
                 } else if let Some(saved_at) = scene.get("saved_at").filter(|value| !value.is_null()) {
-                    row.insert("note".into(), Value::clone(saved_at));
+                    row.insert("note".into(), saved_at.clone());
                 }
-                row.insert("current".into(), Value::clone(&scene["current"]));
+                row.insert("current".into(), scene["current"].clone());
                 Value::Object(row)
             })
             .collect();
