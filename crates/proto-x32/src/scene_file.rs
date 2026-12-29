@@ -779,12 +779,12 @@ impl<'a> SceneFile<'a> {
         let arguments = &columns[1..];
         let Layout {
             key,
-            columns,
+            columns: field_layouts,
             reason,
         } = layout(path, arguments.len());
         let line = self.line_count;
         let mut used = vec![false; arguments.len()];
-        for column in columns {
+        for column in field_layouts {
             let token = &row[arguments[column.index].clone()];
             used[column.index] = true;
             let value = column
