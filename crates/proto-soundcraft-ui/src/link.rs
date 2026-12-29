@@ -16,6 +16,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::{broadcast, mpsc, watch};
 use tokio::task::JoinHandle;
@@ -28,6 +29,8 @@ type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
 /// Listen port of the Ui control page.
 pub const PORT: u16 = 80;
 const WS_TIMEOUT: Duration = Duration::from_secs(4);
+/// Most bytes read of the answer that holds the session.
+const HANDSHAKE_LIMIT: u64 = 4096;
 const STATE_QUIET: Duration = Duration::from_millis(200);
 const STATE_LIMIT: Duration = Duration::from_secs(8);
 /// The mixer sends levels all the time, so this much silence means trouble.
@@ -558,6 +561,28 @@ async fn connect_url(url: &str) -> Result<Ws, WsError> {
     Ok(ws)
 }
 
+/// Older handshakes give out a session first, `<session>:<n>:<n>:websocket`.
+/// It can be used once.
+async fn fetch_session(authority: &str) -> anyhow::Result<String> {
+    let mut stream = TcpStream::connect(authority).await?;
+    let request = format!("GET /socket.io/1/ HTTP/1.0\r\nHost: {authority}\r\n\r\n");
+    stream.write_all(request.as_bytes()).await?;
+    let mut reply = String::new();
+    stream
+        .take(HANDSHAKE_LIMIT)
+        .read_to_string(&mut reply)
+        .await?;
+    reply
+        .lines()
+        .filter(|line| line.contains("websocket"))
+        .find_map(|line| line.trim().split_once(':'))
+        .map(|(session, _)| session.to_string())
+        .filter(|session| {
+            (1..=64).contains(&session.len()) && session.bytes().all(|b| b.is_ascii_alphanumeric())
+        })
+        .ok_or_else(|| anyhow!("soundcraft-ui: no session in the answer"))
+}
+
 async fn open_ws_authority(authority: &str) -> anyhow::Result<Ws> {
     let first = format!("ws://{authority}/");
     let result = tokio::time::timeout(WS_TIMEOUT, connect_url(&first))
@@ -566,8 +591,15 @@ async fn open_ws_authority(authority: &str) -> anyhow::Result<Ws> {
     match result {
         Ok(ws) => Ok(ws),
         Err(WsError::Http(_)) => {
-            let second = format!("ws://{authority}/socket.io/1/websocket");
-            let result = tokio::time::timeout(WS_TIMEOUT, connect_url(&second))
+            let session = tokio::time::timeout(WS_TIMEOUT, fetch_session(authority)).await;
+            if let Ok(Ok(session)) = session {
+                let second = format!("ws://{authority}/socket.io/1/websocket/{session}");
+                if let Ok(Ok(ws)) = tokio::time::timeout(WS_TIMEOUT, connect_url(&second)).await {
+                    return Ok(ws);
+                }
+            }
+            let last = format!("ws://{authority}/socket.io/1/websocket");
+            let result = tokio::time::timeout(WS_TIMEOUT, connect_url(&last))
                 .await
                 .map_err(|_| anyhow!("soundcraft-ui: connection to {authority} timed out"))?;
             result.map_err(|error| anyhow!("soundcraft-ui: WebSocket connection failed: {error}"))
