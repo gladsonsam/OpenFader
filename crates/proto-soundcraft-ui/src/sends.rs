@@ -1,11 +1,12 @@
 //! Sends to the aux buses and the effects.
-use crate::models::{ALL_MODELS, LARGE, SIX_AUXES};
+use crate::models::{ModelFacts, ALL_MODELS, LARGE, SIX_AUXES, SMALL};
 use crate::params::{row, Codec, Row, PAN};
 use crate::stereo::Reach;
 use crate::strips::Family;
 use crate::wire::Value;
 use crate::{law, SoundcraftUiDriver};
 use anyhow::{bail, ensure};
+use std::sync::OnceLock;
 use openfader_core::params::{ParamChoice, ParamPresentation};
 use openfader_core::{strip_key, ParamValue};
 
@@ -36,6 +37,8 @@ const LEVEL: Codec = Codec::Funcs {
     },
 };
 
+const PRE_EQ: f32 = 1.0;
+const POST_FADER_PRE_EQ: f32 = 2.0;
 const PRE: f32 = 3.0;
 const POST: f32 = 4.0;
 const TAP: Codec = Codec::Funcs {
@@ -50,8 +53,39 @@ const TAP: Codec = Codec::Funcs {
     },
 };
 
+fn tap_pair_decode(post: &Value, postproc: &Value) -> anyhow::Result<ParamValue> {
+    let post = matches!(Codec::Switch.decode(post)?, ParamValue::Bool(true));
+    let postproc = matches!(Codec::Switch.decode(postproc)?, ParamValue::Bool(true));
+    let tap = match (post, postproc) {
+        (false, false) => PRE_EQ,
+        (false, true) => PRE,
+        (true, true) => POST,
+        (true, false) => POST_FADER_PRE_EQ,
+    };
+    Ok(ParamValue::Float(tap))
+}
+
+fn tap_pair_encode(value: &ParamValue) -> anyhow::Result<(Value, Value)> {
+    let ParamValue::Float(tap) = value else {
+        bail!("soundcraft-ui: a send tap is a number");
+    };
+    let (post, postproc) = match *tap {
+        PRE_EQ => (0.0, 0.0),
+        PRE => (0.0, 1.0),
+        POST => (1.0, 1.0),
+        POST_FADER_PRE_EQ => (1.0, 0.0),
+        _ => bail!("soundcraft-ui: {tap} is not a send tap"),
+    };
+    Ok((Value::Number(post), Value::Number(postproc)))
+}
+
+const TAP_PAIR: Codec = Codec::Pair {
+    decode: tap_pair_decode,
+    encode: tap_pair_encode,
+};
+
 macro_rules! sends {
-    ($to:literal, $from:expr, $taps:expr, $($send:literal $index:literal $models:expr;)*) => {
+    ($to:literal, $from:expr, $taps:expr, $pair:literal, $($send:literal $index:literal $models:expr;)*) => {
         &[$(
             row(concat!("send", $send, "_level"), concat!($to, $index, ".value"), LEVEL, $from)
                 .models($models),
@@ -63,8 +97,12 @@ macro_rules! sends {
             )
             .models($models),
             row(concat!("send", $send, "_tap"), concat!($to, $index, ".post"), TAP, $from)
-                .models($models & $taps)
+                .models($models & $taps & if $pair { SMALL } else { ALL_MODELS })
                 .range(PRE, POST),
+            row(concat!("send", $send, "_tap"), concat!($to, $index, ".post"), TAP_PAIR, $from)
+                .models($models & $taps & if $pair { LARGE } else { 0 })
+                .second("postproc")
+                .range(PRE_EQ, POST),
         )*]
     };
 }
@@ -89,10 +127,10 @@ macro_rules! auxes {
     };
 }
 
-pub static AUX: &[Row] = auxes!(sends!("aux.", TO_AUX, ALL_MODELS,));
+pub static AUX: &[Row] = auxes!(sends!("aux.", TO_AUX, ALL_MODELS, true,));
 pub static AUX_PAN: &[Row] = auxes!(pans!());
 // The small models do not report where a send to an effect is taken.
-pub static EFFECTS: &[Row] = sends! { "fx.", TO_EFFECTS, LARGE,
+pub static EFFECTS: &[Row] = sends! { "fx.", TO_EFFECTS, LARGE, false,
     11 0 ALL_MODELS; 12 1 ALL_MODELS; 13 2 ALL_MODELS; 14 3 ALL_MODELS;
 };
 
@@ -104,6 +142,25 @@ const TAPS: &[ParamChoice] = &[
     ParamChoice {
         value: POST,
         label: "Post fader",
+    },
+];
+
+const TAPS_UTIL: &[ParamChoice] = &[
+    ParamChoice {
+        value: PRE_EQ,
+        label: "Pre EQ",
+    },
+    ParamChoice {
+        value: PRE,
+        label: "Pre fader",
+    },
+    ParamChoice {
+        value: POST,
+        label: "Post fader",
+    },
+    ParamChoice {
+        value: POST_FADER_PRE_EQ,
+        label: "Post fader pre EQ",
     },
 ];
 
@@ -121,10 +178,6 @@ const SLOPES: &[ParamChoice] = &[
         label: "36 dB/oct",
     },
 ];
-
-const fn tap(id: &'static str) -> ParamPresentation {
-    choices(id, TAPS)
-}
 
 const fn choices(id: &'static str, choices: &'static [ParamChoice]) -> ParamPresentation {
     ParamPresentation {
@@ -149,26 +202,54 @@ const fn ratio(id: &'static str) -> ParamPresentation {
     }
 }
 
-pub static PRESENTATIONS: &[ParamPresentation] = &[
-    ratio("comp_ratio"),
-    ratio(crate::eq::DEESSER_RATIO),
-    tap("send1_tap"),
-    tap("send2_tap"),
-    tap("send3_tap"),
-    tap("send4_tap"),
-    tap("send5_tap"),
-    tap("send6_tap"),
-    tap("send7_tap"),
-    tap("send8_tap"),
-    tap("send9_tap"),
-    tap("send10_tap"),
-    tap("send11_tap"),
-    tap("send12_tap"),
-    tap("send13_tap"),
-    tap("send14_tap"),
-    choices("hpf_slope", SLOPES),
-    choices(crate::eq::LPF_SLOPE, SLOPES),
-];
+fn presentation_list(taps_util: bool) -> &'static [ParamPresentation] {
+    let mut rows = vec![
+        ratio("comp_ratio"),
+        ratio(crate::eq::DEESSER_RATIO),
+    ];
+    for n in 1..=10 {
+        let id = match n {
+            1 => "send1_tap",
+            2 => "send2_tap",
+            3 => "send3_tap",
+            4 => "send4_tap",
+            5 => "send5_tap",
+            6 => "send6_tap",
+            7 => "send7_tap",
+            8 => "send8_tap",
+            9 => "send9_tap",
+            _ => "send10_tap",
+        };
+        let taps = if taps_util { TAPS_UTIL } else { TAPS };
+        rows.push(choices(id, taps));
+    }
+    rows.extend((11..=14).map(|n| {
+        let id = match n {
+            11 => "send11_tap",
+            12 => "send12_tap",
+            13 => "send13_tap",
+            _ => "send14_tap",
+        };
+        choices(id, TAPS)
+    }));
+    rows.push(choices("hpf_slope", SLOPES));
+    rows.push(choices(crate::eq::LPF_SLOPE, SLOPES));
+    leak_presentations(rows)
+}
+
+fn leak_presentations(rows: Vec<ParamPresentation>) -> &'static [ParamPresentation] {
+    Box::leak(rows.into_boxed_slice())
+}
+
+pub fn presentations(facts: &ModelFacts) -> &'static [ParamPresentation] {
+    static SMALL: OnceLock<&'static [ParamPresentation]> = OnceLock::new();
+    static LARGE: OnceLock<&'static [ParamPresentation]> = OnceLock::new();
+    if facts.postproc {
+        *LARGE.get_or_init(|| presentation_list(true))
+    } else {
+        *SMALL.get_or_init(|| presentation_list(false))
+    }
+}
 
 pub struct Destination {
     pub key: String,

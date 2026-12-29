@@ -16,6 +16,8 @@ pub(crate) type State = HashMap<String, Value>;
 
 pub type DecodeFn = fn(&Value) -> anyhow::Result<ParamValue>;
 pub type EncodeFn = fn(&ParamValue) -> anyhow::Result<Value>;
+pub type PairDecodeFn = fn(&Value, &Value) -> anyhow::Result<ParamValue>;
+pub type PairEncodeFn = fn(&ParamValue) -> anyhow::Result<(Value, Value)>;
 
 #[derive(Clone, Copy, Debug)]
 pub enum Codec {
@@ -47,6 +49,8 @@ pub enum Codec {
     Text,
     /// Arbitrary wire conversion pair.
     Funcs { decode: DecodeFn, encode: EncodeFn },
+    /// One value held across two wire keys.
+    Pair { decode: PairDecodeFn, encode: PairEncodeFn },
 }
 
 impl Codec {
@@ -120,6 +124,7 @@ impl Codec {
                 Value::Number(_) => anyhow::bail!("soundcraft-ui: expected text"),
             },
             Codec::Funcs { decode, .. } => decode(value),
+            Codec::Pair { .. } => anyhow::bail!("soundcraft-ui: this value needs two keys"),
         }
     }
 
@@ -208,6 +213,24 @@ impl Codec {
                 Ok(Value::Text(text.clone()))
             }
             Codec::Funcs { encode, .. } => encode(value),
+            Codec::Pair { .. } => anyhow::bail!("soundcraft-ui: this value needs two keys"),
+        }
+    }
+
+    pub fn decode_pair(&self, first: &Value, second: Option<&Value>) -> anyhow::Result<ParamValue> {
+        match self {
+            Codec::Pair { decode, .. } => {
+                let second = second.ok_or_else(|| anyhow::anyhow!("soundcraft-ui: the second key is not reported"))?;
+                decode(first, second)
+            }
+            _ => self.decode(first),
+        }
+    }
+
+    pub fn encode_pair(&self, value: &ParamValue) -> anyhow::Result<(Value, Value)> {
+        match self {
+            Codec::Pair { encode, .. } => encode(value),
+            _ => anyhow::bail!("soundcraft-ui: this value uses one key"),
         }
     }
 
@@ -301,6 +324,8 @@ pub struct Row {
     /// Key suffix after the strip root, such as `mix` or `mute`.
     pub suffix: &'static str,
     pub codec: Codec,
+    /// A second wire key that together with the first is one value.
+    pub second: Option<&'static str>,
     pub families: &'static [Family],
     /// Bit mask of models from [`crate::models`].
     pub models: u8,
@@ -326,6 +351,7 @@ pub const fn row(
         id,
         suffix,
         codec,
+        second: None,
         families,
         models: models::ALL_MODELS,
         companion: None,
@@ -337,6 +363,11 @@ pub const fn row(
 }
 
 impl Row {
+    pub const fn second(mut self, suffix: &'static str) -> Self {
+        self.second = Some(suffix);
+        self
+    }
+
     pub const fn models(mut self, models: u8) -> Self {
         self.models = models;
         self
@@ -470,9 +501,13 @@ pub fn read(
         let value = state.get(&key);
         value.ok_or_else(|| anyhow::anyhow!("soundcraft-ui: {key} not reported"))
     };
+    let other = match row.second {
+        Some(suffix) => Some(raw(suffix)?),
+        None => None,
+    };
     let value = row
         .codec
-        .decode(raw(row.suffix)?)
+        .decode_pair(raw(row.suffix)?, other)
         .map_err(|error| error.context(format!("soundcraft-ui: {}", row.suffix)))?;
     match (row.companion, value) {
         (Some((other, wanted)), ParamValue::Bool(on)) => {
@@ -529,7 +564,11 @@ pub fn updates_for_key(
     // One key can stand for more than one parameter.
     let mut updates = Vec::new();
     let concerned = |row: &&Row| {
-        let suffixes = [Some(row.suffix), row.companion.map(|(other, _)| other)];
+        let suffixes = [
+            Some(row.suffix),
+            row.companion.map(|(other, _)| other),
+            row.second,
+        ];
         let moved = row.at_socket && facts.patched;
         row.applies(family, facts) && !moved && suffixes.contains(&Some(suffix))
     };
@@ -706,8 +745,14 @@ pub fn applicable_strips(id: &str, facts: &ModelFacts, state: Option<&State>) ->
         let family = strips::resolve(strip, facts).map(|(family, _)| family);
         let row = family.and_then(|family| row_for(id, family, facts));
         row.is_some_and(|row| {
+            let reported = state.is_none_or(|state| {
+                row.second.is_none_or(|suffix| {
+                    strips::key(strip, suffix, facts)
+                        .is_some_and(|key| state.contains_key(&key))
+                })
+            });
             let state = state.filter(|_| row.at_socket);
-            state.is_none_or(|state| crate::input::has_socket(id, strip, facts, state))
+            reported && state.is_none_or(|state| crate::input::has_socket(id, strip, facts, state))
         })
     };
     (0..strips::strip_count(facts) as u16).filter(has).collect()

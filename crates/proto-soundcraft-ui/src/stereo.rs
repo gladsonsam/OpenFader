@@ -130,7 +130,7 @@ fn link_writes(
     }
     if linked && family == Family::Bus {
         for (kind, fields) in [
-            ("aux", ["value", "mute", "post"].as_slice()),
+            ("aux", ["value", "mute", "post", "postproc"].as_slice()),
             ("mtx", ["value", "mute"].as_slice()),
         ] {
             let (from, to) = (format!(".{kind}.{bus}."), format!(".{kind}.{}.", bus + 1));

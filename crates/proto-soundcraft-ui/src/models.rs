@@ -52,6 +52,8 @@ pub struct ModelFacts {
     pub fx_processors: u8,
     pub hpf_slopes: bool,
     pub lpf: bool,
+    /// Aux sends report a separate pre/post processing key.
+    pub postproc: bool,
     pub multitrack: bool,
     pub master_dim: bool,
     /// Any input can play any socket. The preamp belongs to the socket then.
@@ -80,6 +82,7 @@ static UI12_FACTS: ModelFacts = ModelFacts {
     fx_processors: 4,
     hpf_slopes: false,
     lpf: false,
+    postproc: false,
     multitrack: false,
     master_dim: false,
     patched: false,
@@ -105,6 +108,7 @@ static UI16_FACTS: ModelFacts = ModelFacts {
     fx_processors: 4,
     hpf_slopes: false,
     lpf: false,
+    postproc: false,
     multitrack: false,
     master_dim: false,
     patched: false,
@@ -130,6 +134,7 @@ static UI24_FACTS: ModelFacts = ModelFacts {
     fx_processors: 4,
     hpf_slopes: true,
     lpf: true,
+    postproc: true,
     multitrack: true,
     master_dim: true,
     patched: true,

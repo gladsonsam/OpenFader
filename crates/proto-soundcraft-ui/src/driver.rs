@@ -64,7 +64,7 @@ impl MixerDriver for SoundcraftUiDriver {
     }
 
     fn param_presentations(&self) -> &'static [openfader_core::params::ParamPresentation] {
-        crate::sends::PRESENTATIONS
+        crate::sends::presentations(self.model_facts())
     }
 
     fn mute_group_count(&self) -> u8 {
@@ -143,18 +143,33 @@ impl MixerDriver for SoundcraftUiDriver {
                 let current = state.get(&key);
                 let current = current
                     .ok_or_else(|| anyhow!("soundcraft-ui: {key} not reported by the mixer"))?;
-                let raw = row
-                    .codec
-                    .encode_over(&value, current)
-                    .map_err(|error| error.context(format!("soundcraft-ui: {param}")))?;
-                let companion = row.companion.filter(|_| on).and_then(|(suffix, wanted)| {
-                    let key = strips::key(strip, suffix, live.facts)?;
-                    let wanted = Value::Number(if wanted { 1.0 } else { 0.0 });
-                    (state.get(&key) != Some(&wanted)).then_some((key, wanted, false))
-                });
-                let tells_more = key != own || row.is_shared();
-                writes.push((key, raw, tells_more));
-                writes.extend(companion);
+                let tells_more = key != own || row.is_shared() || row.second.is_some();
+                if let Some(second) = row.second {
+                    let second_key =
+                        params::wire_key(row, second, strip, live.facts, &state)?;
+                    if !state.contains_key(&second_key) {
+                        bail!("soundcraft-ui: {second_key} not reported by the mixer");
+                    }
+                    let (raw, other) = row
+                        .codec
+                        .encode_pair(&value)
+                        .map_err(|error| error.context(format!("soundcraft-ui: {param}")))?;
+                    writes.push((key, raw, tells_more));
+                    writes.push((second_key, other, false));
+                } else {
+                    let raw = row
+                        .codec
+                        .encode_over(&value, current)
+                        .map_err(|error| error.context(format!("soundcraft-ui: {param}")))?;
+                    let companion =
+                        row.companion.filter(|_| on).and_then(|(suffix, wanted)| {
+                            let key = strips::key(strip, suffix, live.facts)?;
+                            let wanted = Value::Number(if wanted { 1.0 } else { 0.0 });
+                            (state.get(&key) != Some(&wanted)).then_some((key, wanted, false))
+                        });
+                    writes.push((key, raw, tells_more));
+                    writes.extend(companion);
+                }
             }
             writes
         };
