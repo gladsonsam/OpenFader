@@ -43,6 +43,7 @@ const SILENT: &str = "The mixer did not answer the extra connection.";
 const CLOSED: &str = "The mixer closed the extra connection.";
 const UNEXPECTED: &str = "The mixer gave an unexpected answer on the extra connection.";
 const MEASURED: &str = "The mixer model or firmware is not the measured one.";
+const OTHER_MODEL: &str = "Scene names, links and effects were only measured on another model.";
 const NOT_READY: &str = "The mixer's extra connection is not ready.";
 
 const HEARTBEAT: [u8; 4] = [0x7F, 0x25, 0x00, 0x00];
@@ -119,22 +120,28 @@ impl Drop for Pad {
 
 impl Pad {
     pub(crate) fn start(host: &str, port: u16, facts: &'static ModelFacts) -> Self {
-        let inner = Arc::new(Mutex::new(Inner::default()));
+        let measurements = facts.pad_firmware.is_some();
+        let inner = Arc::new(Mutex::new(Inner {
+            reason: (!measurements).then_some(OTHER_MODEL),
+            ..Default::default()
+        }));
         let (commands, receiver) = mpsc::unbounded_channel();
         let (stop, stop_rx) = watch::channel(false);
-        let task = tokio::spawn(run_pad(
-            inner.clone(),
-            host.to_string(),
-            port,
-            facts,
-            receiver,
-            stop_rx,
-        ));
+        let task = measurements.then(|| {
+            tokio::spawn(run_pad(
+                inner.clone(),
+                host.to_string(),
+                port,
+                facts,
+                receiver,
+                stop_rx,
+            ))
+        });
         Self {
             inner,
             commands,
             stop,
-            task: Mutex::new(Some(task)),
+            task: Mutex::new(task),
         }
     }
 
@@ -382,17 +389,24 @@ fn parse_scenes(payload: &[u8]) -> Option<Vec<SceneSlot>> {
     Some(out)
 }
 
-fn valid_version(payload: &[u8], facts: &ModelFacts) -> bool {
-    if payload.len() != VERSION_LEN || payload[0] != facts.box_id {
-        return false;
+fn check_version(payload: &[u8], facts: &ModelFacts) -> Result<(), &'static str> {
+    if payload.len() != VERSION_LEN {
+        return Err(UNEXPECTED);
+    }
+    if payload[0] != facts.box_id {
+        return Err(MEASURED);
     }
     let minor = payload[2];
     let major = payload[3];
     if major == 0 || major > 9 || minor > 99 {
-        return false;
+        return Err(MEASURED);
     }
     let firmware = format!("{major}.{minor}");
-    facts.pad_firmware == Some(firmware.as_str())
+    if facts.pad_firmware == Some(firmware.as_str()) {
+        Ok(())
+    } else {
+        Err(MEASURED)
+    }
 }
 
 async fn read_frame<R: AsyncReadExt + Unpin>(reader: &mut R) -> std::io::Result<Frame> {
@@ -520,8 +534,8 @@ async fn session(
         };
         match frame {
             Frame::General { kind: 0x01, payload } => {
-                if !valid_version(&payload, facts) {
-                    return MEASURED;
+                if let Err(reason) = check_version(&payload, facts) {
+                    return reason;
                 }
                 version_ok = true;
             }
@@ -596,7 +610,7 @@ async fn session(
                         if !apply_dump(&mut state, payload) { break UNEXPECTED; }
                     }
                     0x01 => {
-                        if !valid_version(&payload, facts) { break MEASURED; }
+                        if let Err(reason) = check_version(&payload, facts) { break reason; }
                     }
                     0x16 => {
                         let Some(list) = parse_scenes(&payload) else { break UNEXPECTED; };
@@ -681,6 +695,9 @@ async fn run_pad(
             let mut state = inner.lock().unwrap();
             state.ready = false;
             state.reason = Some(reason);
+        }
+        if reason == MEASURED {
+            break;
         }
         let wait = if reached_ready {
             backoff = BACKOFF_MIN;
