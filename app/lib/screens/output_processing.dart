@@ -327,7 +327,8 @@ class _OutputProcessingPageState extends State<OutputProcessingPage> {
             expand: true,
             builder: (context) {
               final actions = [
-                if (own) ...outputProcessorActions(context, store, surface),
+                if (own && surface != 'output_feedback')
+                  ...outputProcessorActions(context, store, surface),
                 if (surface == 'output_geq' &&
                     outputGeqBands(processor).isNotEmpty)
                   ConsoleMoreAction(
