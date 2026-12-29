@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/console_controls.dart';
 import '../ui/console.dart';
+import 'console_recorder.dart';
 
 /// Browse only the controls and values reported by the connected provider.
 class ConsoleControlsPage extends StatefulWidget {
@@ -71,7 +72,8 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
     if (item.kind == ConsoleControlKind.action) {
       return item.choices.isEmpty ? 'Action unavailable' : null;
     }
-    if (!item.valueKnown || item.value == null) return 'Wait until the mixer has been read';
+    if (!item.valueKnown || item.value == null)
+      return 'Wait until the mixer has been read';
     if ((item.kind == ConsoleControlKind.boolean && item.value is! bool) ||
         (item.kind == ConsoleControlKind.text && item.value is! String) ||
         ((item.kind == ConsoleControlKind.integer ||
@@ -344,19 +346,6 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
     },
   );
 
-  Widget _actionKey(BuildContext anchor, ConsoleControlItem item) {
-    final reason = _reason(item);
-    return ConsoleKey(
-      label: item.label,
-      trailing: Icon(
-        item.choices.length > 1 ? Icons.arrow_drop_down : Icons.play_arrow,
-        size: AppDesign.iconSize,
-      ),
-      unavailableReason: reason,
-      onPressed: reason != null ? null : () => _edit(anchor, item),
-    );
-  }
-
   Widget _listGroup(
     String title,
     List<ConsoleControlItem> items, {
@@ -377,30 +366,48 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
     ),
   );
 
-  Widget _transportGroup(List<ConsoleControlItem> items, {Widget? end}) =>
-      SliverPadding(
-        padding: AppDesign.panelPadding.copyWith(bottom: 0),
-        sliver: ConsoleGroupSliver(
-          title: 'Transport',
-          end: end,
+  /// One panel for each recorder. Pages of the whole mixer join the only one.
+  List<Widget> _recorders(List<ConsoleControlItem> items, Widget refresh) {
+    final pages = [
+      for (final item in items)
+        if (item.kind == ConsoleControlKind.branch) item,
+    ];
+    final names = {
+      for (final item in items)
+        if (item.kind != ConsoleControlKind.branch) item.group,
+    };
+    return [
+      for (final (index, name) in names.indexed)
+        SliverPadding(
+          padding: AppDesign.panelPadding.copyWith(bottom: 0),
           sliver: SliverToBoxAdapter(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                spacing: AppDesign.spaceSm,
-                children: [
-                  for (final item in items)
-                    Builder(
-                      key: ValueKey(item.path),
-                      builder: (anchor) => _actionKey(anchor, item),
-                    ),
-                ],
-              ),
+            child: ConsoleRecorderPanel(
+              title: name.isEmpty ? widget.store.breadcrumbs.last.label : name,
+              items: [
+                for (final item in items)
+                  if (item.kind != ConsoleControlKind.branch &&
+                      item.group == name)
+                    item,
+                if (names.length == 1) ...pages,
+              ],
+              value: _value,
+              reason: _reason,
+              onAction: _send,
+              detail: _item,
+              end: index == 0 ? refresh : null,
             ),
           ),
         ),
-      );
+      if (names.length != 1 && pages.isNotEmpty)
+        _listGroup('Recordings', pages, end: names.isEmpty ? refresh : null),
+    ];
+  }
+
+  Future<void> _send(ConsoleControlItem item, Object? value) async {
+    if (_reason(item) != null || _sent(item)) return;
+    final result = await widget.store.write(item, value);
+    if (mounted && result != null) showConsoleFeedback(context, result);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -491,53 +498,11 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
                       )
                     : LayoutBuilder(
                         builder: (context, box) {
-                          final pages = [
-                            for (final item in items)
-                              if (item.kind == ConsoleControlKind.branch) item,
-                          ];
-                          final actions = [
-                            for (final item in items)
-                              if (item.kind == ConsoleControlKind.action) item,
-                          ];
-                          final leading = <ConsoleControlItem>[];
-                          final trailing = <ConsoleControlItem>[];
-                          var beforeActions = true;
-                          for (final item in items) {
-                            if (item.kind == ConsoleControlKind.action) {
-                              beforeActions = false;
-                            } else if (item.kind != ConsoleControlKind.branch) {
-                              (beforeActions ? leading : trailing).add(item);
-                            }
-                          }
                           final slivers = switch (store.layout) {
-                            ConsoleControlLayout.recorder => [
-                              if (leading.isNotEmpty)
-                                _listGroup('Status', leading, end: refresh),
-                              if (actions.isNotEmpty)
-                                _transportGroup(
-                                  actions,
-                                  end: leading.isEmpty ? refresh : null,
-                                ),
-                              if (trailing.isNotEmpty)
-                                _listGroup(
-                                  'Values',
-                                  trailing,
-                                  end: leading.isEmpty && actions.isEmpty
-                                      ? refresh
-                                      : null,
-                                ),
-                              if (pages.isNotEmpty)
-                                _group(
-                                  'Pages',
-                                  pages,
-                                  box.maxWidth,
-                                  end: leading.isEmpty &&
-                                          actions.isEmpty &&
-                                          trailing.isEmpty
-                                      ? refresh
-                                      : null,
-                                ),
-                            ],
+                            ConsoleControlLayout.recorder => _recorders(
+                              items,
+                              refresh,
+                            ),
                             ConsoleControlLayout.list => [
                               _listGroup('Entries', items, end: refresh),
                             ],

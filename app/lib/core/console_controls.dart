@@ -37,6 +37,8 @@ class ConsoleControlItem {
     this.max,
     this.step,
     this.choices = const [],
+    this.role,
+    this.group = '',
   });
 
   final String path;
@@ -54,6 +56,12 @@ class ConsoleControlItem {
   final num? max;
   final num? step;
   final List<ConsoleControlChoice> choices;
+
+  /// The part of a recorder this is, such as `state` or `transport`.
+  final String? role;
+
+  /// Which of several recorders on one page this belongs to.
+  final String group;
 }
 
 class ConsoleControlCrumb {

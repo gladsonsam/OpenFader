@@ -51,7 +51,7 @@ impl X32Driver {
                     1,
                     Item {
                         path: "/recorder".into(),
-                        label: "Recorder".into(),
+                        label: "SD card recorder".into(),
                         kind: Kind::Branch,
                         ..Default::default()
                     },

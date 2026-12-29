@@ -6,7 +6,7 @@ use openfader_core::{
     console_controls::{
         ConsoleControl, ConsoleControlChoice, ConsoleControlKind as Kind, ConsoleControlLayout,
         ConsoleControlNode, ConsoleControlResult, ConsoleControlStatus as Status,
-        ConsoleControlWrite,
+        ConsoleControlWrite, RecorderRole,
     },
     native_library::Check,
 };
@@ -610,91 +610,130 @@ impl WingDriver {
             "key": key,
             "values": status.playmodes_each.iter().map(|value| value.clone().unwrap_or_default()).collect::<Vec<_>>(),
         });
-        let error = match status.error.clone() {
-            Ok(text) if text.trim().is_empty() => Ok("None".to_string()),
-            Ok(text) => Ok(text),
-            Err(error) => Err(error),
+        let running = match state_text.as_deref() {
+            Some("PLAY") => "play",
+            Some("PPAUSE") => "pause",
+            Some("REC") => "record",
+            _ => "stop",
         };
-        vec![
-            shown_choice(
-                &format!("/recorder/{key}-state"),
-                &format!("{label} state"),
-                status.state.clone(),
-                &[
-                    ("Stopped", "STOP"),
-                    ("Paused", "PPAUSE"),
-                    ("Playing", "PLAY"),
-                    ("Recording", "REC"),
-                ],
+        let part = |role, item| ConsoleControl {
+            role: Some(role),
+            ..item
+        };
+        let items = vec![
+            part(
+                RecorderRole::State,
+                shown_choice(
+                    &format!("/recorder/{key}-state"),
+                    "Recorder state",
+                    status.state.clone(),
+                    &[
+                        ("Stopped", "STOP"),
+                        ("Paused", "PPAUSE"),
+                        ("Playing", "PLAY"),
+                        ("Recording", "REC"),
+                    ],
+                ),
             ),
-            shown_text(
-                &format!("/recorder/{key}-time"),
-                &format!("{label} time"),
-                status.time.clone().map(clock),
+            part(
+                RecorderRole::Position,
+                shown_text(
+                    &format!("/recorder/{key}-time"),
+                    "Position",
+                    status.time.clone().map(clock),
+                ),
             ),
-            shown_text(
-                &format!("/recorder/{key}-space"),
-                &format!("{label} space left"),
-                status.free.clone().map(clock),
+            part(
+                RecorderRole::Remaining,
+                shown_text(
+                    &format!("/recorder/{key}-space"),
+                    "Time left",
+                    status.free.clone().map(clock),
+                ),
             ),
-            shown_number(
-                &format!("/recorder/{key}-sessions"),
-                &format!("{label} sessions"),
-                status.sessions.clone(),
+            part(
+                RecorderRole::Transport,
+                ConsoleControl {
+                    value: Some(json!(running)),
+                    ..Self::card_action(
+                        format!("/recorder/{key}-transport"),
+                        "Transport",
+                        transport,
+                        transport_guard,
+                        transport_reason,
+                    )
+                },
+            ),
+            part(
+                RecorderRole::Record,
+                ConsoleControl {
+                    value: Some(json!(running == "record")),
+                    ..Self::card_action(
+                        format!("/recorder/{key}-record"),
+                        "Start recording",
+                        vec![choice("Record", "record")],
+                        record_guard,
+                        record_reason,
+                    )
+                },
+            ),
+            part(
+                RecorderRole::Marker,
+                Self::card_action(
+                    format!("/recorder/{key}-marker"),
+                    "Add marker",
+                    vec![choice("Add marker", "marker")],
+                    marker_guard,
+                    marker_reason,
+                ),
+            ),
+            part(
+                RecorderRole::Problem,
+                shown_text(
+                    &format!("/recorder/{key}-error"),
+                    "Problem",
+                    status.error.clone().map(|text| text.trim().to_owned()),
+                ),
             ),
             shown_choice(
                 &format!("/recorder/{key}-card-state"),
-                &format!("{label} card state"),
+                "SD card",
                 status.sdstate.clone(),
                 &[
-                    ("None", "NONE"),
+                    ("No card", "NONE"),
                     ("Ready", "READY"),
                     ("Protected", "PROTECT"),
                     ("Erasing", "ERASE"),
                     ("Error", "ERROR"),
                 ],
             ),
-            shown_text(
-                &format!("/recorder/{key}-error"),
-                &format!("{label} error"),
-                error,
-            ),
-            Self::card_action(
-                format!("/recorder/{key}-transport"),
-                &format!("{label} transport"),
-                transport,
-                transport_guard,
-                transport_reason,
-            ),
-            Self::card_action(
-                format!("/recorder/{key}-record"),
-                &format!("{label} record"),
-                vec![choice("Record", "record")],
-                record_guard,
-                record_reason,
-            ),
-            Self::card_action(
-                format!("/recorder/{key}-marker"),
-                &format!("{label} add marker"),
-                vec![choice("Add marker", "marker")],
-                marker_guard,
-                marker_reason,
+            shown_number(
+                &format!("/recorder/{key}-sessions"),
+                "Sessions",
+                status.sessions.clone(),
             ),
             Self::setting_control(
                 format!("/recorder/{key}-tracks"),
-                &format!("{label} tracks"),
+                "Tracks",
                 status.tracks.clone(),
-                &[("32 tracks", "32"), ("16 tracks", "16"), ("8 tracks", "8")],
+                &[("32", "32"), ("16", "16"), ("8", "8")],
                 tracks_guard,
             ),
             Self::setting_control(
                 format!("/recorder/{key}-playmode"),
-                &format!("{label} play mode"),
+                "Play mode",
                 status.playmode.clone(),
                 &[("Play", "PLAY"), ("A to B", "A->B"), ("Loop", "LOOP")],
                 playmode_guard,
             ),
-        ]
+        ];
+        items
+            .into_iter()
+            .map(|item| ConsoleControl {
+                group: label.into(),
+                ..item
+            })
+            .collect()
     }
 
     async fn read_sessions_for_slot(
@@ -964,7 +1003,7 @@ impl WingDriver {
                     },
                 ];
                 branches.extend(items);
-                ("Recorder", ConsoleControlLayout::Recorder, branches)
+                ("SD card recorder", ConsoleControlLayout::Recorder, branches)
             }
             "/recorder/sessions" => (
                 "Sessions",

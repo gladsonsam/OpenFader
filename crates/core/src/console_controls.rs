@@ -57,6 +57,26 @@ pub struct ConsoleControl {
     pub revision: Value,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<Value>,
+    /// What this is on a recorder page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<RecorderRole>,
+    /// Which of several recorders on one page this belongs to.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub group: String,
+}
+
+/// The parts of a recorder. The value of `Transport` is the choice that runs
+/// now, and that of `Record` is true while it records.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RecorderRole {
+    State,
+    Position,
+    Remaining,
+    Transport,
+    Record,
+    Marker,
+    Problem,
 }
 
 impl Default for ConsoleControl {
@@ -75,12 +95,14 @@ impl Default for ConsoleControl {
             choices: Vec::new(),
             revision: Value::Null,
             model: None,
+            role: None,
+            group: String::new(),
         }
     }
 }
 
 /// How a client may lay out a console-control node. Plain nodes are grouped
-/// by control kind; recorder nodes keep their transport in one row, and list
+/// by control kind; recorder nodes name their parts by role, and list
 /// nodes show one full-width row per entry.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]

@@ -106,17 +106,15 @@ class ShellConsoleControlsStore extends ShellStoreAdapter
       final node = response['node'];
       if (node is Map && node['path'] == _path && node['items'] is List) {
         _label = node['label'] as String? ?? _label;
-        _reason =
-            switch (response['error'] ?? node['unavailable_reason']) {
-              final String reason => plainMessage(reason),
-              _ => null,
-            };
-        _layout =
-            switch (node['layout']) {
-              'recorder' => ConsoleControlLayout.recorder,
-              'list' => ConsoleControlLayout.list,
-              _ => ConsoleControlLayout.standard,
-            };
+        _reason = switch (response['error'] ?? node['unavailable_reason']) {
+          final String reason => plainMessage(reason),
+          _ => null,
+        };
+        _layout = switch (node['layout']) {
+          'recorder' => ConsoleControlLayout.recorder,
+          'list' => ConsoleControlLayout.list,
+          _ => ConsoleControlLayout.standard,
+        };
         _items = (node['items'] as List)
             .whereType<Map>()
             .map((row) => _item(row))
@@ -132,15 +130,14 @@ class ShellConsoleControlsStore extends ShellStoreAdapter
       if (result == null) continue;
       final status = result['status'];
       final write = _writes.remove(id)!;
-      _receipt =
-          switch (status) {
-            'verified' => 'The mixer confirmed the change.',
-            'accepted' || 'uncertain' => '$notConfirmed Refresh to check it.',
-            _ => switch (result['message']) {
-              final String reason => plainMessage(reason),
-              _ => 'The mixer did not accept that change.',
-            },
-          };
+      _receipt = switch (status) {
+        'verified' => 'The mixer confirmed the change.',
+        'accepted' || 'uncertain' => '$notConfirmed Refresh to check it.',
+        _ => switch (result['message']) {
+          final String reason => plainMessage(reason),
+          _ => 'The mixer did not accept that change.',
+        },
+      };
       final control = result['control'];
       if (status == 'verified' && control is Map) {
         final updated = _item(control);
@@ -184,6 +181,8 @@ class ShellConsoleControlsStore extends ShellStoreAdapter
       min: raw['min'] as num?,
       max: raw['max'] as num?,
       step: raw['step'] as num?,
+      role: raw['role'] as String?,
+      group: raw['group'] as String? ?? '',
       choices: choices is List
           ? [
               for (final choice in choices.whereType<Map>())
@@ -271,15 +270,7 @@ class ShellConsoleControlsStore extends ShellStoreAdapter
     }
     final id = 'console-$_prefix-${++_serial}';
     final pending = _writes[id] = _Write();
-    send(
-      Cmds.consoleControlSet(
-        id,
-        epoch,
-        captured.path,
-        value,
-        revision,
-      ),
-    );
+    send(Cmds.consoleControlSet(id, epoch, captured.path, value, revision));
     try {
       return await pending.done.future.timeout(const Duration(seconds: 30));
     } on TimeoutException {
@@ -294,9 +285,7 @@ class ShellConsoleControlsStore extends ShellStoreAdapter
   @override
   void dispose() {
     for (final write in _writes.values) {
-      write.finish(
-        'This was closed. Check the mixer before you try again.',
-      );
+      write.finish('This was closed. Check the mixer before you try again.');
     }
     _writes.clear();
     _clock.stop();

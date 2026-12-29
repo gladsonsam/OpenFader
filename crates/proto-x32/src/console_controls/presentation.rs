@@ -124,7 +124,7 @@ pub(super) fn descriptor(
         step,
         choices,
         revision,
-        model: None,
+        ..Default::default()
     }
 }
 

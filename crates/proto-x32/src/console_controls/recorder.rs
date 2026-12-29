@@ -14,7 +14,7 @@ use openfader_core::{
     console_controls::{
         ConsoleControl, ConsoleControlChoice, ConsoleControlKind, ConsoleControlLayout,
         ConsoleControlNode, ConsoleControlResult, ConsoleControlStatus as Status,
-        ConsoleControlWrite,
+        ConsoleControlWrite, RecorderRole,
     },
     native_library::Check,
 };
@@ -98,11 +98,9 @@ async fn ensure_card(session: &Arc<OscSession>) -> anyhow::Result<()> {
 }
 
 fn clock(ms: i32) -> String {
-    let total = ms.max(0);
-    let (millis, seconds) = (total % 1000, total / 1000);
-    let (hours, minutes, seconds) = (seconds / 3600, (seconds / 60) % 60, seconds % 60);
-    if hours > 0 { format!("{hours}:{minutes:02}:{seconds:02}.{millis:03}") }
-    else { format!("{minutes}:{seconds:02}.{millis:03}") }
+    let total = ms.max(0) / 1000;
+    let (hours, minutes, seconds) = (total / 3600, (total / 60) % 60, total % 60);
+    if hours > 0 { format!("{hours}:{minutes:02}:{seconds:02}") } else { format!("{minutes}:{seconds:02}") }
 }
 
 fn choice(label: &str, value: &str) -> ConsoleControlChoice {
@@ -129,6 +127,22 @@ fn shown_value(value: Field<Value>) -> (Option<Value>, Option<String>) {
 fn shown_text(path: &str, label: &str, value: Field<String>) -> ConsoleControl {
     let (value, reason) = shown_value(value.map(Value::from));
     ConsoleControl { path: path.into(), label: label.into(), kind: ConsoleControlKind::Text, value, unavailable_reason: reason, ..Default::default() }
+}
+
+fn with_role(role: RecorderRole, item: ConsoleControl) -> ConsoleControl {
+    ConsoleControl { role: Some(role), ..item }
+}
+
+/// One line for a card: its size and time, or why it cannot be used.
+fn card_line(state: &Field<i32>, info: &Field<String>) -> Field<String> {
+    let (state, info) = (state.clone()?, info.clone()?);
+    let info = info.trim();
+    Ok(match state {
+        1 if !info.is_empty() => info.to_owned(),
+        0 => "No card".into(),
+        2 | 3 if !info.is_empty() => format!("{}, {info}", CARD_STATES[state as usize]),
+        _ => CARD_STATES[state as usize].into(),
+    })
 }
 
 fn shown_number(path: &str, label: &str, value: Field<i32>, range: std::ops::RangeInclusive<i32>, unit: &str) -> ConsoleControl {
@@ -253,10 +267,6 @@ fn main_items(main: &Main, generation: u64, epoch: u64) -> Vec<ConsoleControl> {
         else if markers.is_some_and(|count| count >= MAX_ITEMS) { Some("Marker list is full.".to_string()) } else { None };
     let marker_guard = with_fields(revision("recorder.marker", generation, epoch), json!({"state": main.state, "markers": markers}));
 
-    let error = match main.error.clone() {
-        Ok(message) if message.trim().is_empty() => Ok("None".to_string()),
-        other => other,
-    };
     let sessions_branch = ConsoleControl {
         path: "/recorder/sessions".into(), label: "Sessions".into(), kind: ConsoleControlKind::Branch,
         unavailable_reason: main.sessions.as_ref().err().map(|error| format!("Sessions unavailable: {error}")),
@@ -267,19 +277,20 @@ fn main_items(main: &Main, generation: u64, epoch: u64) -> Vec<ConsoleControl> {
         unavailable_reason: main.markers.as_ref().err().map(|error| format!("Markers unavailable: {error}")),
         ..Default::default()
     };
+    let running = match main.state { 1 => "pause", 2 => "play", 3 => "record", _ => "stop" };
+    let transport = ConsoleControl { value: Some(json!(running)), ..action("/recorder/transport", "Transport", transport, transport_guard, transport_reason) };
+    let record = ConsoleControl { value: Some(json!(main.state == 3)), ..action("/recorder/record", "Start recording", vec![choice("Start recording", "record")], record_guard, record_reason) };
     vec![
-        shown_choice("/recorder/state", "Recorder state", Ok(main.state), &STATES),
-        shown_text("/recorder/position", "Position", main.elapsed.clone().map(clock)),
-        shown_text("/recorder/remaining", "Time left", main.remaining.clone().map(clock)),
-        action("/recorder.transport", "Transport", transport, transport_guard, transport_reason),
-        action("/recorder.record", "Start recording", vec![choice("Start recording", "record")], record_guard, record_reason),
-        action("/recorder.marker", "Add marker", vec![choice("Add marker", "marker")], marker_guard, marker_reason),
-        shown_number("/recorder/tracks", "Tracks", main.tracks.clone(), 0..=32, "tracks"),
-        shown_choice("/recorder/card1_state", "SD card 1 state", main.sd1_state.clone(), &CARD_STATES),
-        shown_text("/recorder/card1_info", "SD card 1", main.sd1_info.clone()),
-        shown_choice("/recorder/card2_state", "SD card 2 state", main.sd2_state.clone(), &CARD_STATES),
-        shown_text("/recorder/card2_info", "SD card 2", main.sd2_info.clone()),
-        shown_text("/recorder/error", "Error", error),
+        with_role(RecorderRole::State, shown_choice("/recorder/state", "Recorder state", Ok(main.state), &STATES)),
+        with_role(RecorderRole::Position, shown_text("/recorder/position", "Position", main.elapsed.clone().map(clock))),
+        with_role(RecorderRole::Remaining, shown_text("/recorder/remaining", "Time left", main.remaining.clone().map(clock))),
+        with_role(RecorderRole::Transport, transport),
+        with_role(RecorderRole::Record, record),
+        with_role(RecorderRole::Marker, action("/recorder/marker", "Add marker", vec![choice("Add marker", "marker")], marker_guard, marker_reason)),
+        with_role(RecorderRole::Problem, shown_text("/recorder/error", "Problem", main.error.clone().map(|text| text.trim().to_owned()))),
+        shown_text("/recorder/card1", "SD card 1", card_line(&main.sd1_state, &main.sd1_info)),
+        shown_text("/recorder/card2", "SD card 2", card_line(&main.sd2_state, &main.sd2_info)),
+        shown_number("/recorder/tracks", "Tracks", main.tracks.clone(), 0..=32, ""),
         sessions_branch,
         markers_branch,
     ]
@@ -343,7 +354,7 @@ pub(super) async fn node(driver: &X32Driver, session: &Arc<OscSession>, path: &s
     ensure_card(session).await?;
     let epoch = driver.console_epoch.load(Ordering::Acquire);
     let (label, layout, items) = match path {
-        "/recorder" => ("Recorder", ConsoleControlLayout::Recorder, main_items(&read_main(session).await?, generation, epoch)),
+        "/recorder" => ("SD card recorder", ConsoleControlLayout::Recorder, main_items(&read_main(session).await?, generation, epoch)),
         "/recorder/sessions" => ("Sessions", ConsoleControlLayout::List, session_items(&read_sessions(session).await?, generation, epoch)),
         "/recorder/markers" => {
             let (state, max, rows) = read_markers(session).await?;
@@ -381,17 +392,17 @@ fn parse_index(path: &str, prefix: &str) -> anyhow::Result<i32> {
 
 fn parse_action(request: &ConsoleControlWrite) -> anyhow::Result<Action> {
     match request.path.as_str() {
-        "/recorder.transport" => match request.value.as_str() {
+        "/recorder/transport" => match request.value.as_str() {
             Some("stop") => Ok(Action::Transport(0)),
             Some("pause") => Ok(Action::Transport(1)),
             Some("play") => Ok(Action::Transport(2)),
             _ => anyhow::bail!("Invalid recorder transport action"),
         },
-        "/recorder.record" => {
+        "/recorder/record" => {
             ensure!(request.value.as_str() == Some("record"), "Invalid recorder record action");
             Ok(Action::Record)
         }
-        "/recorder.marker" => {
+        "/recorder/marker" => {
             ensure!(request.value.as_str() == Some("marker"), "Invalid recorder marker action");
             Ok(Action::Marker)
         }

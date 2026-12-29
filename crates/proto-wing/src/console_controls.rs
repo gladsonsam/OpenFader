@@ -214,7 +214,7 @@ impl WingDriver {
                 0,
                 ConsoleControl {
                     path: "/recorder".into(),
-                    label: "Recorder".into(),
+                    label: "SD card recorder".into(),
                     kind: CK::Branch,
                     ..Default::default()
                 },
