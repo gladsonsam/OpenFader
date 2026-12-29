@@ -315,6 +315,32 @@ impl MixerDriver for StudioLiveDriver {
     fn dynamics_meter_channels(&self) -> Option<Vec<u16>> {
         Some(self.dynamics_channels())
     }
+
+    fn destination_controls(&self) -> Vec<openfader_core::destinations::DestinationControl> {
+        self.output_controls()
+    }
+
+    async fn set_destination_control_guarded(
+        &self,
+        target: &str,
+        control: &str,
+        value: f32,
+        expected: f32,
+        snapshot: &[openfader_core::destinations::DestinationControl],
+    ) -> anyhow::Result<Option<openfader_core::destinations::DestinationControl>> {
+        self.write_output_control(target, control, value, expected, Some(snapshot))?;
+        Ok(None)
+    }
+
+    async fn set_destination_control(
+        &self,
+        target: &str,
+        control: &str,
+        value: f32,
+        expected: f32,
+    ) -> anyhow::Result<()> {
+        self.write_output_control(target, control, value, expected, None)
+    }
 }
 
 impl StudioLiveDriver {
