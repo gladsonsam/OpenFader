@@ -108,6 +108,7 @@ mixin _AppStoreFx on _AppStoreContext {
 
   @override
   bool fxTypeEditable(FxSlot slot) =>
+      !engine.fxFixedTypes &&
       fxSlotEditable(slot) &&
       !_fxEdits.values.any((e) => e.before.algorithm.slot == slot.slot) &&
       _completeFxSlot(slot);

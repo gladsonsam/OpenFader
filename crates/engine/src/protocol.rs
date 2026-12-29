@@ -1430,6 +1430,9 @@ pub struct FxCaps {
     /// The driver exposes independent effect on/off and bypass state controls.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub state_controls: bool,
+    /// The mixer keeps each slot's effect type fixed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fixed_types: bool,
 }
 
 /// Independent mute sources for a member strip. DCA entries are master

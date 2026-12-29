@@ -1481,6 +1481,10 @@ pub trait DynDriver: Send + Sync {
     fn fx_slot_count(&self) -> usize {
         0
     }
+    /// Whether the mixer keeps each slot's effect type fixed.
+    fn fx_fixed_types(&self) -> bool {
+        false
+    }
     /// Keys of the strips that always bring back the sound of this effect.
     fn fx_return_strips(&self, _slot: u8) -> Vec<String> {
         Vec::new()

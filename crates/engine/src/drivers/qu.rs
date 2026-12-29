@@ -180,6 +180,9 @@ impl_dyn_driver!(openfader_proto_qu::QuDriver {
     fn fx_slot_count(&self) -> usize {
         openfader_proto_qu::QuDriver::fx_slot_count(self)
     }
+    fn fx_fixed_types(&self) -> bool {
+        true
+    }
     fn fx_return_strips(&self, slot: u8) -> Vec<String> {
         if openfader_proto_qu::QuDriver::fx_available(self) {
             vec![openfader_core::strip_key("fxret", u16::from(slot))]

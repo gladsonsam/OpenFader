@@ -449,9 +449,13 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
   }
 
   @override
+  bool get typeFixed => engine.fxFixedTypes;
+
+  @override
   List<String> get typeOptions =>
       !_globalAccessAllowed ||
           engine.clientPolicy?.allowRecall == false ||
+          engine.fxFixedTypes ||
           (_cur?.guarded == true && !app.fxTypeEditable(_cur!))
       ? const []
       : [
@@ -465,7 +469,9 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
 
   @override
   bool get typeShown {
-    if (!_globalAccessAllowed || engine.clientPolicy?.allowRecall == false) {
+    if (!_globalAccessAllowed ||
+        engine.clientPolicy?.allowRecall == false ||
+        engine.fxFixedTypes) {
       return false;
     }
     final slot = (engine.driver, engine.linkIp, _cur?.target);
@@ -941,6 +947,7 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
   @override
   Future<String?> setType(String type, String? guard) async {
     final c = _cur;
+    if (engine.fxFixedTypes) return 'Effect types are fixed on this mixer.';
     if (c == null ||
         guard != typeGuard ||
         !_globalAccessAllowed ||

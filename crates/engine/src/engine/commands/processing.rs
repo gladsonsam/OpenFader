@@ -240,6 +240,10 @@ impl Engine {
         match cmd {
             Cmd::FxSetTypeGuarded(edit) => {
                 let result = async {
+                    anyhow::ensure!(
+                        !self.active_drv().fx_fixed_types(),
+                        "Effect types are fixed on this mixer."
+                    );
                     anyhow::ensure!(edit.guard.slot == Some(edit.slot), "FX slot changed.");
                     let check = self.fx_edit_check(
                         writer, &edit.request_id, edit.slot, &edit.guard.driver, edit.guard.epoch, false,
@@ -263,6 +267,10 @@ impl Engine {
                 anyhow::ensure!(
                     !drv.guarded_fx_parameters(),
                     "FX replacement requires a current slot guard."
+                );
+                anyhow::ensure!(
+                    !drv.fx_fixed_types(),
+                    "Effect types are fixed on this mixer."
                 );
                 let fx_type = fx_type.trim().to_string();
                 if drv.fx_flavor() == FxFlavor::Design {

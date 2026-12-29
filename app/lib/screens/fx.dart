@@ -148,6 +148,9 @@ abstract class FxStore extends ChangeNotifier implements FxPresetStore {
   /// Whether the open slot has a choice of effects, also while it cannot be
   /// used for a moment.
   bool get typeShown;
+
+  /// Whether the mixer keeps effect types fixed.
+  bool get typeFixed => false;
   String typeLabel(String type);
   List<FxKnobVm> get knobs;
   List<String> get banks;
@@ -1292,7 +1295,7 @@ class _NativeFxDetail extends StatelessWidget {
     return _FxSurface(
       frame: frame,
       height: height,
-      name: chooses
+      name: chooses && !store.typeFixed
           ? Builder(
               builder: (anchor) => ConsoleTitleChoice(
                 label: 'Effect type',
@@ -1447,6 +1450,7 @@ class _SlotDetail extends StatelessWidget {
   }
 
   Future<void> _chooseType(BuildContext context) async {
+    if (store.typeFixed) return;
     final epoch = store.controlAccessEpoch;
     final session = store.controlSession;
     final options = List<String>.of(store.typeOptions);
@@ -1550,7 +1554,7 @@ class _SlotDetail extends StatelessWidget {
     return _FxSurface(
       frame: frame,
       height: height,
-      name: store.typeShown
+      name: store.typeShown && !store.typeFixed
           ? Builder(
               builder: (anchor) => ConsoleTitleChoice(
                 label: 'Effect type',

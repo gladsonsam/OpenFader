@@ -1039,6 +1039,7 @@ class EngineState {
   Map<String, dynamic> routingCaps = {};
   List<Map<String, dynamic>> fxTypes = [];
   bool fxStateControls = false;
+  bool fxFixedTypes = false;
   String? clearSoloScope;
   String linkIp = '';
   String model = '';
@@ -1499,6 +1500,7 @@ class EngineState {
     routingCaps = {};
     fxTypes = [];
     fxStateControls = false;
+    fxFixedTypes = false;
     clearSoloScope = null;
     _clearMeterSamples();
     outputMeterTargets = const [];
@@ -2014,6 +2016,8 @@ class EngineState {
         fxSlotCount = slots is num ? slots.toInt() : 0;
         fxStateControls =
             e['fx'] is Map && (e['fx'] as Map)['state_controls'] == true;
+        fxFixedTypes =
+            e['fx'] is Map && (e['fx'] as Map)['fixed_types'] == true;
         fxTypes = [
           for (final type in types is List ? types : const [])
             if (type is Map<String, dynamic>) type,

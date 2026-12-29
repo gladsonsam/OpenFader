@@ -62,6 +62,7 @@ impl Engine {
             slots: drv.fx_slot_count(),
             types,
             state_controls: drv.fx_flavor() == FxFlavor::Design,
+            fixed_types: drv.fx_fixed_types(),
         }
     }
 
