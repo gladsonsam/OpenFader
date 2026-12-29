@@ -175,7 +175,7 @@ Future<void> _openPart(
 
 /// The frame of a processor of a channel, with its presets in the menu.
 class _ProcessorFrame extends StatelessWidget {
-  final Widget graph;
+  final Widget? graph;
   final String title;
   final bool on;
 

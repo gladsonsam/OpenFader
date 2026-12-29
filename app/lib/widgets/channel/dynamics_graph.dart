@@ -75,9 +75,9 @@ class DynCurvePainter extends CustomPainter {
             ..color = color
             ..strokeWidth = 1.5);
     }
-    // NaN denotes unavailable; a measured silent level parks at the floor.
-    if (levelDb == null || !levelDb!.isNaN) {
-      final lv = (levelDb ?? lo).clamp(lo, hi);
+    // NaN denotes unavailable. A measured silent level parks at the floor.
+    final lv = (levelDb ?? lo).clamp(lo, hi);
+    if (dyn.hasCurve && !lv.isNaN && dynOut(dyn, lv).isFinite) {
       final dot = Offset(px(lv), py(dynOut(dyn, lv).clamp(lo, hi)));
       canvas.drawCircle(dot, 6, Paint()..color = color);
       canvas.drawCircle(

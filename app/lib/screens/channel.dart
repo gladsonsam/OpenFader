@@ -154,6 +154,8 @@ abstract class ChannelStore extends ChangeNotifier
   bool get hasDynamicsMeters => false;
   /// Whether the mixer measures its gates too.
   bool get hasGateMeters => true;
+  /// Whether the mixer measures this channel at all.
+  bool get hasLevelMeter => true;
   String? get dynamicsMetersUnavailableReason => null;
   ValueListenable<ChannelDynamicsMetersVm?> get dynamicsMeters =>
       const AlwaysStoppedAnimation<ChannelDynamicsMetersVm?>(null);
@@ -1284,7 +1286,9 @@ class _NavPreview extends StatelessWidget {
             final db = store.hasDynamicsMeters
                 ? (kind == DynKind.gate ? meters?.gateIn : meters?.compIn) ??
                       double.nan
-                : store.levelDb.value;
+                : store.hasLevelMeter
+                ? store.levelDb.value
+                : double.nan;
             return IgnorePointer(
               child: U4DynGraph(
                 dyn: dyn,

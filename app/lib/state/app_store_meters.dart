@@ -79,7 +79,8 @@ mixin _AppStoreMeters on _AppStoreContext {
 
   @override
   bool outputIsMetered(String target) =>
-      engine.outputMeterTargets.contains(target);
+      engine.outputMeterTargets.contains(target) ||
+      engine.strips.any((s) => s.key == target && engine.hasMeter(s.ch));
 
   final _automixGain = MeterNote<double?>(null);
   final _stripAutomixGains = <int, MeterNote<double?>>{};
@@ -792,6 +793,8 @@ mixin _AppStoreMeters on _AppStoreContext {
   bool get hasDynamicsMeters => engine.dynamicsMetersSupported;
   @override
   bool get hasGateMeters => mixerProviderPolicy(engine.driver).gateMeters;
+  @override
+  bool get hasLevelMeter => engine.hasMeter(_channel);
 
   @override
   String? get dynamicsMetersUnavailableReason {

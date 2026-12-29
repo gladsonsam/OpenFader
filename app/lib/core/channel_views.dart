@@ -936,6 +936,9 @@ class ChannelDynVm {
     this.auto,
   });
 
+  /// False where the mixer has no setting that a curve could start from.
+  bool get hasCurve => thr.isFinite;
+
   /// Low end of the graph: the lowest threshold the mixer offers.
   double get lo => switch (ranges['thr']) {
         [final low, ...] when low < 0 => low,
@@ -1024,6 +1027,11 @@ double dynOut(ChannelDynVm p, double x) =>
 /// other responses use the existing 81-sample curve.
 List<(double, double)> dynCurve(ChannelDynVm p) {
   final lo = p.lo, hi = p.hi;
+  if (!p.hasCurve) return const [];
+  // How far it closes is not known: only the open part.
+  if (p.kind == DynKind.gate && !p.range.isFinite) {
+    return [(p.thr, p.thr), (hi, hi)];
+  }
   if (p.kind == DynKind.gate && p.responseCurve == 'duck_attenuation') {
     return [
       (lo, lo),

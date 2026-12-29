@@ -1107,6 +1107,10 @@ mixin _AppStoreChannel on _AppStoreContext {
 
   ChannelDynVm _dyn(DynKind kind) {
     final p = kind == DynKind.gate ? 'gate' : 'comp';
+    // The curve needs these. Without the setting there is none to draw.
+    double needed(String prop, double before) =>
+        paramNum('${p}_$prop') ??
+        (_leafApplies('${p}_$prop') ? before : double.nan);
     return ChannelDynVm(
       kind: kind,
       responseCurve: (paramMetadata('${p}_knee')?['curve'] ??
@@ -1127,8 +1131,8 @@ mixin _AppStoreChannel on _AppStoreContext {
           prop: ?_editableRange('${p}_$prop'),
       },
       on: paramBool('${p}_on') ?? false,
-      thr: paramNum('${p}_thr') ?? (kind == DynKind.gate ? -50 : -20),
-      range: paramNum('${p}_range') ?? 40,
+      thr: needed('thr', kind == DynKind.gate ? -50 : -20),
+      range: needed('range', 40),
       att: paramNum('${p}_att') ?? (kind == DynKind.gate ? 0.5 : 10),
       hold: paramNum('${p}_hold') ?? 50,
       rel: paramNum('${p}_rel') ?? (kind == DynKind.gate ? 150 : 120),

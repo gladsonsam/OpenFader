@@ -214,6 +214,8 @@ class _DynTab extends StatelessWidget {
           return controlNow(now ?? k);
         });
 
+    final metered = (kind == DynKind.comp || store.hasGateMeters) &&
+        (store.hasDynamicsMeters || store.hasLevelMeter);
     final hasMore = _AdvancedDynamics(store: store, kind: kind, onFocus: onFocus)
         .controls(context)
         .isNotEmpty;
@@ -253,7 +255,7 @@ class _DynTab extends StatelessWidget {
                     ratioLimit: limit is num ? limit : null,
                     releaseControls: releaseControls,
                     measured: store.hasDynamicsMeters,
-                    metered: !gate || store.hasGateMeters,
+                    metered: metered,
                     level: store.hasDynamicsMeters
                         ? (gate ? meters?.gateIn : meters?.compIn)
                         : store.levelDb.value,
@@ -308,7 +310,7 @@ class _DynTab extends StatelessWidget {
                           ])),
           ],
           note: store.dynamicsMetersUnavailableReason,
-          graph: plot,
+          graph: d.hasCurve || metered ? plot : null,
           panels: [
             if (controlKnobs.isNotEmpty || kneeChoices)
               ConsoleSections(children: [Padding(
@@ -794,7 +796,7 @@ class _DynamicsGeometry {
     return Offset(x, point.dy);
   }
 
-  List<String> handles(ChannelDynVm d) => !hasPlot ? const [] : [
+  List<String> handles(ChannelDynVm d) => !hasPlot || !d.hasCurve ? const [] : [
         if (d.kind == DynKind.gate &&
             d.steppedGate &&
             d.ranges['range'] != null &&
@@ -1117,8 +1119,10 @@ class _DynamicsPainter extends CustomPainter {
         Paint()
           ..color = palette.panShape
           ..strokeWidth = 1.5);
+    if (!dyn.hasCurve) return;
     final curve = Path();
-    if (dyn.kind == DynKind.gate && dyn.hasGateCurve) {
+    final openOnly = dyn.kind == DynKind.gate && !dyn.range.isFinite;
+    if (openOnly || dyn.kind == DynKind.gate && dyn.hasGateCurve) {
       final points = dynCurve(dyn);
       curve.moveTo(g.x(points.first.$1), g.y(points.first.$2));
       for (final point in points.skip(1)) {
@@ -1141,7 +1145,7 @@ class _DynamicsPainter extends CustomPainter {
     final fill = Path.from(curve)
       ..lineTo(g.x(g.ceiling), g.y(g.floor))
       ..lineTo(
-          dyn.kind == DynKind.gate && !dyn.hasGateCurve
+          openOnly || dyn.kind == DynKind.gate && !dyn.hasGateCurve
               ? g.x(dyn.thr)
               : g.x(g.floor),
           g.y(g.floor))
