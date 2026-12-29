@@ -233,6 +233,7 @@ impl Engine {
                 let mut output_clients = 0;
                 let mut parameter_labels_last = None;
                 let mut catalogue_last = None;
+                let mut fx_catalogue_last: Option<(u64, String, FxFlavor, usize)> = None;
                 let mut group_mutes_last = None;
                 let mut output_routes_last = None;
                 let mut last_level_sample = None;
@@ -685,6 +686,25 @@ impl Engine {
                                     engine.broadcast(engine.caps_message());
                                 }
                             }
+                            let fx_driver = engine.drv(&driver);
+                            let fx_key = (
+                                generation,
+                                driver.clone(),
+                                fx_driver.fx_flavor(),
+                                fx_driver.fx_slot_count(),
+                            );
+                            if fx_catalogue_last.as_ref() != Some(&fx_key) {
+                                let same_session = fx_catalogue_last.as_ref().is_some_and(
+                                    |last| last.0 == generation && last.1 == driver,
+                                );
+                                let changed_slots = fx_catalogue_last.as_ref().is_some_and(
+                                    |last| last.2 != fx_key.2 || last.3 != fx_key.3,
+                                );
+                                fx_catalogue_last = Some(fx_key);
+                                if same_session && changed_slots {
+                                    engine.fx_refill_requested.store(true, Ordering::Release);
+                                }
+                            }
                             let key = (generation, view);
                             let changed = *engine.native_last.read().unwrap() != key;
                             if changed {
@@ -770,7 +790,8 @@ impl Engine {
                     }
                     // Set first, so there is no moment without either flag.
                     engine.fx_refilling.store(true, Ordering::Release);
-                    if engine.active_drv().fx_flavor() == FxFlavor::Numbered
+                    let fx_flavor = engine.active_drv().fx_flavor();
+                    if matches!(fx_flavor, FxFlavor::Numbered | FxFlavor::None)
                         && engine.fx_refill_requested.swap(false, Ordering::AcqRel)
                     {
                         let changed = engine.connection_changed.notified();
@@ -779,6 +800,9 @@ impl Engine {
                         tokio::select! {
                             _ = &mut changed => {},
                             _ = engine.refresh_fx_cache() => {},
+                        }
+                        if engine.active_drv().fx_flavor() != FxFlavor::Numbered {
+                            engine.broadcast(engine.fx_message_cached());
                         }
                     }
                     engine.fx_refilling.store(false, Ordering::Release);

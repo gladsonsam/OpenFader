@@ -388,6 +388,9 @@ impl QuDriver {
         };
         let state = live.state();
         let mut hasher = DefaultHasher::new();
+        if let Some(pad) = &live.pad {
+            pad.ready_revision().hash(&mut hasher);
+        }
         state.values.len().hash(&mut hasher);
         for index in 0..usize::from(live.facts.inputs) {
             if let Ok(offset) = u8::try_from(index) {

@@ -113,10 +113,19 @@ impl Engine {
         if self.active_drv().fx_flavor() == FxFlavor::Numbered {
             let generation = self.connection_gen.load(Ordering::Acquire);
             let drv = self.active_drv();
+            let count = drv.fx_slot_count();
+            {
+                let mut cache = self.fx_cache.write().unwrap();
+                for row in placeholder_rows(count) {
+                    if !cache.iter().any(|existing| existing.slot == row.slot) {
+                        cache.push(row);
+                    }
+                }
+            }
             if drv.reads_fx_together() {
                 return self.refresh_fx_together(drv.as_ref(), generation).await;
             }
-            let mut left: Vec<u8> = (1..=drv.fx_slot_count() as u8).collect();
+            let mut left: Vec<u8> = (1..=count as u8).collect();
             while let Some(slot) = self.next_fx(&mut left, |slot| *slot) {
                 if !self.read_numbered_fx(drv.as_ref(), generation, slot).await {
                     return;

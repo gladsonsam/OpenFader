@@ -56,9 +56,9 @@ pub(crate) struct SceneSlot {
     pub record: [u8; SCENE_RECORD],
 }
 
-#[derive(Default)]
 struct Inner {
     ready: bool,
+    ready_revision: u64,
     reason: Option<&'static str>,
     dump: Vec<u8>,
     links: [u8; INPUTS],
@@ -75,6 +75,29 @@ enum Frame {
     Value([u8; 9]),
     Closed,
     Bad,
+}
+
+impl Default for Inner {
+    fn default() -> Self {
+        Self {
+            ready: false,
+            ready_revision: 0,
+            reason: None,
+            dump: Vec::new(),
+            links: [0; INPUTS],
+            scenes: None,
+            scene_revision: 0,
+        }
+    }
+}
+
+impl Inner {
+    fn set_ready(&mut self, ready: bool) {
+        if self.ready != ready {
+            self.ready = ready;
+            self.ready_revision = self.ready_revision.wrapping_add(1);
+        }
+    }
 }
 
 pub(crate) struct FxRecord {
@@ -163,6 +186,10 @@ impl Pad {
 
     pub(crate) fn ready(&self) -> bool {
         self.inner.lock().unwrap().ready
+    }
+
+    pub(crate) fn ready_revision(&self) -> u64 {
+        self.inner.lock().unwrap().ready_revision
     }
 
     pub(crate) fn reason(&self) -> Option<&'static str> {
@@ -566,7 +593,7 @@ async fn session(
         state.scenes = scenes;
         state.scene_revision = state.scene_revision.saturating_add(1);
         state.reason = None;
-        state.ready = true;
+        state.set_ready(true);
     }
     *reached_ready = true;
     while commands.try_recv().is_ok() {}
@@ -652,7 +679,7 @@ async fn session(
     let _ = out_writer.shutdown().await;
     {
         let mut state = inner.lock().unwrap();
-        state.ready = false;
+        state.set_ready(false);
         state.reason = Some(reason);
     }
     reason
@@ -693,7 +720,7 @@ async fn run_pad(
         }
         {
             let mut state = inner.lock().unwrap();
-            state.ready = false;
+            state.set_ready(false);
             state.reason = Some(reason);
         }
         if reason == MEASURED {
@@ -715,6 +742,6 @@ async fn run_pad(
         }
     }
     let mut state = inner.lock().unwrap();
-    state.ready = false;
+    state.set_ready(false);
     state.reason = Some(CLOSED);
 }

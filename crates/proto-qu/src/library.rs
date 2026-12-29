@@ -75,6 +75,7 @@ struct View {
     connected: bool,
     generation: u64,
     revision: u64,
+    pad_revision: u64,
     current: Option<u32>,
     loaded: u64,
     synced: u64,
@@ -88,18 +89,19 @@ impl View {
     fn of(live: &Live) -> Self {
         let pad = live.pad.clone();
         let library = live.library.lock().unwrap();
-        let (pad_ready, pad_reason, scene_revision, scenes) = match pad {
+        let (pad_ready, pad_reason, pad_revision, scene_revision, scenes) = match pad {
             Some(pad) => {
                 let ready = pad.ready();
                 let reason = if ready { None } else { pad.reason() };
-                (ready, reason, pad.scene_revision(), pad.scenes())
+                (ready, reason, pad.ready_revision(), pad.scene_revision(), pad.scenes())
             }
-            None => (false, Some("The extra connection is not available."), 0, None),
+            None => (false, Some("The extra connection is not available."), 0, 0, None),
         };
         Self {
             connected: true,
             generation: live.meters.generation,
             revision: library.revision,
+            pad_revision,
             current: library.current,
             loaded: library.loaded,
             synced: library.synced,
@@ -193,7 +195,7 @@ impl View {
             "label": "Scenes",
             "connected": self.connected,
             "generation": self.generation,
-            "revision": self.revision,
+            "revision": self.revision.wrapping_add(self.pad_revision.wrapping_mul(1_000_003)),
             "complete": self.connected,
             "capacity": SCENES,
             "name_max_bytes": 14,
