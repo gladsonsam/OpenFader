@@ -47,7 +47,7 @@ struct Pending {
     active: bool,
 }
 
-struct Store {
+pub(crate) struct Store {
     pub(crate) values: State,
     /// Last value the mixer reported.
     told: State,
@@ -128,6 +128,7 @@ impl Live {
             Err(_) => bail!("studiolive: no answer from {authority}"),
         };
         let _ = stream.set_nodelay(true);
+        let offline = models::offline();
         let (read_half, write_half) = stream.into_split();
         let (out_tx, out_rx) = mpsc::channel(OUTBOUND_QUEUE);
         let (stop_tx, stop_rx) = watch::channel(false);
@@ -157,8 +158,8 @@ impl Live {
         let read_task = tokio::spawn(reader_task(read_half, shared.clone(), stop_rx));
         let mut live = Self {
             info: MixerInfo {
-                name: models::offline().display_name(),
-                model: models::offline().name,
+                name: offline.display_name(),
+                model: offline.name,
                 firmware: String::new(),
                 addr: authority.clone(),
             },
@@ -189,18 +190,10 @@ impl Live {
         let deadline = tokio::time::Instant::now() + STATE_LIMIT;
         loop {
             if self.shared.ended.load(Ordering::Acquire) {
-                let error = self
-                    .shared
-                    .end_error
-                    .lock()
-                    .ok()
-                    .and_then(|error| error.clone());
-                bail!(
-                    "{}",
-                    error.unwrap_or_else(|| {
-                        "studiolive: connection closed before the mixer state arrived".into()
-                    })
-                );
+                let error = self.end_error().unwrap_or_else(|| {
+                    "studiolive: connection closed before the mixer state arrived".into()
+                });
+                bail!("{error}");
             }
             if self.shared.state_in.load(Ordering::Acquire)
                 && self.shared.reply_in.load(Ordering::Acquire)
@@ -344,7 +337,7 @@ impl Live {
             .end_error
             .lock()
             .ok()
-            .and_then(|error| error.clone())
+            .and_then(|error| (*error).clone())
     }
 
     pub(crate) fn silent_for(&self) -> Duration {
@@ -584,7 +577,7 @@ fn install_state(shared: &Shared, tree: Tree) -> anyhow::Result<()> {
             new_values
                 .iter()
                 .filter(|(key, value)| old.get(*key) != Some(*value))
-                .map(|(key, _)| key.clone())
+                .map(|(key, _)| key.to_string())
                 .collect()
         } else {
             Vec::new()
@@ -827,7 +820,8 @@ async fn bind_discovery() -> anyhow::Result<tokio::net::UdpSocket> {
     socket.set_reuse_port(true)?;
     socket.set_nonblocking(true)?;
     let address = SocketAddr::new(IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED), wire::DISCOVERY_PORT);
-    socket.bind(&address.into())?;
+    let address: socket2::SockAddr = address.into();
+    socket.bind(&address)?;
     let std_socket: std::net::UdpSocket = socket.into();
     Ok(tokio::net::UdpSocket::from_std(std_socket)?)
 }
@@ -838,7 +832,7 @@ struct Announcement {
 }
 
 fn parse_announcement(data: &[u8], from: SocketAddr) -> Option<Announcement> {
-    if data.len() <= 32 || data[..4] != wire::MAGIC || data[6] != b'D' || data[7] != b'A' {
+    if data.len() <= 32 || !data.starts_with(&wire::MAGIC) || data[6] != b'D' || data[7] != b'A' {
         return None;
     }
     let announced = u16::from_le_bytes([data[4], data[5]]);
@@ -875,7 +869,8 @@ impl StudioLiveDriver {
         access: Access,
     ) -> anyhow::Result<Arc<Traffic>> {
         let _guard = self.lifecycle.lock().await;
-        if let Some(previous) = self.link.write().unwrap().take() {
+        let previous = { self.link.write().unwrap().take() };
+        if let Some(previous) = previous {
             previous.close().await;
         }
         let live = Live::open(addr, access, self.hold.clone(), self.updates.clone()).await?;
@@ -892,7 +887,8 @@ impl StudioLiveDriver {
 
     pub(crate) async fn disconnect_session(&self) -> anyhow::Result<()> {
         let _guard = self.lifecycle.lock().await;
-        if let Some(live) = self.link.write().unwrap().take() {
+        let live = { self.link.write().unwrap().take() };
+        if let Some(live) = live {
             live.close().await;
         }
         Ok(())

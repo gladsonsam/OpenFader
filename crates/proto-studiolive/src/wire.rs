@@ -75,7 +75,7 @@ pub fn frame_length(buffer: &[u8]) -> anyhow::Result<Option<usize>> {
         }
         return Ok(None);
     }
-    if buffer[..4] != MAGIC {
+    if !buffer.starts_with(&MAGIC) {
         bail!("studiolive: wrong frame magic");
     }
     if buffer.len() < 6 {
@@ -330,7 +330,7 @@ pub fn read_only_allowed(code: &[u8; 2], payload: &[u8]) -> bool {
             return false;
         }
         let verb = &payload[2..6];
-        return verb == b"List" || verb == b"Ftbr";
+        return verb == b"List".as_slice() || verb == b"Ftbr".as_slice();
     }
     false
 }
