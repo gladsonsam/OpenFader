@@ -509,25 +509,28 @@ class NativeLibraryPanel extends StatelessWidget with _SlotActions {
         context,
         builder: (context) => ConsoleDialog(
           title: form.title,
-          content: Form(
-            key: formKey,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                for (final field in form.fields) ...[
-                  TextFormField(
-                    controller: ctls[field.key],
-                    keyboardType: TextInputType.number,
-                    validator: (text) => read(field, text) == null
-                        ? 'Choose a number from ${field.min} to ${field.max}.'
-                        : null,
-                    decoration: InputDecoration(
-                      labelText: '${field.label} (${field.min}-${field.max})',
+          content: SizedBox(
+            width: 400,
+            child: Form(
+              key: formKey,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final field in form.fields) ...[
+                    TextFormField(
+                      controller: ctls[field.key],
+                      keyboardType: TextInputType.number,
+                      validator: (text) => read(field, text) == null
+                          ? 'Choose a number from ${field.min} to ${field.max}.'
+                          : null,
+                      decoration: InputDecoration(
+                        labelText: '${field.label} (${field.min}-${field.max})',
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: AppDesign.spaceSm),
+                    const SizedBox(height: AppDesign.spaceSm),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
           actions: consoleDialogActions(
@@ -1472,6 +1475,31 @@ class _DescriptorBanks extends StatelessWidget {
     );
   }
 
+  Future<void> _copy(BuildContext context, NativeCopyForm form) async {
+    final args = await onCopy(form);
+    if (args == null || !context.mounted) return;
+    final action = {'op': form.op, ...args};
+    final destination = form.destination;
+    final value = args[destination?.field];
+    if (destination == null || value == null) return onAction(action);
+    final target = value + destination.offset;
+    final bank = view.banks
+        .where((bank) => bank.id == destination.bank)
+        .firstOrNull;
+    final stored = bank?.rows
+        .where((row) => row[bank.rowKey] == target)
+        .firstOrNull;
+    if (stored == null) return onAction(action);
+    String fill(String template) =>
+        _fill(template, slot: target, name: stored['name'])
+            .replaceAll('{dst}', '$value');
+    await onConfirm(
+      action,
+      fill(destination.confirmTitle),
+      fill(destination.confirmMessage),
+    );
+  }
+
   Future<void> _rename(
     BuildContext context,
     NativeBankDescriptor bank,
@@ -1560,6 +1588,14 @@ class _DescriptorBanks extends StatelessWidget {
     }
 
     final archive = view.archive;
+    final copies = view.copyForms.where((form) => view.supports(form.op));
+    NativeCopyForm? copyOf(NativeBankDescriptor bank) => copies
+        .where((form) => form.destination?.bank == bank.id)
+        .firstOrNull;
+    final bankIds = {for (final bank in view.banks) bank.id};
+    final looseCopies = copies
+        .where((form) => !bankIds.contains(form.destination?.bank))
+        .toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: AppDesign.spaceMd,
@@ -1581,7 +1617,8 @@ class _DescriptorBanks extends StatelessWidget {
             children: [
               if (writable &&
                   ((bank.save != null && view.supports(bank.save!.op)) ||
-                      (bank.add != null && view.supports(bank.add!.op))))
+                      (bank.add != null && view.supports(bank.add!.op)) ||
+                      (bank.rows.isNotEmpty && copyOf(bank) != null)))
                 ConsoleKeys(
                   fill: true,
                   children: [
@@ -1612,6 +1649,9 @@ class _DescriptorBanks extends StatelessWidget {
                           });
                         }),
                       ),
+                    if (bank.rows.isNotEmpty)
+                      if (copyOf(bank) case final form?)
+                        btn('Copy', guard(() => _copy(context, form))),
                   ],
                 ),
               if (bank.rows.isNotEmpty)
@@ -1627,59 +1667,12 @@ class _DescriptorBanks extends StatelessWidget {
                 ),
             ],
           ),
-        if (writable &&
-            view.copyForms.any((form) => view.supports(form.op)))
+        if (writable && looseCopies.isNotEmpty)
           ConsoleKeys(
             fill: true,
             children: [
-              for (final form in view.copyForms)
-                if (view.supports(form.op))
-                  btn(
-                    form.title,
-                    guard(() async {
-                      final args = await onCopy(form);
-                      if (args == null || !context.mounted) return;
-                      final action = {'op': form.op, ...args};
-                      final destination = form.destination;
-                      Map<String, dynamic>? occupied;
-                      var target = 0;
-                      if (destination != null) {
-                        final value = args[destination.field];
-                        if (value != null) {
-                          target = value + destination.offset;
-                          final bank = view.banks
-                              .where((bank) => bank.id == destination.bank)
-                              .firstOrNull;
-                          if (bank != null) {
-                            final key = bank.rowKey;
-                            occupied = bank.rows
-                                .where((row) => row[key] == target)
-                                .firstOrNull;
-                          }
-                        }
-                      }
-                      if (destination != null && occupied != null) {
-                        final stored = occupied;
-                        String fill(String template) => template
-                            .replaceAll('{slot}', '$target')
-                            .replaceAll(
-                              '{name}',
-                              (stored['name'] as String?) ?? '',
-                            )
-                            .replaceAll(
-                              '{dst}',
-                              '${args[destination.field] ?? ''}',
-                            );
-                        await onConfirm(
-                          action,
-                          fill(destination.confirmTitle),
-                          fill(destination.confirmMessage),
-                        );
-                        return;
-                      }
-                      await onAction(action);
-                    }),
-                  ),
+              for (final form in looseCopies)
+                btn(form.title, guard(() => _copy(context, form))),
             ],
           ),
         // Reading all settings needs the same right as changing them.
