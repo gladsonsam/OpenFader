@@ -530,10 +530,11 @@ async fn writer_task(
         if worked && Instant::now() >= pause_until {
             continue;
         }
-        let wait = if pause_until > Instant::now() {
-            (pause_until - Instant::now()).min(Duration::from_millis(20))
-        } else {
+        let left = pause_until.saturating_duration_since(Instant::now());
+        let wait = if left.is_zero() {
             Duration::from_millis(20)
+        } else {
+            left.min(Duration::from_millis(20))
         };
         tokio::select! {
             _ = shared.wake.notified() => {}
