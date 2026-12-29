@@ -72,8 +72,9 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
     if (item.kind == ConsoleControlKind.action) {
       return item.choices.isEmpty ? 'Action unavailable' : null;
     }
-    if (!item.valueKnown || item.value == null)
+    if (!item.valueKnown || item.value == null) {
       return 'Wait until the mixer has been read';
+    }
     if ((item.kind == ConsoleControlKind.boolean && item.value is! bool) ||
         (item.kind == ConsoleControlKind.text && item.value is! String) ||
         ((item.kind == ConsoleControlKind.integer ||
@@ -420,11 +421,6 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
           for (final item in store.items)
             if (!_missing(item)) item,
         ];
-        final status = ConsoleStatusLine(
-          store.receipt ?? store.unavailableReason,
-          tone: ConsoleTextTone.muted,
-          padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
-        );
         // The first page has no way back.
         final first = store.breadcrumbs.length < 2;
         final refresh = ConsoleIconButton(
@@ -465,15 +461,12 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
                   ),
                 ),
               ConsoleBusyBar(busy: store.loading),
-              // The first page has no line for them, so the list never moves.
-              if (first)
-                ConsoleFeedback(
-                  message:
-                      store.receipt ??
-                      (items.isEmpty ? null : _news(store.unavailableReason)),
-                )
-              else
-                status,
+              // Messages have no line here, so the list never moves.
+              ConsoleFeedback(
+                message:
+                    store.receipt ??
+                    (items.isEmpty ? null : _news(store.unavailableReason)),
+              ),
               Expanded(
                 child: items.isEmpty && !store.loading
                     ? Center(
@@ -481,17 +474,15 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
                           mainAxisSize: MainAxisSize.min,
                           spacing: AppDesign.spaceMd,
                           children: [
-                            // Otherwise the line above says why.
-                            if (first || store.unavailableReason == null)
-                              Text(
-                                store.unavailableReason ??
-                                    'No controls are available here.',
-                                textAlign: TextAlign.center,
-                                style: AppDesign.type(
-                                  AppDesign.body,
-                                  color: palette.mutedText,
-                                ),
+                            Text(
+                              store.unavailableReason ??
+                                  'No controls are available here.',
+                              textAlign: TextAlign.center,
+                              style: AppDesign.type(
+                                AppDesign.body,
+                                color: palette.mutedText,
                               ),
+                            ),
                             refresh,
                           ],
                         ),

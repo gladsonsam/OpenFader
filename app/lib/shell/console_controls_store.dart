@@ -27,7 +27,10 @@ class ShellConsoleControlsStore extends ShellStoreAdapter
   ConsoleControlLayout _layout = ConsoleControlLayout.standard;
   Object? _session;
   int _proofRevision = -1;
-  String _path = '/', _label = 'Console controls';
+  String _path = '/';
+
+  /// Names of the pages seen so far.
+  final _labels = <String, String>{};
   String? _readId, _reason, _receipt;
   int _serial = 0, _readStarted = 0, _lastRead = -1000;
 
@@ -50,10 +53,8 @@ class ShellConsoleControlsStore extends ShellStoreAdapter
     return [
       const ConsoleControlCrumb(label: 'Console', path: '/'),
       for (var n = 0; n < parts.length; n++)
-        ConsoleControlCrumb(
-          label: n == parts.length - 1 ? _label : parts[n],
-          path: '/${parts.take(n + 1).join('/')}',
-        ),
+        if ('/${parts.take(n + 1).join('/')}' case final path)
+          ConsoleControlCrumb(label: _labels[path] ?? parts[n], path: path),
     ];
   }
 
@@ -83,7 +84,7 @@ class ShellConsoleControlsStore extends ShellStoreAdapter
       _items = const [];
       _layout = ConsoleControlLayout.standard;
       _path = '/';
-      _label = 'Console controls';
+      _labels.clear();
       _readId = null;
       _reason = null;
       _receipt = null;
@@ -105,7 +106,7 @@ class ShellConsoleControlsStore extends ShellStoreAdapter
       _readId = null;
       final node = response['node'];
       if (node is Map && node['path'] == _path && node['items'] is List) {
-        _label = node['label'] as String? ?? _label;
+        if (node['label'] case final String label) _labels[_path] = label;
         _reason = switch (response['error'] ?? node['unavailable_reason']) {
           final String reason => plainMessage(reason),
           _ => null,
@@ -119,6 +120,11 @@ class ShellConsoleControlsStore extends ShellStoreAdapter
             .whereType<Map>()
             .map((row) => _item(row))
             .toList(growable: false);
+        for (final item in _items) {
+          if (item.kind == ConsoleControlKind.branch) {
+            _labels[item.path] = item.label;
+          }
+        }
       } else {
         _reason = 'These settings could not be read. Refresh them.';
         _items = const [];
@@ -131,7 +137,8 @@ class ShellConsoleControlsStore extends ShellStoreAdapter
       final status = result['status'];
       final write = _writes.remove(id)!;
       _receipt = switch (status) {
-        'verified' => 'The mixer confirmed the change.',
+        // The new value on the page says it.
+        'verified' => null,
         'accepted' || 'uncertain' => '$notConfirmed Refresh to check it.',
         _ => switch (result['message']) {
           final String reason => plainMessage(reason),
