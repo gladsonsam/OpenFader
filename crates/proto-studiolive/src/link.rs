@@ -216,15 +216,6 @@ impl Live {
         };
         live.shared.ready.store(true, Ordering::Release);
         let _ = live.queue_frame("UM", &meter_port.to_le_bytes());
-        let _ = live.send_fr("Listpresets/proj", "");
-        if let Some(Value::Text(project)) = live.get("presets/loaded_project_name") {
-            if let Some(dir) = project.strip_prefix("proj/") {
-                if !dir.is_empty() {
-                    let _ = live.send_fr(&format!("Listpresets/proj/{dir}"), "");
-                }
-            }
-        }
-        let _ = live.send_fr("Listpresets/channel", "");
         Ok(live)
     }
 

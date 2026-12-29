@@ -67,18 +67,18 @@ const fn pan_def(id: &'static str, label: &'static str) -> ParamDef {
 
 macro_rules! plain_level {
     ($($n:literal),* $(,)?) => {
-        $( row(
+        &[ $( row(
             concat!("send", stringify!($n), "_level"),
             Tail::SendLevel { slot: $n },
             Codec::SendLevel,
             SEND_FAMILIES,
-        ).range(law::SEND_FLOOR_DB, law::TOP_DB), )*
+        ).range(law::SEND_FLOOR_DB, law::TOP_DB), )* ]
     };
 }
 
 macro_rules! defined_level {
     ($($n:literal),* $(,)?) => {
-        $( row(
+        &[ $( row(
             concat!("send", stringify!($n), "_level"),
             Tail::SendLevel { slot: $n },
             Codec::SendLevel,
@@ -88,24 +88,24 @@ macro_rules! defined_level {
         .def(level_def(
             concat!("send", stringify!($n), "_level"),
             concat!("Send ", stringify!($n), " level"),
-        )), )*
+        )), )* ]
     };
 }
 
 macro_rules! plain_on {
     ($($n:literal),* $(,)?) => {
-        $( row(
+        &[ $( row(
             concat!("send", stringify!($n), "_on"),
             Tail::SendOn { slot: $n },
             Codec::Switch,
             SEND_FAMILIES,
-        ), )*
+        ), )* ]
     };
 }
 
 macro_rules! defined_on {
     ($($n:literal),* $(,)?) => {
-        $( row(
+        &[ $( row(
             concat!("send", stringify!($n), "_on"),
             Tail::SendOn { slot: $n },
             Codec::Switch,
@@ -114,24 +114,24 @@ macro_rules! defined_on {
         .def(on_def(
             concat!("send", stringify!($n), "_on"),
             concat!("Send ", stringify!($n), " on"),
-        )), )*
+        )), )* ]
     };
 }
 
 macro_rules! plain_pan {
     ($($n:literal),* $(,)?) => {
-        $( row(
+        &[ $( row(
             concat!("send", stringify!($n), "_pan"),
             Tail::SendPan { slot: $n },
             Codec::Pan,
             SEND_FAMILIES,
-        ), )*
+        ), )* ]
     };
 }
 
 macro_rules! defined_pan {
     ($($n:literal),* $(,)?) => {
-        $( row(
+        &[ $( row(
             concat!("send", stringify!($n), "_pan"),
             Tail::SendPan { slot: $n },
             Codec::Pan,
@@ -140,26 +140,24 @@ macro_rules! defined_pan {
         .def(pan_def(
             concat!("send", stringify!($n), "_pan"),
             concat!("Send ", stringify!($n), " pan"),
-        )), )*
+        )), )* ]
     };
 }
 
-pub static ROWS: &[Row] = &[
-    plain_level!(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16),
-    defined_level!(
-        17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38,
-        39, 40
-    ),
-    plain_on!(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16),
-    defined_on!(
-        17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38,
-        39, 40
-    ),
-    plain_pan!(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16),
-    defined_pan!(
-        17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32
-    ),
-];
+pub static LEVEL_PLAIN: &[Row] = plain_level!(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16);
+pub static LEVEL_DEFINED: &[Row] = defined_level!(
+    17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39,
+    40
+);
+pub static ON_PLAIN: &[Row] = plain_on!(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16);
+pub static ON_DEFINED: &[Row] = defined_on!(
+    17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39,
+    40
+);
+pub static PAN_PLAIN: &[Row] = plain_pan!(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16);
+pub static PAN_DEFINED: &[Row] = defined_pan!(
+    17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32
+);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SendField {
@@ -270,7 +268,7 @@ pub(crate) fn parse_key(key: &str, facts: &Facts) -> Vec<(StripId, &'static str)
     };
     let aux = aux_count(facts);
     let mut out = Vec::new();
-    let mut push = |field, slot| {
+    let push = |out: &mut Vec<(StripId, &'static str)>, field: SendField, slot: u16| {
         if let Some(id) = row_id(field, slot) {
             out.push((parsed.strip, id));
         }
@@ -278,13 +276,13 @@ pub(crate) fn parse_key(key: &str, facts: &Facts) -> Vec<(StripId, &'static str)
     if let Some(rest) = suffix.strip_prefix("assign_aux") {
         if let Some(slot) = digit_suffix(rest) {
             if slot > 0 && slot <= aux {
-                push(SendField::On, slot);
+                push(&mut out, SendField::On, slot);
             }
         }
     } else if let Some(rest) = suffix.strip_prefix("assign_fx") {
         if let Some(index) = digit_suffix(rest) {
             if index > 0 && index <= FX_SENDS {
-                push(SendField::On, aux + index);
+                push(&mut out, SendField::On, aux + index);
             }
         }
     } else if let Some(rest) = suffix.strip_prefix("FX") {
@@ -292,19 +290,19 @@ pub(crate) fn parse_key(key: &str, facts: &Facts) -> Vec<(StripId, &'static str)
             if let Some(letter) = rest.chars().next() {
                 if ('A'..='H').contains(&letter) {
                     let index = u16::from(letter as u8 - b'A') + 1;
-                    push(SendField::Level, aux + index);
+                    push(&mut out, SendField::Level, aux + index);
                 }
             }
         }
     } else if let Some(rest) = suffix.strip_prefix("aux") {
         if let Some(pair) = rest.strip_suffix("_pan").and_then(parse_pair) {
             if pair + 1 <= aux {
-                push(SendField::Pan, pair);
-                push(SendField::Pan, pair + 1);
+                push(&mut out, SendField::Pan, pair);
+                push(&mut out, SendField::Pan, pair + 1);
             }
         } else if let Some(slot) = digit_suffix(rest) {
             if slot > 0 && slot <= aux {
-                push(SendField::Level, slot);
+                push(&mut out, SendField::Level, slot);
             }
         }
     }

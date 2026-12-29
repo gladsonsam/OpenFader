@@ -461,10 +461,17 @@ pub fn parse_fd(payload: &[u8]) -> anyhow::Result<FdChunk> {
         size == payload.len() - 14,
         "studiolive: FD size does not match its data"
     );
-    ensure!(
-        total == 0 || offset.checked_add(size).is_some_and(|end| end <= total),
-        "studiolive: FD chunk lies beyond the body"
-    );
+    if total == 0 {
+        ensure!(
+            offset == 0 && size == 0,
+            "studiolive: empty FD receipt carries data"
+        );
+    } else {
+        ensure!(
+            offset.checked_add(size).is_some_and(|end| end <= total),
+            "studiolive: FD chunk lies beyond the body"
+        );
+    }
     Ok(FdChunk {
         id,
         offset,

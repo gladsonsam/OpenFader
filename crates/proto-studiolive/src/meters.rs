@@ -52,17 +52,22 @@ impl Packet {
 
 /// Parse one `MS` UDP datagram from the mixer.
 pub(crate) fn parse_datagram(data: &[u8]) -> Option<Packet> {
-    if data.len() < 12 || !data.starts_with(&wire::MAGIC) || &data[6..8] != b"MS" {
+    if data.len() < 12
+        || !data.starts_with(&wire::MAGIC)
+        || &data[6..8] != &b"MS"[..]
+    {
         return None;
     }
     let payload = &data[12..];
     if payload.len() < 8 {
         return None;
     }
-    let stream = match &payload[..4] {
-        b"levl" => Stream::Level,
-        b"redu" => Stream::Reduction,
-        _ => return None,
+    let stream = if &payload[..4] == &b"levl"[..] {
+        Stream::Level
+    } else if &payload[..4] == &b"redu"[..] {
+        Stream::Reduction
+    } else {
+        return None;
     };
     if payload[4] != 0 || payload[5] != 0 {
         return None;

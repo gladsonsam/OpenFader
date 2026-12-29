@@ -17,49 +17,54 @@ const EQ_FAMILIES: &[Family] = &[
 
 macro_rules! band {
     ($b:literal, $families:expr, $type_codec:expr) => {
-        row(
-            concat!("eq", stringify!($b), "_gain"),
-            Tail::Strip(concat!("eq/eqgain", stringify!($b))),
-            Codec::EqGain,
-            $families,
-        )
-        .model(Model::Eq)
-        .range(-law::EQ_GAIN_MAX_DB, law::EQ_GAIN_MAX_DB),
-        row(
-            concat!("eq", stringify!($b), "_freq"),
-            Tail::Strip(concat!("eq/eqfreq", stringify!($b))),
-            Codec::EqFreq,
-            $families,
-        )
-        .model(Model::Eq)
-        .range(law::EQ_FREQ_MIN_HZ, law::EQ_FREQ_MAX_HZ),
-        row(
-            concat!("eq", stringify!($b), "_q"),
-            Tail::Strip(concat!("eq/eqq", stringify!($b))),
-            Codec::EqQ,
-            $families,
-        )
-        .model(Model::Eq)
-        .range(law::EQ_Q_MIN, law::EQ_Q_MAX),
-        row(
-            concat!("eq", stringify!($b), "_type"),
-            Tail::Strip(concat!("eq/eqtype", stringify!($b))),
-            $type_codec,
-            $families,
-        )
-        .model(Model::Eq),
+        &[
+            row(
+                concat!("eq", stringify!($b), "_gain"),
+                Tail::Strip(concat!("eq/eqgain", stringify!($b))),
+                Codec::EqGain,
+                $families,
+            )
+            .model(Model::Eq)
+            .range(-law::EQ_GAIN_MAX_DB, law::EQ_GAIN_MAX_DB),
+            row(
+                concat!("eq", stringify!($b), "_freq"),
+                Tail::Strip(concat!("eq/eqfreq", stringify!($b))),
+                Codec::EqFreq,
+                $families,
+            )
+            .model(Model::Eq)
+            .range(law::EQ_FREQ_MIN_HZ, law::EQ_FREQ_MAX_HZ),
+            row(
+                concat!("eq", stringify!($b), "_q"),
+                Tail::Strip(concat!("eq/eqq", stringify!($b))),
+                Codec::EqQ,
+                $families,
+            )
+            .model(Model::Eq)
+            .range(law::EQ_Q_MIN, law::EQ_Q_MAX),
+            row(
+                concat!("eq", stringify!($b), "_type"),
+                Tail::Strip(concat!("eq/eqtype", stringify!($b))),
+                $type_codec,
+                $families,
+            )
+            .model(Model::Eq),
+        ]
     };
 }
 
-pub static ROWS: &[Row] = &[
-    row("eq_on", Tail::Strip("eq/eqallon"), Codec::Switch, EQ_FAMILIES),
-    band!(1, EQ_FAMILIES, Codec::EqType)
-    band!(2, EQ_FAMILIES, Codec::EqTypeBell)
-    band!(3, EQ_FAMILIES, Codec::EqTypeBell)
-    band!(4, EQ_FAMILIES, Codec::EqType)
-    band!(5, SIX_BANDS, Codec::EqTypeBell)
-    band!(6, SIX_BANDS, Codec::EqType)
-];
+pub static EQ_ON: &[Row] = &[row(
+    "eq_on",
+    Tail::Strip("eq/eqallon"),
+    Codec::Switch,
+    EQ_FAMILIES,
+)];
+pub static BAND1: &[Row] = band!(1, EQ_FAMILIES, Codec::EqType);
+pub static BAND2: &[Row] = band!(2, EQ_FAMILIES, Codec::EqTypeBell);
+pub static BAND3: &[Row] = band!(3, EQ_FAMILIES, Codec::EqTypeBell);
+pub static BAND4: &[Row] = band!(4, EQ_FAMILIES, Codec::EqType);
+pub static BAND5: &[Row] = band!(5, SIX_BANDS, Codec::EqTypeBell);
+pub static BAND6: &[Row] = band!(6, SIX_BANDS, Codec::EqType);
 
 const LOW_CHOICES: &[ParamChoice] = &[
     ParamChoice {

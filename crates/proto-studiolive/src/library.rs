@@ -327,7 +327,7 @@ fn state_text(live: &Live, key: &str) -> Option<String> {
 fn loaded_project_dir(live: &Live) -> Option<String> {
     state_text(live, "presets/loaded_project_name")
         .and_then(|name| name.strip_prefix("proj/").map(str::to_string))
-        .filter(|name| !name.is_empty() && !name.contains('/')))
+        .filter(|name| !name.is_empty() && !name.contains('/'))
         .or_else(|| {
             state_text(live, "presets/loaded_scene_name")
                 .and_then(|name| name.strip_prefix("proj/").map(str::to_string))
@@ -650,9 +650,6 @@ impl StudioLiveDriver {
                     .all(|(_, resource, before, _)| library.read_count(resource) > *before);
                 (pending, done, library.error.clone())
             };
-            if let Some(error) = error {
-                return Ok(receipt("uncertain", error, self.library_inventory()));
-            }
             if !pending && done {
                 return Ok(receipt(
                     "confirmed",
@@ -661,11 +658,9 @@ impl StudioLiveDriver {
                 ));
             }
             if !pending && !done {
-                return Ok(receipt(
-                    "uncertain",
-                    "The mixer did not return the preset list.",
-                    self.library_inventory(),
-                ));
+                let message = error
+                    .unwrap_or_else(|| "The mixer did not return the preset list.".to_string());
+                return Ok(receipt("uncertain", message, self.library_inventory()));
             }
         }
         Ok(receipt(
@@ -709,9 +704,27 @@ impl StudioLiveDriver {
                     .project_dir
                     .as_deref()
                     .ok_or_else(|| anyhow!("No project is loaded on the mixer"))?;
-                let (name, _) = find_scene(live, project, slot).ok_or_else(|| {
-                    anyhow!("That scene is not in the list. Refresh the list and try again.")
-                })?;
+                let name = if let Some((name, _)) = find_scene(live, project, slot) {
+                    name
+                } else if before.current == Some(slot)
+                    && before
+                        .loaded_scene_name
+                        .as_deref()
+                        .and_then(|name| name.rsplit('/').next())
+                        .and_then(scene_slot)
+                        == Some(slot)
+                {
+                    before
+                        .loaded_scene_name
+                        .as_deref()
+                        .and_then(|name| name.rsplit('/').next())
+                        .unwrap_or("")
+                        .to_string()
+                } else {
+                    return Err(anyhow!(
+                        "That scene is not in the list. Refresh the list and try again."
+                    ));
+                };
                 (
                     format!("presets/proj/{project}/{name}"),
                     format!("proj/{project}/{name}"),

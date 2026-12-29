@@ -201,6 +201,7 @@ fn model_is_standard(state: &State, strip: StripId, facts: &Facts, suffix: &str,
     (index - index.round()).abs() <= 0.25 && index.round() == 0.0
 }
 
+#[allow(clippy::too_many_arguments)]
 fn push_control(
     controls: &mut Vec<Control>,
     state: &State,

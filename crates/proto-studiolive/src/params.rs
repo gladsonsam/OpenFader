@@ -589,8 +589,19 @@ static PARTS: &[&[Row]] = &[
     BASICS,
     crate::groups::ROWS,
     crate::solo::ROWS,
-    crate::sends::ROWS,
-    crate::eq::ROWS,
+    crate::sends::LEVEL_PLAIN,
+    crate::sends::LEVEL_DEFINED,
+    crate::sends::ON_PLAIN,
+    crate::sends::ON_DEFINED,
+    crate::sends::PAN_PLAIN,
+    crate::sends::PAN_DEFINED,
+    crate::eq::EQ_ON,
+    crate::eq::BAND1,
+    crate::eq::BAND2,
+    crate::eq::BAND3,
+    crate::eq::BAND4,
+    crate::eq::BAND5,
+    crate::eq::BAND6,
     crate::dynamics::ROWS,
 ];
 
@@ -929,8 +940,8 @@ pub fn capabilities_for(facts: &Facts) -> &'static [&'static str] {
         OnceLock::new();
     let cache = CACHE.get_or_init(|| std::sync::Mutex::new(Vec::new()));
     if let Ok(guard) = cache.lock() {
-        if let Some((_, list)) = guard.iter().find(|(key, _)| *key == (aux, sends)) {
-            return list;
+        if let Some(found) = guard.iter().find(|entry| entry.0 == (aux, sends)) {
+            return found.1;
         }
     }
     let mut ids = Vec::new();
