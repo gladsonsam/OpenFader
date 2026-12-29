@@ -741,7 +741,25 @@ fn scene_label(args: &Value) -> String {
     }
 }
 
-fn resolve_scene_by_name(frames: &[Value], query: &str) -> anyhow::Result<Value> {
+fn scene_candidates(scenes: &[&Value]) -> String {
+    scenes
+        .iter()
+        .map(|scene| {
+            format!(
+                "{}: {}",
+                scene["number"].as_u64().unwrap_or(0),
+                scene["name"].as_str().unwrap_or("")
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn resolve_scene_by_name(
+    frames: &[Value],
+    query: &str,
+    exact_only: bool,
+) -> anyhow::Result<Value> {
     let scenes = frame(frames, "scenes")
         .and_then(|frame| frame["scenes"].as_array())
         .ok_or_else(|| anyhow::anyhow!("Scene catalogue unavailable"))?;
@@ -755,40 +773,39 @@ fn resolve_scene_by_name(frames: &[Value], query: &str) -> anyhow::Result<Value>
                 .is_some_and(|name| names::fold_text(name) == folded)
         })
         .collect();
-    let matches: Vec<&Value> = if exact.is_empty() {
-        scenes
-            .iter()
-            .filter(|scene| {
-                scene["name"]
-                    .as_str()
-                    .is_some_and(|name| names::fold_text(name).contains(&folded))
-            })
-            .collect()
-    } else {
-        exact
-    };
-    if matches.len() == 1 {
-        return Ok(Value::clone(matches[0]));
+    if exact.len() == 1 {
+        return Ok(Value::clone(exact[0]));
     }
-    if matches.is_empty() {
+    if exact.len() > 1 {
         anyhow::bail!(
-            "No scene matches {query:?}. Use scenes to see scene numbers and names."
+            "Scene {query:?} matches several: {}. Use the scene number or show and name.",
+            scene_candidates(&exact)
         );
     }
-    let listed: Vec<String> = matches
+    let partial: Vec<&Value> = scenes
         .iter()
-        .map(|scene| {
-            format!(
-                "{}: {}",
-                scene["number"].as_u64().unwrap_or(0),
-                scene["name"].as_str().unwrap_or("")
-            )
+        .filter(|scene| {
+            scene["name"]
+                .as_str()
+                .is_some_and(|name| names::fold_text(name).contains(&folded))
         })
         .collect();
-    anyhow::bail!(
-        "Scene {query:?} matches several: {}. Use the scene number or show and name.",
-        listed.join(", ")
-    );
+    if partial.len() == 1 && !exact_only {
+        return Ok(Value::clone(partial[0]));
+    }
+    if !partial.is_empty() {
+        if exact_only {
+            anyhow::bail!(
+                "Scene {query:?} does not exactly match: {}. Use the exact name or number.",
+                scene_candidates(&partial)
+            );
+        }
+        anyhow::bail!(
+            "Scene {query:?} matches several: {}. Use the scene number or show and name.",
+            scene_candidates(&partial)
+        );
+    }
+    anyhow::bail!("No scene matches {query:?}. Use scenes to see scene numbers and names.")
 }
 
 fn resolve_scene_args(action: &str, frames: &[Value], args: &Value) -> anyhow::Result<Value> {
@@ -798,7 +815,7 @@ fn resolve_scene_args(action: &str, frames: &[Value], args: &Value) -> anyhow::R
     let Some(name) = args.get("name").and_then(Value::as_str) else {
         return Ok(Value::clone(args));
     };
-    let scene = resolve_scene_by_name(frames, name)?;
+    let scene = resolve_scene_by_name(frames, name, action == "scene_save")?;
     let number = scene["number"]
         .as_u64()
         .ok_or_else(|| anyhow::anyhow!("Scene number unavailable"))?;
@@ -806,7 +823,7 @@ fn resolve_scene_args(action: &str, frames: &[Value], args: &Value) -> anyhow::R
     if action == "scene_save" {
         Ok(json!({"n": number, "name": existing}))
     } else {
-        let mut out = json!({"n": number});
+        let mut out = json!({"n": number, "name": existing});
         if let Some(fade) = args.get("fade_ms") {
             out["fade_ms"] = Value::clone(fade);
         }

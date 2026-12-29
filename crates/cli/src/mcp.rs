@@ -135,6 +135,37 @@ fn send_present(row: &Value) -> Value {
     Value::Object(out)
 }
 
+fn scene_name_key(value: &str) -> String {
+    let mut out = String::new();
+    let mut gap = false;
+    for ch in value.chars().flat_map(char::to_lowercase) {
+        if ch.is_whitespace() {
+            if !out.is_empty() {
+                gap = true;
+            }
+            continue;
+        }
+        if gap {
+            out.push(' ');
+            gap = false;
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn scene_rows(value: &Value) -> Option<&Vec<Value>> {
+    value.get("scenes").and_then(Value::as_array)
+}
+
+fn scene_row_label(row: &Value) -> String {
+    format!(
+        "{}: {}",
+        row["number"].as_u64().unwrap_or(0),
+        row["name"].as_str().unwrap_or("")
+    )
+}
+
 async fn confirm_plan(host: &Host, name: &str, args: &Value) -> host::Result<Option<ConfirmPlan>> {
     match name {
         "scene_recall" => {
@@ -237,17 +268,76 @@ async fn confirm_plan(host: &Host, name: &str, args: &Value) -> host::Result<Opt
             }));
         }
         "scene_save" => {
-            let description = if let Some(show) = args["show"].as_str() {
-                format!(
-                    "Save scene {} in show {show}.",
-                    args["name"].as_str().unwrap_or("")
-                )
-            } else {
-                format!(
-                    "Save scene {} as {}.",
-                    args["n"].as_u64().unwrap_or(0),
-                    args["name"].as_str().unwrap_or("")
-                )
+            let scene_name = args["name"].as_str().unwrap_or("");
+            if let Some(show) = args["show"].as_str() {
+                return Ok(Some(ConfirmPlan {
+                    description: format!("Save scene {scene_name} in show {show}."),
+                    present: Value::Null,
+                    new: Value::clone(args),
+                }));
+            }
+            if let Some(number) = args["n"].as_u64() {
+                return Ok(Some(ConfirmPlan {
+                    description: format!("Save scene {number} as {scene_name}."),
+                    present: Value::Null,
+                    new: Value::clone(args),
+                }));
+            }
+            let mut number = None;
+            let mut resolved_name = scene_name.to_owned();
+            if let Ok(scenes) = read_tool(host, "scenes", json!({})).await {
+                if let Some(rows) = scene_rows(&scenes) {
+                    let key = scene_name_key(scene_name);
+                    let exact: Vec<&Value> = rows
+                        .iter()
+                        .filter(|row| {
+                            row["name"]
+                                .as_str()
+                                .is_some_and(|name| scene_name_key(name) == key.as_str())
+                        })
+                        .collect();
+                    if exact.len() == 1 {
+                        number = exact[0]["number"].as_u64();
+                        if let Some(name) = exact[0]["name"].as_str() {
+                            resolved_name = name.to_owned();
+                        }
+                    } else if exact.is_empty() {
+                        let partial: Vec<&Value> = rows
+                            .iter()
+                            .filter(|row| {
+                                row["name"].as_str().is_some_and(|name| {
+                                    scene_name_key(name).contains(&key)
+                                })
+                            })
+                            .collect();
+                        if !partial.is_empty() {
+                            let listed = partial
+                                .iter()
+                                .map(|row| scene_row_label(row))
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            return Err(Failure::usage(format!(
+                                "Scene {scene_name:?} does not exactly match: {listed}. Use the exact name or number."
+                            )));
+                        }
+                        return Err(Failure::usage(format!(
+                            "No scene matches {scene_name:?}. Use scenes to see scene numbers and names."
+                        )));
+                    } else {
+                        let listed = exact
+                            .iter()
+                            .map(|row| scene_row_label(row))
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        return Err(Failure::usage(format!(
+                            "Scene {scene_name:?} matches several: {listed}. Use the scene number."
+                        )));
+                    }
+                }
+            }
+            let description = match number {
+                Some(number) => format!("Overwrite scene {resolved_name}. Number {number}."),
+                None => format!("Overwrite scene {resolved_name}."),
             };
             return Ok(Some(ConfirmPlan {
                 description,
