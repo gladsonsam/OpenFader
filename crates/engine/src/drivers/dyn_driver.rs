@@ -455,6 +455,11 @@ pub trait DynDriver: Send + Sync {
     fn param_write_context(&self, _param: &str) -> &'static [&'static str] {
         &[]
     }
+    /// The value a write left in the state of a mixer that never answers its
+    /// own writes, where that can be a step next to the one that was asked for.
+    async fn written_value(&self, _strip: StripId, _param: &str) -> Option<ParamValue> {
+        None
+    }
     /// Semantic comparison for a structured provider value after a genuine
     /// desk read. None retains the canonical numeric/bool/text comparison.
     fn param_readback_equivalent(

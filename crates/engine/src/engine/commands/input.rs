@@ -1010,7 +1010,14 @@ impl Engine {
                 }
                 let (value, authority) = match refreshed {
                     Some(v) => (v, Some("verified".to_string())),
-                    None => (value, Some("accepted".to_string())),
+                    None => {
+                        let landed = match value.is_number() {
+                            true => self.active_drv().written_value(StripId(ch), &field).await,
+                            false => None,
+                        };
+                        let shown = landed.map_or(value, |landed| param_value_json(&landed));
+                        (shown, Some("accepted".to_string()))
+                    }
                 };
                 if let Some(from) = from {
                     self.offline_note(ch, &field, from, value.clone()).await;

@@ -50,6 +50,9 @@ impl_dyn_driver!(openfader_proto_qu::QuDriver {
 
     // ---- Polling and readback proof ----
     fn readback_confirms_writes(&self) -> bool { false }
+    async fn written_value(&self, strip: StripId, param: &str) -> Option<ParamValue> {
+        DynDriver::get_param(self, strip, param).await.ok()
+    }
     fn mutation_state_from_observations(&self) -> bool { true }
     fn needs_hydration(&self) -> bool { true }
     fn load_inflight(&self) -> usize { 64 }
