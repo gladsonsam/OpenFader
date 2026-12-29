@@ -40,7 +40,7 @@ const LOST_SILENCE: Duration = Duration::from_secs(10);
 const HEALTH_SILENCE: Duration = LOST_SILENCE;
 const IDENTITY_WAIT: Duration = Duration::from_secs(2);
 const MAX_WRITES: usize = 1024;
-const DISCOVERY_ANSWER: Duration = Duration::from_millis(800);
+const DISCOVERY_ANSWER: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum WriteKey {
@@ -731,26 +731,36 @@ async fn probe_identity(addr: &str, budget: Duration) -> anyhow::Result<MixerIde
     }
 }
 
+fn push_target(targets: &mut Vec<String>, target: String) {
+    if !targets.contains(&target) {
+        targets.push(target);
+    }
+}
+
 fn find_targets() -> Vec<String> {
     let mut targets = Vec::new();
-    let mut push = |target: String| {
-        if !targets.contains(&target) {
-            targets.push(target);
-        }
-    };
-    push(format!("255.255.255.255:{DISCOVERY_PORT}"));
+    push_target(
+        &mut targets,
+        format!("255.255.255.255:{DISCOVERY_PORT}"),
+    );
     for address in openfader_transport::discovery::subnet_broadcasts() {
-        push(format!("{address}:{DISCOVERY_PORT}"));
+        push_target(&mut targets, format!("{address}:{DISCOVERY_PORT}"));
     }
     for iface in openfader_transport::discovery::local_ipv4_interfaces() {
         if let Some(broadcast) = iface.broadcast() {
-            push(format!("{broadcast}:{DISCOVERY_PORT}"));
+            push_target(&mut targets, format!("{broadcast}:{DISCOVERY_PORT}"));
         }
         if iface.ip.is_loopback() {
-            push(format!("{}:{DISCOVERY_PORT}", iface.ip));
+            push_target(&mut targets, format!("{}:{DISCOVERY_PORT}", iface.ip));
         }
     }
     targets
+}
+
+fn push_device(devices: &mut Vec<DiscoveredDevice>, device: DiscoveredDevice) {
+    if !devices.iter().any(|known| known.addr == device.addr) {
+        devices.push(device);
+    }
 }
 
 impl SqDriver {
@@ -884,11 +894,7 @@ impl SqDriver {
                     }
                     let probe = left.min(DISCOVERY_ANSWER);
                     if let Some(device) = self.identify(ip, probe).await {
-                        if !devices.iter().any(|known: &DiscoveredDevice| {
-                            known.addr == device.addr
-                        }) {
-                            devices.push(device);
-                        }
+                        push_device(&mut devices, device);
                     }
                 }
                 Err(_) => {
@@ -927,7 +933,14 @@ impl SqDriver {
         }
     }
 
-    pub(crate) fn catalogue_revision_live(&self) -> u64 {
+    pub fn app_healthy(&self) -> bool {
+        let guard = self.link.read().unwrap();
+        guard
+            .as_ref()
+            .is_some_and(|live| live.app_healthy())
+    }
+
+    pub fn state_revision(&self) -> u64 {
         let guard = self.link.read().unwrap();
         guard
             .as_ref()
