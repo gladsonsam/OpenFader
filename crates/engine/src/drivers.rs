@@ -30,6 +30,7 @@ mod qu;
 mod sim;
 mod soundcraft_ui;
 mod studiolive;
+mod sq;
 mod wing;
 mod x32;
 mod xair;

@@ -6,6 +6,7 @@ enum MixerType {
   dl32s('Mackie DL32S', 'dl32s'),
   wing('Behringer WING', 'wing'),
   qu('Allen & Heath Qu', 'qu'),
+  sq('Allen & Heath SQ', 'sq'),
   yamaha('Yamaha', 'yamaha'),
   studiolive('PreSonus StudioLive', 'studiolive'),
   soundcraftUi('Soundcraft Ui', 'soundcraft-ui'),

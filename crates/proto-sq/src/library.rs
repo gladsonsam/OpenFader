@@ -55,7 +55,7 @@ struct View {
 
 impl View {
     fn of(live: &Live) -> Self {
-        let library = live.library.lock().unwrap();
+        let library = live.library().lock().unwrap();
         Self {
             connected: true,
             generation: library.generation,

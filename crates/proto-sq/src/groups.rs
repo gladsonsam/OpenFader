@@ -117,7 +117,10 @@ impl SqDriver {
         let id = subgroup_id(group)?;
         let (row_id, _, _) = params::lookup(id, ch, live.facts)?;
         let state = live.state();
-        params::read_row(&state, ch, row_id)
+        match params::read_row(&state, ch, row_id)? {
+            ParamValue::Bool(member) => Ok(member),
+            _ => bail!("sq: expected a switch"),
+        }
     }
 
     pub(crate) fn subgroup_assign_write(

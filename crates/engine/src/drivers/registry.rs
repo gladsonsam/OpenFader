@@ -89,6 +89,11 @@ pub fn registered_drivers(preset: Option<openfader_sim::SimPreset>) -> Vec<Regis
             default_addr: "192.168.1.1",
             driver: Arc::new(openfader_proto_studiolive::StudioLiveDriver::new()),
         },
+        RegisteredDriver {
+            name: "sq",
+            default_addr: "192.168.1.1",
+            driver: Arc::new(openfader_proto_sq::SqDriver::new()),
+        },
     ]
 }
 

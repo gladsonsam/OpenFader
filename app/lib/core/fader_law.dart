@@ -377,6 +377,17 @@ const FaderLaw studioliveLaw = FaderLaw(
   topDb: topDb,
 );
 
+// Allen & Heath SQ: the same position points as the Yamaha law, with the
+// SQ floor.
+const FaderLaw sqLaw = FaderLaw(
+  id: 'sq',
+  label: 'Allen & Heath SQ',
+  toDb: _yamahaToDb,
+  fromDb: _yamahaFromDb,
+  floorDb: -89,
+  topDb: topDb,
+);
+
 const Map<String, FaderLaw> _laws = {
   'wing': wingLaw,
   'design': designLaw,
@@ -387,6 +398,7 @@ const Map<String, FaderLaw> _laws = {
   'qu': quLaw,
   'yamaha': yamahaLaw,
   'studiolive': studioliveLaw,
+  'sq': sqLaw,
 };
 
 /// Registered provider law, or null when no conversion is known.

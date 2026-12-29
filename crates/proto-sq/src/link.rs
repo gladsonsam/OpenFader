@@ -245,7 +245,7 @@ impl QuestionState {
 
 pub(crate) struct Shared {
     store: Mutex<State>,
-    pub(crate) library: Mutex<Library>,
+    library: Mutex<Library>,
     questions: Mutex<QuestionState>,
     outbound: Outbound,
     last_received: Mutex<Instant>,
@@ -338,7 +338,7 @@ impl Live {
         } else {
             models::UNKNOWN_MODEL.to_string()
         };
-        let mut live = Live {
+        let live = Live {
             facts,
             info: MixerInfo {
                 name,
@@ -387,6 +387,10 @@ impl Live {
             }
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
+    }
+
+    pub(crate) fn library(&self) -> &Mutex<Library> {
+        &self.shared.library
     }
 
     pub(crate) fn state(&self) -> MutexGuard<'_, State> {
