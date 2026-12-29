@@ -1,6 +1,7 @@
-//! The scene list and guarded recall. The mixer has 100 scenes and sends no
-//! names over MIDI, so the slots are numbered here.
+//! The scene list, recall and, when the extra connection is up, names,
+//! storing and clearing on the mixer.
 use crate::link::Live;
+use crate::pad::{self, Pad, SceneSlot};
 use crate::QuDriver;
 use anyhow::{anyhow, bail, ensure};
 use openfader_core::native_library::{receipt, Check};
@@ -11,7 +12,7 @@ use tokio::time::{sleep, Instant};
 pub const SCENES: u32 = 100;
 const ANSWER_LIMIT: Duration = Duration::from_secs(5);
 
-fn scene_name(slot: u32) -> String {
+fn fallback_name(slot: u32) -> String {
     format!("Scene {slot}")
 }
 
@@ -77,11 +78,24 @@ struct View {
     current: Option<u32>,
     loaded: u64,
     synced: u64,
+    pad_ready: bool,
+    pad_reason: Option<&'static str>,
+    scene_revision: u64,
+    scenes: Option<Vec<SceneSlot>>,
 }
 
 impl View {
     fn of(live: &Live) -> Self {
+        let pad = live.pad.clone();
         let library = live.library.lock().unwrap();
+        let (pad_ready, pad_reason, scene_revision, scenes) = match pad {
+            Some(pad) => {
+                let ready = pad.ready();
+                let reason = if ready { None } else { pad.reason() };
+                (ready, reason, pad.scene_revision(), pad.scenes())
+            }
+            None => (false, Some("The extra connection is not available."), 0, None),
+        };
         Self {
             connected: true,
             generation: live.meters.generation,
@@ -89,17 +103,91 @@ impl View {
             current: library.current,
             loaded: library.loaded,
             synced: library.synced,
+            pad_ready,
+            pad_reason,
+            scene_revision,
+            scenes,
+        }
+    }
+
+    fn slot(&self, slot: u32) -> Option<&SceneSlot> {
+        self.scenes
+            .as_ref()?
+            .iter()
+            .find(|record| u32::from(record.slot) + 1 == slot)
+    }
+
+    fn name(&self, slot: u32) -> String {
+        match self.slot(slot) {
+            Some(record) if record.stored && !record.name.is_empty() => record.name.clone(),
+            _ => fallback_name(slot),
         }
     }
 
     fn json(&self) -> Value {
         let slots: Vec<_> = if self.connected {
             (1..=SCENES)
-                .map(|slot| json!({"slot": slot, "name": scene_name(slot)}))
+                .map(|slot| {
+                    let stored = self.slot(slot).is_some_and(|record| record.stored);
+                    let mut row = json!({"slot": slot, "name": self.name(slot)});
+                    if self.pad_ready {
+                        if let Some(object) = row.as_object_mut() {
+                            object.insert("stored".to_string(), json!(stored));
+                        }
+                    }
+                    row
+                })
                 .collect()
         } else {
             Vec::new()
         };
+        let mut operations = vec!["inspect", "refresh", "recall"];
+        let mut banks = Vec::new();
+        let limitations = if self.pad_ready {
+            "Scene names and saving use the mixer's extra connection.".to_string()
+        } else if let Some(reason) = self.pad_reason {
+            format!("Recall only. {reason}")
+        } else {
+            "Recall only. The mixer does not send scene names.".to_string()
+        };
+        if self.connected && self.pad_ready {
+            operations.extend(["replace", "rename", "delete"]);
+            let rows: Vec<_> = self
+                .scenes
+                .iter()
+                .flatten()
+                .filter(|record| record.stored)
+                .map(|record| {
+                    let slot = u32::from(record.slot) + 1;
+                    let name = if record.name.is_empty() {
+                        fallback_name(slot)
+                    } else {
+                        record.name.clone()
+                    };
+                    json!({"slot": slot, "name": name, "stored": true})
+                })
+                .collect();
+            banks.push(json!({
+                "id": "scenes",
+                "title": "Desk scenes",
+                "row_key": "slot",
+                "slot_min": 1,
+                "slot_max": SCENES,
+                "rows": rows,
+                "save": {"op": "replace", "prompt_title": "Save desk scene"},
+                "recall": {
+                    "op": "recall",
+                    "confirm_title": "Recall desk scene?",
+                    "confirm_message": "Recall scene {slot} on the desk. This changes live mixer settings."
+                },
+                "rename": {"op": "rename", "prompt_title": "Rename desk scene"},
+                "delete": {
+                    "op": "delete",
+                    "confirm_title": "Clear desk scene?",
+                    "confirm_message": "Clear scene {slot} on the desk? The stored mix and name are removed."
+                }
+            }));
+        }
         json!({
             "authority": "mixer",
             "label": "Scenes",
@@ -108,11 +196,13 @@ impl View {
             "revision": self.revision,
             "complete": self.connected,
             "capacity": SCENES,
-            "operations": ["inspect", "refresh", "recall"],
+            "name_max_bytes": 14,
+            "operations": operations,
             "read_only_refresh": true,
             "slots": slots,
+            "banks": banks,
             "current": self.current,
-            "limitations": "Recall only. The mixer does not send scene names.",
+            "limitations": limitations,
         })
     }
 }
@@ -138,6 +228,9 @@ impl QuDriver {
             Some("inspect") => Ok(receipt("confirmed", "", self.library_inventory())),
             Some("refresh") => self.refresh_library(expected, check).await,
             Some("recall") => self.recall_library(action, expected, check).await,
+            Some("replace") | Some("store") | Some("rename") | Some("delete") | Some("clear") => {
+                self.change_library(action, expected, check).await
+            }
             _ => bail!("qu: unsupported scene operation"),
         }
     }
@@ -155,6 +248,11 @@ impl QuDriver {
                 "The scenes changed. Look at the list and try again."
             );
             live.request_state()?;
+            if before.pad_ready {
+                if let Some(pad) = &live.pad {
+                    pad.request_scenes()?;
+                }
+            }
             before
         };
         let limit = Instant::now() + ANSWER_LIMIT;
@@ -164,7 +262,10 @@ impl QuDriver {
             if !now.connected || now.generation != before.generation {
                 break;
             }
-            if now.synced > before.synced {
+            let scenes_ready = !before.pad_ready
+                || !now.pad_ready
+                || now.scene_revision > before.scene_revision;
+            if now.synced > before.synced && scenes_ready {
                 return Ok(receipt(
                     "confirmed",
                     "The mixer state was read again.",
@@ -224,5 +325,160 @@ impl QuDriver {
             "The mixer did not confirm this. Look at the list before you try again.",
             self.library_inventory(),
         ))
+    }
+
+    async fn change_library(
+        &self,
+        action: &Value,
+        expected: &Value,
+        check: Check<'_>,
+    ) -> anyhow::Result<Value> {
+        let op = action["op"].as_str().unwrap_or("");
+        let store = matches!(op, "replace" | "store");
+        let rename = op == "rename";
+        let clear = matches!(op, "delete" | "clear");
+        ensure!(store || rename || clear, "qu: unsupported scene operation");
+        let slot = action["slot"]
+            .as_u64()
+            .and_then(|slot| u32::try_from(slot).ok())
+            .filter(|slot| (1..=SCENES).contains(slot))
+            .ok_or_else(|| anyhow!("That scene is not in the list"))?;
+        let name = match action.get("name") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(text)) if text.is_empty() => None,
+            Some(Value::String(text)) => {
+                pad::valid_scene_name(text)?;
+                Some(text.clone())
+            }
+            Some(_) => bail!("qu: scene name requires text"),
+        };
+        if rename {
+            ensure!(name.is_some(), "Enter a name");
+        }
+        let (pad, before) = {
+            let guard = self.link.read().unwrap();
+            let live = guard.as_ref().ok_or_else(|| anyhow!("qu: not connected"))?;
+            if live.ended() {
+                bail!("qu: connection is closed; reconnect first");
+            }
+            let before = View::of(live);
+            ensure!(
+                check() && before.json() == *expected,
+                "The scenes changed. Look at the list and try again."
+            );
+            let pad = live
+                .pad
+                .clone()
+                .ok_or_else(|| anyhow!("The extra connection is not available."))?;
+            ensure!(pad.ready(), "{}", pad.reason().unwrap_or("The extra connection is not ready."));
+            (pad, before)
+        };
+        let record = before
+            .slot(slot)
+            .cloned()
+            .ok_or_else(|| anyhow!("The mixer did not send the scene list."))?;
+        if clear {
+            ensure!(record.stored, "That scene is empty.");
+            pad.send_frame(pad::scene_store_frame((slot - 1) as u16, true))?;
+            if self.wait_scene(&pad, slot, |slot| !slot.stored).await {
+                return Ok(receipt("confirmed", "Scene cleared.", self.library_inventory()));
+            }
+            return Ok(receipt(
+                "uncertain",
+                "The mixer did not confirm this. Look at the list before you try again.",
+                self.library_inventory(),
+            ));
+        }
+        if rename {
+            ensure!(record.stored, "That scene is empty.");
+            let wanted = name
+                .as_deref()
+                .ok_or_else(|| anyhow!("Enter a name"))?
+                .to_string();
+            pad.send_frame(pad::scene_rename_frame(&record.record, &wanted))?;
+            if self
+                .wait_scene(&pad, slot, |slot| slot.stored && slot.name == wanted)
+                .await
+            {
+                return Ok(receipt("confirmed", "Scene renamed.", self.library_inventory()));
+            }
+            return Ok(receipt(
+                "uncertain",
+                "The mixer did not confirm this. Look at the list before you try again.",
+                self.library_inventory(),
+            ));
+        }
+        let wanted = match name {
+            Some(text) => text,
+            None if record.stored && !record.name.is_empty() => record.name.clone(),
+            None => fallback_name(slot),
+        };
+        if wanted != record.name || !record.stored {
+            pad.send_frame(pad::scene_rename_frame(&record.record, &wanted))?;
+            if !self
+                .wait_scene(&pad, slot, |slot| slot.stored && slot.name == wanted)
+                .await
+            {
+                return Ok(receipt(
+                    "uncertain",
+                    "The mixer did not confirm this. Look at the list before you try again.",
+                    self.library_inventory(),
+                ));
+            }
+        }
+        pad.send_frame(pad::scene_store_frame((slot - 1) as u16, false))?;
+        if self
+            .wait_scene(&pad, slot, |slot| slot.stored && slot.name == wanted)
+            .await
+        {
+            return Ok(receipt("confirmed", "Scene stored.", self.library_inventory()));
+        }
+        Ok(receipt(
+            "uncertain",
+            "The mixer did not confirm this. Look at the list before you try again.",
+            self.library_inventory(),
+        ))
+    }
+
+    async fn wait_scene(
+        &self,
+        pad: &Pad,
+        slot: u32,
+        done: impl Fn(&SceneSlot) -> bool,
+    ) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(4);
+        loop {
+            if Instant::now() >= deadline || !pad.ready() {
+                return false;
+            }
+            sleep(Duration::from_millis(120)).await;
+            if !pad.ready() {
+                return false;
+            }
+            let seen = pad.scene_revision();
+            if pad.request_scenes().is_err() {
+                return false;
+            }
+            let answer = Instant::now() + Duration::from_millis(800);
+            loop {
+                if Instant::now() >= answer || Instant::now() >= deadline {
+                    break;
+                }
+                sleep(Duration::from_millis(20)).await;
+                if pad.scene_revision() > seen {
+                    if let Some(list) = pad.scenes() {
+                        if let Some(record) = list.iter().find(|record| u32::from(record.slot) + 1 == slot) {
+                            if done(record) {
+                                return true;
+                            }
+                        }
+                    }
+                    break;
+                }
+                if !pad.ready() {
+                    return false;
+                }
+            }
+        }
     }
 }
