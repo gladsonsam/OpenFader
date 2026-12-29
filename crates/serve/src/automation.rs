@@ -26,6 +26,7 @@ mod lanes;
 mod levels;
 mod names;
 mod read;
+mod sample;
 use history::History;
 use lanes::{Lanes, Turn};
 
@@ -787,8 +788,11 @@ async fn execute_inner(
         && args.get("value").is_some()
         && args.get("db").is_none()
         && args.get("change_db").is_none();
-    let needs_read = matches!(action, "overview" | "strip" | "describe" | "sends" | "send" | "undo")
-        || (action == "fader" && !fader_value_only);
+    let sampling = action == "meters";
+    let needs_read = matches!(
+        action,
+        "overview" | "strip" | "describe" | "sends" | "send" | "undo" | "meters"
+    ) || (action == "fader" && !fader_value_only);
     let mut client = if needs_read {
         engine
             .attach_to_read(Some("Local automation".into()))
@@ -798,7 +802,7 @@ async fn execute_inner(
             .attach_to_command(Some("Local automation".into()))
             .await
     };
-    if needs_read {
+    if needs_read && !sampling {
         let _ = client
             .send_json(r#"{"cmd":"hello","binary_meters":false,"quiet":true}"#)
             .await;
@@ -815,6 +819,12 @@ async fn execute_inner(
     }
     if matches!(action, "overview" | "strip" | "describe" | "sends") {
         let result = read::read_tool(action, args, &initial, engine.fader_law())?;
+        return Ok(receipt(id, "completed", result, None));
+    }
+    if action == "meters" {
+        let seconds = sample::sample_seconds(args)?;
+        let sampled = sample::collect(&mut client, &initial, seconds).await;
+        let result = sample::meters_result(args, &initial, &sampled)?;
         return Ok(receipt(id, "completed", result, None));
     }
     if action == "engine" {

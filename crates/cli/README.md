@@ -195,6 +195,10 @@ Compact tools:
   The answer contains before and after levels in dB and states.
 - `sends {destination?|target?}` lists every send to one destination or from
   one strip with level in dB, on and tap.
+- `meters {targets?, seconds?}` samples one client's live meters for 1..10 s
+  (default 2), returning peak and average dB per strip, counting strips below
+  -80 dB unless asked, including output meters and gate/compressor reduction
+  where advertised, and stating readings older than 1 s.
 - `history {limit?}` lists the last automation changes newest first, up to 200
   entries (default 50), with time, tool, target, field, before, after, epoch
   and whether undoable. Unknown optional values are omitted; an unknown mute
