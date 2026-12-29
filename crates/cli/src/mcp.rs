@@ -5,6 +5,7 @@ use crate::{
     host::{self, Failure, Host},
     operations,
 };
+use openfader_engine::protocol::CommandAccess;
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
@@ -235,16 +236,81 @@ async fn confirm_plan(host: &Host, name: &str, args: &Value) -> host::Result<Opt
                 new: args.get("body").cloned().unwrap_or_else(|| json!({})),
             }));
         }
+        "scene_save" => {
+            let description = if let Some(show) = args["show"].as_str() {
+                format!(
+                    "Save scene {} in show {show}.",
+                    args["name"].as_str().unwrap_or("")
+                )
+            } else {
+                format!(
+                    "Save scene {} as {}.",
+                    args["n"].as_u64().unwrap_or(0),
+                    args["name"].as_str().unwrap_or("")
+                )
+            };
+            return Ok(Some(ConfirmPlan {
+                description,
+                present: Value::Null,
+                new: Value::clone(args),
+            }));
+        }
         "engine_command" => {
             let command = args["command"].clone();
-            return Ok(Some(ConfirmPlan {
-                description: format!(
-                    "Run engine command {}.",
-                    command["cmd"].as_str().unwrap_or("")
-                ),
-                present: Value::Null,
-                new: command,
-            }));
+            let risky = openfader_engine::parse_cmd(&command.to_string())
+                .is_ok_and(|parsed| parsed.access() == CommandAccess::Risky);
+            if risky {
+                return Ok(Some(ConfirmPlan {
+                    description: format!(
+                        "Run engine command {}.",
+                        command["cmd"].as_str().unwrap_or("")
+                    ),
+                    present: Value::Null,
+                    new: command,
+                }));
+            }
+        }
+        "recorder_command" | "recorder_start" => {
+            let action = if name == "recorder_start" {
+                "start_recording"
+            } else {
+                args["action"].as_str().unwrap_or("")
+            };
+            let risky = matches!(
+                action,
+                "delete_take"
+                    | "recover_take"
+                    | "import_take"
+                    | "set_recordings_folder"
+                    | "cancel_transfer"
+                    | "start_recording"
+                    | "start_monitor"
+                    | "prepare_soundcheck"
+                    | "enter_soundcheck"
+                    | "enter_manual_soundcheck"
+                    | "listen_take"
+                    | "play"
+            );
+            if risky {
+                let state = read_tool(host, "recorder_state", json!({}))
+                    .await
+                    .ok();
+                let present = state
+                    .as_ref()
+                    .map(|state| {
+                        json!({
+                            "transport": state.get("transport").cloned().unwrap_or(Value::Null),
+                            "input_mode": state.get("input_mode").cloned().unwrap_or(Value::Null),
+                            "listening": state.get("listening").cloned().unwrap_or(Value::Null),
+                        })
+                    })
+                    .unwrap_or(Value::Null);
+                return Ok(Some(ConfirmPlan {
+                    description: format!("Run recorder action {action}."),
+                    present,
+                    new: json!({"action": action, "args": args.get("args").cloned().unwrap_or(Value::clone(args))}),
+                }));
+            }
         }
         _ => {}
     }
@@ -278,20 +344,28 @@ async fn confirm_plan(host: &Host, name: &str, args: &Value) -> host::Result<Opt
                 return Ok(None);
             };
             let main = key == "main";
+            let present_position = strip.get("position").and_then(Value::as_f64);
+            let main_raise = main
+                && match (
+                    args["db"].as_f64(),
+                    args["change_db"].as_f64(),
+                    args["value"].as_f64(),
+                ) {
+                    (Some(new), _, _) => present_db.is_none_or(|old| new > old),
+                    (_, Some(change), _) => change > 0.0 || present_db.is_none(),
+                    (_, _, Some(new)) => present_position.is_none_or(|old| new > old),
+                    _ => true,
+                };
             let upward = args["change_db"].as_f64().is_some_and(|delta| delta > 6.0)
-                || args["db"]
-                    .as_f64()
-                    .zip(present_db)
-                    .is_some_and(|(new, old)| new - old > 6.0);
+                || args["db"].as_f64().zip(present_db).is_some_and(|(new, old)| {
+                    new - old > 6.0 || (old < -20.0 && new > 0.0)
+                });
             let unknown_db = args.get("db").is_some() && present_db.is_none();
-            if !main && !upward && !unknown_db {
+            if !main_raise && !upward && !unknown_db {
                 return Ok(None);
             }
             let description = if main {
-                format!(
-                    "Change main level from {} to {new_text}.",
-                    fader_text(&strip)
-                )
+                format!("Raise main level from {} to {new_text}.", fader_text(&strip))
             } else if unknown_db {
                 format!(
                     "Set fader {key} ({name}) to {new_text}; its current level is unknown."
@@ -325,17 +399,19 @@ async fn confirm_plan(host: &Host, name: &str, args: &Value) -> host::Result<Opt
             let Some(new) = new else {
                 return Ok(None);
             };
-            let action = if new { "Mute" } else { "Unmute" };
+            if new {
+                return Ok(None);
+            }
             Ok(Some(ConfirmPlan {
                 description: format!(
-                    "{action} the main output (present {}, new {new}).",
+                    "Unmute the main output (present {}, new false).",
                     present
                         .as_bool()
                         .map(|value| value.to_string())
                         .unwrap_or_else(|| "unknown".to_owned())
                 ),
                 present,
-                new: json!(new),
+                new: json!(false),
             }))
         }
         "send" => {
@@ -387,10 +463,9 @@ async fn confirm_plan(host: &Host, name: &str, args: &Value) -> host::Result<Opt
                 return Ok(None);
             }
             let upward = args["change_db"].as_f64().is_some_and(|delta| delta > 6.0)
-                || args["db"]
-                    .as_f64()
-                    .zip(present_db)
-                    .is_some_and(|(new, old)| new - old > 6.0);
+                || args["db"].as_f64().zip(present_db).is_some_and(|(new, old)| {
+                    new - old > 6.0 || (old < -20.0 && new > 0.0)
+                });
             let unknown_db = args.get("db").is_some() && present_db.is_none();
             if !upward && !unknown_db {
                 return Ok(None);
@@ -428,16 +503,29 @@ async fn confirm_plan(host: &Host, name: &str, args: &Value) -> host::Result<Opt
             let key = strip["key"].as_str().unwrap_or(target);
             let name = strip["name"].as_str().unwrap_or("");
             if key == "main" && matches!(field, "fader" | "mute") {
-                let present = if field == "fader" {
-                    fader_present(&strip)
-                } else {
-                    strip.get("muted").cloned().unwrap_or(Value::Null)
+                if field == "mute" {
+                    let present = strip.get("muted").cloned().unwrap_or(Value::Null);
+                    if args["value"].as_bool() != Some(false) {
+                        return Ok(None);
+                    }
+                    return Ok(Some(ConfirmPlan {
+                        description: "Unmute the main output.".into(),
+                        present,
+                        new: json!(false),
+                    }));
+                }
+                let present = fader_present(&strip);
+                let present_position = strip.get("position").and_then(Value::as_f64);
+                let Some(new) = args["value"].as_f64() else {
+                    return Ok(None);
                 };
-                let what = if field == "fader" { "level" } else { "mute" };
+                if present_position.is_some_and(|old| new <= old) {
+                    return Ok(None);
+                }
                 return Ok(Some(ConfirmPlan {
-                    description: format!("Change main {what} to {}.", args["value"]),
+                    description: format!("Raise main level to {}.", round_position(new)),
                     present,
-                    new: args["value"].clone(),
+                    new: json!(round_position(new)),
                 }));
             }
             if matches!(field, "fader" | "mute") {

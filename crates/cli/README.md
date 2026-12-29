@@ -225,14 +225,21 @@ plus a description and present/new values. Resubmit the same tool with the same
 arguments and `confirm: <token>` to execute it. A used, expired or mismatched
 token is rejected; tokens are kept only in the MCP process.
 
-Risky tools are `connect`, `disconnect`, `host_shutdown`, `scene_recall`,
-`snapshot_recall`, `local_api` POST, `engine_command`, main fader and main mute
-changes, phantom power on, and preamp gain increases detected from the
-provider's advertised `gain` setting with unit `dB`. A `fader` or `send` change
-upward by more than 6 dB also needs confirmation, as does an absolute dB change
-when the current level is unknown. The threshold is checked against the
-levels reported by `strip` and `sends`. `fader` position-only changes and other
-`param` writes outside the rules above are not treated as risky.
+Risky tools are `connect`, `disconnect`, `host_shutdown`, `scene_save`,
+`scene_recall`, `snapshot_recall`, `local_api` POST, main unmute, main fader
+raises, phantom power on, and preamp gain increases detected from the
+provider's advertised `gain` setting with unit `dB`. `recorder_command` and
+`recorder_start` need confirmation for take deletion, recovery, imports,
+recordings folder changes, transfer cancellation, recording and playback
+starts. An `engine_command` is risky only when its typed command is classified
+as risky: every `Cmd` variant has one exhaustive read, ordinary change or risky
+entry. Risky engine commands include console control writes, LAN/network
+writes, file uploads, mixer scene/snippet/preset overwrites, deletes or copies,
+native library deletes and recalls, and scene or library mutations. A `fader`
+or `send` change upward by more than 6 dB, or from below -20 dB to above 0 dB,
+also needs confirmation, as does an absolute dB change when the current level
+is unknown. The threshold is checked against the levels reported by `strip`
+and `sends`. Ordinary mixer changes and read-only commands do not prompt.
 
 ## Receipts, timeouts and authentication
 

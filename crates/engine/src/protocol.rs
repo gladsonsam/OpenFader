@@ -1062,6 +1062,200 @@ pub enum Cmd {
     ClearSolo,
 }
 
+/// What a typed command does to the mixer, for safety gates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommandAccess {
+    /// Reads or observes; changes no mixer setting.
+    Read,
+    /// Changes ordinary mixer settings or local presentation.
+    Change,
+    /// Can remove media, overwrite stored items, replace connections or move
+    /// broad state in one step.
+    Risky,
+}
+
+fn operation_access(operation: &str) -> CommandAccess {
+    match operation {
+        "inspect" | "preview" | "capabilities" | "read" | "compare" | "formats"
+        | "models" | "status" | "undoable" | "inspect_pairs" | "inspect_remap"
+        | "review_slot" | "refresh" => CommandAccess::Read,
+        "apply" | "execute" | "move" | "restore" | "put" | "undo" | "write"
+        | "save" | "replace" | "delete" | "clear" | "reset" | "import" | "copy"
+        | "store" | "erase" | "format" => CommandAccess::Risky,
+        _ => CommandAccess::Change,
+    }
+}
+
+fn native_library_access(action: &Value) -> CommandAccess {
+    let operation = action["op"].as_str().unwrap_or("");
+    if matches!(
+        operation,
+        "inspect" | "refresh" | "read_show" | "export_file" | "inspect_file"
+            | "export_archive" | "inspect_archive" | "review_slot"
+    ) {
+        return CommandAccess::Read;
+    }
+    if matches!(
+        operation,
+        "store" | "replace" | "delete" | "save" | "recall" | "capture" | "copy"
+            | "import" | "reset" | "erase" | "format"
+    ) || operation.ends_with("_save")
+        || operation.ends_with("_delete")
+        || operation.contains("copy")
+        || operation.contains("import")
+        || operation.contains("format")
+        || operation.contains("erase")
+    {
+        return CommandAccess::Risky;
+    }
+    CommandAccess::Change
+}
+
+fn param_access(field: &str, value: &Value, key: Option<&str>) -> CommandAccess {
+    if field == "phantom" && value.as_bool() == Some(true) {
+        return CommandAccess::Risky;
+    }
+    if field == "gain" {
+        return CommandAccess::Risky;
+    }
+    if key == Some("main") {
+        if field == "fader" {
+            return CommandAccess::Risky;
+        }
+        if field == "mute" && value.as_bool() == Some(false) {
+            return CommandAccess::Risky;
+        }
+    }
+    CommandAccess::Change
+}
+
+impl Cmd {
+    /// Exhaustive safety classification for every typed command.
+    pub fn access(&self) -> CommandAccess {
+        use CommandAccess::{Change, Read, Risky};
+        match self {
+            Cmd::ConsoleControls { .. }
+            | Cmd::Info
+            | Cmd::Diagnostics { .. }
+            | Cmd::MixerCheck { .. }
+            | Cmd::SceneFile { .. }
+            | Cmd::LocalLibraryStatus
+            | Cmd::LocalLibraryDocument { .. }
+            | Cmd::ListShows
+            | Cmd::NativeLibraryCancel { .. }
+            | Cmd::FxPresetCancel(_)
+            | Cmd::Hello { .. }
+            | Cmd::Focus { .. }
+            | Cmd::ReadFirst { .. }
+            | Cmd::Shown { .. }
+            | Cmd::SpectrumTarget { .. }
+            | Cmd::RefreshDevices { .. }
+            | Cmd::DiscoverDevices { .. }
+            | Cmd::FileDownload { .. }
+            | Cmd::LanRead { .. } => Read,
+            Cmd::MixerName { action, .. } => match action {
+                openfader_core::mixer_name::Action::Read => Read,
+                openfader_core::mixer_name::Action::Rename { .. } => Change,
+            },
+            Cmd::Prepare { action, .. } => match action {
+                PrepareAction::Models | PrepareAction::Read | PrepareAction::Compare { .. }
+                | PrepareAction::Undoable { .. } => Read,
+                PrepareAction::Restore { .. } | PrepareAction::Discard { .. }
+                | PrepareAction::Take { .. } => Change,
+                PrepareAction::Put { .. } | PrepareAction::Undo { .. } => Risky,
+            },
+            Cmd::NativeLibrary { action, .. } => native_library_access(action),
+            Cmd::LocalGroup(request) => operation_access(&request.operation),
+            Cmd::SharedGroups(request) => {
+                if request.groups.is_some() || request.change.is_some() {
+                    if request.change.as_ref().is_some_and(|change| {
+                        matches!(change, SharedGroupChange::Remove(_))
+                    }) {
+                        Risky
+                    } else {
+                        Change
+                    }
+                } else {
+                    Read
+                }
+            }
+            Cmd::ProcessorGroup(request) => operation_access(&request.operation),
+            Cmd::MixDraft(request) => operation_access(&request.operation),
+            Cmd::GainCompensation(request) => operation_access(&request.operation),
+            Cmd::InputLink(request) => operation_access(&request.operation),
+            Cmd::SetupAction(request) => operation_access(&request.operation),
+            Cmd::MixCopy(request) => operation_access(&request.operation),
+            Cmd::SendTapBatch(request) => operation_access(&request.operation),
+            Cmd::MonitorGroup(request) => operation_access(&request.operation),
+            Cmd::LayerAction(request) => operation_access(&request.operation),
+            Cmd::FeedbackEq(request) => operation_access(&request.operation),
+            Cmd::Connect { .. }
+            | Cmd::ConnectDevice { .. }
+            | Cmd::Probe { .. }
+            | Cmd::Disconnect
+            | Cmd::ConsoleControlSet { .. }
+            | Cmd::CaptureScene { .. }
+            | Cmd::RecallScene { .. }
+            | Cmd::DeleteScene { .. }
+            | Cmd::SceneSave { .. }
+            | Cmd::SceneRecall { .. }
+            | Cmd::SceneDelete { .. }
+            | Cmd::SceneClear
+            | Cmd::LocalLibraryRecall(_)
+            | Cmd::LocalLibraryMutate { .. }
+            | Cmd::FileUpload { .. }
+            | Cmd::LanWrite { .. }
+            | Cmd::OfflinePush { .. } => Risky,
+            Cmd::MainFader { .. } => Risky,
+            Cmd::MainMute { muted } => {
+                if *muted { Change } else { Risky }
+            }
+            Cmd::Mute { muted, key, .. } => {
+                if !*muted && key.as_deref() == Some("main") { Risky } else { Change }
+            }
+            Cmd::Fader { key, .. } => {
+                if key.as_deref() == Some("main") { Risky } else { Change }
+            }
+            Cmd::Param { field, value, key, .. }
+            | Cmd::ParamGuarded { field, value, key, .. } => {
+                param_access(field, value, key.as_deref())
+            }
+            Cmd::Solo { .. }
+            | Cmd::SelectStrip { .. }
+            | Cmd::Lock { .. }
+            | Cmd::Unlock { .. }
+            | Cmd::Scan
+            | Cmd::ForgetSavedMixers { .. }
+            | Cmd::SceneRename { .. }
+            | Cmd::LevelFade(_)
+            | Cmd::Offline { .. }
+            | Cmd::OfflineDiscard
+            | Cmd::InputProcessor { .. }
+            | Cmd::FxSetType { .. }
+            | Cmd::FxSetTypeGuarded(_)
+            | Cmd::FxParam { .. }
+            | Cmd::FxParamGuarded(_)
+            | Cmd::FxBypass { .. }
+            | Cmd::FxOn { .. }
+            | Cmd::FxPreset { .. }
+            | Cmd::FxReset { .. }
+            | Cmd::DestinationParam { .. }
+            | Cmd::BusFader { .. }
+            | Cmd::BusMute { .. }
+            | Cmd::SubgroupFader { .. }
+            | Cmd::SubgroupMute { .. }
+            | Cmd::SubgroupAssign { .. }
+            | Cmd::MuteGroup { .. }
+            | Cmd::MuteGroupAssign { .. }
+            | Cmd::RouteStep(_)
+            | Cmd::RoutePatch { .. }
+            | Cmd::PatchSet { .. }
+            | Cmd::PatchClear { .. }
+            | Cmd::ClearSolo => Change,
+        }
+    }
+}
+
 impl Cmd {
     /// The `cmd` tag string, for unknown-command diagnostics.
     pub fn known_tags() -> &'static [&'static str] {
