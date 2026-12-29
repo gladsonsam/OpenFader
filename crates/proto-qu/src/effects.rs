@@ -1,9 +1,9 @@
 //! Measured effect types and parameters of the Qu. The pad connection owns the
 //! records; this table gives their names and scales.
 
-use crate::pad::{FX_PARAMS, FX_UNITS};
+use crate::pad::FX_UNITS;
 use crate::QuDriver;
-use anyhow::{bail, ensure};
+use anyhow::ensure;
 use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock};
 
@@ -202,7 +202,16 @@ pub fn index(name: &str) -> Option<u8> {
 }
 
 pub fn param_count(index: u8) -> usize {
-    if index == 0 { 0 } else { FX_PARAMS }
+    defs().iter().filter(|def| def.type_id == index).count()
+}
+
+fn def_at(type_id: u8, index: u8) -> Option<&'static ParamDef> {
+    let mut found: Vec<&'static ParamDef> = defs()
+        .iter()
+        .filter(|def| def.type_id == type_id)
+        .collect();
+    found.sort_unstable_by_key(|def| def.slot);
+    found.get(usize::from(index)).copied()
 }
 
 pub fn param_count_for_slot(slot: u8, index: u8) -> usize {
@@ -236,8 +245,8 @@ pub struct CapsType {
     pub params: Vec<CapsParam>,
 }
 
-fn caps_param(def: &ParamDef) -> CapsParam {
-    let id = format!("par{:02}", def.slot + 1);
+fn caps_param(def: &ParamDef, place: usize) -> CapsParam {
+    let id = format!("par{:02}", place + 1);
     let mut param = CapsParam {
         id,
         label: def.label,
@@ -290,10 +299,15 @@ pub fn caps() -> Vec<CapsType> {
     TYPES
         .iter()
         .map(|(value, label)| {
-            let params = defs()
+            let mut found: Vec<&ParamDef> = defs()
                 .iter()
                 .filter(|def| def.type_id == *value)
-                .map(caps_param)
+                .collect();
+            found.sort_unstable_by_key(|def| def.slot);
+            let params = found
+                .into_iter()
+                .enumerate()
+                .map(|(place, def)| caps_param(def, place))
                 .collect();
             CapsType {
                 number: u32::from(*value),
@@ -303,10 +317,6 @@ pub fn caps() -> Vec<CapsType> {
             }
         })
         .collect()
-}
-
-fn measured(type_id: u8, slot: u8) -> Option<&'static ParamDef> {
-    defs().iter().find(|def| def.type_id == type_id && def.slot == slot)
 }
 
 fn normalized(def: &ParamDef, word: u16) -> f32 {
@@ -334,21 +344,11 @@ fn normalized(def: &ParamDef, word: u16) -> f32 {
     }
 }
 
-/// Normalized value of one parameter word. Unknown parameters keep a raw scale.
-pub(crate) fn normalized_at(type_id: u8, slot: u8, word: u16) -> f32 {
-    measured(type_id, slot)
-        .map(|def| normalized(def, word))
-        .unwrap_or_else(|| f32::from(word) / 65_535.0)
-}
-
-pub(crate) fn word_for(type_id: u8, slot: u8, value: f32) -> anyhow::Result<u16> {
+fn word_for(def: &ParamDef, value: f32) -> anyhow::Result<u16> {
     ensure!(
         value.is_finite() && (0.0..=1.0).contains(&value),
         "qu: effect value {value} out of range 0..1"
     );
-    let Some(def) = measured(type_id, slot) else {
-        bail!("qu: effect type {type_id} parameter {} was not measured and is read only", u16::from(slot) + 1);
-    };
     let word = match def.scale {
         Scale::Bool => if value >= 0.5 { def.hi } else { def.lo },
         Scale::Enum(options) => {
@@ -366,8 +366,7 @@ pub(crate) fn word_for(type_id: u8, slot: u8, value: f32) -> anyhow::Result<u16>
 }
 
 pub(crate) fn param_index(id: &str) -> Option<u8> {
-    let number = id.strip_prefix("par")?.parse::<u8>().ok()?;
-    number.checked_sub(1).filter(|index| usize::from(*index) < FX_PARAMS)
+    id.strip_prefix("par")?.parse::<u8>().ok()?.checked_sub(1)
 }
 
 impl QuDriver {
@@ -397,12 +396,14 @@ impl QuDriver {
         if let Some(effect) = effect {
             ensure!(record.type_id == effect, "qu: effect {slot} changed");
         }
+        let def = def_at(record.type_id, param)
+            .ok_or_else(|| anyhow::anyhow!("qu: effect parameter {} was not measured", u16::from(param) + 1))?;
         let word = record
             .params
-            .get(usize::from(param))
+            .get(usize::from(def.slot))
             .copied()
-            .ok_or_else(|| anyhow::anyhow!("qu: effect parameter {} out of range", u16::from(param) + 1))?;
-        Ok(normalized_at(record.type_id, param, word))
+            .ok_or_else(|| anyhow::anyhow!("qu: effect parameter {} out of range", u16::from(def.slot) + 1))?;
+        Ok(normalized(def, word))
     }
 
     pub async fn fx_write_param(&self, slot: u8, id: &str, value: f32) -> anyhow::Result<()> {
@@ -423,8 +424,10 @@ impl QuDriver {
         let record = pad
             .fx_record(unit)
             .ok_or_else(|| anyhow::anyhow!("qu: effect {slot} not reported"))?;
-        let word = word_for(record.type_id, param, value)?;
-        pad.write_fx(unit, param, word)?;
+        let def = def_at(record.type_id, param)
+            .ok_or_else(|| anyhow::anyhow!("qu: effect parameter {} was not measured and is read only", u16::from(param) + 1))?;
+        let word = word_for(def, value)?;
+        pad.write_fx(unit, def.slot, word)?;
         Ok(())
     }
 }
