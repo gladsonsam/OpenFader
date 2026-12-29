@@ -57,6 +57,42 @@ fn scene_slot(name: &str) -> Option<u32> {
     (1..=SCENE_SLOTS).contains(&slot).then_some(slot)
 }
 
+fn parse_entries(data: &[u8]) -> anyhow::Result<Vec<Entry>> {
+    let value: Json =
+        serde_json::from_slice(data).map_err(|_| anyhow!("the reply is not JSON"))?;
+    let files = value
+        .get("files")
+        .and_then(Json::as_array)
+        .ok_or_else(|| anyhow!("the reply has no file list"))?;
+    ensure!(files.len() <= MAX_ENTRIES, "the file list is too long");
+    let mut entries = Vec::with_capacity(files.len());
+    for file in files {
+        let name = file
+            .get("name")
+            .and_then(Json::as_str)
+            .ok_or_else(|| anyhow!("a file has no name"))?;
+        let title = file
+            .get("title")
+            .and_then(Json::as_str)
+            .ok_or_else(|| anyhow!("a file has no title"))?;
+        ensure!(
+            !name.is_empty()
+                && name.len() <= MAX_PRESET_BYTES
+                && title.len() <= MAX_PRESET_BYTES
+                && !name.contains('\0')
+                && !title.contains('\0'),
+            "a file name or title is out of range"
+        );
+        let dir = file.get("dir").and_then(Json::as_bool).unwrap_or(false);
+        entries.push(Entry {
+            name: name.to_string(),
+            title: title.to_string(),
+            dir,
+        });
+    }
+    Ok(entries)
+}
+
 struct Pending {
     resource: String,
     total: usize,
@@ -212,41 +248,7 @@ impl Library {
     }
 
     fn parse_list(&mut self, resource: &str, data: &[u8]) {
-        let parsed = (|| -> anyhow::Result<Vec<Entry>> {
-            let value: Json =
-                serde_json::from_slice(data).map_err(|_| anyhow!("the reply is not JSON"))?;
-            let files = value
-                .get("files")
-                .and_then(Json::as_array)
-                .ok_or_else(|| anyhow!("the reply has no file list"))?;
-            ensure!(files.len() <= MAX_ENTRIES, "the file list is too long");
-            let mut entries = Vec::with_capacity(files.len());
-            for file in files {
-                let name = file
-                    .get("name")
-                    .and_then(Json::as_str)
-                    .ok_or_else(|| anyhow!("a file has no name"))?;
-                let title = file
-                    .get("title")
-                    .and_then(Json::as_str)
-                    .ok_or_else(|| anyhow!("a file has no title"))?;
-                ensure!(
-                    !name.is_empty()
-                        && name.len() <= MAX_PRESET_BYTES
-                        && title.len() <= MAX_PRESET_BYTES
-                        && !name.contains('\0')
-                        && !title.contains('\0'),
-                    "a file name or title is out of range"
-                );
-                let dir = file.get("dir").and_then(Json::as_bool).unwrap_or(false);
-                entries.push(Entry {
-                    name: name.to_string(),
-                    title: title.to_string(),
-                    dir,
-                });
-            }
-            Ok(entries)
-        })();
+        let parsed = parse_entries(data);
         match parsed {
             Ok(entries) => {
                 if resource == "Listpresets/proj" {

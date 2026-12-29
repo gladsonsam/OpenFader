@@ -18,7 +18,21 @@ const DYN_FAMILIES: &[Family] = &[
 pub const LIMITER_ON: &str = "studiolive:limiter_on";
 pub const LIMITER_THR: &str = "studiolive:limiter_thr";
 
-const fn limiter_def(id: &'static str, label: &'static str, kind: ParamKind, min: f32, max: f32) -> ParamDef {
+const fn limiter_def(
+    id: &'static str,
+    label: &'static str,
+    kind: ParamKind,
+    min: f32,
+    max: f32,
+) -> ParamDef {
+    let unit = match kind {
+        ParamKind::Bool => "",
+        _ => "dB",
+    };
+    let default = match kind {
+        ParamKind::Bool => ParamDefault::Bool(false),
+        _ => ParamDefault::Float(-28.0),
+    };
     ParamDef {
         id,
         kind,
@@ -26,12 +40,8 @@ const fn limiter_def(id: &'static str, label: &'static str, kind: ParamKind, min
         scopes: SCOPES_DYN,
         min,
         max,
-        unit: if kind == ParamKind::Bool { "" } else { "dB" },
-        default: if kind == ParamKind::Bool {
-            ParamDefault::Bool(false)
-        } else {
-            ParamDefault::Float(-28.0)
-        },
+        unit,
+        default,
         label,
     }
 }
