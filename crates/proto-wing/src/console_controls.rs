@@ -224,6 +224,7 @@ impl WingDriver {
             },
             items,
             unavailable_reason: None,
+            layout: Default::default(),
         })
     }
     pub async fn write_console_control(

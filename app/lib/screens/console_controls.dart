@@ -344,6 +344,64 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
     },
   );
 
+  Widget _actionKey(BuildContext anchor, ConsoleControlItem item) {
+    final reason = _reason(item);
+    return ConsoleKey(
+      label: item.label,
+      trailing: Icon(
+        item.choices.length > 1 ? Icons.arrow_drop_down : Icons.play_arrow,
+        size: AppDesign.iconSize,
+      ),
+      unavailableReason: reason,
+      onPressed: reason != null ? null : () => _edit(anchor, item),
+    );
+  }
+
+  Widget _listGroup(
+    String title,
+    List<ConsoleControlItem> items, {
+    Widget? end,
+  }) => SliverPadding(
+    padding: AppDesign.panelPadding.copyWith(bottom: 0),
+    sliver: ConsoleGroupSliver(
+      title: title,
+      end: end,
+      sliver: SliverList.separated(
+        itemCount: items.length,
+        separatorBuilder: (_, _) => const SizedBox(height: AppDesign.spaceSm),
+        itemBuilder: (context, index) => KeyedSubtree(
+          key: ValueKey(items[index].path),
+          child: _item(items[index]),
+        ),
+      ),
+    ),
+  );
+
+  Widget _transportGroup(List<ConsoleControlItem> items, {Widget? end}) =>
+      SliverPadding(
+        padding: AppDesign.panelPadding.copyWith(bottom: 0),
+        sliver: ConsoleGroupSliver(
+          title: 'Transport',
+          end: end,
+          sliver: SliverToBoxAdapter(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: AppDesign.spaceSm,
+                children: [
+                  for (final item in items)
+                    Builder(
+                      key: ValueKey(item.path),
+                      builder: (anchor) => _actionKey(anchor, item),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -432,21 +490,67 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
                         ),
                       )
                     : LayoutBuilder(
-                        builder: (context, box) => CustomScrollView(
-                          slivers: [
-                            for (final (index, (title, shown))
-                                in groups.indexed)
-                              _group(
-                                title,
-                                shown,
-                                box.maxWidth,
-                                end: index == 0 ? refresh : null,
+                        builder: (context, box) {
+                          final pages = [
+                            for (final item in items)
+                              if (item.kind == ConsoleControlKind.branch) item,
+                          ];
+                          final actions = [
+                            for (final item in items)
+                              if (item.kind == ConsoleControlKind.action) item,
+                          ];
+                          final values = [
+                            for (final item in items)
+                              if (item.kind != ConsoleControlKind.branch &&
+                                  item.kind != ConsoleControlKind.action)
+                                item,
+                          ];
+                          final slivers = switch (store.layout) {
+                            ConsoleControlLayout.recorder => [
+                              if (pages.isNotEmpty)
+                                _group(
+                                  'Pages',
+                                  pages,
+                                  box.maxWidth,
+                                  end: refresh,
+                                ),
+                              if (actions.isNotEmpty)
+                                _transportGroup(
+                                  actions,
+                                  end: pages.isEmpty ? refresh : null,
+                                ),
+                              if (values.isNotEmpty)
+                                _listGroup(
+                                  'Values',
+                                  values,
+                                  end: pages.isEmpty && actions.isEmpty
+                                      ? refresh
+                                      : null,
+                                ),
+                            ],
+                            ConsoleControlLayout.list => [
+                              _listGroup('Entries', items, end: refresh),
+                            ],
+                            ConsoleControlLayout.standard => [
+                              for (final (index, (title, shown))
+                                  in groups.indexed)
+                                _group(
+                                  title,
+                                  shown,
+                                  box.maxWidth,
+                                  end: index == 0 ? refresh : null,
+                                ),
+                            ],
+                          };
+                          return CustomScrollView(
+                            slivers: [
+                              ...slivers,
+                              const SliverToBoxAdapter(
+                                child: SizedBox(height: AppDesign.spaceMd),
                               ),
-                            const SliverToBoxAdapter(
-                              child: SizedBox(height: AppDesign.spaceMd),
-                            ),
-                          ],
-                        ),
+                            ],
+                          );
+                        },
                       ),
               ),
             ],

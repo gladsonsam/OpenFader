@@ -35,22 +35,40 @@ impl X32Driver {
             ("osc", "Oscillator"),
         ];
         if path.is_empty() || path == "/" {
+            let live = card::observed_type(&session).await.ok();
+            self.ensure_current(&session)?;
+            let mut items: Vec<Item> = branches
+                .into_iter()
+                .map(|(key, label)| Item {
+                    path: format!("/{key}"),
+                    label: label.into(),
+                    kind: Kind::Branch,
+                    ..Default::default()
+                })
+                .collect();
+            if live == Some(10) {
+                items.insert(
+                    1,
+                    Item {
+                        path: "/recorder".into(),
+                        label: "Recorder".into(),
+                        kind: Kind::Branch,
+                        ..Default::default()
+                    },
+                );
+            }
             return Ok(Node {
                 path: path.into(),
                 label: "Console controls".into(),
-                items: branches
-                    .into_iter()
-                    .map(|(key, label)| Item {
-                        path: format!("/{key}"),
-                        label: label.into(),
-                        kind: Kind::Branch,
-                        ..Default::default()
-                    })
-                    .collect(),
+                items,
                 unavailable_reason: None,
+                layout: Default::default(),
             });
         }
         let branch = path.strip_prefix('/').unwrap_or(path);
+        if branch == "recorder" || branch.starts_with("recorder/") {
+            return recorder::node(self, &session, path, generation).await;
+        }
         let assign_group = branch
             .strip_prefix("assign/")
             .filter(|g| ["a", "b", "c"].contains(g));
@@ -256,11 +274,6 @@ impl X32Driver {
             });
             items.push(actions::broadcast_descriptor(self, &session, generation).await);
         }
-        if branch == "card" {
-            items.push(recorder::descriptor(self, &session, generation).await);
-            items.push(Item { path: "/card.live_record".into(), label: "X-LIVE record".into(), kind: Kind::Action,
-                unavailable_reason: Some("Recording requires a verified writable SD-media presence contract; playback and stop are available when observed.".into()), ..Default::default() });
-        }
         if branch == "iq" {
             for page in 1..=4 {
                 items.push(Item {
@@ -288,6 +301,7 @@ impl X32Driver {
             label: label.into(),
             items,
             unavailable_reason: None,
+            layout: Default::default(),
         })
     }
 }

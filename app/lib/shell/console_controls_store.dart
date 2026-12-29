@@ -24,6 +24,7 @@ class ShellConsoleControlsStore extends ShellStoreAdapter
   final Map<String, _Write> _writes = {};
   final Map<String, Object?> _sent = {};
   List<ConsoleControlItem> _items = const [];
+  ConsoleControlLayout _layout = ConsoleControlLayout.standard;
   Object? _session;
   int _proofRevision = -1;
   String _path = '/', _label = 'Console controls';
@@ -41,6 +42,8 @@ class ShellConsoleControlsStore extends ShellStoreAdapter
 
   @override
   List<ConsoleControlItem> get items => _items;
+  @override
+  ConsoleControlLayout get layout => _layout;
   @override
   List<ConsoleControlCrumb> get breadcrumbs {
     final parts = _path.split('/').where((p) => p.isNotEmpty).toList();
@@ -78,6 +81,7 @@ class ShellConsoleControlsStore extends ShellStoreAdapter
     if (_session != _currentSession) {
       _session = _currentSession;
       _items = const [];
+      _layout = ConsoleControlLayout.standard;
       _path = '/';
       _label = 'Console controls';
       _readId = null;
@@ -107,6 +111,12 @@ class ShellConsoleControlsStore extends ShellStoreAdapter
               final String reason => plainMessage(reason),
               _ => null,
             };
+        _layout =
+            switch (node['layout']) {
+              'recorder' => ConsoleControlLayout.recorder,
+              'list' => ConsoleControlLayout.list,
+              _ => ConsoleControlLayout.standard,
+            };
         _items = (node['items'] as List)
             .whereType<Map>()
             .map((row) => _item(row))
@@ -114,6 +124,7 @@ class ShellConsoleControlsStore extends ShellStoreAdapter
       } else {
         _reason = 'These settings could not be read. Refresh them.';
         _items = const [];
+        _layout = ConsoleControlLayout.standard;
       }
     }
     for (final id in _writes.keys.toList()) {

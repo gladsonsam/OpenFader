@@ -12,6 +12,8 @@ enum ConsoleControlKind {
   action,
 }
 
+enum ConsoleControlLayout { standard, recorder, list }
+
 class ConsoleControlChoice {
   const ConsoleControlChoice({required this.label, required this.value});
   final String label;
@@ -65,6 +67,7 @@ class ConsoleControlCrumb {
 abstract class ConsoleControlsStore extends ChangeNotifier {
   List<ConsoleControlCrumb> get breadcrumbs;
   List<ConsoleControlItem> get items;
+  ConsoleControlLayout get layout;
   bool get loading;
   String? get unavailableReason;
   String? get receipt;

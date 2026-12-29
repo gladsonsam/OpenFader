@@ -404,6 +404,7 @@ impl XAirDriver {
             label: label.into(),
             items,
             unavailable_reason: None,
+            layout: Default::default(),
         })
     }
 

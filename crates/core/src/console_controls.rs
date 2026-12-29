@@ -79,6 +79,18 @@ impl Default for ConsoleControl {
     }
 }
 
+/// How a client may lay out a console-control node. Plain nodes are grouped
+/// by control kind; recorder nodes keep their transport in one row, and list
+/// nodes show one full-width row per entry.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ConsoleControlLayout {
+    #[default]
+    Default,
+    Recorder,
+    List,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ConsoleControlNode {
     pub path: String,
@@ -86,6 +98,14 @@ pub struct ConsoleControlNode {
     pub items: Vec<ConsoleControl>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unavailable_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "ConsoleControlLayout::is_default")]
+    pub layout: ConsoleControlLayout,
+}
+
+impl ConsoleControlLayout {
+    fn is_default(&self) -> bool {
+        *self == Self::Default
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

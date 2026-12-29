@@ -70,8 +70,8 @@ impl X32Driver {
         check: openfader_core::native_library::Check<'_>,
     ) -> anyhow::Result<openfader_core::console_controls::ConsoleControlResult> {
         use openfader_core::console_controls::ConsoleControlStatus as Status;
-        if request.path == "/card.live_transport" {
-            return recorder::transport(self, request, check).await;
+        if request.path.starts_with("/recorder") {
+            return recorder::write(self, request, check).await;
         }
         if request.path == "/dp48.broadcast" {
             return actions::broadcast(self, request, check).await;
