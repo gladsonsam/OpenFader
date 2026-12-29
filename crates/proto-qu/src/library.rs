@@ -208,6 +208,15 @@ impl View {
 }
 
 impl QuDriver {
+    fn admit_write(&self) -> anyhow::Result<()> {
+        let guard = self.link.read().unwrap();
+        let live = guard.as_ref().ok_or_else(|| anyhow!("qu: not connected"))?;
+        if live.ended() {
+            bail!("qu: connection is closed; reconnect first");
+        }
+        live.admit_write()
+    }
+
     fn library_view(&self) -> View {
         let guard = self.link.read().unwrap();
         let live = guard.as_ref().filter(|live| !live.ended());
@@ -371,6 +380,7 @@ impl QuDriver {
                 .clone()
                 .ok_or_else(|| anyhow!("The extra connection is not available."))?;
             ensure!(pad.ready(), "{}", pad.reason().unwrap_or("The extra connection is not ready."));
+            live.admit_write()?;
             (pad, before)
         };
         let record = before
@@ -426,6 +436,7 @@ impl QuDriver {
                 ));
             }
         }
+        self.admit_write()?;
         pad.send_frame(pad::scene_store_frame((slot - 1) as u16, false))?;
         if self
             .wait_scene(&pad, slot, |slot| slot.stored && slot.name == wanted)
