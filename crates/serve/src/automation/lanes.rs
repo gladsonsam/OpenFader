@@ -26,7 +26,7 @@ enum Kind {
 fn kind(request: &Value) -> Kind {
     use openfader_engine::Cmd;
     match request["action"].as_str().unwrap_or("") {
-        "mute" | "mute_group" | "mute_toggle" | "mute_group_toggle" | "fader" | "param" => {
+        "mute" | "mute_group" | "mute_toggle" | "mute_group_toggle" | "fader" | "send" | "param" => {
             Kind::Press
         }
         "scene_recall" => Kind::Scene,

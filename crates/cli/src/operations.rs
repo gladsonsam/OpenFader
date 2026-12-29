@@ -72,37 +72,42 @@ fn tool(
     }
 }
 pub fn tools() -> Vec<Tool> {
-    let target = json!({"type":"string","minLength":1,"description":"Actual stable strip key from status, for example ch/01 or rtn/01"});
+    let target = json!({"type":"string","minLength":1,"description":"Strip stable key or name, for example ch/01, Lead Vocal, channel 5 or bus 2. Ambiguous names are refused with candidates."});
     let boolean = json!({"type":"boolean"});
     let number = json!({"type":"integer","minimum":0,"maximum":65535});
     vec![
-        tool("status", "Observe current engine frames, including connection epoch and provenance. This does not prove hardware readback.", json!({}), vec![], true),
-        tool("list", "List strips from current observed state; keys and counts come from the connected provider.", json!({}), vec![], true),
+        tool("status", "Observe current engine frames, including connection epoch and provenance; this does not prove hardware readback. For compact answers use overview for the whole mix and strip for one strip.", json!({}), vec![], true),
+        tool("list", "List strips from current observed state with keys, names and counts from the connected provider. Use overview for the short mix summary and strip for one strip in detail.", json!({}), vec![], true),
+        tool("overview", "Summarize the mix with link state, mixer model, main level in dB and mute, counts per strip kind, and one line per strip with its level in dB. Optional kinds filter and named_only hide default names.", json!({"kinds":{"type":"array","minItems":1,"items":{"type":"string","minLength":1,"description":"Strip kind such as in, bus, mtx or dca."}},"named_only":boolean}), vec![], true),
+        tool("strip", "Show one strip in full: name, mute sources, level in dB, sends in dB with destination names, gain, phantom, high-pass, EQ, gate and compressor where present. Accepts a stable key or a name; ambiguous names are refused with candidates.", json!({"target":target}), vec!["target"], true),
+        tool("describe", "List provider settings that can be written, with unit, range and choices, optionally filtered by a word in query or word and by a strip target. Supply a key or name for target.", json!({"query":{"type":"string","minLength":1,"description":"Word to match in setting id, label or choices."},"word":{"type":"string","minLength":1,"description":"Alias of query."},"target":target}), vec![], true),
         tool("snapshots", "Observe the current native snapshot list and capability status.", json!({}), vec![], true),
         tool("scenes", "Refresh the scene catalogue using the host's provider adapter.", json!({}), vec![], true),
         tool("snapshot_list", "Refresh the native snapshot catalogue.", json!({}), vec![], true),
         tool("snapshot_history", "Read durable observed native-snapshot history using an optional prior cursor object; gaps and limitations remain explicit.", json!({"cursor":{"type":"object"}}), vec![], true),
         tool("snapshot_recall", "Recall a native slot. Completed means engine completion, not verified hardware behavior.", json!({"slot":{"type":"integer","minimum":0,"maximum":4294967295u64}}), vec!["slot"], false),
-        tool("scene_recall", "Recall a numbered scene or a named scene in a show. Supply n OR show and name. A mute or fader set during the fade acts at once and stays.", json!({"n":number,"show":{"type":"string","minLength":1},"name":{"type":"string","minLength":1},"fade_ms":{"type":"integer","minimum":0,"maximum":60000}}), vec![], false),
+        tool("scene_recall", "Recall a numbered scene (n) or a named scene (show and name), with fade_ms in milliseconds; a mute or fader set during the fade acts at once and stays.", json!({"n":number,"show":{"type":"string","minLength":1},"name":{"type":"string","minLength":1},"fade_ms":{"type":"integer","minimum":0,"maximum":60000}}), vec![], false),
         tool("scene_recall_stop", "Stop a scene recall that a command or key started. The levels stay where they are then.", json!({}), vec![], false),
         tool("scene_save", "Save a numbered scene with name, or a named scene in a show.", json!({"n":number,"show":{"type":"string","minLength":1},"name":{"type":"string","minLength":1}}), vec!["name"], false),
         tool("mute", "Set an explicit strip mute state.", json!({"target":target,"muted":boolean}), vec!["target","muted"], false),
         tool("mute_group", "Set an explicit mute group state. Group numbering is one based; supported counts come from status.", json!({"group":{"type":"integer","minimum":1,"maximum":65535},"muted":boolean}), vec!["group","muted"], false),
-        tool("mute_toggle", "Conditionally toggle an observed strip mute. Rejects a changed expected state; external controllers can still race. Never retry with a new ID after uncertainty.", json!({"target":target,"expected_muted":boolean}), vec!["target","expected_muted"], false),
+        tool("mute_toggle", "Conditionally toggle an observed strip mute against expected_muted; a changed state rejects, though external controllers can still race. Never retry with a new ID after uncertainty.", json!({"target":target,"expected_muted":boolean}), vec!["target","expected_muted"], false),
         tool("mute_group_toggle", "Conditionally toggle an observed one-based group; requires the expected state. External controllers can still race.", json!({"group":{"type":"integer","minimum":1,"maximum":65535},"expected_muted":boolean}), vec!["group","expected_muted"], false),
         tool("recording_mark", "Durably mark the active recording at its current captured frame.", json!({"label":{"type":"string","minLength":1}}), vec!["label"], false),
         tool("recording_annotations", "List the durable markers for a take.", json!({"take_id":{"type":"string","minLength":1}}), vec!["take_id"], true),
-        tool("recording_export_sections", "Export full-service and marked sections. Choose actual track channels separately from MP3 mix channels. Automatic sampled track selection requires an explicit threshold and mix channels.", json!({"take_id":{"type":"string","minLength":1},"channels":{"type":"array","minItems":1,"items":{"type":"integer","minimum":0}},"mix_channels":{"type":"array","minItems":1,"items":{"type":"integer","minimum":0}},"active_threshold_dbfs":{"type":"number","minimum":-160,"maximum":0}}), vec!["take_id"], false),
-        tool("recording_analyze_channels", "Measure sampled channel peaks on a finalized take, with explicit threshold and always-included channels; no mixer mappings are inferred.", json!({"take_id":{"type":"string","minLength":1},"threshold_dbfs":{"type":"number","minimum":-160,"maximum":0},"always_include":{"type":"array","items":{"type":"integer","minimum":0}}}), vec!["take_id","threshold_dbfs","always_include"], true),
-        tool("fader", "Set a normalized fader using the connected provider's advertised law and range.", json!({"target":target,"value":{"type":"number","minimum":0,"maximum":1}}), vec!["target","value"], false),
-        tool("param", "Set a provider parameter using an actual stable target and advertised field. Unsupported values are rejected by the host.", json!({"target":target,"field":{"type":"string","minLength":1},"value":{}}), vec!["target","field","value"], false),
+        tool("recording_export_sections", "Export full-service and marked sections, choosing raw track channels separately from MP3 mix channels. Automatic track selection needs mix_channels and active_threshold_dbfs in dBFS.", json!({"take_id":{"type":"string","minLength":1},"channels":{"type":"array","minItems":1,"items":{"type":"integer","minimum":0}},"mix_channels":{"type":"array","minItems":1,"items":{"type":"integer","minimum":0}},"active_threshold_dbfs":{"type":"number","minimum":-160,"maximum":0}}), vec!["take_id"], false),
+        tool("recording_analyze_channels", "Measure sampled channel peaks on a finalized take with threshold_dbfs in dBFS and always_include channels; no mixer mappings are inferred.", json!({"take_id":{"type":"string","minLength":1},"threshold_dbfs":{"type":"number","minimum":-160,"maximum":0},"always_include":{"type":"array","items":{"type":"integer","minimum":0}}}), vec!["take_id","threshold_dbfs","always_include"], true),
+        tool("fader", "Set a fader by value 0..1, absolute level in dB with db, or relative change in dB with change_db; supply exactly one. Returns the before and after level in dB and position 0..1 as reported by the mixer, and refuses dB forms when the provider has no verified law.", json!({"target":target,"value":{"type":"number","minimum":0,"maximum":1,"description":"Fader position from 0 to 1."},"db":{"type":"number","description":"Absolute fader level in dB."},"change_db":{"type":"number","description":"Relative change in dB from the level the mixer last reported."}}), vec!["target"], false),
+        tool("send", "Set a send from one strip to a bus, effect or matrix with db in dB or change_db in dB, on, and tap choices together; all values are checked before the first write. Returns before and after levels in dB and states.", json!({"target":target,"destination":{"type":"string","minLength":1,"description":"Send destination stable key or name, for example bus/02, bus 2 or Monitor 2."},"db":{"type":"number","description":"Absolute send level in dB."},"change_db":{"type":"number","description":"Relative change in dB from the level the mixer last reported."},"on":boolean,"tap":{"description":"Send tap value or label from describe."}}), vec!["target","destination"], false),
+        tool("sends", "List every send to one destination or every send from one strip with level in dB, on and tap. Supply exactly one of destination or target, by key or name.", json!({"destination":{"type":"string","minLength":1,"description":"Send destination stable key or name, for example bus/02, bus 2 or Monitor 2."},"target":target}), vec![], true),
+        tool("param", "Set a provider parameter using a strip key or name and an advertised field; values use the unit from describe. Unsupported values are rejected by the host.", json!({"target":target,"field":{"type":"string","minLength":1},"value":{}}), vec!["target","field","value"], false),
         tool("connect", "Explicitly connect the existing host using a registered driver. No default driver is selected by this client.", json!({"driver":{"type":"string","minLength":1},"addr":{"type":"string","minLength":1}}), vec!["driver"], false),
         tool("disconnect", "Disconnect the mixer owned by the existing host.", json!({}), vec![], false),
-        tool("local_api", "Advanced local administrator API access for existing GUI HTTP contracts, including remote access settings and host administration. Only GET/POST relative /api/ paths on the discovered host are allowed. Direct POST requests have no automation-level idempotency wrapper; include the endpoint's own request_id where supported. Inspect state after uncertain writes.", json!({"method":{"type":"string","enum":["GET","POST"]},"path":{"type":"string","minLength":1},"body":{"type":"object"}}), vec!["method","path"], false),
+        tool("local_api", "Advanced local administrator access to existing GUI HTTP contracts, including remote access settings and host administration, for relative /api/ GET or POST paths only. Direct POST has no automation idempotency wrapper; include the endpoint's own request_id where supported and inspect state after uncertain writes.", json!({"method":{"type":"string","enum":["GET","POST"]},"path":{"type":"string","minLength":1},"body":{"type":"object"}}), vec!["method","path"], false),
         tool("host_status", "Read local host identity, recorder state and remote access configuration.", json!({}), vec![], true),
-        tool("host_shutdown", "Shut down only the existing local OpenFader host. Refuses active capture, pending transitions or non-live input mode. Explicitly stop transport and recover routing first.", json!({}), vec![], false),
-        tool("engine_command", "Advanced administrator operation: any typed engine command supported by the GUI. Uses a temporary client; use CLI console for persistent locks, focus, subscriptions and gestures. Provider validation and host restrictions still apply.", json!({"command":{"type":"object","required":["cmd"],"properties":{"cmd":{"type":"string","enum":openfader_engine::protocol::Cmd::known_tags()}},"additionalProperties":true}}), vec!["command"], false),
-        tool("recorder_command", "Run any existing GUI recorder action, including interface/monitor setup, recording, playback, soundcheck, take import/export/recovery/deletion. Arguments follow that recorder action's schema. Local paths refer to the host. The host enforces device/routing constraints.", json!({"action":{"type":"string","enum":RECORDER_ACTIONS},"args":{"type":"object"}}), vec!["action","args"], false),
+        tool("host_shutdown", "Shut down only the existing local OpenFader host after explicitly stopping transport and recovering routing. Refuses active capture, pending transitions or non-live input mode.", json!({}), vec![], false),
+        tool("engine_command", "Run any typed engine command supported by the GUI with a temporary client; use CLI console for persistent locks, focus, subscriptions and gestures. Provider validation and host restrictions still apply.", json!({"command":{"type":"object","required":["cmd"],"properties":{"cmd":{"type":"string","enum":openfader_engine::protocol::Cmd::known_tags()}},"additionalProperties":true}}), vec!["command"], false),
+        tool("recorder_command", "Run any existing GUI recorder action for interface or monitor setup, recording, playback, soundcheck, take import/export, recovery or deletion; arguments follow that action's schema. Local paths refer to the host and host device/routing constraints apply.", json!({"action":{"type":"string","enum":RECORDER_ACTIONS},"args":{"type":"object"}}), vec!["action","args"], false),
         tool("recorder_devices", "Read the current discovered audio interface catalogue.", json!({}), vec![], true),
         tool("recorder_refresh_devices", "Rescan host audio interfaces; device availability may change.", json!({}), vec![], true),
         tool("recorder_takes", "List stored recordings and manifests.", json!({}), vec![], true),
@@ -208,6 +213,45 @@ pub fn validate(name: &str, args: &Value) -> Result<()> {
             return Err(Failure::usage(
                 "Automatic selection requires mix_channels and active_threshold_dbfs.",
             ));
+        }
+    }
+    if name == "fader" {
+        let forms = ["value", "db", "change_db"]
+            .into_iter()
+            .filter(|key| object.contains_key(*key))
+            .count();
+        if forms != 1 {
+            return Err(Failure::usage(
+                "Supply exactly one of value, db or change_db.",
+            ));
+        }
+    }
+    if name == "send" {
+        if object.contains_key("db") && object.contains_key("change_db") {
+            return Err(Failure::usage("Supply db or change_db, not both."));
+        }
+        if !["db", "change_db", "on", "tap"]
+            .into_iter()
+            .any(|key| object.contains_key(key))
+        {
+            return Err(Failure::usage(
+                "Supply at least one of db, change_db, on or tap.",
+            ));
+        }
+        if let Some(tap) = object.get("tap") {
+            let ok = match tap {
+                Value::String(text) => !text.is_empty() && text.len() <= 4096,
+                Value::Number(number) => number.as_f64().is_some_and(f64::is_finite),
+                _ => false,
+            };
+            if !ok {
+                return Err(Failure::usage("tap must be a choice number or label."));
+            }
+        }
+    }
+    if name == "sends" {
+        if object.contains_key("destination") == object.contains_key("target") {
+            return Err(Failure::usage("Supply exactly one of destination or target."));
         }
     }
     if matches!(name, "scene_recall" | "scene_save") {

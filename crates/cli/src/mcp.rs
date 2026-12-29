@@ -70,7 +70,7 @@ impl Session {
                 self.initialized = true;
                 result(
                     id,
-                    json!({"protocolVersion":version,"capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"OpenFader","version":env!("CARGO_PKG_VERSION")},"instructions":"Controls an existing local OpenFader host. Completed means engine completion, not hardware verification. Writes are never retried. If uncertain, inspect state and reuse request_id on the same host. Explicit strip keys, mute states, and provider capabilities are required."}),
+                    json!({"protocolVersion":version,"capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"OpenFader","version":env!("CARGO_PKG_VERSION")},"instructions":"Controls an existing local OpenFader host. Completed means engine completion, not hardware verification. Writes are never retried. If uncertain, inspect state and reuse request_id on the same host. Strip keys or unique names are accepted; ambiguous names list candidates, and answers include the resolved key. Use overview and strip for compact state, describe for setting units, ranges and choices, and dB forms only where the provider advertises a verified law."}),
                 )
             }
             _ if !self.ready => error(

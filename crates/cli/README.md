@@ -171,6 +171,35 @@ side-effect annotations. Protocol messages alone use stdout; no shell execution
 or automatic mixer selection is provided. The client and OpenFader host must
 share the user account that owns the protected descriptor.
 
+Compact tools:
+
+- `overview {kinds?, named_only?}` gives link state, mixer model, main level in
+  dB and mute, counts per strip kind, and one line per strip with key, name,
+  mute and level in dB.
+- `strip {target}` gives one strip: name, mute sources, level in dB and
+  position 0..1, sends with destination names, level in dB, on and tap label,
+  and the gain, phantom, high-pass, EQ, gate and compressor settings it has,
+  each numeric value with its unit.
+- `describe {query?, target?}` lists writable settings with unit, range and
+  choices, optionally filtered by a word and a strip.
+- `fader {target, value|db|change_db}` takes exactly one of position 0..1,
+  level in dB, or relative change in dB. The answer contains before and after
+  level in dB and position 0..1 from the mixer readback. A provider without a
+  verified fader law refuses the dB forms.
+- `send {target, destination, db?|change_db?, on?, tap?}` sets a send in dB,
+  on and tap choices together; all values are checked before the first write.
+  The answer contains before and after levels in dB and states.
+- `sends {destination?|target?}` lists every send to one destination or from
+  one strip with level in dB, on and tap.
+
+Every strip target and send destination accepts the stable key or a name,
+ignoring case, accents and extra blanks first, then a unique part of a name,
+then forms such as `channel 5`, `ch 5` or `bus 2`. Ambiguous names reject and
+list candidate keys and names; answers include the resolved key. `list` and
+`status` remain for compatibility; `overview` and `strip` are the short ones.
+The provider's own fader grid and readback determine the reported after value,
+and `caps.fader_law` advertises the law when one is verified.
+
 ## Receipts, timeouts and authentication
 
 Exit codes are `0` success, `2` invalid/rejected, `3` unavailable/transport
