@@ -61,8 +61,6 @@ pub enum Codec {
     Gain,
     /// Head amp gain in dB, wire value a hundred times the dB.
     Gain100,
-    /// Head amp gain in whole dB, wire value the same whole dB.
-    GainDb,
     /// Output EQ frequency in Hz, wire value ten times the Hz.
     Freq,
     /// High-pass frequency in Hz, wire value ten times the Hz.
@@ -154,15 +152,6 @@ impl Codec {
                     bail!("yamaha: gain {number} out of range -600..6600");
                 }
                 Ok(ParamValue::Float(*number as f32 / 100.0))
-            }
-            Codec::GainDb => {
-                let WireValue::Number(number) = raw else {
-                    bail!("yamaha: gain requires a number");
-                };
-                if !(-6..=66).contains(number) {
-                    bail!("yamaha: gain {number} out of range -6..66");
-                }
-                Ok(ParamValue::Float(*number as f32))
             }
             Codec::Freq => {
                 let WireValue::Number(number) = raw else {
@@ -314,18 +303,12 @@ impl Codec {
                     (-6.0..=66.0).contains(db),
                     "yamaha: gain {db} out of range -6..66 dB"
                 );
-                Ok(WireValue::Number((*db * 100.0).round() as i64))
-            }
-            Codec::GainDb => {
-                let ParamValue::Float(db) = value else {
-                    bail!("yamaha: gain requires a number");
+                let db = if facts.gain_whole_db {
+                    db.round()
+                } else {
+                    *db
                 };
-                ensure!(db.is_finite(), "yamaha: gain is not a number");
-                ensure!(
-                    (-6.0..=66.0).contains(db),
-                    "yamaha: gain {db} out of range -6..66 dB"
-                );
-                Ok(WireValue::Number(db.round() as i64))
+                Ok(WireValue::Number((db * 100.0).round() as i64))
             }
             Codec::Freq => {
                 let ParamValue::Float(hz) = value else {
@@ -639,16 +622,7 @@ static BASICS: &[Row] = &[
         Codec::Gain100,
         GAIN_FAMILIES,
     )
-    .models(models::CLQL_MODELS)
-    .range(-6.0, 66.0)
-    .later(),
-    row(
-        "gain",
-        Address::Tail("Port/HA/Gain"),
-        Codec::GainDb,
-        CHANNEL_FAMILIES,
-    )
-    .models(models::DM7_MODELS)
+    .models(models::CLQL_MODELS | models::DM7_MODELS)
     .range(-6.0, 66.0)
     .later(),
     row(

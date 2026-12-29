@@ -137,6 +137,8 @@ pub struct ModelFacts {
     pub scene_store: &'static str,
     /// Longest strip name that may be written.
     pub name_chars: u16,
+    /// Whether head amp gain keeps whole dB steps.
+    pub gain_whole_db: bool,
     /// Scale of the meter bytes.
     pub meter_scale: MeterScale,
 }
@@ -302,6 +304,7 @@ static TF1_FACTS: ModelFacts = ModelFacts {
     scene_recall: "ssrecall_ex",
     scene_store: "ssupdate_ex",
     name_chars: 8,
+    gain_whole_db: false,
     meter_scale: MeterScale::Standard,
 };
 
@@ -338,6 +341,7 @@ static TF3_FACTS: ModelFacts = ModelFacts {
     scene_recall: "ssrecall_ex",
     scene_store: "ssupdate_ex",
     name_chars: 8,
+    gain_whole_db: false,
     meter_scale: MeterScale::Standard,
 };
 
@@ -374,6 +378,7 @@ static TF5_FACTS: ModelFacts = ModelFacts {
     scene_recall: "ssrecall_ex",
     scene_store: "ssupdate_ex",
     name_chars: 8,
+    gain_whole_db: false,
     meter_scale: MeterScale::Standard,
 };
 
@@ -410,6 +415,7 @@ static TFRACK_FACTS: ModelFacts = ModelFacts {
     scene_recall: "ssrecall_ex",
     scene_store: "ssupdate_ex",
     name_chars: 8,
+    gain_whole_db: false,
     meter_scale: MeterScale::Standard,
 };
 
@@ -446,6 +452,7 @@ static DM3_FACTS: ModelFacts = ModelFacts {
     scene_recall: "ssrecall_ex",
     scene_store: "ssupdate_ex",
     name_chars: 8,
+    gain_whole_db: false,
     meter_scale: MeterScale::Standard,
 };
 
@@ -482,6 +489,7 @@ static CL1_FACTS: ModelFacts = ModelFacts {
     scene_recall: "ssrecall_ex",
     scene_store: "ssupdate_ex",
     name_chars: 8,
+    gain_whole_db: false,
     meter_scale: MeterScale::Standard,
 };
 
@@ -518,6 +526,7 @@ static CL3_FACTS: ModelFacts = ModelFacts {
     scene_recall: "ssrecall_ex",
     scene_store: "ssupdate_ex",
     name_chars: 8,
+    gain_whole_db: false,
     meter_scale: MeterScale::Standard,
 };
 
@@ -554,6 +563,7 @@ static CL5_FACTS: ModelFacts = ModelFacts {
     scene_recall: "ssrecall_ex",
     scene_store: "ssupdate_ex",
     name_chars: 8,
+    gain_whole_db: false,
     meter_scale: MeterScale::Standard,
 };
 
@@ -590,6 +600,7 @@ static QL1_FACTS: ModelFacts = ModelFacts {
     scene_recall: "ssrecall_ex",
     scene_store: "ssupdate_ex",
     name_chars: 8,
+    gain_whole_db: false,
     meter_scale: MeterScale::Standard,
 };
 
@@ -626,6 +637,7 @@ static QL5_FACTS: ModelFacts = ModelFacts {
     scene_recall: "ssrecall_ex",
     scene_store: "ssupdate_ex",
     name_chars: 8,
+    gain_whole_db: false,
     meter_scale: MeterScale::Standard,
 };
 
@@ -662,6 +674,7 @@ static DM7_FACTS: ModelFacts = ModelFacts {
     scene_recall: "ssrecallt_ex",
     scene_store: "ssupdatet_ex",
     name_chars: 64,
+    gain_whole_db: true,
     meter_scale: MeterScale::Wide,
 };
 
@@ -698,6 +711,7 @@ static DM7COMPACT_FACTS: ModelFacts = ModelFacts {
     scene_recall: "ssrecallt_ex",
     scene_store: "ssupdatet_ex",
     name_chars: 64,
+    gain_whole_db: true,
     meter_scale: MeterScale::Wide,
 };
 
