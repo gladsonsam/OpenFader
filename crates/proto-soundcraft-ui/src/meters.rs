@@ -142,6 +142,7 @@ fn strip_levels(levels: &Levels, facts: &ModelFacts) -> MeterFrame {
 /// The levels of one connection.
 pub(crate) struct Meters {
     last: Mutex<Option<(Instant, Arc<Levels>)>>,
+    vua: Mutex<Option<Arc<Vec<f32>>>>,
     listeners: tokio::sync::broadcast::Sender<MeterFrame>,
     /// Counts the connections.
     pub(crate) generation: u64,
@@ -152,6 +153,7 @@ impl Meters {
         static GENERATION: AtomicU64 = AtomicU64::new(1);
         Self {
             last: Mutex::new(None),
+            vua: Mutex::new(None),
             listeners: tokio::sync::broadcast::channel(32).0,
             generation: GENERATION.fetch_add(1, Ordering::Relaxed),
         }
@@ -162,6 +164,32 @@ impl Meters {
             let _ = self.listeners.send(strip_levels(&levels, facts));
         }
         *self.last.lock().unwrap() = Some((Instant::now(), Arc::new(levels)));
+    }
+
+    pub(crate) fn receive_vua(&self, payload: &str) -> bool {
+        let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(payload) else {
+            return false;
+        };
+        let Some(&count) = bytes.first() else {
+            return false;
+        };
+        let count = usize::from(count);
+        if count > 64 || bytes.len() < 4 + count {
+            return false;
+        }
+        let values = bytes[4..4 + count]
+            .iter()
+            .map(|byte| {
+                (1.0 - f64::from(*byte) * STEP).clamp(0.0, 1.0) as f32
+            })
+            .collect();
+        *self.vua.lock().unwrap() = Some(Arc::new(values));
+        true
+    }
+
+    pub(crate) fn automix_gain(&self, index: usize) -> Option<f32> {
+        let values = self.vua.lock().unwrap().clone()?;
+        values.get(index).copied()
     }
 
     fn fresh(&self) -> Option<(Instant, Arc<Levels>)> {

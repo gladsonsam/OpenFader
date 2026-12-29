@@ -374,6 +374,9 @@ impl SoundcraftUiDriver {
         expected: f32,
         snapshot: Option<&[DestinationControl]>,
     ) -> anyhow::Result<()> {
+        if target == "automix" {
+            return self.write_automix_control(control, value, expected, snapshot);
+        }
         let guard = self.link.read().unwrap();
         let live = guard
             .as_ref()

@@ -68,13 +68,15 @@ impl_dyn_driver!(openfader_proto_soundcraft_ui::SoundcraftUiDriver {
         Some(self.applicable_strips(param))
     }
     fn param_numeric_default(&self, param: &str) -> Option<f32> {
+        if param == "automix_weight" { return Some(0.0); }
         openfader_proto_soundcraft_ui::defaults::numeric_default(param, self.model_facts())
     }
     fn param_detents(&self, param: &str) -> Vec<(f32, u16)> {
         if param == "gain" { self.gain_detents() } else { Vec::new() }
     }
+    fn automix_gain_param(&self) -> Option<&'static str> { Some("soundcraft-ui:automix_gain") }
     fn catalogue_revision(&self) -> u64 { self.patch_revision() }
-    fn param_read_only(&self, param: &str) -> bool { param == "source" }
+    fn param_read_only(&self, param: &str) -> bool { matches!(param, "source" | "soundcraft-ui:automix_gain") }
 
     // ---- Parameter reads and writes ----
     fn param_write_context(&self, param: &str) -> &'static [&'static str] {

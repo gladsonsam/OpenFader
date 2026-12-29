@@ -331,6 +331,8 @@ pub struct Row {
     pub models: u8,
     /// A second switch, and how it must be for this one to have an effect.
     pub companion: Option<(&'static str, bool)>,
+    /// Hidden where the mixer does not report this key.
+    pub reported: bool,
     /// Kept with the preamp and not with the strip.
     pub at_socket: bool,
     /// What it changes in a pair of linked strips.
@@ -355,6 +357,7 @@ pub const fn row(
         families,
         models: models::ALL_MODELS,
         companion: None,
+        reported: false,
         at_socket: false,
         reach: Reach::Pair,
         range: None,
@@ -375,6 +378,11 @@ impl Row {
 
     pub const fn companion(mut self, suffix: &'static str, on: bool) -> Self {
         self.companion = Some((suffix, on));
+        self
+    }
+
+    pub const fn reported(mut self) -> Self {
+        self.reported = true;
         self
     }
 
@@ -436,6 +444,7 @@ static PARTS: &[&[Row]] = &[
     crate::groups::ROWS,
     crate::eq::ROWS,
     crate::dynamics::ROWS,
+    crate::automix::ROWS,
 ];
 
 pub fn rows() -> impl Iterator<Item = &'static Row> {
@@ -746,7 +755,10 @@ pub fn applicable_strips(id: &str, facts: &ModelFacts, state: Option<&State>) ->
         let row = family.and_then(|family| row_for(id, family, facts));
         row.is_some_and(|row| {
             let reported = state.is_none_or(|state| {
-                row.second.is_none_or(|suffix| {
+                let own = !row.reported
+                    || strips::key(strip, row.suffix, facts)
+                        .is_some_and(|key| state.contains_key(&key));
+                own && row.second.is_none_or(|suffix| {
                     strips::key(strip, suffix, facts)
                         .is_some_and(|key| state.contains_key(&key))
                 })

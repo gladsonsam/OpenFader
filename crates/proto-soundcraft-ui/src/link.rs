@@ -400,6 +400,12 @@ async fn reader_task(
                         }
                         continue;
                     }
+                    if let Some(payload) = line.strip_prefix("VUA^") {
+                        if !meters.receive_vua(payload) {
+                            stats.parse_errors.fetch_add(1, Ordering::Relaxed);
+                        }
+                        continue;
+                    }
                     let read_again = library.lock().unwrap().receive(line);
                     match wire::parse_line(line) {
                         Line::State { key, value } => {

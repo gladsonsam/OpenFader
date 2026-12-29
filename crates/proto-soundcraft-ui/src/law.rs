@@ -151,6 +151,34 @@ pub fn curved_time_position(ms: f64, min: f64, max: f64) -> f64 {
     1.0 - (1.0 - along).sqrt()
 }
 
+/// Automix transition time in milliseconds for a position 0..1.
+pub fn automix_time_ms(position: f64) -> f64 {
+    1000.0 * (0.02 + 3.98 * position.clamp(0.0, 1.0).powf(3.0517))
+}
+
+/// Position 0..1 for an automix transition time in milliseconds.
+pub fn automix_time_position(ms: f64) -> anyhow::Result<f64> {
+    anyhow::ensure!(
+        ms.is_finite() && (20.0..=4000.0).contains(&ms),
+        "soundcraft-ui: automix time {ms} ms out of range"
+    );
+    Ok(0.635_955_300_011_392_6 * (ms / 1000.0 - 0.02).powf(0.327_686_207_687_518_4))
+}
+
+/// Automix weight in dB for a position 0..1.
+pub fn automix_weight_db(position: f64) -> f64 {
+    -12.0 + 24.0 * position.clamp(0.0, 1.0)
+}
+
+/// Position 0..1 for an automix weight in dB.
+pub fn automix_weight_position(db: f32) -> anyhow::Result<f64> {
+    anyhow::ensure!(
+        db.is_finite() && (-12.0..=12.0).contains(&db),
+        "soundcraft-ui: automix weight {db} dB out of range"
+    );
+    Ok((f64::from(db) + 12.0) / 24.0)
+}
+
 /// Stands for an infinite ratio, which is position 0 on the mixer.
 pub const LIMIT_RATIO: f32 = 101.0;
 

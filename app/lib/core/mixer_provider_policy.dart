@@ -659,6 +659,30 @@ class SoundcraftUiProviderPolicy extends MixerProviderPolicy {
   @override
   bool get gateMeters => false;
   @override
+  AutomixGroup? automixGroup(double? Function(String leaf) value) =>
+      switch (value('automix_group')) {
+        0 => (id: 'enable_a', label: 'A'),
+        1 => (id: 'enable_b', label: 'B'),
+        _ => null,
+      };
+  @override
+  AutomixGainState automixGainState(
+      double group, List<DestinationControlVm> settings) {
+    if (group < 0) return AutomixGainState.off;
+    final id = automixGroup((_) => group)?.id;
+    final enable = settings
+        .where((row) => row.target == 'automix' && row.id == id)
+        .firstOrNull;
+    if (enable == null || !enable.available || enable.authority != 'verified') {
+      return AutomixGainState.unavailable;
+    }
+    return switch (enable.value) {
+      0 => AutomixGainState.disabled,
+      1 => AutomixGainState.metering,
+      _ => AutomixGainState.unavailable,
+    };
+  }
+  @override
   bool isDspField(String leaf) =>
       RegExp(r'^soundcraft-ui:(lpf_|deesser_)').hasMatch(leaf);
   @override

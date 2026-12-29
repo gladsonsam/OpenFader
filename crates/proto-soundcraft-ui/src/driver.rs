@@ -67,6 +67,10 @@ impl MixerDriver for SoundcraftUiDriver {
         crate::sends::presentations(self.model_facts())
     }
 
+    fn param_numeric_display(&self, param: &str) -> Option<(f32, f32, &'static str)> {
+        (param == "automix_weight").then_some((-12.0, 12.0, "dB"))
+    }
+
     fn mute_group_count(&self) -> u8 {
         self.model_facts().mute_groups
     }
@@ -106,6 +110,16 @@ impl MixerDriver for SoundcraftUiDriver {
         let live = guard
             .as_ref()
             .ok_or_else(|| anyhow!("soundcraft-ui: not connected"))?;
+        if param == "soundcraft-ui:automix_gain" {
+            let Some((Family::Ch, index)) = strips::resolve(strip, live.facts) else {
+                bail!("soundcraft-ui: automix gain is only for inputs");
+            };
+            return live
+                .meters
+                .automix_gain(index)
+                .map(ParamValue::Float)
+                .ok_or_else(|| anyhow!("soundcraft-ui: automix gain not reported"));
+        }
         let state = live.state();
         let (row, _) = params::lookup(param, strip, live.facts, &state)?;
         params::read(row, strip, live.facts, &state)
@@ -125,10 +139,19 @@ impl MixerDriver for SoundcraftUiDriver {
                 bail!("soundcraft-ui: name may not contain ^ or a control character and has at most 20 characters");
             }
         }
+        if param == "soundcraft-ui:automix_gain" {
+            bail!("soundcraft-ui: automix gain is read only");
+        }
         let guard = self.link.read().unwrap();
         let live = guard
             .as_ref()
             .ok_or_else(|| anyhow!("soundcraft-ui: not connected"))?;
+        if param == "automix_group" {
+            if let ParamValue::Float(group) = &value {
+                let state = live.state();
+                crate::automix::check_group_limit(strip, *group, live.facts, &state)?;
+            }
+        }
         let writes = {
             let state = live.state();
             let (row, own) = params::lookup(param, strip, live.facts, &state)?;
@@ -322,7 +345,9 @@ impl MixerDriver for SoundcraftUiDriver {
     }
 
     fn destination_controls(&self) -> Vec<openfader_core::destinations::DestinationControl> {
-        self.output_controls()
+        let mut controls = self.output_controls();
+        controls.extend(self.automix_controls());
+        controls
     }
 
     async fn set_output_processor_guarded(

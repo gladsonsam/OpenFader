@@ -202,6 +202,21 @@ const fn ratio(id: &'static str) -> ParamPresentation {
     }
 }
 
+const AUTOMIX_GROUPS: &[ParamChoice] = &[
+    ParamChoice {
+        value: -1.0,
+        label: "Off",
+    },
+    ParamChoice {
+        value: 0.0,
+        label: "A",
+    },
+    ParamChoice {
+        value: 1.0,
+        label: "B",
+    },
+];
+
 fn presentation_list(taps_util: bool) -> &'static [ParamPresentation] {
     let mut rows = vec![
         ratio("comp_ratio"),
@@ -234,6 +249,7 @@ fn presentation_list(taps_util: bool) -> &'static [ParamPresentation] {
     }));
     rows.push(choices("hpf_slope", SLOPES));
     rows.push(choices(crate::eq::LPF_SLOPE, SLOPES));
+    rows.push(choices("automix_group", AUTOMIX_GROUPS));
     leak_presentations(rows)
 }
 
