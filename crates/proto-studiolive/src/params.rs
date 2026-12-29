@@ -228,13 +228,8 @@ impl Codec {
                 _ => bail!("studiolive: expected text"),
             },
             Codec::Source => {
-                let number = number(value)?;
-                ensure!(
-                    number.fract() == 0.0 && (0.0..=3.0).contains(&number),
-                    "studiolive: input source {number} out of range 0..3"
-                );
                 Ok(ParamValue::Text(
-                    match number as u8 {
+                    match (position(value)? * 3.0).round() as u8 {
                         0 => "Local",
                         1 => "Stage Box",
                         2 => "USB",
