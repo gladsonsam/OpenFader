@@ -242,52 +242,96 @@ pub(super) fn level_db(law: Option<FaderLaw>, position: Option<f32>) -> Option<f
         .map(round_db)
 }
 
-fn muted_by(frames: &[Value], infos: &[StripInfo], strip: &StripInfo) -> Value {
-    let mut names = HashMap::new();
-    for item in frames {
-        if item["type"] == "mute_group_name" {
-            if let (Some(group), Some(name)) = (
-                item["group"].as_u64().and_then(|value| u8::try_from(value).ok()),
-                item["name"].as_str(),
-            ) {
-                names.insert(group, name.to_owned());
-            }
-        }
-    }
-    let mut groups = Vec::new();
-    let mut dcas = Vec::new();
+pub(super) fn in_mute_group(frames: &[Value], strip: &StripInfo, group: u8) -> Option<bool> {
+    frames.iter().rev().find_map(|item| {
+        (item["type"] == "mute_group_assign"
+            && item["ch"].as_u64() == Some(u64::from(strip.ch))
+            && item["group"].as_u64() == Some(u64::from(group)))
+        .then(|| item["member"].as_bool())
+        .flatten()
+    })
+}
+
+/// Mute groups and DCAs that mute a strip now. Providers that do not report
+/// them leave the assignments and the master switches to compare.
+pub(super) fn mute_holders(
+    frames: &[Value],
+    infos: &[StripInfo],
+    strip: &StripInfo,
+    values: &BTreeMap<String, Value>,
+) -> (Vec<u8>, Vec<u16>) {
     if let Some(rows) = frame(frames, "group_mutes").and_then(|row| row["rows"].as_array()) {
-        if let Some(row) = rows
+        let row = rows
             .iter()
-            .find(|row| row["ch"].as_u64() == Some(u64::from(strip.ch)))
-        {
-            if let Some(list) = row["groups"].as_array() {
-                for group in list.iter().filter_map(Value::as_u64) {
-                    let raw = u8::try_from(group).unwrap_or(u8::MAX);
-                    let mut entry =
-                        json!({"group": group + 1, "key": format!("mgroup/{:02}", group + 1)});
-                    if let Some(name) = names.get(&raw) {
-                        entry["name"] = json!(name);
-                    }
-                    groups.push(entry);
-                }
-            }
-            if let Some(list) = row["dcas"].as_array() {
-                for index in list.iter().filter_map(Value::as_u64) {
-                    let ch = index as u16;
-                    let found = infos.iter().find(|row| row.ch == ch);
-                    let key = found
-                        .map(|row| row.key.clone())
-                        .unwrap_or_else(|| format!("dca/{index:02}"));
-                    let mut entry = json!({"key": key});
-                    if let Some(found) = found {
-                        entry["name"] = json!(found.name);
-                    }
-                    dcas.push(entry);
-                }
-            }
+            .find(|row| row["ch"].as_u64() == Some(u64::from(strip.ch)));
+        let list = |field: &str| {
+            row.and_then(|row| row[field].as_array())
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_u64)
+                .collect::<Vec<_>>()
+        };
+        return (
+            list("groups").into_iter().filter_map(|id| u8::try_from(id).ok()).collect(),
+            list("dcas").into_iter().filter_map(|id| u16::try_from(id).ok()).collect(),
+        );
+    }
+    let mut active = BTreeMap::new();
+    for item in frames.iter().filter(|item| item["type"] == "mute_group") {
+        if let (Some(group), Some(muted)) = (
+            item["group"].as_u64().and_then(|group| u8::try_from(group).ok()),
+            item["muted"].as_bool(),
+        ) {
+            active.insert(group, muted);
         }
     }
+    let groups = active
+        .into_iter()
+        .filter(|(group, muted)| *muted && in_mute_group(frames, strip, *group) == Some(true))
+        .map(|(group, _)| group)
+        .collect();
+    let dcas = infos
+        .iter()
+        .filter(|row| row.kind == "dca")
+        .enumerate()
+        .filter(|(index, dca)| {
+            values.get(&format!("dca{}_assign", index + 1)).and_then(Value::as_bool) == Some(true)
+                && strip_muted(frames, dca, &params_for_strip(frames, dca)) == Some(true)
+        })
+        .map(|(_, dca)| dca.ch)
+        .collect();
+    (groups, dcas)
+}
+
+fn muted_by(
+    frames: &[Value],
+    infos: &[StripInfo],
+    strip: &StripInfo,
+    values: &BTreeMap<String, Value>,
+) -> Value {
+    let (groups, dcas) = mute_holders(frames, infos, strip, values);
+    let groups: Vec<Value> = groups
+        .into_iter()
+        .map(|group| {
+            let number = u16::from(group) + 1;
+            let mut entry = json!({"group": number, "key": format!("mgroup/{number:02}")});
+            let name = frames.iter().rev().find(|item| {
+                item["type"] == "mute_group_name"
+                    && item["group"].as_u64() == Some(u64::from(group))
+            });
+            if let Some(name) = name.and_then(|item| item["name"].as_str()) {
+                entry["name"] = json!(name);
+            }
+            entry
+        })
+        .collect();
+    let dcas: Vec<Value> = dcas
+        .into_iter()
+        .map(|ch| match infos.iter().find(|row| row.ch == ch) {
+            Some(dca) => json!({"key": dca.key, "name": dca.name}),
+            None => json!({"key": format!("dca/{ch:02}")}),
+        })
+        .collect();
     json!({"mute_groups": groups, "dcas": dcas})
 }
 
@@ -456,7 +500,7 @@ fn read_strip(args: &Value, frames: &[Value], law: Option<FaderLaw>) -> anyhow::
         "muted".into(),
         json!(strip_muted(frames, &strip, &values)),
     );
-    out.insert("muted_by".into(), muted_by(frames, &infos, &strip));
+    out.insert("muted_by".into(), muted_by(frames, &infos, &strip, &values));
     let position = strip_position(frames, &strip, Some(&values));
     if let Some(position) = position {
         out.insert("position".into(), json!(round_position(position)));

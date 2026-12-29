@@ -3,7 +3,7 @@ use super::names::{
     build_strip_infos, fold_text, resolve_destination, resolve_strip, StripInfo,
 };
 use super::read::{
-    caps_param, def_applies, level_db, params_for_strip, send_capability, send_state, strip_muted,
+    caps_param, def_applies, in_mute_group, level_db, mute_holders, params_for_strip, send_capability, send_state, strip_muted,
     strip_position,
 };
 use super::sample::{strip_metered, strip_series, Sample, FLOOR_DB, STALE_MS};
@@ -126,15 +126,6 @@ fn main_state(
     (muted, position)
 }
 
-fn group_mutes_row<'a>(frames: &'a [Value], strip: &StripInfo) -> Option<&'a Value> {
-    frame(frames, "group_mutes")
-        .and_then(|row| row["rows"].as_array())
-        .and_then(|rows| {
-            rows.iter()
-                .find(|row| row["ch"].as_u64() == Some(u64::from(strip.ch)))
-        })
-}
-
 fn mute_group_info(frames: &[Value], group: u8) -> (Option<bool>, Option<String>) {
     let muted = frames.iter().rev().find_map(|frame| {
         (frame["type"] == "mute_group"
@@ -252,21 +243,14 @@ pub(super) fn diagnose(
         )),
     }
 
-    // The rows name only groups and DCAs that are muting a strip now.
-    if let Some(row) = group_mutes_row(initial, &strip) {
-        let groups = row["groups"]
-            .as_array()
+    let (groups, dcas) = mute_holders(initial, &infos, &strip, &values);
+    if !groups.is_empty() || !dcas.is_empty() {
+        let groups = groups
             .into_iter()
-            .flatten()
-            .filter_map(Value::as_u64)
-            .filter_map(|group| u8::try_from(group).ok())
             .map(|group| mute_group_info(initial, group).1.unwrap_or_else(|| group_label(group)));
-        let dcas = row["dcas"]
-            .as_array()
+        let dcas = dcas
             .into_iter()
-            .flatten()
-            .filter_map(Value::as_u64)
-            .filter_map(|ch| infos.iter().find(|row| u64::from(row.ch) == ch))
+            .filter_map(|ch| infos.iter().find(|row| row.ch == ch))
             .map(|dca| dca.name.clone());
         let names: Vec<String> = groups.chain(dcas).collect();
         checks.push(check(
@@ -296,7 +280,11 @@ pub(super) fn diagnose(
                 "some mute-group states are unknown",
                 Some(&strip.key),
             ));
-        } else if frame(initial, "group_mutes").is_some() {
+        } else if frame(initial, "group_mutes").is_some()
+            || (0u8..).zip(&states).all(|(group, state)| {
+                *state == Some(false) || in_mute_group(initial, &strip, group).is_some()
+            })
+        {
             checks.push(check(
                 "mute_groups",
                 "ok",
