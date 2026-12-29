@@ -14,6 +14,9 @@ description: Which mixers work and what each one supports.
 | Behringer WING | Testing needed. Not yet tried on a real desk. |
 | Soundcraft Ui12, Ui16, Ui24R | Testing needed. Not yet tried on a real mixer. |
 | Allen & Heath Qu-16, Qu-24, Qu-32, Qu-Pac, Qu-SB | Testing needed. Not yet tried on a real desk. |
+| Allen & Heath SQ-5, SQ-6, SQ-7 | Testing needed. Not yet tried on a real desk. |
+| Allen & Heath Qu-5, Qu-6, Qu-7 | Testing needed. Levels, mutes, pan, sends and scene recall only. |
+| PreSonus StudioLive Series III | Testing needed. Not yet tried on a real desk. |
 | Yamaha TF1, TF3, TF5, TF-RACK, DM3 | Testing needed. Not yet tried on a real desk. |
 | Yamaha CL1, CL3, CL5, QL1, QL5, DM7, DM7 Compact | Testing needed. Not yet tried on a real desk. |
 | Mackie DL16S, DL32R | Not supported. Do not connect them. |
@@ -64,8 +67,10 @@ Your device and the mixer need to be on the same network and subnet. If your net
 | WING | UDP 2223 for control, TCP 2222 for meters, UDP 2222 to find it |
 | DL32S | TCP 50001 |
 | Soundcraft Ui | TCP 80 |
-| Allen & Heath Qu | TCP 51325 |
-| Yamaha | TCP 49280 |
+| Allen & Heath Qu | TCP 51325. Qu-SB also TCP and UDP 51326 |
+| Allen & Heath SQ, Qu-5/6/7 | TCP 51325, UDP 51320 to find it. SQ-5 and SQ-6 also TCP and UDP 51326 |
+| PreSonus StudioLive | TCP 53000, UDP 47809 to find it, and a UDP port the app picks for meters |
+| Yamaha | TCP 49280. DM7 also TCP 50368 |
 
 ## Notes per mixer
 
@@ -75,6 +80,14 @@ Your device and the mixer need to be on the same network and subnet. If your net
 
 **WING.** Preamp controls only appear when the channel's source is a local or AES50 input. OpenFader has no stereo link switch for a WING.
 
-**Soundcraft Ui, Allen & Heath Qu.** The source of an input is shown. Switch it on the mixer.
+**Input source.** On a Soundcraft Ui and an Allen & Heath Qu, the source of an input is shown. Switch it on the mixer.
 
-**Yamaha.** The mixer decides what an app can control over the network. A TF offers no gain, EQ, compressor or solo. Only a DM7 offers its channel EQ. The [compatibility page](/compatibility) lists every model.
+**Soundcraft Ui.** Outputs have high-pass and low-pass filters and feedback suppression. A Ui24R also has automix.
+
+**Allen & Heath Qu.** Scene names and effect settings are there on a Qu-SB with firmware 1.97 only.
+
+**Allen & Heath SQ.** The mixer offers no meters and no solo over the network. Of the EQ, gate and compressor, only part can be controlled.
+
+**PreSonus StudioLive.** Effect settings are not there yet. The effect returns are strips.
+
+**Yamaha.** The mixer decides what an app can control over the network. A TF offers no gain, EQ, compressor or solo. Only a DM7 offers its channel EQ, gate and compressor. The [compatibility page](/compatibility) lists every model.

@@ -62,7 +62,7 @@ Open **Mixer snapshots** in the menu. What you can do here depends on the mixer.
 
 - **X Air:** 64 slots. **Recall scope** chooses which parts come back. **Snapshot steps**, in the menu of the page, goes through the named ones in order.
 - **DL32S:** the stored show. **Recall Default** resets the mixer. **Save show file** copies the show to this device, and **Open show file** opens one to look at.
-- **X32 and M32:** scenes, snippets, cues and presets. **Files** saves the current mix or the routing as an OpenFader file and imports one. These are not the files the desk saves to a USB stick. Before an import, OpenFader keeps the present settings on this device. Tap them under **Files** and choose **Put back** to return to them. A channel or effect preset asks which channel or effect it is for.
+- **X32 and M32:** scenes, snippets, cues and presets. **Files** saves the current mix or the routing as an OpenFader file and imports one. These are not the files the desk saves to a USB stick; for those, see [Scene and preset files](#scene-and-preset-files). **Copy** copies a scene or preset to another slot. Before an import, OpenFader keeps the present settings on this device. Tap them under **Files** and choose **Put back** to return to them. A channel or effect preset asks which channel or effect it is for.
 - **WING:** the scenes of the open show, as a list only. To recall one, use **Settings**, **This mixer**, **Console controls**.
 
 ## Preparing a show
@@ -99,6 +99,8 @@ What gets louder is sent last. Faders and mutes work meanwhile and stay as you s
 ## Scene and preset files
 
 **Open file**, in the menu, opens a scene or preset file to look at and edit without a mixer. **Save a copy** writes your changes to a new file.
+
+It opens the `.scn` scene files an X32 or M32 saves to a USB stick. While one is connected, **From mixer** reads the current mix as such a file.
 
 ## Before the gig
 

@@ -16,6 +16,8 @@ Recording only runs on a computer: Windows or Linux. A phone or tablet can contr
 
 Up to 64 channels. Takes are saved as 24-bit WAV.
 
+An X32 with an X-LIVE card and a WING with a WING-LIVE card can also record to their own SD card. That needs no computer. Open **Settings**, **This mixer**, **Console controls**, then the page of the card.
+
 ## Set up your audio interface
 
 1. Tap **Tools**, then **Recorder**.

@@ -66,7 +66,7 @@ If your mixer does not show up, add it by its address. The mixer shows its IP ad
 
 > A Mackie DL32S can take up to 90 seconds to load. **Discover** can also miss a DL32S the first time, so adding it by IP address is the reliable way in.
 
-The **Type** list has **Behringer X-Air**, **Behringer X32**, **Mackie DL32S**, **Behringer WING**, **Allen & Heath Qu**, **Yamaha**, **Soundcraft Ui** and **OpenFader computer**. Only X Air and DL32S are tested on real mixers. See [Supported mixers](/docs/mixers).
+The **Type** list has **Behringer X-Air**, **Behringer X32**, **Mackie DL32S**, **Behringer WING**, **Allen & Heath Qu**, **Allen & Heath SQ / Qu-5/6/7**, **Yamaha**, **PreSonus StudioLive**, **Soundcraft Ui** and **OpenFader computer**. Only X Air and DL32S are tested on real mixers. See [Supported mixers](/docs/mixers).
 
 ## Connect through a computer
 
@@ -114,7 +114,7 @@ Open `http://localhost:8080` on the host, or use the host's address from another
 
 ## Control from other programs
 
-The Windows and Linux apps and the Docker image include `openfader-cli`, for scripts and MCP clients. It works with the OpenFader that runs on the same computer. See its [guide](https://github.com/gladsonsam/OpenFader/blob/main/crates/cli/README.md).
+The Windows and Linux apps and the Docker image include `openfader-cli`, for scripts and MCP clients such as an AI assistant. An MCP client asks before a risky change, can undo its own changes, and can be limited to reading. It works with the OpenFader that runs on the same computer. See its [guide](https://github.com/gladsonsam/OpenFader/blob/main/crates/cli/README.md).
 
 For button panels there is a [Companion module](https://github.com/gladsonsam/OpenFader/blob/main/scripts/companion/README.md).
 
