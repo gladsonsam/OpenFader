@@ -179,6 +179,8 @@ class DestinationControlVm {
   bool get targetSolo => surface == 'solo';
   // The engine turns it off when the client that turned it on is gone.
   bool get endsWithApp => _descriptor['gesture'] == 'signal';
+  // Writing 1 does it. There is no state to show.
+  bool get isPress => _descriptor['gesture'] == 'press' && allowsValue(1);
   // Activation and source assignment are independent. Neither the option
   // text nor the size of a choice list can opt into a switch or a pair.
   bool get insertPower =>

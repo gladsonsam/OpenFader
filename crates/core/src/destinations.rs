@@ -78,7 +78,8 @@ pub struct DestinationControl {
     /// is a selector only. `insert_source_pairs` presents the unassigned
     /// choice first, followed by adjacent pairs of independent choices.
     /// `tap_mute_pairs` presents each tap immediately before its mute-aware
-    /// variant. An odd final choice is standalone. Only the advertised
+    /// variant. An odd final choice is standalone. `press` does something when
+    /// 1 is written and always reads 0. Only the advertised
     /// choice values are valid writes, never the index or a separate mute.
     pub gesture: Option<&'static str>,
     pub choices: Vec<DestinationChoice>,

@@ -997,7 +997,9 @@ impl Engine {
                             applied = Self::destination_rows(&[receipt]).into_iter().next();
                         }
                         anyhow::ensure!(
-                            row.gesture.is_none() || applied.is_some(),
+                            // A press leaves no value to read back.
+                            matches!(row.gesture, None | Some("press"))
+                                || applied.is_some(),
                             "Gesture write lacks independent receipt; result uncertain"
                         );
                     } else {

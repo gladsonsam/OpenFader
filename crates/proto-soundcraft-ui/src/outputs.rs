@@ -354,6 +354,10 @@ impl Control {
     }
 
     fn value(&self, state: &State) -> Option<f32> {
+        if self.kind == Kind::Pulse {
+            // A press goes back by itself, so it never has a state to show.
+            return Some(0.0);
+        }
         if self.kind == Kind::AfsMode {
             let logic = matches!(
                 Codec::Switch.decode(state.get(&self.keys[0])?).ok()?,
@@ -413,6 +417,9 @@ impl Control {
     /// Changes with everything that decides what is shown. Has 53 bits, as
     /// much as a browser reads exactly.
     fn revision(&self, state: &State) -> u64 {
+        if self.kind == Kind::Pulse {
+            return 0;
+        }
         let mut hasher = DefaultHasher::new();
         for key in self
             .keys
@@ -475,7 +482,7 @@ impl Control {
             label: self.label.to_string(),
             tap_tempo: false,
             switch: None,
-            gesture: None,
+            gesture: (self.kind == Kind::Pulse).then_some("press"),
             choices,
             range,
             current: self.value(state).map(|value| DestinationValue {

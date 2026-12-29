@@ -545,6 +545,11 @@ class _OutputProcessingPageState extends State<OutputProcessingPage> {
     ];
     final power = switches.length == 1 ? switches.single : null;
     rest.remove(power);
+    final presses = [
+      for (final control in rest)
+        if (control.isPress) control
+    ];
+    rest.removeWhere(presses.contains);
     final listen = surface == 'output_comp' && target != null
         ? store.keyListenFor(target, gate: false)
         : null;
@@ -654,6 +659,13 @@ class _OutputProcessingPageState extends State<OutputProcessingPage> {
               children: [for (final control in rest) tile(control)],
             ),
           ]),
+        if (presses.isNotEmpty)
+          ConsoleKeys(
+            fill: true,
+            most: 3,
+            leastWidth: AppDesign.touchTarget * 2,
+            children: [for (final control in presses) tile(control)],
+          ),
       ],
     );
   }
@@ -921,6 +933,16 @@ class _ControlTileState extends State<_ControlTile> {
         on: on,
         locked: true,
         onToggle: enabled ? () => _commit(control, on ? 0 : 1) : null,
+      );
+    }
+    if (control.isPress) {
+      return ConsoleKey(
+        expand: true,
+        outlined: true,
+        horizontalPadding: AppDesign.spaceSm,
+        label: name,
+        semanticLabel: spoken,
+        onPressed: enabled ? () => _commit(control, 1) : null,
       );
     }
     if (!control.numeric) {
