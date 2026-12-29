@@ -1391,9 +1391,7 @@ async fn probe_identity(
         if normal
             && sent_product
             && !sent_probe
-            && product
-                .as_deref()
-                .is_some_and(models::dm7_probe_needed)
+            && product.as_deref().is_some_and(models::dm7_probe_needed)
         {
             let command = wire::get("MIXER:Current/InCh/Fader/Level", 119, 0);
             if !probe_write(&mut stream, &command, deadline).await {
@@ -1445,10 +1443,8 @@ async fn probe_identity(
                 _ => {}
             }
         }
-        let probe_done = !product
-            .as_deref()
-            .is_some_and(models::dm7_probe_needed)
-            || inputs_119.is_some();
+        let probe_done =
+            !product.as_deref().is_some_and(models::dm7_probe_needed) || inputs_119.is_some();
         if product.is_some() && (!want_version || version.is_some()) && probe_done {
             break;
         }

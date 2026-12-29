@@ -75,15 +75,28 @@ pub struct SceneRef {
     pub number: u16,
 }
 
-/// One colour of a model's palette: the word written to the mixer, the word
-/// it reports, and the label people see.
+/// One colour of a model's palette: the word on the wire and the label people
+/// see.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ColorSwatch {
     pub word: &'static str,
-    pub report: &'static str,
     pub label: &'static str,
     pub rgb: Option<u32>,
 }
+
+const fn color(word: &'static str, label: &'static str, rgb: u32) -> ColorSwatch {
+    ColorSwatch {
+        word,
+        label,
+        rgb: Some(rgb),
+    }
+}
+
+const COLOR_OFF: ColorSwatch = ColorSwatch {
+    word: "Off",
+    label: "Off",
+    rgb: None,
+};
 
 /// How a meter byte turns into dB.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -131,8 +144,6 @@ pub struct ModelFacts {
     pub scenes_per_bank: u16,
     /// First scene number in a bank; whole numbers when [`Self::scene_text`].
     pub scene_start: u16,
-    /// Last scene number offered in a bank.
-    pub scene_last: u16,
     /// Scene numbers are text such as `1.00`.
     pub scene_text: bool,
     /// Command names for the scene operations.
@@ -153,255 +164,55 @@ pub struct ModelFacts {
 }
 
 static TF_COLORS: [ColorSwatch; 9] = [
-    ColorSwatch {
-        word: "Blue",
-        report: "Blue",
-        label: "Blue",
-        rgb: Some(0x0000ff),
-    },
-    ColorSwatch {
-        word: "Orange",
-        report: "Orange",
-        label: "Orange",
-        rgb: Some(0xffa000),
-    },
-    ColorSwatch {
-        word: "Yellow",
-        report: "Yellow",
-        label: "Yellow",
-        rgb: Some(0xffff00),
-    },
-    ColorSwatch {
-        word: "Purple",
-        report: "Purple",
-        label: "Purple",
-        rgb: Some(0x800080),
-    },
-    ColorSwatch {
-        word: "SkyBlue",
-        report: "SkyBlue",
-        label: "SkyBlue",
-        rgb: Some(0x40b0ff),
-    },
-    ColorSwatch {
-        word: "Pink",
-        report: "Pink",
-        label: "Pink",
-        rgb: Some(0xff70b0),
-    },
-    ColorSwatch {
-        word: "Red",
-        report: "Red",
-        label: "Red",
-        rgb: Some(0xff0000),
-    },
-    ColorSwatch {
-        word: "Green",
-        report: "Green",
-        label: "Green",
-        rgb: Some(0x00e000),
-    },
-    ColorSwatch {
-        word: "Off",
-        report: "Off",
-        label: "Off",
-        rgb: None,
-    },
+    color("Blue", "Blue", 0x0000ff),
+    color("Orange", "Orange", 0xffa000),
+    color("Yellow", "Yellow", 0xffff00),
+    color("Purple", "Purple", 0x800080),
+    color("SkyBlue", "SkyBlue", 0x40b0ff),
+    color("Pink", "Pink", 0xff70b0),
+    color("Red", "Red", 0xff0000),
+    color("Green", "Green", 0x00e000),
+    COLOR_OFF,
 ];
 
 static DM3_COLORS: [ColorSwatch; 11] = [
-    ColorSwatch {
-        word: "Blue",
-        report: "Blue",
-        label: "Blue",
-        rgb: Some(0x0000ff),
-    },
-    ColorSwatch {
-        word: "Green",
-        report: "Green",
-        label: "Green",
-        rgb: Some(0x00e000),
-    },
-    ColorSwatch {
-        word: "Orange",
-        report: "Orange",
-        label: "Orange",
-        rgb: Some(0xffa000),
-    },
-    ColorSwatch {
-        word: "Pink",
-        report: "Pink",
-        label: "Pink",
-        rgb: Some(0xff70b0),
-    },
-    ColorSwatch {
-        word: "Purple",
-        report: "Purple",
-        label: "Purple",
-        rgb: Some(0x800080),
-    },
-    ColorSwatch {
-        word: "Red",
-        report: "Red",
-        label: "Red",
-        rgb: Some(0xff0000),
-    },
-    ColorSwatch {
-        word: "SkyBlue",
-        report: "SkyBlue",
-        label: "SkyBlue",
-        rgb: Some(0x40b0ff),
-    },
-    ColorSwatch {
-        word: "Yellow",
-        report: "Yellow",
-        label: "Yellow",
-        rgb: Some(0xffff00),
-    },
-    ColorSwatch {
-        word: "Cyan",
-        report: "Cyan",
-        label: "Cyan",
-        rgb: Some(0x00ffff),
-    },
-    ColorSwatch {
-        word: "Magenta",
-        report: "Magenta",
-        label: "Magenta",
-        rgb: Some(0xff00ff),
-    },
-    ColorSwatch {
-        word: "Off",
-        report: "Off",
-        label: "Off",
-        rgb: None,
-    },
+    color("Blue", "Blue", 0x0000ff),
+    color("Green", "Green", 0x00e000),
+    color("Orange", "Orange", 0xffa000),
+    color("Pink", "Pink", 0xff70b0),
+    color("Purple", "Purple", 0x800080),
+    color("Red", "Red", 0xff0000),
+    color("SkyBlue", "SkyBlue", 0x40b0ff),
+    color("Yellow", "Yellow", 0xffff00),
+    color("Cyan", "Cyan", 0x00ffff),
+    color("Magenta", "Magenta", 0xff00ff),
+    COLOR_OFF,
 ];
 
 static CLQL_COLORS: [ColorSwatch; 9] = [
-    ColorSwatch {
-        word: "Blue",
-        report: "Blue",
-        label: "Blue",
-        rgb: Some(0x0000ff),
-    },
-    ColorSwatch {
-        word: "Orange",
-        report: "Orange",
-        label: "Orange",
-        rgb: Some(0xffa000),
-    },
-    ColorSwatch {
-        word: "Yellow",
-        report: "Yellow",
-        label: "Yellow",
-        rgb: Some(0xffff00),
-    },
-    ColorSwatch {
-        word: "Purple",
-        report: "Purple",
-        label: "Purple",
-        rgb: Some(0x800080),
-    },
-    ColorSwatch {
-        word: "Cyan",
-        report: "Cyan",
-        label: "Cyan",
-        rgb: Some(0x00ffff),
-    },
-    ColorSwatch {
-        word: "Magenta",
-        report: "Magenta",
-        label: "Magenta",
-        rgb: Some(0xff00ff),
-    },
-    ColorSwatch {
-        word: "Red",
-        report: "Red",
-        label: "Red",
-        rgb: Some(0xff0000),
-    },
-    ColorSwatch {
-        word: "Green",
-        report: "Green",
-        label: "Green",
-        rgb: Some(0x00e000),
-    },
-    ColorSwatch {
-        word: "Off",
-        report: "Off",
-        label: "Off",
-        rgb: None,
-    },
+    color("Blue", "Blue", 0x0000ff),
+    color("Orange", "Orange", 0xffa000),
+    color("Yellow", "Yellow", 0xffff00),
+    color("Purple", "Purple", 0x800080),
+    color("Cyan", "Cyan", 0x00ffff),
+    color("Magenta", "Magenta", 0xff00ff),
+    color("Red", "Red", 0xff0000),
+    color("Green", "Green", 0x00e000),
+    COLOR_OFF,
 ];
 
 static DM7_COLORS: [ColorSwatch; 11] = [
-    ColorSwatch {
-        word: "Blue",
-        report: "Blue",
-        label: "Blue",
-        rgb: Some(0x0000ff),
-    },
-    ColorSwatch {
-        word: "Orange",
-        report: "Orange",
-        label: "Orange",
-        rgb: Some(0xffa000),
-    },
-    ColorSwatch {
-        word: "Yellow",
-        report: "Yellow",
-        label: "Yellow",
-        rgb: Some(0xffff00),
-    },
-    ColorSwatch {
-        word: "Purple",
-        report: "Purple",
-        label: "Purple",
-        rgb: Some(0x800080),
-    },
-    ColorSwatch {
-        word: "SkyBlue",
-        report: "SkyBlue",
-        label: "Cyan",
-        rgb: Some(0x00ffff),
-    },
-    ColorSwatch {
-        word: "Pink",
-        report: "Pink",
-        label: "Magenta",
-        rgb: Some(0xff00ff),
-    },
-    ColorSwatch {
-        word: "Red",
-        report: "Red",
-        label: "Red",
-        rgb: Some(0xff0000),
-    },
-    ColorSwatch {
-        word: "Green",
-        report: "Green",
-        label: "Green",
-        rgb: Some(0x00e000),
-    },
-    ColorSwatch {
-        word: "LightGreen",
-        report: "LightGreen",
-        label: "Lt Green",
-        rgb: Some(0x80ff80),
-    },
-    ColorSwatch {
-        word: "White",
-        report: "White",
-        label: "White",
-        rgb: Some(0xffffff),
-    },
-    ColorSwatch {
-        word: "Off",
-        report: "OFF",
-        label: "Off",
-        rgb: None,
-    },
+    color("Blue", "Blue", 0x0000ff),
+    color("Orange", "Orange", 0xffa000),
+    color("Yellow", "Yellow", 0xffff00),
+    color("Purple", "Purple", 0x800080),
+    color("SkyBlue", "Cyan", 0x00ffff),
+    color("Pink", "Magenta", 0xff00ff),
+    color("Red", "Red", 0xff0000),
+    color("Green", "Green", 0x00e000),
+    color("LightGreen", "Lt Green", 0x80ff80),
+    color("White", "White", 0xffffff),
+    COLOR_OFF,
 ];
 
 static BANKED_SCENES: [&str; 2] = ["scene_a", "scene_b"];
@@ -434,7 +245,6 @@ static TF1_FACTS: ModelFacts = ModelFacts {
     scene_names: &BANKED_SCENES,
     scenes_per_bank: 100,
     scene_start: 0,
-    scene_last: 99,
     scene_text: false,
     scene_current: "sscurrent_ex",
     scene_info: "ssinfo_ex",
@@ -474,7 +284,6 @@ static TF3_FACTS: ModelFacts = ModelFacts {
     scene_names: &BANKED_SCENES,
     scenes_per_bank: 100,
     scene_start: 0,
-    scene_last: 99,
     scene_text: false,
     scene_current: "sscurrent_ex",
     scene_info: "ssinfo_ex",
@@ -514,7 +323,6 @@ static TF5_FACTS: ModelFacts = ModelFacts {
     scene_names: &BANKED_SCENES,
     scenes_per_bank: 100,
     scene_start: 0,
-    scene_last: 99,
     scene_text: false,
     scene_current: "sscurrent_ex",
     scene_info: "ssinfo_ex",
@@ -554,7 +362,6 @@ static TFRACK_FACTS: ModelFacts = ModelFacts {
     scene_names: &BANKED_SCENES,
     scenes_per_bank: 100,
     scene_start: 0,
-    scene_last: 99,
     scene_text: false,
     scene_current: "sscurrent_ex",
     scene_info: "ssinfo_ex",
@@ -594,7 +401,6 @@ static DM3_FACTS: ModelFacts = ModelFacts {
     scene_names: &BANKED_SCENES,
     scenes_per_bank: 100,
     scene_start: 0,
-    scene_last: 99,
     scene_text: false,
     scene_current: "sscurrent_ex",
     scene_info: "ssinfo_ex",
@@ -634,7 +440,6 @@ static CL1_FACTS: ModelFacts = ModelFacts {
     scene_names: &SINGLE_SCENE,
     scenes_per_bank: 301,
     scene_start: 0,
-    scene_last: 300,
     scene_text: false,
     scene_current: "sscurrent_ex",
     scene_info: "ssinfo_ex",
@@ -674,7 +479,6 @@ static CL3_FACTS: ModelFacts = ModelFacts {
     scene_names: &SINGLE_SCENE,
     scenes_per_bank: 301,
     scene_start: 0,
-    scene_last: 300,
     scene_text: false,
     scene_current: "sscurrent_ex",
     scene_info: "ssinfo_ex",
@@ -714,7 +518,6 @@ static CL5_FACTS: ModelFacts = ModelFacts {
     scene_names: &SINGLE_SCENE,
     scenes_per_bank: 301,
     scene_start: 0,
-    scene_last: 300,
     scene_text: false,
     scene_current: "sscurrent_ex",
     scene_info: "ssinfo_ex",
@@ -754,7 +557,6 @@ static QL1_FACTS: ModelFacts = ModelFacts {
     scene_names: &SINGLE_SCENE,
     scenes_per_bank: 301,
     scene_start: 0,
-    scene_last: 300,
     scene_text: false,
     scene_current: "sscurrent_ex",
     scene_info: "ssinfo_ex",
@@ -794,7 +596,6 @@ static QL5_FACTS: ModelFacts = ModelFacts {
     scene_names: &SINGLE_SCENE,
     scenes_per_bank: 301,
     scene_start: 0,
-    scene_last: 300,
     scene_text: false,
     scene_current: "sscurrent_ex",
     scene_info: "ssinfo_ex",
@@ -832,9 +633,8 @@ static DM7_FACTS: ModelFacts = ModelFacts {
     mono_send: false,
     mute_group_path: "MuteGrpCtrl",
     scene_names: &BANKED_SCENES,
-    scenes_per_bank: 500,
+    scenes_per_bank: 499,
     scene_start: 1,
-    scene_last: 499,
     scene_text: true,
     scene_current: "sscurrentt_ex",
     scene_info: "ssinfot_ex",
@@ -872,9 +672,8 @@ static DM7COMPACT_FACTS: ModelFacts = ModelFacts {
     mono_send: false,
     mute_group_path: "MuteGrpCtrl",
     scene_names: &BANKED_SCENES,
-    scenes_per_bank: 500,
+    scenes_per_bank: 499,
     scene_start: 1,
-    scene_last: 499,
     scene_text: true,
     scene_current: "sscurrentt_ex",
     scene_info: "ssinfot_ex",
@@ -923,9 +722,7 @@ fn normalized_product(productname: &str) -> String {
 /// Whether the product name only says DM7, so the input count has to choose.
 pub fn dm7_probe_needed(productname: &str) -> bool {
     let normalized = normalized_product(productname);
-    normalized.contains("DM7")
-        && !normalized.contains("DM7C")
-        && !normalized.contains("COMPACT")
+    normalized.contains("DM7") && !normalized.contains("DM7C") && !normalized.contains("COMPACT")
 }
 
 /// Model named by the product name the mixer reports. Exact strings are not
@@ -1027,29 +824,23 @@ pub fn display_name(model: &str) -> String {
 }
 
 impl ModelFacts {
+    /// Place of a colour word; the DM7 reports off in capitals.
     pub fn color_index(&self, word: &str) -> Option<usize> {
         self.colors
             .iter()
-            .position(|color| color.word == word || color.report == word)
-    }
-
-    fn scene_numbers_per_bank(&self) -> u16 {
-        self.scene_last
-            .checked_sub(self.scene_start)
-            .and_then(|span| span.checked_add(1))
-            .unwrap_or(0)
+            .position(|color| color.word.eq_ignore_ascii_case(word))
     }
 
     pub fn scene_count(&self) -> u16 {
         u16::try_from(self.scene_names.len())
             .ok()
-            .and_then(|banks| banks.checked_mul(self.scene_numbers_per_bank()))
+            .and_then(|banks| banks.checked_mul(self.scenes_per_bank))
             .unwrap_or(0)
     }
 
     /// Bank and number of one place in the shared scene list.
     pub fn scene_ref(&self, slot: u16) -> Option<SceneRef> {
-        let per_bank = self.scene_numbers_per_bank();
+        let per_bank = self.scenes_per_bank;
         if slot >= self.scene_count() || per_bank == 0 {
             return None;
         }
@@ -1061,13 +852,11 @@ impl ModelFacts {
 
     pub fn scene_slot(&self, scene: SceneRef) -> Option<u16> {
         let offset = scene.number.checked_sub(self.scene_start)?;
-        if usize::from(scene.bank) >= self.scene_names.len()
-            || offset >= self.scene_numbers_per_bank()
-        {
+        if usize::from(scene.bank) >= self.scene_names.len() || offset >= self.scenes_per_bank {
             return None;
         }
         u16::from(scene.bank)
-            .checked_mul(self.scene_numbers_per_bank())?
+            .checked_mul(self.scenes_per_bank)?
             .checked_add(offset)
     }
 
@@ -1103,6 +892,6 @@ impl ModelFacts {
         let bank = u8::try_from(self.scene_names.iter().position(|known| *known == name)?).ok()?;
         let number = self.parse_scene_number(fields.get(1)?)?;
         let offset = number.checked_sub(self.scene_start)?;
-        (offset < self.scene_numbers_per_bank()).then_some(SceneRef { bank, number })
+        (offset < self.scenes_per_bank).then_some(SceneRef { bank, number })
     }
 }

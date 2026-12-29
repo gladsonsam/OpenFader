@@ -305,11 +305,7 @@ impl Codec {
                     (-6.0..=66.0).contains(db),
                     "yamaha: gain {db} out of range -6..66 dB"
                 );
-                let db = if facts.gain_whole_db {
-                    db.round()
-                } else {
-                    *db
-                };
+                let db = if facts.gain_whole_db { db.round() } else { *db };
                 Ok(WireValue::Number((db * 100.0).round() as i64))
             }
             Codec::Freq => {
