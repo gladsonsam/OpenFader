@@ -208,6 +208,8 @@ impl QuestionState {
             if ready_stage {
                 self.ready_done = true;
             }
+        } else if wave.queue.is_empty() && wave.check_at.is_none() && !wave.open.is_empty() {
+            wave.check_at = Some(Instant::now() + ANSWER_WAIT);
         }
     }
 
