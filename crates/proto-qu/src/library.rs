@@ -425,7 +425,44 @@ impl QuDriver {
             None if record.stored && !record.name.is_empty() => record.name.clone(),
             None => fallback_name(slot),
         };
-        if wanted != record.name || !record.stored {
+        if !record.stored {
+            self.admit_write()?;
+            pad.send_frame(pad::scene_store_frame((slot - 1) as u16, false))?;
+            if !self.wait_scene(&pad, slot, |slot| slot.stored).await {
+                return Ok(receipt(
+                    "uncertain",
+                    "The mixer did not confirm this. Look at the list before you try again.",
+                    self.library_inventory(),
+                ));
+            }
+            let stored = pad.scenes().and_then(|list| {
+                list.into_iter()
+                    .find(|current| u32::from(current.slot) + 1 == slot)
+            });
+            let Some(stored) = stored else {
+                return Ok(receipt(
+                    "uncertain",
+                    "The mixer did not confirm this. Look at the list before you try again.",
+                    self.library_inventory(),
+                ));
+            };
+            if wanted != stored.name {
+                self.admit_write()?;
+                pad.send_frame(pad::scene_rename_frame(&stored.record, &wanted))?;
+                if !self
+                    .wait_scene(&pad, slot, |slot| slot.stored && slot.name == wanted)
+                    .await
+                {
+                    return Ok(receipt(
+                        "uncertain",
+                        "The mixer did not confirm this. Look at the list before you try again.",
+                        self.library_inventory(),
+                    ));
+                }
+            }
+            return Ok(receipt("confirmed", "Scene stored.", self.library_inventory()));
+        }
+        if wanted != record.name {
             pad.send_frame(pad::scene_rename_frame(&record.record, &wanted))?;
             if !self
                 .wait_scene(&pad, slot, |slot| slot.stored && slot.name == wanted)
