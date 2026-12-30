@@ -396,14 +396,14 @@ impl View {
             .and_then(|dir| library.scenes.get(dir));
         let mut names: BTreeMap<u32, String> = BTreeMap::new();
         if let Some(entries) = scenes {
+            // A loaded scene that is not in the list was deleted.
             for entry in entries.iter().filter(|entry| entry.occupied_scene()) {
                 if let Some(slot) = scene_slot(&entry.name) {
                     names.insert(slot, entry.title.clone());
                 }
             }
-        }
-        if let (Some(slot), Some(title)) = (view.current, view.scene_title.clone()) {
-            names.entry(slot).or_insert(title);
+        } else if let (Some(slot), Some(title)) = (view.current, view.scene_title.clone()) {
+            names.insert(slot, title);
         }
         view.complete = current_project.is_some() && scenes.is_some();
         view.slots = names.into_iter().collect();
