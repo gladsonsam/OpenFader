@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../core/take_mix.dart';
@@ -64,6 +66,10 @@ class _MixPutState extends State<_MixPut> {
   final _open = <int>{};
   final _off = <(int, MixPart)>{};
   bool _gone = false, _ran = false;
+
+  /// How far all faders move together, as it was when they were set. It is
+  /// worked out again when something else is chosen.
+  ({double? shift})? _set;
 
   @override
   void initState() {
@@ -134,15 +140,49 @@ class _MixPutState extends State<_MixPut> {
       await Future<void>.delayed(const Duration(milliseconds: 250));
       if (_gone || _job.running) return;
       setState(() {});
-      if (_rows.every((row) => _views(row).values.every((v) => !v.waits))) {
+      final shift = _shift() ?? 0;
+      if (_rows.every(
+        (row) => _views(row, shift).values.every((v) => !v.waits),
+      )) {
         return;
       }
     }
   }
 
-  _Views _views(_Row row) => {
-    for (final part in MixPart.values) part: _mixer.mixPart(row.target, part),
+  _Views _views(_Row row, double shift) => {
+    for (final part in MixPart.values)
+      part: _mixer.mixPart(
+        row.target,
+        part,
+        fader: part == MixPart.level ? _place(row, shift) : null,
+      ),
   };
+
+  MixFader? _fader(_Row row) =>
+      _mixer.mixFader(row.target, comp: _on(row, MixPart.comp));
+
+  double? _place(_Row row, double shift) => switch (_fader(row)) {
+    final fader? => fader.planned + shift,
+    _ => null,
+  };
+
+  /// Null where no chosen channel is open now.
+  double? _shift() {
+    if (_set case final set?) return set.shift;
+    return mixShift([
+      for (final row in _rows)
+        if (_on(row, MixPart.level))
+          if (_fader(row) case final fader?) (row.target.mix.role, fader),
+    ]);
+  }
+
+  /// Whether the common shift needs a channel that is still being read.
+  bool _reading(Map<_Row, _Views> views) => views.entries.any(
+    (entry) =>
+        _on(entry.key, MixPart.level) &&
+        (entry.value[MixPart.level]!.waits ||
+            _on(entry.key, MixPart.comp) && entry.value[MixPart.comp]!.waits),
+  );
 
   bool _on(_Row row, MixPart part) => !_off.contains((row.track, part));
 
@@ -159,9 +199,10 @@ class _MixPutState extends State<_MixPut> {
   void _switch(Iterable<(int, MixPart)> places) => setState(() {
     final list = places.toList();
     _all(list) == false ? _off.removeAll(list) : _off.addAll(list);
+    _set = null;
   });
 
-  Future<void> _put(Map<_Row, _Views> views) async {
+  Future<void> _put(Map<_Row, _Views> views, double? shift) async {
     final session = _session;
     if (session == null) return;
     final steps = <MixStep>[
@@ -172,9 +213,26 @@ class _MixPutState extends State<_MixPut> {
                   part,
             }
             case final chosen when chosen.isNotEmpty)
-          (target: row.target, name: row.name, parts: chosen),
+          (
+            target: row.target,
+            name: row.name,
+            parts: chosen,
+            fader: switch (_fader(row)) {
+              final fader? => math.min(
+                fader.planned + (shift ?? 0),
+                fader.most,
+              ),
+              _ => null,
+            },
+          ),
     ];
-    if (steps.isEmpty) return;
+    // A fader without a place would miss the common shift.
+    if (steps.isEmpty ||
+        steps.any(
+          (step) => step.fader == null && step.parts.contains(MixPart.level),
+        )) {
+      return;
+    }
     bool recording() => widget.store.state['transport'] == 'recording';
     final records = recording();
     final faders = steps
@@ -196,6 +254,7 @@ class _MixPutState extends State<_MixPut> {
       if (!go || _gone) return;
     }
     _ran = true;
+    _set = (shift: shift);
     await _job.put(
       steps,
       session,
@@ -217,6 +276,7 @@ class _MixPutState extends State<_MixPut> {
   Future<void> _undo() async {
     _ran = true;
     await _job.undo();
+    _set = null;
     if (!_gone) await _follow();
   }
 
@@ -273,7 +333,10 @@ class _MixPutState extends State<_MixPut> {
                 for (final MapEntry(key: part, value: view) in views.entries)
                   if (_on(row, part)) ...view.words,
               ],
-              notes: [for (final view in views.values) ...view.notes],
+              notes: [
+                for (final MapEntry(key: part, value: view) in views.entries)
+                  if (view.values.isEmpty || _on(row, part)) ...view.notes,
+              ],
             ),
             note: row.note,
           )
@@ -341,7 +404,9 @@ class _MixPutState extends State<_MixPut> {
     listenable: _changes,
     builder: (context, _) {
       final running = _job.running;
-      final views = {for (final row in _rows) row: _views(row)};
+      final shift = _shift();
+      final views = {for (final row in _rows) row: _views(row, shift ?? 0)};
+      final reading = _reading(views);
       final changes = views.entries.any(
         (entry) => entry.value.entries.any(
           (part) => _on(entry.key, part.key) && part.value.values.isNotEmpty,
@@ -369,7 +434,9 @@ class _MixPutState extends State<_MixPut> {
             if (_rows.isNotEmpty)
               ConsoleButton(
                 label: 'Put on mixer',
-                onPressed: gone || !changes ? null : () => _put(views),
+                onPressed: gone || !changes || reading
+                    ? null
+                    : () => _put(views, shift),
               ),
           ],
         ],
@@ -410,6 +477,22 @@ class _MixPutState extends State<_MixPut> {
                   Padding(
                     padding: const EdgeInsets.only(bottom: AppDesign.spaceSm),
                     child: ConsoleText(problem, tone: ConsoleTextTone.danger),
+                  ),
+                if (!running &&
+                    !_ran &&
+                    !reading &&
+                    shift == null &&
+                    views.entries.any(
+                      (entry) =>
+                          _on(entry.key, MixPart.level) &&
+                          entry.value[MixPart.level]!.values.isNotEmpty,
+                    ))
+                  const Padding(
+                    padding: EdgeInsets.only(bottom: AppDesign.spaceSm),
+                    child: ConsoleText(
+                      'No channel is open, so the faders are set anew.',
+                      tone: ConsoleTextTone.muted,
+                    ),
                   ),
                 if (_rows.isEmpty)
                   const ConsoleText('No track has a channel on this mixer now.')

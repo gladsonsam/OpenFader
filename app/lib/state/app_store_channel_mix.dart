@@ -11,19 +11,37 @@ class _MixDraft {
   final after = <String, Object>{};
   final values = <FixValue>[];
   final words = <String>[], notes = <String>[];
-  bool waits = false;
+  bool waits = false, lowers = false;
 
-  void clear() {
-    values.clear();
-    words.clear();
+  /// Puts the values in the order of their [rank]. The rest stays as it is.
+  void order(int Function(FixValue value) rank) {
+    final ranks = {for (final value in values) value: rank(value)};
+    final steps = ranks.values.toSet().toList()..sort();
+    final sorted = [
+      for (final step in steps)
+        for (final value in values)
+          if (ranks[value] == step) value,
+    ];
+    values
+      ..clear()
+      ..addAll(sorted);
   }
 }
 
 /// Turns the mix of a take into values that the channels of this mixer have.
 /// What a channel cannot do is told. They are set as suggestions are.
-mixin _AppStoreChannelMix on _AppStoreContext, _AppStoreAccess, _AppStoreChannelFix
+mixin _AppStoreChannelMix
+    on
+        _AppStoreContext,
+        _AppStoreAccess,
+        _AppStoreChannelFix,
+        _AppStoreLiveHelp
     implements ChannelMixStore {
   static const _shelfQ = .7;
+
+  /// How far an open fader goes up in one go, from where a channel counts for
+  /// the loudness, as in live help, and from where it can be heard at all.
+  static const _mostUp = 6.0, _openFrom = -30.0, _heardFrom = -60.0;
   static const _unknownLevel =
       'not set, as the mixer does not tell where it records this track.';
 
@@ -44,7 +62,7 @@ mixin _AppStoreChannelMix on _AppStoreContext, _AppStoreAccess, _AppStoreChannel
   ];
 
   @override
-  MixPartView mixPart(MixTarget target, MixPart part) {
+  MixPartView mixPart(MixTarget target, MixPart part, {double? fader}) {
     final draft = _MixDraft(target);
     final field = switch (part) {
       MixPart.eq => _eqLeaf(draft.ch),
@@ -60,23 +78,26 @@ mixin _AppStoreChannelMix on _AppStoreContext, _AppStoreAccess, _AppStoreChannel
       case MixPart.eq:
         _mixLowCut(draft);
         _mixEq(draft);
+        _orderEq(draft);
       case MixPart.gate:
         _mixGate(draft);
       case MixPart.comp:
         _mixComp(draft);
+        _orderComp(draft);
       case MixPart.effects:
         _mixEffect(draft, EffectSound.reverb, target.mix.reverb);
         _mixEffect(draft, EffectSound.delay, target.mix.delay);
       case MixPart.pan:
         _mixPan(draft);
       case MixPart.level:
-        _mixLevel(draft);
+        _mixLevel(draft, fader);
     }
     return MixPartView(
       values: draft.values,
       words: draft.words,
       notes: draft.notes,
       waits: draft.waits,
+      lowers: draft.lowers,
     );
   }
 
@@ -307,7 +328,6 @@ mixin _AppStoreChannelMix on _AppStoreContext, _AppStoreAccess, _AppStoreChannel
         q = _fixStep(d.ch, '${id}_q', wanted, _mixShown(d, '${id}_q'));
         _mixPut(d, '${id}_q', q);
       }
-      // Last, so that nothing else is cut on the way.
       final db = _mixNumber(
         d, '${id}_gain', filter.db, 'EQ at ${checkHz(hz)}', mixDb, //
       );
@@ -318,6 +338,50 @@ mixin _AppStoreChannelMix on _AppStoreContext, _AppStoreAccess, _AppStoreChannel
     }
     if (flattened) d.words.add('Other bands flat');
     if (taken.isNotEmpty) _mixPut(d, 'eq_on', true);
+  }
+
+  /// Whether a planned number is below what the mixer has.
+  bool _mixLess(_MixDraft d, FixValue value) =>
+      switch ((value.value, settingOf(d.ch, value.field))) {
+        (final num after, final num now) => after < now,
+        _ => false,
+      };
+
+  static final _eqField = RegExp(r'^eq(\d+)_(\w+)$');
+
+  /// What makes it quieter comes first and what makes it louder comes last. A
+  /// boost is never moved to another place before it is as low as it gets.
+  void _orderEq(_MixDraft d) {
+    final cutting = !_mixHas(d, 'hpf_on') || settingOf(d.ch, 'hpf_on') == true;
+    d.order((value) {
+      final (:field, value: wanted) = value;
+      if (field == 'hpf_on') return wanted == true ? 1 : 9;
+      if (field == 'hpf_freq') return cutting && _mixLess(d, value) ? 9 : 0;
+      final match = _eqField.firstMatch(field);
+      if (match == null) return 8;
+      final gain = 'eq${match[1]}_gain';
+      final cut = switch (d.after[gain] ?? settingOf(d.ch, gain)) {
+        final num db => db < 0,
+        _ => false,
+      };
+      switch (match[2]) {
+        case 'gain':
+          if (!_mixLess(d, value)) return 7;
+          // A band that is a cut now may not take a gain before its new type.
+          final shown = _settingPresentation(d.ch, field);
+          return shown?['hidden'] != true && shown?['available'] != false
+              ? 2
+              : cut
+              ? 3
+              : 5;
+        case 'type':
+          return cut ? 3 : 5;
+        case 'on':
+          return cut && wanted == true ? 4 : 8;
+        default:
+          return cut ? 4 : 6;
+      }
+    });
   }
 
   /// What the channel adds between the recorded signal and its dynamics. Null
@@ -422,6 +486,57 @@ mixin _AppStoreChannelMix on _AppStoreContext, _AppStoreAccess, _AppStoreChannel
         if (makeup != null) 'makeup ${mixDb(makeup)}',
       ].join(', '),
     );
+  }
+
+  /// Quieter first, then on, and the makeup last where it goes up.
+  void _orderComp(_MixDraft d) => d.order((value) {
+    final less = _mixLess(d, value);
+    return switch (value.field) {
+      'comp_makeup' => less ? 0 : 6,
+      'comp_thr' => less ? 2 : 4,
+      'comp_ratio' => less ? 4 : 2,
+      'comp_on' => 5,
+      'comp_att' || 'comp_rel' => 3,
+      _ => 1,
+    };
+  });
+
+  /// How much louder the compressor of the mix makes the channel on average.
+  /// The makeup in a mix is what its compressor takes away on average, which
+  /// tells how loud the track is there. Null while something is read.
+  double? _mixCompChange(MixTarget target) {
+    final d = _MixDraft(target);
+    if (_fixRefused(d.ch, 'comp_on') != null) return 0;
+    _mixComp(d);
+    if (d.waits) return null;
+    final comp = target.mix.comp;
+    // Without a compressor in the mix nothing tells what this one does.
+    if (comp == null || d.values.isEmpty) return 0;
+    double slope(double ratio) => ratio > 1 ? 1 - 1 / ratio : 0;
+    final steep = slope(comp.ratio);
+    final loud =
+        comp.threshold +
+        (_mixOffset(d) ?? 0) +
+        (steep > 0 ? comp.makeup / steep : 0);
+    double effect(Object? Function(String field) read) {
+      double value(String field, double other) => switch (read(field)) {
+        final num value => value.toDouble(),
+        _ => other,
+      };
+      return value('comp_makeup', 0) -
+          math.max(0, loud - value('comp_thr', loud)) *
+              slope(value('comp_ratio', comp.ratio));
+    }
+
+    final plain = mixerProviderPolicy(
+      engine.driver,
+    ).plainProcessor(ProcessorPresetKind.compressor);
+    final now =
+        settingOf(d.ch, 'comp_on') == true &&
+            !d.values.any((value) => plain?.containsKey(value.field) == true)
+        ? effect((field) => settingOf(d.ch, field))
+        : 0.0;
+    return effect((field) => d.after[field]) - now;
   }
 
   /// A send of the channel to a loaded effect of this sound. A string tells
@@ -546,10 +661,61 @@ mixin _AppStoreChannelMix on _AppStoreContext, _AppStoreAccess, _AppStoreChannel
     );
   }
 
-  void _mixLevel(_MixDraft d) {
+  double _faderToDb(double position) =>
+      lawForDriver(engine.driver)?.toDb(position) ?? faderDb(position);
+
+  double? _faderNow(int ch) => switch (_fixNumber(ch, 'fader')) {
+    final position? => _faderToDb(position),
+    _ => null,
+  };
+
+  /// How loud a channel is let through, with its groups. Null while its mute
+  /// or its fader is not known.
+  double? _mixHeard(int ch) {
+    final strip = engine.strips.where((s) => s.ch == ch).firstOrNull;
+    final muted = strip == null ? null : liveMuteOf(strip);
+    if (muted == null) return null;
+    return muted
+        ? double.negativeInfinity
+        : liveFaderOf(strip!) ?? _faderNow(ch);
+  }
+
+  /// The highest place for a fader in one go. A pair moves together.
+  double _mixMost(int ch) {
+    var most = double.infinity;
+    for (final one in {ch, ...linkedChannels(ch)}) {
+      final heard = _mixHeard(one), now = _faderNow(one);
+      if (heard != null && now != null && heard > _heardFrom) {
+        most = math.min(most, now + _mostUp);
+      }
+    }
+    return most;
+  }
+
+  @override
+  MixFader? mixFader(MixTarget target, {required bool comp}) {
+    if (!_hasFaderLaw || _fixRefused(target.channel, 'fader') != null) {
+      return null;
+    }
+    final offset = _mixOffset(_MixDraft(target));
+    final now = _faderNow(target.channel), heard = _mixHeard(target.channel);
+    final change = comp ? _mixCompChange(target) : 0.0;
+    if (offset == null || now == null || heard == null || change == null) {
+      return null;
+    }
+    return (
+      now: now,
+      planned: target.mix.level - offset,
+      comp: change,
+      most: _mixMost(target.channel),
+      open: heard > _openFrom,
+    );
+  }
+
+  void _mixLevel(_MixDraft d, double? fader) {
     final offset = _mixOffset(d);
-    final now = _fixNumber(d.ch, 'fader');
-    if (now == null) d.waits = true;
+    final now = _faderNow(d.ch);
+    if (now == null || _mixHeard(d.ch) == null) d.waits = true;
     if (d.waits) return;
     if (offset == null) {
       d.notes.add('Level: $_unknownLevel');
@@ -559,16 +725,27 @@ mixin _AppStoreChannelMix on _AppStoreContext, _AppStoreAccess, _AppStoreChannel
       d.notes.add('Level: the fader scale of this mixer is not known.');
       return;
     }
+    final goal = fader ?? d.target.mix.level - offset;
+    final most = _mixMost(d.ch);
+    final wanted = math.min(goal, most);
     final law = lawForDriver(engine.driver);
-    double read(double position) =>
-        law == null ? faderDb(position) : law.toDb(position);
-    final wanted = d.target.mix.level - offset;
+    final grid = _faderGrid;
     final wire = law == null ? dbToPos(wanted) : law.fromDb(wanted);
-    final value = _faderGrid?.readback(wire) ?? wire;
+    var value = grid?.readback(wire) ?? wire;
+    // The nearest step can be above it.
+    if (grid != null && value > 0 && _faderToDb(value) > most + .01) {
+      value = grid.readback(math.max(0, value - 1 / grid.intervals));
+    }
     _mixPut(d, 'fader', value);
-    d.words.add('Fader ${mixDb(read(now!))} → ${mixDb(read(value))}');
-    if (wanted > read(1) + .5) {
-      d.notes.add('Level ${mixDb(wanted)}: the fader ends at ${mixDb(read(1))}.');
+    final after = _faderToDb(value);
+    d.lowers = d.values.isNotEmpty && after < now!;
+    d.words.add('Fader ${mixDb(now!)} → ${mixDb(after)}');
+    if (goal > most + .05) {
+      d.notes.add('Held back, as an open fader goes up 6 dB at most.');
+    }
+    final top = _faderToDb(1);
+    if (wanted > top + .5) {
+      d.notes.add('Level ${mixDb(wanted)}: the fader ends at ${mixDb(top)}.');
     }
     if (settingOf(d.ch, 'mute') == true) {
       d.notes.add('The channel is muted and stays muted.');

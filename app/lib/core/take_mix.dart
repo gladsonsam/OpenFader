@@ -236,8 +236,8 @@ String mixPan(double value) => value.abs() < .01
     ? 'centre'
     : '${value < 0 ? 'left' : 'right'} ${(value.abs() * 100).round()}%';
 
-/// What can be put on a mixer or left out, in the order it is set. The level
-/// comes last, when the sound is there.
+/// What can be put on a mixer or left out, in the order it is set. A fader that
+/// goes up comes last, and one that goes down comes first.
 enum MixPart {
   eq('EQ'),
   gate('Gate'),
@@ -276,17 +276,68 @@ class MixPartView {
 
   /// Something of the channel is still to be read.
   final bool waits;
+
+  /// A fader goes down.
+  final bool lowers;
   const MixPartView({
     this.values = const [],
     this.words = const [],
     this.notes = const [],
     this.waits = false,
+    this.lowers = false,
   });
+}
+
+/// The fader of a channel, in dB. [planned] is its place in the mix as it was
+/// made, and [comp] is how much louder the compressor of the mix makes the
+/// channel on average. It may not go higher than [most] in one go. It is [open]
+/// where the channel is heard now.
+typedef MixFader = ({
+  double now,
+  double planned,
+  double comp,
+  double most,
+  bool open,
+});
+
+/// How far all faders of a mix move together, so that it is about as loud as
+/// what is on the mixer now. Null where no channel is open to compare with.
+double? mixShift(Iterable<(MixRole, MixFader)> faders) {
+  bool leads(MixRole role) => role == MixRole.leadVocal || role == MixRole.speech;
+  final open = [
+    for (final (role, fader) in faders)
+      if (fader.open)
+        (lead: leads(role), change: fader.planned + fader.comp - fader.now),
+  ]..sort((a, b) => a.change.compareTo(b.change));
+  if (open.isEmpty) return null;
+  // The lead voices count as much as all the others together.
+  final voices = open.where((c) => c.lead).length;
+  final lead = voices == 0
+      ? 1.0
+      : ((open.length - voices) / voices).clamp(2.0, double.infinity);
+  double weight(({bool lead, double change}) c) => c.lead ? lead : 1;
+  final all = open.fold(0.0, (sum, c) => sum + weight(c));
+  var below = 0.0;
+  final middle = open.firstWhere((c) => (below += weight(c)) >= all / 2).change;
+  // One channel that was nearly closed or far too loud does not move the rest.
+  final mean =
+      open.fold(
+        0.0,
+        (sum, c) => sum + weight(c) * c.change.clamp(middle - 12, middle + 12),
+      ) /
+      all;
+  return -mean;
 }
 
 /// Puts a mix on the connected mixer, one confirmed value after the other.
 abstract interface class ChannelMixStore implements ChannelFixStore {
-  MixPartView mixPart(MixTarget target, MixPart part);
+  /// The [fader] is where the level goes, in dB. Without it that is the place in
+  /// the mix as it was made.
+  MixPartView mixPart(MixTarget target, MixPart part, {double? fader});
+
+  /// Null while it is read and where the level stays. [comp] tells whether the
+  /// compressor is set too.
+  MixFader? mixFader(MixTarget target, {required bool comp});
 
   /// The channels that are changed together with this one.
   List<int> linkedChannels(int channel);
@@ -299,7 +350,12 @@ abstract interface class ChannelMixStore implements ChannelFixStore {
 }
 
 /// One channel of a [MixJob].
-typedef MixStep = ({MixTarget target, String name, Set<MixPart> parts});
+typedef MixStep = ({
+  MixTarget target,
+  String name,
+  Set<MixPart> parts,
+  double? fader,
+});
 
 /// Puts channels of a mix on the mixer and takes all of it back.
 class MixJob extends ChangeNotifier {
@@ -365,11 +421,29 @@ class MixJob extends ChangeNotifier {
       for (final step in steps) {
         _now = step.name;
         notifyListeners();
-        for (final part in MixPart.values.where(step.parts.contains)) {
+        // Never louder on the way than before or after.
+        var lowers = false, unset = false;
+        if (step.parts.contains(MixPart.level)) {
+          final level = await _read(step, MixPart.level);
           if (_cancelled) break channels;
-          final view = await _read(step.target, part);
+          if (level == null) {
+            problems.add('${step.name}: the mixer did not tell its fader.');
+            _done++;
+            notifyListeners();
+            continue;
+          }
+          lowers = level.lowers;
+        }
+        for (final part in [
+          if (lowers) MixPart.level,
+          for (final part in MixPart.values)
+            if (step.parts.contains(part) && !(lowers && part == MixPart.level))
+              part,
+        ]) {
           if (_cancelled) break channels;
           final name = '${step.name}, ${part.label}';
+          final view = await _read(step, part);
+          if (_cancelled) break channels;
           // From here to the first write nothing else can come between.
           final reason = _store.fixSession != session
               ? 'The mixer changed, so this stopped.'
@@ -380,14 +454,24 @@ class MixJob extends ChangeNotifier {
           }
           if (view == null) {
             problems.add('$name: the mixer did not tell its values.');
+            unset |= part == MixPart.eq || part == MixPart.comp;
             continue;
           }
           if (view.values.isEmpty) continue;
+          if (unset && part == MixPart.level && !view.lowers) {
+            problems.add('$name: not raised, as the sound is not all set.');
+            continue;
+          }
           final result = await _store.applyFix(step.target.channel, view.values);
           if (result.receipt case final receipt?) {
             _receipts.add((name: name, receipt: receipt));
           }
-          if (result.error case final error?) problems.add('$name: $error');
+          if (result.error case final error?) {
+            problems.add('$name: $error');
+            // The rest would be louder than it is meant to be.
+            if (lowers && part == MixPart.level) break;
+            unset |= part == MixPart.eq || part == MixPart.comp;
+          }
         }
         _done++;
         notifyListeners();
@@ -402,9 +486,9 @@ class MixJob extends ChangeNotifier {
 
   /// What is to be set, as soon as the channel is read. The values set before
   /// can change what is asked for.
-  Future<MixPartView?> _read(MixTarget target, MixPart part) async {
+  Future<MixPartView?> _read(MixStep step, MixPart part) async {
     for (var tries = 0; tries < _readTries; tries++) {
-      final view = _store.mixPart(target, part);
+      final view = _store.mixPart(step.target, part, fader: step.fader);
       if (!view.waits) return view;
       if (_cancelled) return null;
       await Future<void>.delayed(_readPause);
