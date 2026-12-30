@@ -592,6 +592,38 @@ pub(super) fn make_room(tracks: &[TrackMix], parts: &[Vec<Part>], room: &mut [Ba
     at_home(&who(&|r| gives_way(r) == 1.0), 7..24, 0.25, 3.0);
 }
 
+/// How much each band of each track counts in the whole mix, 0 to 1. A band of
+/// the equaliser is wasted where nobody could hear it.
+pub(super) fn audible(tracks: &[TrackMix], parts: &[Vec<Part>], heard: &mut [Bands]) {
+    let used: Vec<&TrackMix> = tracks.iter().filter(|t| t.skipped.is_none()).collect();
+    let mut sums = vec![([0.0; BANDS], 0.0); used.len()];
+    let places = used.iter().map(|t| parts[t.track].len()).max().unwrap_or(0);
+    for place in 0..places {
+        let of = |t: &TrackMix| parts[t.track].get(place).map_or(&[][..], |p| &p.moments);
+        let count = used.iter().map(|t| of(t).len()).max().unwrap_or(0);
+        for moment in 0..count {
+            let own = used.iter().map(|t| {
+                let gain = power(t.level_db);
+                of(t).get(moment).map_or([0.0; BANDS], |m| m.1.map(|v| v * gain))
+            });
+            let own: Vec<Bands> = own.collect();
+            let all: Bands = std::array::from_fn(|b| own.iter().map(|o| o[b]).sum());
+            for ((sum, count), own) in sums.iter_mut().zip(&own) {
+                *count += 1.0;
+                for b in 0..BANDS {
+                    sum[b] += own[b] / all[b].max(1e-14);
+                }
+            }
+        }
+    }
+    for (track, (sum, count)) in used.iter().zip(sums) {
+        // All of it from five parts in a hundred, nothing under three in a
+        // thousand.
+        heard[track.track] =
+            sum.map(|v| ((db(v / f64::max(count, 1.0)) + 25.0) / 12.0).clamp(0.0, 1.0));
+    }
+}
+
 impl Studio<'_> {
     /// Low cuts, from the recorded sound. Returns that sound behind them.
     pub(super) fn clean(&self, tracks: &mut [TrackMix]) -> io::Result<Vec<Vec<Part>>> {
@@ -626,6 +658,7 @@ impl Studio<'_> {
         raw: &[Vec<Part>],
         room: &[Bands],
         bias: &[Bands],
+        heard: &[Bands],
     ) {
         for track in tracks.iter_mut().filter(|t| t.skipped.is_none()) {
             let role = track.role;
@@ -646,7 +679,7 @@ impl Studio<'_> {
                 // made louder that is not there.
                 let wanted = ((goal[n] - top + 30.0) / 30.0).clamp(0.0, 1.0);
                 let there = ((has[n] - most + 40.0) / 12.0).clamp(0.0, 1.0);
-                wanted * there
+                wanted * there * heard[track.track][n]
             });
             if let Some(Filter::LowCut { hz }) = track.filters.first() {
                 for (weight, centre) in weight.iter_mut().zip(CENTRES) {

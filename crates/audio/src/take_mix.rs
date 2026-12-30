@@ -28,7 +28,7 @@ use std::{
     },
 };
 use space::{place_in_room, settle_sends};
-use tone::{bands, lean, make_room, power, Bands, Limits, BANDS};
+use tone::{audible, bands, lean, make_room, power, Bands, Limits, BANDS};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -582,9 +582,10 @@ pub fn make_mix(
     studio.close(&mut tracks, &raw);
     let mut bias = vec![[0.0; BANDS]; channels];
     let mut room = bias.clone();
+    let mut heard = vec![[1.0; BANDS]; channels];
     plan.tracks = tracks;
     for round in 0..3 {
-        studio.equalise(&mut plan.tracks, &raw, &room, &bias);
+        studio.equalise(&mut plan.tracks, &raw, &room, &bias, &heard);
         studio.press(&mut plan.tracks)?;
         let parts = studio.parts(&plan.tracks, COMP_MS)?;
         balance(&mut plan.tracks, &parts);
@@ -592,6 +593,7 @@ pub fn make_mix(
         let whole = studio.whole(&plan)?;
         settle_sends(&mut plan, &whole);
         if round < 2 {
+            audible(&plan.tracks, &parts, &mut heard);
             make_room(&plan.tracks, &parts, &mut room);
             lean(&plan.tracks, &parts, &whole.tone, &mut bias);
         }
