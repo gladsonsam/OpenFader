@@ -1,8 +1,8 @@
 //! Thirds of an octave: what a track of each kind sounds like in a finished
 //! mix, and the few filters that bring a recorded one there.
 use super::{
-    db, habit, is_vocal, joined, loud_level, mean_bands, pairs, role::Role, Levels, Part, Studio,
-    TrackMix,
+    db, habit, is_vocal, joined, loud_level, mean_bands, pairs, role::Role, voices::Voices, Levels, Part,
+    Studio, TrackMix,
 };
 use crate::{
     take_check::without_ring,
@@ -496,10 +496,51 @@ fn gives_way(role: Role) -> f64 {
     }
 }
 
+/// Who sings in each moment that was measured.
+pub(super) struct Songs {
+    /// Whether the own voice of a mic is heard, where that is known.
+    pub(super) sung: Vec<Option<Vec<bool>>>,
+    pub(super) leads: Vec<Option<usize>>,
+}
+impl Songs {
+    pub(super) fn new(
+        tracks: &[TrackMix],
+        raw: &[Vec<Part>],
+        voices: &Voices,
+        (places, seconds): (&[usize], f64),
+    ) -> Self {
+        let count = raw.iter().filter_map(|p| p.first()).map(|p| p.moments.len()).max();
+        let count = count.unwrap_or(0);
+        let sung = tracks.iter().map(|t| {
+            let sung = voices.sung(t.track, places, (count, seconds));
+            // Too little says nothing.
+            sung.filter(|s| t.skipped.is_none() && s.iter().filter(|s| **s).count() >= 8)
+        });
+        let leads = places.iter().flat_map(|place| {
+            let lead = voices.leads.get(*place).copied().flatten();
+            let lead = lead.filter(|n| tracks[*n].role == Role::LeadVocal);
+            std::iter::repeat_n(lead, count)
+        });
+        Self {
+            sung: sung.collect(),
+            leads: leads.collect(),
+        }
+    }
+    pub(super) fn sings(&self, track: usize, moment: usize) -> bool {
+        let sung = self.sung.get(track).and_then(Option::as_ref);
+        sung.is_none_or(|s| s.get(moment).copied().unwrap_or(false))
+    }
+}
+
 /// Who covers whom, from all moments together. What covers the lead gives way
 /// where the lead needs it, and what is not low leaves the low end to bass and
 /// drums, which share it: each has the part where it is stronger.
-pub(super) fn make_room(tracks: &[TrackMix], parts: &[Vec<Part>], room: &mut [Bands]) {
+pub(super) fn make_room(
+    tracks: &[TrackMix],
+    parts: &[Vec<Part>],
+    songs: &Songs,
+    room: &mut [Bands],
+) {
     let used: Vec<usize> = (0..tracks.len())
         .filter(|n| tracks[*n].skipped.is_none())
         .collect();
@@ -539,17 +580,24 @@ pub(super) fn make_room(tracks: &[TrackMix], parts: &[Vec<Part>], room: &mut [Ba
     let who = |is: &dyn Fn(Role) -> bool| -> Vec<usize> {
         used.iter().copied().filter(|n| is(tracks[*n].role)).collect()
     };
-    let lead = who(&|r| r == Role::LeadVocal);
-    let level = |moment: usize| -> f64 { (0..BANDS).map(|b| at(lead[0], moment, b)).sum() };
-    if !lead.is_empty() {
-        let mut levels: Vec<f64> = (0..count).map(level).collect();
+    let others = who(&|r| gives_way(r) == 1.0);
+    let leads = who(&|r| r == Role::LeadVocal);
+    for lead in &leads {
+        let level = |moment: usize| -> f64 { (0..BANDS).map(|b| at(*lead, moment, b)).sum() };
+        // With one lead, all of the take is about it.
+        let led = |m: usize| match songs.leads.get(m).copied().flatten() {
+            Some(who) => who == *lead,
+            None => leads.len() == 1,
+        };
+        let mut when: Vec<usize> =
+            (0..count).filter(|m| led(*m) && songs.sings(*lead, *m)).collect();
+        let mut levels: Vec<f64> = when.iter().map(|m| level(*m)).collect();
         levels.sort_by(f64::total_cmp);
         let sung = levels.get(levels.len() * 9 / 10).copied().unwrap_or(0.0) * power(-12.0);
-        let when: Vec<usize> = (0..count).filter(|m| level(*m) > sung.max(1e-13)).collect();
-        let others = who(&|r| gives_way(r) == 1.0);
+        when.retain(|m| level(*m) > sung.max(1e-13));
         for (band, hz) in CENTRES.into_iter().enumerate() {
-            if let Some(want) = over_the_band(hz) {
-                give(&lead, &others, &when, band, want);
+            if let Some(want) = over_the_band(hz).filter(|_| !when.is_empty()) {
+                give(&[*lead], &others, &when, band, want);
             }
         }
     }
@@ -659,18 +707,27 @@ impl Studio<'_> {
         room: &[Bands],
         bias: &[Bands],
         heard: &[Bands],
+        songs: &Songs,
     ) {
         for track in tracks.iter_mut().filter(|t| t.skipped.is_none()) {
             let role = track.role;
-            let moments: Vec<(f64, Bands)> = raw[track.track]
-                .iter()
-                .flat_map(|p| p.moments.iter().copied())
-                .collect();
+            // Only while somebody sings into it: all mics hear the same band.
+            let all = raw[track.track].iter().flat_map(|p| p.moments.iter().copied());
+            let (moments, rest): (Vec<_>, Vec<_>) =
+                all.enumerate().partition(|(n, _)| songs.sings(track.track, *n));
+            let own = |all: Vec<(usize, (f64, Bands))>| -> Vec<(f64, Bands)> {
+                all.into_iter().map(|m| m.1).collect()
+            };
+            let (moments, rest) = (own(moments), own(rest));
             let loud = loud_level(&moments, 0.9);
             let has = smooth(&mean_bands(moments.iter(), loud - 12.0).map(db));
-            let quiet = loud_level(&moments, 0.1);
-            let floor = moments.iter().filter(|m| m.0 <= quiet);
-            let floor = mean_bands(floor, -200.0).map(db);
+            let floor = if rest.len() < 8 {
+                let quiet = loud_level(&moments, 0.1);
+                mean_bands(moments.iter().filter(|m| m.0 <= quiet), -200.0)
+            } else {
+                mean_bands(rest.iter(), -200.0)
+            };
+            let floor = floor.map(db);
             let goal = wanted_from(role, self.lowest(track.track));
             let most = has.iter().copied().fold(-200.0, f64::max);
             let top = goal.iter().copied().fold(-200.0, f64::max);
@@ -705,6 +762,9 @@ impl Studio<'_> {
             }
             if !track.sure {
                 limits.boost *= 0.8;
+            }
+            if track.low.is_some() {
+                (limits.boost, limits.shelf) = (0.0, 0.0);
             }
             track.filters.truncate(1);
             let ring = without_ring(&self.take.heard[n]);

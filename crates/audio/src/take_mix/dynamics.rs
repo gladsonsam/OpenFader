@@ -1,7 +1,8 @@
 //! Gates and compressors, from how the level of each track moves. Both are
 //! tried on the recorded levels before they are chosen.
 use super::{
-    db, half, is_vocal, joined, pairs, power, Comp, Gate, Levels, Part, Role, Studio, TrackMix,
+    db, half, is_vocal, joined, pairs, power, Comp, Gate, Levels, Part, Role, Songs, Studio,
+    TrackMix,
 };
 use crate::mix_player::COMP_MS;
 use std::io;
@@ -137,16 +138,28 @@ fn gate_for(role: Role, sure: bool, parts: &[Part]) -> Option<Gate> {
 
 /// A compressor that evens out what this track does. `crest` is how far its
 /// peaks stand over its level.
-fn comp_for(role: Role, crest: f64, parts: &[Part]) -> Option<Comp> {
+fn comp_for(
+    role: Role,
+    crest: f64,
+    parts: &[Part],
+    counts: &dyn Fn(usize, usize) -> bool,
+) -> Option<Comp> {
     let press = press_of(role)?;
-    let levels: Levels = joined(parts);
+    let mut levels = Levels::new();
+    for (place, part) in parts.iter().enumerate() {
+        for (at, level) in part.trace.iter().enumerate() {
+            if counts(place, at) {
+                levels.add(f64::from(*level));
+            }
+        }
+    }
     let from = levels.part(0.99, -100.0) - ACTIVE;
     let spread = levels.part(0.95, from) - levels.part(0.25, from);
     // A steady track needs less.
     let mut loudest = press.loudest * (spread / 11.0).clamp(0.4, 1.15);
     if is_vocal(role) {
         // What evens out a voice also lifts what else its microphone hears.
-        let over = levels.part(0.95, from) - levels.part(0.15, -200.0);
+        let over = levels.part(0.95, from) - joined(parts).part(0.15, -200.0);
         loudest *= (over / 22.0).clamp(0.3, 1.0);
     }
     // Quick where the sound is made of strokes, slow where it is held: Ma et
@@ -163,9 +176,9 @@ fn comp_for(role: Role, crest: f64, parts: &[Part]) -> Option<Comp> {
     };
     let loudest_of = |comp: &Comp| {
         let mut cuts = Levels::new();
-        for part in parts {
-            for (level, cut) in taken(&part.trace, comp) {
-                if level > from {
+        for (place, part) in parts.iter().enumerate() {
+            for (at, (level, cut)) in taken(&part.trace, comp).enumerate() {
+                if level > from && counts(place, at) {
                     cuts.add(cut);
                 }
             }
@@ -183,8 +196,11 @@ fn comp_for(role: Role, crest: f64, parts: &[Part]) -> Option<Comp> {
     }
     comp.threshold_db = half(comp.threshold_db);
     let (mut before, mut after) = (0.0, 0.0);
-    for part in parts {
-        for (level, cut) in taken(&part.trace, &comp).filter(|v| v.0 > from) {
+    for (place, part) in parts.iter().enumerate() {
+        for (at, (level, cut)) in taken(&part.trace, &comp).enumerate() {
+            if level <= from || !counts(place, at) {
+                continue;
+            }
             before += power(level);
             after += power(level - cut);
         }
@@ -205,7 +221,7 @@ impl Studio<'_> {
     }
 
     /// Compressors, from the sound after low cut, gate and equaliser.
-    pub(super) fn press(&self, tracks: &mut [TrackMix]) -> io::Result<()> {
+    pub(super) fn press(&self, tracks: &mut [TrackMix], songs: &Songs) -> io::Result<()> {
         for track in tracks.iter_mut() {
             track.comp = None;
         }
@@ -213,7 +229,17 @@ impl Studio<'_> {
         for track in tracks.iter_mut().filter(|t| t.skipped.is_none()) {
             let heard = &self.take.heard[track.track];
             let top = heard.moments.iter().map(|m| m.level).fold(-120.0, f64::max);
-            track.comp = comp_for(track.role, heard.crest(top - 20.0), &parts[track.track]);
+            // Nothing brings up a mic that nobody sings into.
+            if track.low.is_some() {
+                continue;
+            }
+            let parts = &parts[track.track];
+            let counts = |place: usize, at: usize| {
+                let of = &parts[place];
+                let moments = of.moments.len();
+                songs.sings(track.track, place * moments + at * moments / of.trace.len().max(1))
+            };
+            track.comp = comp_for(track.role, heard.crest(top - 20.0), parts, &counts);
         }
         for (one, other) in pairs(tracks, &self.take.manifest.channel_names) {
             tracks[other].comp = tracks[one].comp;
@@ -256,7 +282,7 @@ mod tests {
     fn a_compressor_takes_what_it_should_and_brings_phrases_together() {
         for (loud, soft) in [(-20.0, -32.0), (-50.0, -58.0)] {
             let parts = phrases(loud, soft, -90.0);
-            let comp = comp_for(Role::LeadVocal, 11.0, &parts).unwrap();
+            let comp = comp_for(Role::LeadVocal, 11.0, &parts, &|_, _| true).unwrap();
             let cuts: Vec<(f64, f64)> = taken(&parts[0].trace, &comp).collect();
             let of = |from: f64| {
                 let near = cuts.iter().filter(|(level, _)| (level - from).abs() < 1.0);

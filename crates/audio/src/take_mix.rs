@@ -29,7 +29,7 @@ use std::{
     },
 };
 use space::{place_in_room, settle_sends};
-use tone::{audible, bands, lean, make_room, power, Bands, Limits, BANDS};
+use tone::{audible, bands, lean, make_room, power, Bands, Limits, BANDS, Songs};
 use voices::Voices;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -593,9 +593,10 @@ pub fn make_mix(
     plan.tracks = tracks;
     let seconds = take.fft.size as f64 / f64::from(take.manifest.sample_rate);
     let measured = (&studio.places[..], seconds, take.manifest.sample_rate);
+    let songs = Songs::new(&plan.tracks, &raw, &voices, (&studio.places, seconds));
     for round in 0..3 {
-        studio.equalise(&mut plan.tracks, &raw, &room, &bias, &heard);
-        studio.press(&mut plan.tracks)?;
+        studio.equalise(&mut plan.tracks, &raw, &room, &bias, &heard, &songs);
+        studio.press(&mut plan.tracks, &songs)?;
         let parts = studio.parts(&plan.tracks, COMP_MS)?;
         balance(&mut plan.tracks, &parts, &voices, measured);
         for (one, other) in pairs(&plan.tracks, &take.manifest.channel_names) {
@@ -608,7 +609,7 @@ pub fn make_mix(
         settle_sends(&mut plan, &whole);
         if round < 2 {
             audible(&plan.tracks, &parts, &mut heard);
-            make_room(&plan.tracks, &parts, &mut room);
+            make_room(&plan.tracks, &parts, &songs, &mut room);
             lean(&plan.tracks, &parts, &whole.tone, &mut bias);
         }
     }
