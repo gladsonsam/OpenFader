@@ -8,7 +8,6 @@ use anyhow::{anyhow, ensure};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::tcp::OwnedWriteHalf;
 use tokio::net::{TcpStream, UdpSocket};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
@@ -258,6 +257,20 @@ impl Pad {
         Some(read(&inner.dump))
     }
 
+    /// Load a factory preset and wait until the mixer shows its effect.
+    pub(crate) async fn recall_fx(&self, unit: usize, preset: u8, type_id: u8) -> anyhow::Result<()> {
+        ensure!(unit < FX_UNITS, "qu: effect {unit} out of range");
+        self.send_frame(vec![0xF7, 0x11, 0x11, 0x09, 0, unit as u8, 0, preset, 0])?;
+        for _ in 0..8 {
+            self.request_state()?;
+            sleep(Duration::from_millis(250)).await;
+            if self.fx_record(unit).is_some_and(|record| record.type_id == type_id) {
+                return Ok(());
+            }
+        }
+        Err(anyhow!("qu: the mixer did not load the effect"))
+    }
+
     pub(crate) fn write_fx(&self, unit: usize, param: u8, word: u16) -> anyhow::Result<()> {
         ensure!(unit < FX_UNITS, "qu: effect {unit} out of range");
         ensure!(usize::from(param) < FX_PARAMS, "qu: effect parameter out of range");
@@ -275,7 +288,6 @@ impl Pad {
         let unit = u8::try_from(unit).map_err(|_| anyhow!("qu: effect out of range"))?;
         self.send_frame(fx_set_frame(unit, param, word))
     }
-
 }
 
 impl QuDriver {
@@ -466,8 +478,8 @@ async fn read_frame<R: AsyncReadExt + Unpin>(reader: &mut R) -> std::io::Result<
     }
 }
 
-async fn write_all(stream: &mut TcpStream, bytes: &[u8]) -> std::io::Result<()> {
-    timeout(WRITE_TIMEOUT, stream.write_all(bytes))
+async fn write_timeout<W: tokio::io::AsyncWrite + Unpin>(writer: &mut W, bytes: &[u8]) -> std::io::Result<()> {
+    timeout(WRITE_TIMEOUT, writer.write_all(bytes))
         .await
         .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "write timed out"))?
 }
@@ -475,7 +487,7 @@ async fn write_all(stream: &mut TcpStream, bytes: &[u8]) -> std::io::Result<()> 
 async fn read_hello(stream: &mut TcpStream) -> Result<u16, &'static str> {
     let deadline = tokio::time::Instant::now() + REPLY_TIMEOUT;
     loop {
-        let frame = match timeout_at(deadline, read_frame(stream)).await {
+        let frame = match tokio::time::timeout_at(deadline, read_frame(stream)).await {
             Ok(Ok(frame)) => frame,
             Ok(Err(_)) => return Err(REFUSED),
             Err(_) => return Err(SILENT),
@@ -495,13 +507,6 @@ async fn read_hello(stream: &mut TcpStream) -> Result<u16, &'static str> {
             Frame::General { .. } => return Err(UNEXPECTED),
         }
     }
-}
-
-async fn timeout_at(
-    deadline: Instant,
-    future: impl std::future::Future<Output = std::io::Result<Frame>>,
-) -> Result<std::io::Result<Frame>, tokio::time::error::Elapsed> {
-    tokio::time::timeout_at(deadline, future).await
 }
 
 async fn session(
@@ -529,7 +534,7 @@ async fn session(
     let Ok(local) = udp.local_addr() else {
         return REFUSED;
     };
-    if write_all(&mut stream, &hello_frame(local.port())).await.is_err() {
+    if write_timeout(&mut stream, &hello_frame(local.port())).await.is_err() {
         return REFUSED;
     }
     let mixer_port = match read_hello(&mut stream).await {
@@ -539,9 +544,9 @@ async fn session(
     let mixer = std::net::SocketAddr::new(peer.ip(), mixer_port);
     let _ = udp.send_to(&HEARTBEAT, mixer).await;
 
-    if write_all(&mut stream, &version_request()).await.is_err()
-        || write_all(&mut stream, &scene_list_request()).await.is_err()
-        || write_all(&mut stream, &state_request()).await.is_err()
+    if write_timeout(&mut stream, &version_request()).await.is_err()
+        || write_timeout(&mut stream, &scene_list_request()).await.is_err()
+        || write_timeout(&mut stream, &state_request()).await.is_err()
     {
         return CLOSED;
     }
@@ -554,7 +559,7 @@ async fn session(
         if *stop_rx.borrow() {
             return CLOSED;
         }
-        let frame = match timeout_at(deadline, read_frame(&mut stream)).await {
+        let frame = match tokio::time::timeout_at(deadline, read_frame(&mut stream)).await {
             Ok(Ok(frame)) => frame,
             Ok(Err(_)) => return CLOSED,
             Err(_) => return SILENT,
@@ -628,7 +633,7 @@ async fn session(
                 Some(Frame::Bad) => break UNEXPECTED,
                 Some(Frame::Value(bytes)) => {
                     let changed = bytes[1] == 0x22 && bytes[2] == 0x15;
-                    if changed && write_session(&mut out_writer, &state_request()).await.is_err() {
+                    if changed && write_timeout(&mut out_writer, &state_request()).await.is_err() {
                         break CLOSED;
                     }
                 }
@@ -654,14 +659,14 @@ async fn session(
                             state.links[left] = on;
                             state.links[left + 1] = on;
                         }
-                        if write_session(&mut out_writer, &state_request()).await.is_err() { break CLOSED; }
+                        if write_timeout(&mut out_writer, &state_request()).await.is_err() { break CLOSED; }
                     }
                     _ => {}
                 },
             },
             command = commands.recv() => match command {
                 Some(Command::Frame(bytes)) => {
-                    if write_session(&mut out_writer, &bytes).await.is_err() { break CLOSED; }
+                    if write_timeout(&mut out_writer, &bytes).await.is_err() { break CLOSED; }
                 }
                 None => break CLOSED,
             },
@@ -669,10 +674,10 @@ async fn session(
                 let _ = udp.send_to(&HEARTBEAT, mixer).await;
             }
             _ = state_timer.tick() => {
-                if write_session(&mut out_writer, &state_request()).await.is_err() { break CLOSED; }
+                if write_timeout(&mut out_writer, &state_request()).await.is_err() { break CLOSED; }
             }
             _ = scenes_timer.tick() => {
-                if write_session(&mut out_writer, &scene_list_request()).await.is_err() { break CLOSED; }
+                if write_timeout(&mut out_writer, &scene_list_request()).await.is_err() { break CLOSED; }
             }
         }
     };
@@ -684,12 +689,6 @@ async fn session(
         state.reason = Some(reason);
     }
     reason
-}
-
-async fn write_session(writer: &mut OwnedWriteHalf, bytes: &[u8]) -> std::io::Result<()> {
-    timeout(WRITE_TIMEOUT, writer.write_all(bytes))
-        .await
-        .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "write timed out"))?
 }
 
 async fn run_pad(

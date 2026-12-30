@@ -1,11 +1,17 @@
 //! Measured effect types and parameters of the Qu. The pad connection owns the
 //! records; this table gives their names and scales.
 
-use crate::pad::FX_UNITS;
+use crate::pad::{Pad, FX_UNITS};
 use crate::QuDriver;
 use anyhow::ensure;
 use std::collections::BTreeMap;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
+
+/// The first factory preset of each effect type.
+const FIRST_PRESET: [(u8, u8); 12] = [
+    (0, 27), (2, 32), (3, 4), (4, 22), (5, 60), (7, 28),
+    (8, 9), (9, 0), (10, 12), (12, 68), (14, 70), (16, 80),
+];
 
 /// Effect type values measured on a Qu-SB with firmware 1.97.
 pub(crate) const TYPES: &[(u8, &str)] = &[
@@ -406,21 +412,32 @@ impl QuDriver {
         Ok(normalized(def, word))
     }
 
-    pub async fn fx_write_param(&self, slot: u8, id: &str, value: f32) -> anyhow::Result<()> {
-        let param = param_index(id).ok_or_else(|| anyhow::anyhow!("qu: unknown effect parameter {id:?}"))?;
+    /// The mixer changes an effect by loading a preset of it.
+    pub async fn fx_set_type(&self, slot: u8, name: &str) -> anyhow::Result<()> {
+        let (type_id, preset) = index(name)
+            .and_then(|id| FIRST_PRESET.into_iter().find(|(kind, _)| *kind == id))
+            .ok_or_else(|| anyhow::anyhow!("qu: unknown effect {name:?}"))?;
+        let (pad, unit) = self.fx_writable(slot)?;
+        pad.recall_fx(unit, preset, type_id).await
+    }
+
+    fn fx_writable(&self, slot: u8) -> anyhow::Result<(Arc<Pad>, usize)> {
         let pad = self
             .pad()
+            .filter(|pad| pad.ready())
             .ok_or_else(|| anyhow::anyhow!("qu: the extra connection is not available"))?;
-        ensure!(pad.ready(), "qu: the extra connection is not available");
-        {
-            let guard = self.link.read().unwrap();
-            let live = guard.as_ref().ok_or_else(|| anyhow::anyhow!("qu: not connected"))?;
-            live.admit_write()?;
-        }
+        let guard = self.link.read().unwrap();
+        guard.as_ref().ok_or_else(|| anyhow::anyhow!("qu: not connected"))?.admit_write()?;
         let unit = usize::from(slot)
             .checked_sub(1)
             .filter(|unit| *unit < FX_UNITS)
             .ok_or_else(|| anyhow::anyhow!("qu: effect {slot} out of range"))?;
+        Ok((pad, unit))
+    }
+
+    pub async fn fx_write_param(&self, slot: u8, id: &str, value: f32) -> anyhow::Result<()> {
+        let param = param_index(id).ok_or_else(|| anyhow::anyhow!("qu: unknown effect parameter {id:?}"))?;
+        let (pad, unit) = self.fx_writable(slot)?;
         let record = pad
             .fx_record(unit)
             .ok_or_else(|| anyhow::anyhow!("qu: effect {slot} not reported"))?;

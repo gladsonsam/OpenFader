@@ -1,5 +1,8 @@
 //! Allen & Heath Qu capability projection into the shared engine contracts.
 use super::*;
+use openfader_proto_qu::input::SOURCES;
+
+const SOURCE: &str = "Source";
 
 impl_dyn_driver!(openfader_proto_qu::QuDriver {
     // ---- Identity and connection ----
@@ -91,6 +94,29 @@ impl_dyn_driver!(openfader_proto_qu::QuDriver {
         openfader_proto_qu::strips::place(family.key, offset, self.model_facts())
     }
 
+    // ---- Input routing ----
+    fn routing_groups(&self) -> Vec<RoutingGroup> {
+        vec![RoutingGroup { key: SOURCE, label: SOURCE, count: SOURCES.len() }]
+    }
+    fn routing_targets(&self) -> Vec<RoutingTarget> {
+        vec![RoutingTarget { key: "", label: "Input", clearable: false }]
+    }
+    fn routing_planes(&self) -> Vec<crate::protocol::RoutingPlaneCaps> {
+        let mut planes = routing::input_planes(self);
+        for group in planes.iter_mut().flat_map(|plane| &mut plane.destinations).flat_map(|to| &mut to.source_groups) {
+            group.options = SOURCES.map(String::from).to_vec();
+        }
+        planes
+    }
+    async fn routing_source(&self, strip: StripId, _target: &str) -> anyhow::Result<String> {
+        Ok(format!("{SOURCE} {}", self.input_source(strip)?))
+    }
+    fn patch_set(&self, strip: StripId, _group: &str, index: u8) -> anyhow::Result<String> {
+        self.set_input_source(strip, usize::from(index))?;
+        Ok(format!("{SOURCE} {index}"))
+    }
+    fn routing_param_ids(&self) -> &'static [&'static str] { &["source"] }
+
     // ---- Sends ----
     fn send_destination(&self, slot: u16) -> Option<SendDestination> {
         self.destination(slot).map(|to| SendDestination {
@@ -107,6 +133,9 @@ impl_dyn_driver!(openfader_proto_qu::QuDriver {
         if param == "qu:pad" { return Some("input"); }
         if param == "lr_assign" { return Some("sends_main"); }
         if param.starts_with("send12_") || param.starts_with("send13_") { return Some("sends_matrix"); }
+        if ["send14_", "send15_", "send16_", "send17_"].iter().any(|head| param.starts_with(head)) {
+            return Some("sends_bus");
+        }
         send_destinations::legacy_recall_group(param, 7, 4)
     }
 
@@ -181,7 +210,7 @@ impl_dyn_driver!(openfader_proto_qu::QuDriver {
         openfader_proto_qu::QuDriver::fx_slot_count(self)
     }
     fn fx_fixed_types(&self) -> bool {
-        true
+        !openfader_proto_qu::QuDriver::fx_available(self)
     }
     fn fx_return_strips(&self, slot: u8) -> Vec<String> {
         if openfader_proto_qu::QuDriver::fx_available(self) {
@@ -262,6 +291,9 @@ impl_dyn_driver!(openfader_proto_qu::QuDriver {
     }
     async fn get_fx_param_with_type(&self, slot: u8, param: u8, effect: Option<u8>) -> anyhow::Result<f32> {
         openfader_proto_qu::QuDriver::fx_read_param(self, slot, param, effect)
+    }
+    async fn fx_set_type(&self, slot: u8, fx_type: &str) -> anyhow::Result<()> {
+        openfader_proto_qu::QuDriver::fx_set_type(self, slot, fx_type).await
     }
     async fn fx_set_param(&self, slot: u8, id: &str, value: f32) -> anyhow::Result<()> {
         openfader_proto_qu::QuDriver::fx_write_param(self, slot, id, value).await

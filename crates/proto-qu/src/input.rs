@@ -160,6 +160,17 @@ fn raw_value(state: &State, ch: u8, id: u8, vx: u8) -> Option<u8> {
     state.values.get(&Key { ch, id, vx }).copied()
 }
 
+/// Where an input can take its signal from.
+pub const SOURCES: [&str; 3] = ["Local", "dSNAKE", "USB"];
+
+fn input_ch(strip: StripId, facts: &ModelFacts) -> anyhow::Result<u8> {
+    match strips::resolve(strip, facts) {
+        Some((Family::Ch, index)) => strips::ch_of_family(Family::Ch, index),
+        _ => None,
+    }
+    .ok_or_else(|| anyhow!("qu: only inputs have a source"))
+}
+
 fn route(state: &State, ch: u8) -> anyhow::Result<Route> {
     let usb = raw_value(state, ch, 0x12, 0)
         .ok_or_else(|| anyhow!("qu: source of channel {ch:02X} not reported"))?;
@@ -295,7 +306,8 @@ pub(crate) fn row_applies(
     };
     if let Some(key) = row.key(ch) {
         // The digital trim of an input is for USB only.
-        let heard = key.id != USB_TRIM || matches!(route(state, ch), Ok(Route::Usb));
+        let heard = (key.id != USB_TRIM || matches!(route(state, ch), Ok(Route::Usb)))
+            && crate::sends::group_of(row, key).is_none_or(|group| crate::sends::is_mix(state, group));
         return heard && state.values.contains_key(&key);
     }
     if !matches!(row.wire, Wire::Preamp { .. }) {
@@ -379,6 +391,34 @@ pub fn numeric_default(param: &str) -> Option<f32> {
 }
 
 impl QuDriver {
+    /// What an input plays: its place in [`SOURCES`], counted from 1.
+    pub fn input_source(&self, strip: StripId) -> anyhow::Result<usize> {
+        let guard = self.link.read().unwrap();
+        let live = guard.as_ref().ok_or_else(|| anyhow!("qu: not connected"))?;
+        let ch = input_ch(strip, live.facts)?;
+        let route = route(&live.state(), ch)?;
+        Ok(match route {
+            Route::Local => 1,
+            Route::Remote(_) => 2,
+            Route::Usb => 3,
+        })
+    }
+
+    pub fn set_input_source(&self, strip: StripId, source: usize) -> anyhow::Result<()> {
+        ensure!((1..=SOURCES.len()).contains(&source), "qu: unknown source {source}");
+        let guard = self.link.read().unwrap();
+        let live = guard.as_ref().ok_or_else(|| anyhow!("qu: not connected"))?;
+        let ch = input_ch(strip, live.facts)?;
+        for (id, on) in [(0x57, source == 2), (0x12, source == 3)] {
+            // The preamp behind a USB source stays as it is.
+            if id == 0x57 && source == 3 {
+                continue;
+            }
+            params::write_nrpn(live, &self.updates, Key { ch, id, vx: 0 }, (u8::from(on), u8::from(on), 0), None)?;
+        }
+        Ok(())
+    }
+
     /// Another number when an input plays something else, or when the mixer
     /// reports a setting for the first time.
     pub fn patch_revision(&self) -> u64 {
@@ -392,6 +432,9 @@ impl QuDriver {
             pad.ready_revision().hash(&mut hasher);
         }
         state.values.len().hash(&mut hasher);
+        for group in 0..4 {
+            crate::sends::is_mix(&state, group).hash(&mut hasher);
+        }
         for index in 0..usize::from(live.facts.inputs) {
             if let Ok(offset) = u8::try_from(index) {
                 let ch = 0x20 + offset;

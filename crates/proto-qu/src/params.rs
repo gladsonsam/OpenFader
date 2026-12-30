@@ -464,7 +464,7 @@ pub(crate) fn write_row(
             };
             write_mute(live, updates, ch, *on, written)
         }
-        Wire::Nrpn { id, vx } => {
+        Wire::Nrpn { vx, .. } => {
             let raw = row.codec.encode(value)?;
             let (wire_va, wire_vx) = match vx {
                 Vx::Fixed(vx) | Vx::Keyed(vx) => (raw, vx),
@@ -473,21 +473,32 @@ pub(crate) fn write_row(
             let key = row
                 .key(ch)
                 .ok_or_else(|| anyhow!("qu: {} has no state key", row.id))?;
-            live.admit_write()?;
-            let bytes = crate::midi::nrpn(live.channel(), ch, id, wire_va, wire_vx);
-            live.queue_write(WriteKey::State(key), bytes)?;
-            let found = {
-                let mut state = live.state();
-                state.values.insert(key, raw);
-                updates_for_nrpn_key(&state, live.facts, key)
-            };
-            announce(updates, found, written);
-            Ok(())
+            write_nrpn(live, updates, key, (raw, wire_va, wire_vx), written)
         }
         Wire::Preamp { .. } => crate::input::write_preamp(row, ch, value, live, updates, written),
         Wire::Source => bail!("qu: the source of an input is read only"),
         Wire::Link => bail!("qu: link is written over the extra connection"),
     }
+}
+
+/// Send a value (state, wire value, wire index) and keep it in the state.
+pub(crate) fn write_nrpn(
+    live: &Live,
+    updates: &broadcast::Sender<ParamUpdate>,
+    key: Key,
+    (raw, va, vx): (u8, u8, u8),
+    written: Option<(StripId, &'static str)>,
+) -> anyhow::Result<()> {
+    live.admit_write()?;
+    let bytes = crate::midi::nrpn(live.channel(), key.ch, key.id, va, vx);
+    live.queue_write(WriteKey::State(key), bytes)?;
+    let found = {
+        let mut state = live.state();
+        state.values.insert(key, raw);
+        updates_for_nrpn_key(&state, live.facts, key)
+    };
+    announce(updates, found, written);
+    Ok(())
 }
 
 pub(crate) fn write_mute(
@@ -691,7 +702,8 @@ fn derive(facts: &ModelFacts) -> Derived {
     let mut scopes = Vec::new();
     let mut extras = Vec::new();
     for id in &ids {
-        defs.extend(own().filter(|row| row.id == *id).find_map(|row| row.def));
+        let def = own().filter(|row| row.id == *id).find_map(|row| row.def);
+        defs.extend(def.or_else(|| crate::sends::SEND17.into_iter().find(|def| def.id == *id)));
         if let Some((min, max)) = own().filter(|row| row.id == *id).find_map(|row| row.range) {
             // The engine keeps one range for the family of mixers. Strips with
             // a smaller one say so.
