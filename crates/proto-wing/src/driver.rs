@@ -1,6 +1,6 @@
 //! MixerDriver adapter; domain operations live in sibling modules.
 use crate::{
-    catalogue::{capabilities, RANGES, SWATCHES, SWATCHES_18},
+    catalogue::{capabilities, ranges, SWATCHES, SWATCHES_18},
     control::{boolean, number},
     delay,
     groups::{self, group_assignment, tag_mapping},
@@ -243,7 +243,7 @@ impl MixerDriver for WingDriver {
         }
     }
     fn param_range_overrides(&self) -> &'static [(&'static str, f32, f32)] {
-        RANGES
+        ranges()
     }
     fn param_kind_ranges(&self) -> &'static [openfader_core::params::ParamKindRange] {
         use openfader_core::{params::ParamKindRange, StripKind};

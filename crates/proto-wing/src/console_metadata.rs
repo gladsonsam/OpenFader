@@ -57,6 +57,11 @@ pub(crate) fn value_of(def: &Definition, msg: &OscMessage) -> anyhow::Result<Val
         _ => anyhow::bail!("invalid WING value reply"),
     };
     match &def.kind {
+        // A counter of the mixer is described with an empty range.
+        Kind::Integer { min, max } if min == max => match arg {
+            OscType::Int(value) => Ok(json!(value)),
+            _ => anyhow::bail!("invalid WING integer value"),
+        },
         Kind::Integer { min, max } => {
             let value = Mapping {
                 path: msg.addr.clone(),
@@ -306,12 +311,17 @@ pub(crate) fn descriptor(path: String, def: &Definition) -> ConsoleControl {
     ) {
         c.kind = CK::Action;
         c.choices.retain(|choice| match c.path.as_str() {
-            "/$ctl/lib/$action" => choice.value == "GO",
+            "/$ctl/lib/$action" => matches!(
+                choice.value.as_str(),
+                Some("GO" | "GONEXT" | "GOPREV" | "GOTAG")
+            ),
             "/play/$action" => matches!(
                 choice.value.as_str(),
                 Some("PLAY" | "PAUSE" | "STOP" | "NEXT" | "PREV")
             ),
-            "/rec/$action" => matches!(choice.value.as_str(), Some("REC" | "PAUSE" | "STOP")),
+            "/rec/$action" => {
+                matches!(choice.value.as_str(), Some("REC" | "PAUSE" | "STOP" | "NEWFILE"))
+            }
             _ => false,
         });
         c.read_only = def.read_only || c.choices.is_empty();

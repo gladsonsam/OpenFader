@@ -152,6 +152,15 @@ pub fn decode_meters(data: &[u8], report: u32, specs: &[WingMeterSpec]) -> Optio
     Some(out)
 }
 
+async fn bind_udp(peer: SocketAddr) -> anyhow::Result<UdpSocket> {
+    let bind = if peer.is_ipv4() {
+        "0.0.0.0:0"
+    } else {
+        "[::]:0"
+    };
+    Ok(UdpSocket::bind(bind).await?)
+}
+
 async fn connect_meter_connection(
     peer: SocketAddr,
     guard: &Guard,
@@ -179,12 +188,7 @@ impl WingMeterSession {
         specs: Vec<WingMeterSpec>,
         guard: Guard,
     ) -> anyhow::Result<Self> {
-        let bind = if peer.is_ipv4() {
-            "0.0.0.0:0"
-        } else {
-            "[::]:0"
-        };
-        let udp = UdpSocket::bind(bind).await?;
+        let udp = bind_udp(peer).await?;
         let port = udp.local_addr()?.port();
         let report = 0x4f46_0000 | port as u32;
         // One control connection carries every collection, each under its own
@@ -307,20 +311,12 @@ pub struct WingBandSession {
 impl WingBandSession {
     /// `guard` is that of the session beside this connection.
     pub async fn connect(peer: SocketAddr, guard: Guard) -> anyhow::Result<Self> {
-        let bind = if peer.is_ipv4() {
-            "0.0.0.0:0"
-        } else {
-            "[::]:0"
-        };
-        let udp = UdpSocket::bind(bind).await?;
+        let udp = bind_udp(peer).await?;
         let port = udp.local_addr()?.port();
         let report = 0x4f52_0000 | u32::from(port);
         let request = band_request(port, report);
         let mut tcp =
-            tokio::time::timeout(Duration::from_secs(2), TcpStream::connect(peer)).await??;
-        tcp.set_nodelay(true)?;
-        let asked = guard.ask_for_meters(&mut tcp, &request);
-        tokio::time::timeout(Duration::from_secs(1), asked).await??;
+            connect_meter_connection(peer, &guard, std::slice::from_ref(&request)).await?;
         let (tx, frames) = mpsc::channel(4);
         let task = tokio::spawn(async move {
             let mut tick = keepalive_ticker(Duration::from_secs(2));

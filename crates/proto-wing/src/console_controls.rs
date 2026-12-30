@@ -19,6 +19,11 @@ use rosc::OscType;
 use serde_json::{json, Value};
 use std::sync::{atomic::Ordering, Arc};
 
+/// A value that was read together with an action.
+fn context_value<'a>(control: &'a ConsoleControl, name: &str) -> Option<&'a Value> {
+    control.revision.get("action_context")?.get(name)
+}
+
 impl WingDriver {
     pub(crate) async fn native_defs(
         &self,
@@ -133,15 +138,10 @@ impl WingDriver {
                 .and_then(Value::as_object)
                 .context("action context unavailable")?;
             let ready = match path {
-                "/$ctl/lib/$action" => {
-                    ctx.get("$actshow")
-                        .and_then(Value::as_str)
-                        .is_some_and(|v| !v.is_empty())
-                        && ctx
-                            .get("$actionidx")
-                            .and_then(Value::as_i64)
-                            .is_some_and(|v| v > 0)
-                }
+                "/$ctl/lib/$action" => ctx
+                    .get("$actshow")
+                    .and_then(Value::as_str)
+                    .is_some_and(|v| !v.is_empty()),
                 "/play/$action" => {
                     ctx.get("$actlist")
                         .and_then(Value::as_str)
@@ -290,37 +290,31 @@ impl WingDriver {
                 "unsupported native action"
             );
         }
+        let action = if before.kind == CK::Action {
+            req.value.as_str()
+        } else {
+            None
+        };
+        let scene = req.path == "/$ctl/lib/$action";
+        // Recalling the scene that is already active changes nothing to look for.
         let mut reload = false;
-        if before.kind == CK::Action {
-            let command = req.value.as_str().context("invalid action")?;
-            let ctx = before
-                .revision
-                .get("action_context")
-                .context("action context unavailable")?;
-            if req.path == "/$ctl/lib/$action" {
-                reload = ctx.get("$actidx") == ctx.get("$actionidx");
-            } else if req.path == "/play/$action" {
-                match command {
-                    "PLAY" | "PAUSE" | "STOP" => {
-                        ensure!(
-                            ctx.get("$actstate").and_then(Value::as_str) != Some(command),
-                            "Action would not produce a verifiable state change"
-                        );
-                    }
-                    "NEXT" | "PREV" => {}
-                    _ => anyhow::bail!("unsupported action"),
+        if let Some(command) = action {
+            let state = context_value(&before, "$actstate").and_then(Value::as_str);
+            match command {
+                "GO" | "GOTAG" => {
+                    let chosen = context_value(&before, "$actionidx");
+                    ensure!(
+                        chosen.and_then(Value::as_i64).is_some_and(|v| v > 0),
+                        "Select a scene or tag before using this action"
+                    );
+                    reload = command == "GO" && context_value(&before, "$actidx") == chosen;
                 }
-            } else {
-                let target = match command {
-                    "REC" => "REC",
-                    "PAUSE" => "PAUSE",
-                    "STOP" => "STOP",
-                    _ => anyhow::bail!("unsupported action"),
-                };
-                ensure!(
-                    ctx.get("$actstate").and_then(Value::as_str) != Some(target),
+                "GONEXT" | "GOPREV" | "NEXT" | "PREV" => {}
+                "NEWFILE" => ensure!(state == Some("REC"), "The recorder is not recording"),
+                _ => ensure!(
+                    state != Some(command),
                     "Action would not produce a verifiable state change"
-                );
+                ),
             }
         }
         let arg = encode(def, &req.value)?;
@@ -347,9 +341,7 @@ impl WingDriver {
         );
         ensure!(check(), "access or session changed");
         self.ensure_current(&session)?;
-        let track_step = before.kind == CK::Action
-            && req.path == "/play/$action"
-            && matches!(req.value.as_str(), Some("NEXT" | "PREV"));
+        let track_step = matches!(action, Some("NEXT" | "PREV"));
         let track_before = if track_step {
             Some((
                 crate::media::read_play_index(&session)
@@ -390,6 +382,15 @@ impl WingDriver {
                     tokio::time::sleep(std::time::Duration::from_millis(120)).await;
                 }
             }
+            if action.is_some() && !track_step && !reload {
+                let started = std::time::Instant::now();
+                while json!(self.action_context(&session, &req.path).await?)
+                    == before.revision["action_context"]
+                    && started.elapsed() < std::time::Duration::from_secs(2)
+                {
+                    tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+                }
+            }
             let after = self
                 .observed_control(&session, generation, &req.path, def)
                 .await?;
@@ -411,58 +412,31 @@ impl WingDriver {
                 after.revision.get("route_context") == before.revision.get("route_context"),
                 "route context changed during native write"
             );
-            if before.kind == CK::Action {
-                let command = req.value.as_str().context("invalid action")?;
-                if track_step && matches!(command, "NEXT" | "PREV") {
-                    return Ok::<_, anyhow::Error>((after, false, false));
-                }
-                let target = match (req.path.as_str(), command) {
-                    ("/play/$action", "PLAY") => Some("PLAY"),
-                    ("/play/$action", "PAUSE") => Some("PAUSE"),
-                    ("/play/$action", "STOP") => Some("STOP"),
-                    ("/rec/$action", "REC") => Some("REC"),
-                    ("/rec/$action", "PAUSE") => Some("PAUSE"),
-                    ("/rec/$action", "STOP") => Some("STOP"),
-                    _ => None,
+            if let Some(command) = action {
+                let same =
+                    |name| context_value(&after, name) == context_value(&before, name);
+                ensure!(!scene || same("$actshow"), "show changed during scene action");
+                let state = context_value(&after, "$actstate").and_then(Value::as_str);
+                let confirmed = match command {
+                    "GO" => {
+                        ensure!(
+                            context_value(&after, "$actidx") == context_value(&before, "$actionidx"),
+                            "scene action state could not be verified"
+                        );
+                        !reload
+                    }
+                    "NEXT" | "PREV" => true,
+                    "GONEXT" | "GOPREV" | "GOTAG" => !same("$actidx"),
+                    "NEWFILE" => state == Some("REC") && !same("$actfile"),
+                    _ => {
+                        ensure!(
+                            state == Some(command),
+                            "native action state could not be verified"
+                        );
+                        true
+                    }
                 };
-                if let Some(target) = target {
-                    let state = after
-                        .revision
-                        .get("action_context")
-                        .and_then(|v| v.get("$actstate"))
-                        .and_then(Value::as_str);
-                    ensure!(
-                        state == Some(target),
-                        "native action state could not be verified"
-                    );
-                } else {
-                    ensure!(
-                        after
-                            .revision
-                            .get("action_context")
-                            .and_then(|v| v.get("$actshow"))
-                            == before
-                                .revision
-                                .get("action_context")
-                                .and_then(|v| v.get("$actshow")),
-                        "show changed during scene action"
-                    );
-                    let active = session
-                        .query_timeout("/$ctl/lib/$actidx", QUERY_TIMEOUT)
-                        .await?;
-                    let active_def = native::child(&current_defs, "$actidx")
-                        .context("active scene definition unavailable")?;
-                    let active = value_of(active_def, &active)?;
-                    ensure!(
-                        Some(&active)
-                            == before
-                                .revision
-                                .get("action_context")
-                                .and_then(|v| v.get("$actionidx")),
-                        "scene action state could not be verified"
-                    );
-                }
-                return Ok::<_, anyhow::Error>((after, false, reload));
+                return Ok::<_, anyhow::Error>((after, false, confirmed));
             }
             let observed = after
                 .value
@@ -477,19 +451,27 @@ impl WingDriver {
                 after.value,
                 def.kind
             );
-            Ok::<_, anyhow::Error>((after, quantized, false))
+            Ok::<_, anyhow::Error>((after, quantized, true))
         }
         .await;
         Ok(match result {
-            Ok((control, quantized, reload)) => ConsoleControlResult {
-                status: if reload { Status::Accepted } else { Status::Verified },
-                control: (!reload).then_some(control),
-                message: if reload {
-                    Some("Scene recall sent but not confirmed.".to_string())
-                } else {
-                    quantized
-                        .then(|| "Value was set to the console's nearest native step.".to_string())
-                },
+            Ok((control, quantized, true)) => ConsoleControlResult {
+                status: Status::Verified,
+                control: Some(control),
+                message: quantized
+                    .then(|| "Value was set to the console's nearest native step.".to_string()),
+            },
+            Ok((_, _, false)) => ConsoleControlResult {
+                status: Status::Accepted,
+                control: None,
+                message: Some(
+                    if scene {
+                        "Scene recall sent but not confirmed."
+                    } else {
+                        "New file asked for but not confirmed."
+                    }
+                    .into(),
+                ),
             },
             Err(e) => ConsoleControlResult {
                 status: Status::Uncertain,
