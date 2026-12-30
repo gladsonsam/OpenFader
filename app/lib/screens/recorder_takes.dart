@@ -76,6 +76,15 @@ Future<RecorderTakeChoice?> showRecorderTakes(
   ),
 );
 
+/// A key under the list. The [first] ones are always there.
+typedef _TakeKey = ({
+  String label,
+  String? spoken,
+  RecorderTakeAction does,
+  String? reason,
+  bool first,
+});
+
 class _RecorderTakes extends StatefulWidget {
   const _RecorderTakes({
     required this.store,
@@ -190,6 +199,96 @@ class _RecorderTakesState extends State<_RecorderTakes> {
           reasons.export,
         ),
     ], at: at);
+  }
+
+  /// What can be done with the chosen take. Where not all of it fits, the less
+  /// needed is only in the menu of its row.
+  Widget? _keys(String id) {
+    final reasons = widget.reasons;
+    final all = <_TakeKey>[
+      if (widget.checks)
+        (
+          label: 'Check',
+          spoken: 'Check channels',
+          does: RecorderTakeAction.check,
+          reason: reasons.check,
+          first: true,
+        ),
+      if (widget.mixes)
+        (
+          label: 'Mix',
+          spoken: 'Build my mix',
+          does: RecorderTakeAction.mix,
+          reason: reasons.check,
+          first: true,
+        ),
+      if (widget.reports)
+        (
+          label: 'Report',
+          spoken: null,
+          does: RecorderTakeAction.report,
+          reason: reasons.check,
+          first: true,
+        ),
+      if (widget.store.canOperate)
+        (
+          label: 'Rename',
+          spoken: null,
+          does: RecorderTakeAction.rename,
+          reason: reasons.rename,
+          first: false,
+        ),
+      if (widget.snapshots)
+        (
+          label: 'Link snapshot',
+          spoken: null,
+          does: RecorderTakeAction.linkSnapshot,
+          reason: reasons.linkSnapshot,
+          first: false,
+        ),
+      if (widget.transfers)
+        (
+          label: 'Export',
+          spoken: null,
+          does: RecorderTakeAction.export,
+          reason: reasons.export,
+          first: true,
+        ),
+    ];
+    if (all.isEmpty) return null;
+    final first = all.where((key) => key.first).toList();
+    return LayoutBuilder(
+      builder: (context, box) {
+        final style = AppDesign.type(
+          AppDesign.controlLabel,
+          weight: FontWeight.w600,
+        );
+        // Each key has the same share, less the line beside it.
+        final share = box.maxWidth / all.length - 1;
+        final fits = all.every(
+          (key) =>
+              consoleTextWidth(context, key.label, style) +
+                  2 * AppDesign.spaceMd <=
+              share,
+        );
+        return ConsoleSectionRow(
+          children: [
+            for (final key in fits || first.isEmpty ? all : first)
+              Expanded(
+                child: ConsoleKey(
+                  label: key.label,
+                  semanticLabel: key.spoken,
+                  section: true,
+                  onPressed: key.reason == null
+                      ? () => _pop(key.does, id)
+                      : null,
+                  unavailableReason: key.reason,
+                ),
+              ),
+          ],
+        );
+      },
+    );
   }
 
   @override
@@ -314,104 +413,7 @@ class _RecorderTakesState extends State<_RecorderTakes> {
                     },
                   ),
           ),
-          if (selected != null &&
-              (widget.store.canOperate ||
-                  widget.checks ||
-                  widget.mixes ||
-                  widget.reports ||
-                  widget.snapshots ||
-                  widget.transfers))
-            ConsoleSectionRow(
-              children: [
-                if (widget.checks)
-                  Expanded(
-                    child: ConsoleKey(
-                      label: 'Check',
-                      semanticLabel: 'Check channels',
-                      section: true,
-                      onPressed: reasons.check == null
-                          ? () => _pop(
-                              RecorderTakeAction.check,
-                              selected['id'] as String,
-                            )
-                          : null,
-                      unavailableReason: reasons.check,
-                    ),
-                  ),
-                if (widget.mixes)
-                  Expanded(
-                    child: ConsoleKey(
-                      label: 'Mix',
-                      semanticLabel: 'Build my mix',
-                      section: true,
-                      onPressed: reasons.check == null
-                          ? () => _pop(
-                              RecorderTakeAction.mix,
-                              selected['id'] as String,
-                            )
-                          : null,
-                      unavailableReason: reasons.check,
-                    ),
-                  ),
-                if (widget.reports)
-                  Expanded(
-                    child: ConsoleKey(
-                      label: 'Report',
-                      section: true,
-                      onPressed: reasons.check == null
-                          ? () => _pop(
-                              RecorderTakeAction.report,
-                              selected['id'] as String,
-                            )
-                          : null,
-                      unavailableReason: reasons.check,
-                    ),
-                  ),
-                if (widget.store.canOperate)
-                  Expanded(
-                    child: ConsoleKey(
-                      label: 'Rename',
-                      section: true,
-                      onPressed: reasons.rename == null
-                          ? () => _pop(
-                              RecorderTakeAction.rename,
-                              selected['id'] as String,
-                            )
-                          : null,
-                      unavailableReason: reasons.rename,
-                    ),
-                  ),
-                if (widget.snapshots)
-                  Expanded(
-                    child: ConsoleKey(
-                      label: widget.mixes ? 'Snapshot' : 'Link snapshot',
-                      semanticLabel: 'Link snapshot',
-                      section: true,
-                      onPressed: reasons.linkSnapshot == null
-                          ? () => _pop(
-                              RecorderTakeAction.linkSnapshot,
-                              selected['id'] as String,
-                            )
-                          : null,
-                      unavailableReason: reasons.linkSnapshot,
-                    ),
-                  ),
-                if (widget.transfers)
-                  Expanded(
-                    child: ConsoleKey(
-                      label: 'Export',
-                      section: true,
-                      onPressed: reasons.export == null
-                          ? () => _pop(
-                              RecorderTakeAction.export,
-                              selected['id'] as String,
-                            )
-                          : null,
-                      unavailableReason: reasons.export,
-                    ),
-                  ),
-              ],
-            ),
+          if (selected != null) ?_keys(selected['id'] as String),
         ],
       );
     },
