@@ -34,11 +34,13 @@ mixin _AppStoreChannelFix on _AppStoreContext, _AppStoreSharedSettings
         parameterDetent(shown, wanted) ??
         parameterStep(shown)?.snap(wanted) ??
         wanted;
-    final native = mixerProviderPolicy(
-      engine.driver,
-    ).quantizeParameter(field, step);
+    final native = mixerProviderPolicy(engine.driver)
+        .quantizeParameter(field, step);
     return native is num ? native.toDouble() : step;
   }
+
+  static const _fixOtherSession =
+      'The mixer was connected again. Check this channel there.';
 
   /// A mixer that does not tell its steps still rounds.
   bool _fixTook(String field, Object? now, Object wanted) =>
@@ -118,8 +120,7 @@ mixin _AppStoreChannelFix on _AppStoreContext, _AppStoreSharedSettings
     }
     final policy = mixerProviderPolicy(engine.driver);
     final countLeaf = policy.eqBandCountLeaf;
-    final counted =
-        countLeaf != null && _stripParamApplies(ch, countLeaf)
+    final counted = countLeaf != null && _stripParamApplies(ch, countLeaf)
         ? _fixNumber(ch, countLeaf)
         : null;
     final count = policy.eqBandCount(
@@ -186,8 +187,7 @@ mixin _AppStoreChannelFix on _AppStoreContext, _AppStoreSharedSettings
     if (bandOn is! bool) return const FixWaits();
     return FixReady([
       (field: 'eq${band}_freq', value: _fixStep(ch, 'eq${band}_freq', hz)),
-      if (width)
-        (field: 'eq${band}_q', value: _fixStep(ch, 'eq${band}_q', q)),
+      if (width) (field: 'eq${band}_q', value: _fixStep(ch, 'eq${band}_q', q)),
       // Last, so that nothing is cut on the way.
       (field: 'eq${band}_gain', value: _fixStep(ch, 'eq${band}_gain', db)),
       if (!bandOn) (field: 'eq${band}_on', value: true),
@@ -203,22 +203,34 @@ mixin _AppStoreChannelFix on _AppStoreContext, _AppStoreSharedSettings
     final session = engine.session;
     final done = <({String field, Object before, Object after})>[];
     for (final (:field, :value) in values) {
+      if (engine.session != session) {
+        return (receipt: null, error: _fixOtherSession);
+      }
       final before = settingOf(channel, field);
       final result = await applySetting(channel, field, value);
+      if (engine.session != session) {
+        return (receipt: null, error: _fixOtherSession);
+      }
       final now = settingOf(channel, field);
-      if (before != null && now != null && !sameSetting(now, before)) {
+      // Only a value that was sent can have been rounded. Any other is from
+      // somebody else, and stays.
+      final took =
+          result.error == null ||
+          result.error == settingNotConfirmed && _fixTook(field, now, value);
+      if (took && before != null && now != null && !sameSetting(now, before)) {
         done.add((field: field, before: before, after: now));
       }
-      if (result.error case final error?) {
-        if (_fixTook(field, now, value)) continue;
-        final left = await undoFix((
+      if (result.error case final error? when !took) {
+        final undone = await undoFix((
           session: session,
           channel: channel,
           values: done,
         ));
         return (
           receipt: null,
-          error: left == null && sameSetting(settingOf(channel, field), before)
+          error:
+              undone.error == null &&
+                  sameSetting(settingOf(channel, field), before)
               ? '$error. Nothing was changed.'
               : '$error. Check this channel on the mixer.',
         );
@@ -231,12 +243,16 @@ mixin _AppStoreChannelFix on _AppStoreContext, _AppStoreSharedSettings
   }
 
   @override
-  Future<String?> undoFix(FixReceipt receipt) async {
-    if (engine.session != receipt.session) {
-      return 'The mixer was connected again, so set it there';
-    }
+  Future<({String? error, FixReceipt? left})> undoFix(
+    FixReceipt receipt,
+  ) async {
     String? problem;
+    final left = <({String field, Object before, Object after})>[];
     for (final (:field, :before, :after) in receipt.values.reversed) {
+      // Another mixer can have come while the last value was confirmed.
+      if (engine.session != receipt.session) {
+        return (error: _fixOtherSession, left: null);
+      }
       final now = settingOf(receipt.channel, field);
       if (sameSetting(now, before)) continue;
       if (!sameSetting(now, after)) {
@@ -244,8 +260,16 @@ mixin _AppStoreChannelFix on _AppStoreContext, _AppStoreSharedSettings
         continue;
       }
       final result = await applySetting(receipt.channel, field, before);
-      problem = result.error ?? problem;
+      if (result.error case final error?) {
+        problem = error;
+        left.insert(0, (field: field, before: before, after: after));
+      }
     }
-    return problem;
+    return (
+      error: problem,
+      left: left.isEmpty
+          ? null
+          : (session: receipt.session, channel: receipt.channel, values: left),
+    );
   }
 }

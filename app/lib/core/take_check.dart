@@ -196,6 +196,7 @@ abstract interface class ChannelFixStore implements Listenable {
     List<FixValue> values,
   );
 
-  /// Null when it is as before. What somebody changed since stays.
-  Future<String?> undoFix(FixReceipt receipt);
+  /// What somebody changed since stays. The receipt that is [left] has the
+  /// values the mixer did not take back, to try again.
+  Future<({String? error, FixReceipt? left})> undoFix(FixReceipt receipt);
 }

@@ -2057,16 +2057,27 @@ class _RecorderPageState extends State<RecorderPage> {
   Future<void> _checkTake(String id) async {
     final take = store.takes.where((take) => take['id'] == id).firstOrNull;
     if (take == null) return;
-    final played = await showRecorderCheck(
+    var open = true;
+    Future<String?>? hearing;
+    await showRecorderCheck(
       context,
       store: store,
       fixes: widget.fixes,
       checks: widget.place.checks,
       take: take,
       name: _takeName(take),
-      hear: (track, finding) => _hearFinding(take, track, finding),
+      hear: (track, finding) =>
+          hearing = _hearFinding(take, track, finding, () => open),
     );
-    if (played && mounted && _listening && await _whenFree()) {
+    open = false;
+    if (hearing == null) return;
+    // It can still be loading, and would play on with nothing to stop it.
+    try {
+      await hearing;
+    } catch (_) {
+      // Whatever plays is ended below.
+    }
+    if (mounted && _listening && await _whenFree()) {
       await _returnLive();
     }
   }
@@ -2077,6 +2088,7 @@ class _RecorderPageState extends State<RecorderPage> {
     Map<String, dynamic> take,
     int track,
     CheckFinding finding,
+    bool Function() wanted,
   ) async {
     if (!await insertsStopped(context, widget.insertStop) || !mounted) {
       return '';
@@ -2118,6 +2130,7 @@ class _RecorderPageState extends State<RecorderPage> {
     final id = take['id'] as String;
     final frames = (take['duration_frames'] as num? ?? 0).toInt();
     final rate = (take['sample_rate'] as num? ?? 0).toInt();
+    if (!wanted()) return '';
     await store.command('listen_take', {
       'take_id': id,
       'expected_device_id': device,
@@ -2129,7 +2142,7 @@ class _RecorderPageState extends State<RecorderPage> {
       },
     });
     if (store.error case final error?) return error;
-    if (!mounted || !_loaded(id)) return '';
+    if (!mounted || !wanted() || !_loaded(id)) return '';
     final end = min(frames, finding.frame + rate * _hearSeconds);
     if (end > finding.frame) await _repeat((finding.frame, end), end);
     return store.error;

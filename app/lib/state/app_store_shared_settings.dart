@@ -8,6 +8,9 @@ typedef SettledSetting = ({
   Object value,
 });
 
+/// Sent, and the mixer did not tell the same value in time.
+const settingNotConfirmed = 'Not confirmed';
+
 /// The mixer rounds a value to its own steps.
 bool sameSetting(Object? a, Object? b) =>
     a is num && b is num ? (a - b).abs() <= .001 + .002 * b.abs() : a == b;
@@ -218,7 +221,7 @@ mixin _AppStoreSharedSettings on _AppStoreContext {
           !ps.isPending(_maps, ch, field)) {
         _finishSetting(null);
       } else if (now >= edit.deadline) {
-        _finishSetting('Not confirmed');
+        _finishSetting(settingNotConfirmed);
       }
       return;
     }

@@ -493,19 +493,23 @@ pub fn check_take(root: &Path, id: &str, keep_on: impl Fn() -> bool) -> io::Resu
                 "The recorder needs the disk. Try again after.",
             ));
         }
-        let audio = read_place(&dir, &manifest, (*start, length))?;
         let share = channels.div_ceil(workers);
-        std::thread::scope(|scope| {
-            for (heard, audio) in heard.chunks_mut(share).zip(audio.chunks(share)) {
-                let (fft, bins) = (&fft, &bins);
-                scope.spawn(move || {
-                    let mut work = Vec::new();
-                    for (heard, samples) in heard.iter_mut().zip(audio) {
-                        listen(heard, samples, place, (fft, bins), &mut work);
-                    }
-                });
-            }
-        });
+        // One spectrum at a time, as many channels at a high rate are big.
+        for from in (0..length).step_by(size) {
+            let part = (start + from, (size as u64).min(length - from));
+            let audio = read_place(&dir, &manifest, part)?;
+            std::thread::scope(|scope| {
+                for (heard, audio) in heard.chunks_mut(share).zip(audio.chunks(share)) {
+                    let (fft, bins) = (&fft, &bins);
+                    scope.spawn(move || {
+                        let mut work = Vec::new();
+                        for (heard, samples) in heard.iter_mut().zip(audio) {
+                            listen(heard, samples, place, (fft, bins), &mut work);
+                        }
+                    });
+                }
+            });
+        }
     }
     Ok(TakeCheck {
         channels: heard
@@ -532,7 +536,7 @@ fn listen(
         flat = if value >= 0.9999 { flat + 1 } else { 0 };
         clipped |= flat >= FLAT_TOP;
     }
-    if clipped {
+    if clipped && heard.clipped.last() != Some(&place) {
         heard.clipped.push(place);
     }
     for samples in samples.windows(fft.size).step_by(fft.size) {

@@ -19,9 +19,9 @@ class RecorderChecks {
   final Map<(String, int, int), FixReceipt> done = {};
 }
 
-/// Problems in the channels of a take, with what helps. True when something
-/// was played, which the caller ends.
-Future<bool> showRecorderCheck(
+/// Problems in the channels of a take, with what helps. The caller ends
+/// what [hear] plays.
+Future<void> showRecorderCheck(
   BuildContext context, {
   required RecorderStore store,
   required ChannelFixStore? fixes,
@@ -29,24 +29,17 @@ Future<bool> showRecorderCheck(
   required Map<String, dynamic> take,
   required String name,
   required Future<String?> Function(int track, CheckFinding finding) hear,
-}) async {
-  var played = false;
-  await showConsoleDialog<void>(
-    context,
-    builder: (_) => _RecorderCheck(
-      store: store,
-      fixes: fixes,
-      checks: checks,
-      take: take,
-      name: name,
-      hear: (track, finding) {
-        played = true;
-        return hear(track, finding);
-      },
-    ),
-  );
-  return played;
-}
+}) => showConsoleDialog<void>(
+  context,
+  builder: (_) => _RecorderCheck(
+    store: store,
+    fixes: fixes,
+    checks: checks,
+    take: take,
+    name: name,
+    hear: hear,
+  ),
+);
 
 class _RecorderCheck extends StatefulWidget {
   const _RecorderCheck({
@@ -166,7 +159,9 @@ class _RecorderCheckState extends State<_RecorderCheck> {
         setState(() => _left = saved.whereType<String>().toSet());
       }
     } catch (_) {
-      if (mounted) setState(() => _problem = 'Could not read what is left alone');
+      if (mounted) {
+        setState(() => _problem = 'Could not read what is left alone');
+      }
     }
   }
 
@@ -227,22 +222,23 @@ class _RecorderCheckState extends State<_RecorderCheck> {
     return _store.error;
   });
 
-  Future<void> _apply(
-    (int, int) place,
-    int strip,
-    List<FixValue> values,
-  ) => _do(() async {
-    final result = await widget.fixes!.applyFix(strip, values);
-    if (result.receipt case final receipt?) {
-      widget.checks.done[(_id, place.$1, place.$2)] = receipt;
-    }
-    return result.error;
-  });
+  Future<void> _apply((int, int) place, int strip, List<FixValue> values) =>
+      _do(() async {
+        final result = await widget.fixes!.applyFix(strip, values);
+        if (result.receipt case final receipt?) {
+          widget.checks.done[(_id, place.$1, place.$2)] = receipt;
+        }
+        return result.error;
+      });
 
   Future<void> _undo((int, int) place, FixReceipt receipt) => _do(() async {
-    final problem = await widget.fixes!.undoFix(receipt);
-    widget.checks.done.remove((_id, place.$1, place.$2));
-    return problem;
+    final (:error, :left) = await widget.fixes!.undoFix(receipt);
+    final key = (_id, place.$1, place.$2);
+    // What was not put back can be tried again.
+    left == null
+        ? widget.checks.done.remove(key)
+        : widget.checks.done[key] = left;
+    return error;
   });
 
   Widget _applyKey((int, int) place, CheckFinding finding) {
@@ -399,8 +395,7 @@ class _RecorderCheckState extends State<_RecorderCheck> {
               child: ListView(
                 shrinkWrap: true,
                 children: [
-                  if (found.isEmpty)
-                    const ConsoleText('No problems found.'),
+                  if (found.isEmpty) const ConsoleText('No problems found.'),
                   for (final (index, channel) in found.indexed)
                     Padding(
                       padding: EdgeInsets.only(
@@ -446,8 +441,7 @@ class _RecorderCheckState extends State<_RecorderCheck> {
                                       'Include ${_nameOf(channel.track)}',
                                   section: true,
                                   width: AppDesign.touchTarget * 2,
-                                  onPressed: () =>
-                                      _leave(channel.track, false),
+                                  onPressed: () => _leave(channel.track, false),
                                 ),
                               ],
                             ),
