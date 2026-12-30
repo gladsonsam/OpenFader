@@ -5,16 +5,16 @@ import 'take_check.dart';
 
 /// What a track is taken for.
 enum MixRole {
-  leadVocal('lead_vocal', 'Lead vocal'),
-  backingVocal('backing_vocal', 'Backing vocal'),
+  leadVocal('lead_vocal', 'Lead'),
+  backingVocal('backing_vocal', 'Backing'),
   speech('speech', 'Speech'),
   drums('drums', 'Drums'),
   kick('kick', 'Kick'),
   snare('snare', 'Snare'),
   cymbals('cymbals', 'Cymbals'),
   bass('bass', 'Bass'),
-  acousticGuitar('acoustic_guitar', 'Acoustic guitar'),
-  electricGuitar('electric_guitar', 'Electric guitar'),
+  acousticGuitar('acoustic_guitar', 'Acoustic'),
+  electricGuitar('electric_guitar', 'Electric'),
   keys('keys', 'Keys'),
   other('other', 'Other'),
   mainMix('main_mix', 'Main mix');
@@ -151,20 +151,14 @@ class TrackMix {
   }
 
   /// In one line.
-  String get summary {
-    final cut = filters.where((f) => f.shape == EqFilterShape.lowCut);
-    final bands = filters.length - cut.length;
-    return [
-      for (final filter in cut) filter.words,
-      if (bands > 0) bands == 1 ? '1 EQ band' : '$bands EQ bands',
-      if (gate != null) 'Gate',
-      if (comp case final comp?) 'Compressor ${checkNumber(comp.ratio)}:1',
-      mixDb(level),
-      if (mixPan(pan) case final place when pan.abs() >= .01) place,
-      if (reverb != null) 'Reverb',
-      if (delay != null) 'Delay',
-    ].join(', ');
-  }
+  String get summary => [
+    mixDb(level),
+    if (pan.abs() >= .01) mixPan(pan),
+    if (gate != null) 'gate',
+    if (comp != null) 'compressor',
+    if (reverb != null) 'reverb',
+    if (delay != null) 'delay',
+  ].join(', ');
 
   /// Everything, a line for each kind.
   List<String> get lines => [

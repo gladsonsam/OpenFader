@@ -329,10 +329,17 @@ class _MixPutState extends State<_MixPut> {
                 for (final MapEntry(key: part, value: view) in views.entries)
                   if (_on(row, part)) ...view.values,
               ],
+              // The values are shown with the parts.
               words: [
-                for (final MapEntry(key: part, value: view) in views.entries)
-                  if (_on(row, part)) ...view.words,
-              ],
+                if (_on(row, MixPart.level)) ...?views[MixPart.level]?.words,
+                [
+                  for (final MapEntry(key: part, value: view) in views.entries)
+                    if (part != MixPart.level &&
+                        _on(row, part) &&
+                        view.values.isNotEmpty)
+                      part.label,
+                ].join(', '),
+              ].where((words) => words.isNotEmpty).toList(),
               notes: [
                 for (final MapEntry(key: part, value: view) in views.entries)
                   if (view.values.isEmpty || _on(row, part)) ...view.notes,
