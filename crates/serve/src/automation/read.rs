@@ -523,56 +523,34 @@ fn read_strip(args: &Value, frames: &[Value], law: Option<FaderLaw>) -> anyhow::
     if !sends.is_empty() {
         out.insert("sends".into(), json!(sends));
     }
-    if let Some(def) = setting_def(caps, &strip, "gain") {
-        if let Some(entry) = param_value_entry(def, values.get("gain")) {
-            out.insert("gain".into(), entry);
-        }
-    }
-    if let Some(def) = setting_def(caps, &strip, "phantom") {
-        if let Some(entry) = param_value_entry(def, values.get("phantom")) {
-            out.insert("phantom".into(), entry);
+    let entry = |id: &str| {
+        let def = setting_def(caps, &strip, id)?;
+        param_value_entry(def, values.get(id))
+    };
+    for id in ["gain", "phantom"] {
+        if let Some(entry) = entry(id) {
+            out.insert(id.into(), entry);
         }
     }
     let mut high_pass = serde_json::Map::new();
-    if let Some(def) = setting_def(caps, &strip, "hpf_on") {
-        if let Some(entry) = param_value_entry(def, values.get("hpf_on")) {
-            high_pass.insert("on".into(), entry);
-        }
-    }
-    if let Some(def) = setting_def(caps, &strip, "hpf_freq") {
-        if let Some(entry) = param_value_entry(def, values.get("hpf_freq")) {
-            high_pass.insert("frequency".into(), entry);
-        }
-    }
-    if let Some(def) = setting_def(caps, &strip, "hpf_slope") {
-        if let Some(entry) = param_value_entry(def, values.get("hpf_slope")) {
-            high_pass.insert("slope".into(), entry);
+    for (name, id) in [("on", "hpf_on"), ("frequency", "hpf_freq"), ("slope", "hpf_slope")] {
+        if let Some(entry) = entry(id) {
+            high_pass.insert(name.into(), entry);
         }
     }
     if !high_pass.is_empty() {
         out.insert("high_pass".into(), Value::Object(high_pass));
     }
     let mut eq = serde_json::Map::new();
-    if let Some(def) = setting_def(caps, &strip, "eq_on") {
-        if let Some(entry) = param_value_entry(def, values.get("eq_on")) {
-            eq.insert("on".into(), entry);
-        }
+    if let Some(entry) = entry("eq_on") {
+        eq.insert("on".into(), entry);
     }
     let mut bands = Vec::new();
-    for band in 1..=6u16 {
-        let prefix = format!("eq{band}_");
+    for band in 1..=16u16 {
         let mut row = serde_json::Map::new();
-        for (suffix, name) in [
-            ("type", "type"),
-            ("freq", "frequency"),
-            ("gain", "gain"),
-            ("q", "q"),
-        ] {
-            let id = format!("{prefix}{suffix}");
-            if let Some(def) = setting_def(caps, &strip, &id) {
-                if let Some(entry) = param_value_entry(def, values.get(&id)) {
-                    row.insert(name.into(), entry);
-                }
+        for (name, id) in [("type", "type"), ("frequency", "freq"), ("gain", "gain"), ("q", "q")] {
+            if let Some(entry) = entry(&format!("eq{band}_{id}")) {
+                row.insert(name.into(), entry);
             }
         }
         if !row.is_empty() {

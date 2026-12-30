@@ -84,6 +84,11 @@ fn made(request: &Value) -> Option<Instant> {
     Some(made.min(Instant::now()))
 }
 /// The time that a request asks its recall to take.
+fn fade_ms(args: &Value) -> anyhow::Result<u64> {
+    let ms = args.get("fade_ms").map_or(Some(0), Value::as_u64);
+    ms.filter(|ms| *ms <= 60_000)
+        .ok_or_else(|| anyhow::anyhow!("fade_ms must be in 0..=60000"))
+}
 fn fade(request: &Value) -> Duration {
     let ms = request["args"]["fade_ms"].as_u64().unwrap_or(0);
     Duration::from_millis(ms.min(60_000))
@@ -643,6 +648,36 @@ fn recorder_command(id: &str, request: &Value) -> anyhow::Result<Value> {
     Ok(command)
 }
 
+/// The result of a request whose levels may still be on their way. What comes
+/// in before it is added to the frames.
+async fn arrival(
+    client: &mut ClientHandle,
+    frames: &mut Vec<Value>,
+    kind: &str,
+    request: &Value,
+    id: &str,
+) -> Option<Value> {
+    let ours = |f: &Value| f["type"] == kind && f["request_id"] == id;
+    if let Some(result) = frames.iter().find(|f| ours(f)) {
+        return Some(result.clone());
+    }
+    tokio::time::timeout(fade(request) + RECALL, async {
+        while let Some(event) = client.events.recv().await {
+            if let Ok(value) = serde_json::from_str::<Value>(&event.json) {
+                let done = ours(&value);
+                frames.push(value);
+                if done {
+                    return frames.last().cloned();
+                }
+            }
+        }
+        None
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
 /// Recall a scene the way the app does. The settings go to the mixer first,
 /// then the levels move and leave out every fader that somebody takes.
 async fn recall_scene(
@@ -660,11 +695,7 @@ async fn recall_scene(
         !(named && args.get("n").is_some()),
         "Choose either a numbered scene or a named scene"
     );
-    let fade_ms = args.get("fade_ms").cloned().unwrap_or(json!(0));
-    anyhow::ensure!(
-        fade_ms.as_u64().is_some_and(|n| n <= 60_000),
-        "fade_ms must be in 0..=60000"
-    );
+    let fade_ms = fade_ms(args)?;
     let status = json!({"cmd":"local_library_status"});
     let library = send(engine, client, status, epoch, made).await?;
     let revision = frame(&library, "local_library_status")
@@ -692,27 +723,11 @@ async fn recall_scene(
     *dispatched = true;
     let command = json!({"cmd":"local_library_recall","request_id":id,"driver":driver,
         "epoch":epoch,"scene":scene,"fade_ms":fade_ms});
-    let frames = send(engine, client, command, epoch, made).await?;
+    let mut frames = send(engine, client, command, epoch, made).await?;
     turn.given();
-    let ours = |f: &Value| f["type"] == "local_library_recall_result" && f["request_id"] == id;
-    let result = match frames.iter().find(|f| ours(f)) {
-        Some(result) => result.clone(),
-        // The levels are on their way.
-        None => tokio::time::timeout(fade(request) + RECALL, async {
-            while let Some(event) = client.events.recv().await {
-                if let Ok(value) = serde_json::from_str::<Value>(&event.json) {
-                    if ours(&value) {
-                        return Some(value);
-                    }
-                }
-            }
-            None
-        })
+    let result = arrival(client, &mut frames, "local_library_recall_result", request, id)
         .await
-        .ok()
-        .flatten()
-        .ok_or_else(|| anyhow::anyhow!("Recall result missing; inspect state"))?,
-    };
+        .ok_or_else(|| anyhow::anyhow!("Recall result missing; inspect state"))?;
     let fades = frame(initial, "caps")
         .and_then(|caps| caps["functions"].as_array())
         .is_none_or(|functions| functions.iter().any(|name| name == "scene_fade"));
@@ -754,57 +769,33 @@ fn scene_candidates(scenes: &[&Value]) -> String {
         .join(", ")
 }
 
-fn resolve_scene_by_name(
-    frames: &[Value],
-    query: &str,
-    exact_only: bool,
-) -> anyhow::Result<Value> {
-    let scenes = frame(frames, "scenes")
+fn scenes_in(frames: &[Value]) -> anyhow::Result<&Vec<Value>> {
+    frame(frames, "scenes")
         .and_then(|frame| frame["scenes"].as_array())
-        .ok_or_else(|| anyhow::anyhow!("Scene catalogue unavailable"))?;
+        .ok_or_else(|| anyhow::anyhow!("Scene catalogue unavailable"))
+}
+
+/// The one scene whose name fits, or none.
+fn scene_named(
+    scenes: &[Value],
+    query: &str,
+    fits: fn(&str, &str) -> bool,
+) -> anyhow::Result<Option<Value>> {
     let folded = names::fold_text(query);
     anyhow::ensure!(!folded.is_empty(), "Scene name is empty.");
-    let exact: Vec<&Value> = scenes
+    let found: Vec<&Value> = scenes
         .iter()
         .filter(|scene| {
-            scene["name"]
-                .as_str()
-                .is_some_and(|name| names::fold_text(name) == folded)
+            let name = scene["name"].as_str();
+            name.is_some_and(|name| fits(&names::fold_text(name), &folded))
         })
         .collect();
-    if exact.len() == 1 {
-        return Ok(exact[0].clone());
-    }
-    if exact.len() > 1 {
-        anyhow::bail!(
-            "Scene {query:?} matches several: {}. Use the scene number or show and name.",
-            scene_candidates(&exact)
-        );
-    }
-    let partial: Vec<&Value> = scenes
-        .iter()
-        .filter(|scene| {
-            scene["name"]
-                .as_str()
-                .is_some_and(|name| names::fold_text(name).contains(&folded))
-        })
-        .collect();
-    if partial.len() == 1 && !exact_only {
-        return Ok(partial[0].clone());
-    }
-    if !partial.is_empty() {
-        if exact_only {
-            anyhow::bail!(
-                "Scene {query:?} does not exactly match: {}. Use the exact name or number.",
-                scene_candidates(&partial)
-            );
-        }
-        anyhow::bail!(
-            "Scene {query:?} matches several: {}. Use the scene number or show and name.",
-            scene_candidates(&partial)
-        );
-    }
-    anyhow::bail!("No scene matches {query:?}. Use scenes to see scene numbers and names.")
+    anyhow::ensure!(
+        found.len() < 2,
+        "Scene {query:?} matches several: {}. Use the scene number or show and name.",
+        scene_candidates(&found)
+    );
+    Ok(found.first().map(|scene| (*scene).clone()))
 }
 
 fn resolve_scene_args(action: &str, frames: &[Value], args: &Value) -> anyhow::Result<Value> {
@@ -814,20 +805,23 @@ fn resolve_scene_args(action: &str, frames: &[Value], args: &Value) -> anyhow::R
     let Some(name) = args.get("name").and_then(Value::as_str) else {
         return Ok(args.clone());
     };
-    let scene = resolve_scene_by_name(frames, name, action == "scene_save")?;
-    let number = scene["number"]
-        .as_u64()
-        .ok_or_else(|| anyhow::anyhow!("Scene number unavailable"))?;
-    let existing = scene["name"].as_str().unwrap_or(name);
-    if action == "scene_save" {
-        Ok(json!({"n": number, "name": existing}))
-    } else {
-        let mut out = json!({"n": number, "name": existing});
-        if let Some(fade) = args.get("fade_ms") {
-            out["fade_ms"] = fade.clone();
-        }
-        Ok(out)
+    let scenes = scenes_in(frames)?;
+    let same = scene_named(scenes, name, |name, query| name == query)?;
+    if action == "scene_save" && same.is_none() {
+        let last = scenes.iter().filter_map(|scene| scene["number"].as_u64()).max();
+        return Ok(json!({"n": last.unwrap_or(0) + 1, "name": name}));
     }
+    let scene = match same {
+        Some(scene) => scene,
+        None => scene_named(scenes, name, |name, query| name.contains(query))?.ok_or_else(|| {
+            anyhow::anyhow!("No scene matches {name:?}. Use scenes to see scene numbers and names.")
+        })?,
+    };
+    let mut out = json!({"n": scene["number"], "name": scene["name"]});
+    if let Some(fade) = args.get("fade_ms") {
+        out["fade_ms"] = fade.clone();
+    }
+    Ok(out)
 }
 
 async fn execute(
@@ -1252,10 +1246,11 @@ async fn execute_inner(
             &initial,
             engine.fader_law(),
             history,
-            epoch,
+            (driver, epoch),
             id,
             request,
             made,
+            turn,
             dispatched,
         )
         .await;

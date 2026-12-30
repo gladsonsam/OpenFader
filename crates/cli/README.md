@@ -185,11 +185,12 @@ Compact tools:
 - `describe {query?, target?}` lists writable settings with unit, range and
   choices, optionally filtered by a word and a strip. With neither query nor
   target it returns only each setting id and label.
-- `fader {target, value|db|change_db}` takes exactly one of position 0..1,
+- `fader {target, value|db|change_db, fade_ms?}` takes exactly one of position 0..1,
   level in dB, or relative change in dB. The answer contains before and after
   level in dB and position 0..1 from the mixer readback. If no readback
   arrives, `after` is null rather than the requested value. A provider without
-  a fader law refuses the dB forms.
+  a fader law refuses the dB forms. With `fade_ms`, up to 60000, the fader
+  takes that time, and the answer comes when it has arrived.
 - `send {target, destination, db?|change_db?, on?, tap?}` sets a send in dB,
   on and tap choices together; all values are checked before the first write.
   The answer contains before and after levels in dB and states.
@@ -210,8 +211,8 @@ Compact tools:
 - `scenes {raw?}` lists local scenes compactly with number, name, note and
   current; `raw: true` returns the raw frames including scene strips.
   `scene_recall` accepts a number, a uniquely matched name, or show and name;
-  `scene_save` accepts a number and name, a uniquely matched local name, or
-  show and name. Ambiguous names list candidates.
+  `scene_save` accepts a number and name, a local name, or show and name. A
+  name that no scene has makes a new scene. Ambiguous names list candidates.
 - `history {limit?}` lists the last automation changes newest first, up to 200
   entries (default 50), with time, tool, target, field, before, after, epoch
   and whether undoable. Unknown optional values are omitted; an unknown mute

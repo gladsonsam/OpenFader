@@ -64,12 +64,13 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// A mixer rounds a value to its own steps.
 fn same_value(left: &Value, right: &Value) -> bool {
     match (left, right) {
         (Value::Number(left), Value::Number(right)) => left
             .as_f64()
             .zip(right.as_f64())
-            .is_some_and(|(left, right)| (left - right).abs() <= 1e-4),
+            .is_some_and(|(left, right)| (left - right).abs() <= 1e-3),
         _ => left == right,
     }
 }

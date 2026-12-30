@@ -15,13 +15,15 @@ pub(super) async fn apply_fader(
     initial: &[Value],
     law: Option<FaderLaw>,
     history: &History,
-    epoch: u64,
+    (driver, epoch): (&str, u64),
     id: &str,
     request: &Value,
     made_at: Instant,
+    turn: &Turn,
     dispatched: &mut bool,
 ) -> anyhow::Result<Value> {
     let args = &request["args"];
+    let fade_ms = fade_ms(args)?;
     let strip = resolve_strip(initial, text(args, "target")?)?;
     let forms = ["value", "db", "change_db"]
         .into_iter()
@@ -56,7 +58,10 @@ pub(super) async fn apply_fader(
         requested_position.is_finite() && (0.0..=1.0).contains(&requested_position),
         "fader position out of range 0..1"
     );
-    let command = if strip.key == "main" {
+    let command = if fade_ms > 0 {
+        json!({"cmd":"level_fade","request_id":id,"driver":driver,"epoch":epoch,
+            "key":strip.key,"level":requested_position,"fade_ms":fade_ms})
+    } else if strip.key == "main" {
         json!({"cmd":"main_fader","value":requested_position})
     } else {
         let mut command =
@@ -72,9 +77,25 @@ pub(super) async fn apply_fader(
     );
     anyhow::ensure!(!late(request), LATE);
     *dispatched = true;
-    let frames = send(engine, client, command, epoch, made_at).await?;
+    let mut frames = send(engine, client, command, epoch, made_at).await?;
     if let Some(answer) = not_sent(id, &frames) {
         return Ok(answer);
+    }
+    if fade_ms > 0 {
+        turn.given();
+        let end = arrival(client, &mut frames, "level_fade_result", request, id)
+            .await
+            .ok_or_else(|| anyhow::anyhow!("Fade result missing; inspect state"))?;
+        let error = match end["status"].as_str() {
+            Some("arrived") => None,
+            Some("taken") => Some("Somebody moved the fader or ended the fade"),
+            _ => Some(end["message"].as_str().unwrap_or("The fade ended early")),
+        };
+        if let Some(error) = error {
+            let refused = end["status"] == "refused";
+            let status = if refused { "rejected" } else { "uncertain" };
+            return Ok(receipt(id, status, end.clone(), Some(error.into())));
+        }
     }
     anyhow::ensure!(
         engine.connection_generation() == epoch,
