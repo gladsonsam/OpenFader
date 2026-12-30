@@ -217,6 +217,10 @@ pub(super) struct Limits {
     pub(super) low: f64,
 }
 
+/// Where a voice hisses, 5 to 10 kHz, and where its words are.
+const HIGHS: std::ops::Range<usize> = 21..25;
+const MIDDLE: std::ops::Range<usize> = 9..19;
+
 const OFFER: f64 = 6.0;
 const QS: [f64; 6] = [0.7, 1.0, 1.4, 2.0, 2.8, 4.0];
 
@@ -241,6 +245,9 @@ pub(super) struct Wish<'a> {
     pub(super) error: Bands,
     pub(super) weight: Bands,
     pub(super) limits: &'a Limits,
+    /// How far the highs may come up against the middle, whichever filters do
+    /// it: a cut everywhere else is a boost as well.
+    pub(super) highs: f64,
     pub(super) rate: u32,
 }
 impl Wish<'_> {
@@ -286,6 +293,13 @@ impl Wish<'_> {
         let least = -self.limits.cut - 2.0;
         // The low cut is not part of this.
         if done.iter().zip(CENTRES).any(|(v, hz)| *v > most || *v < least && hz > 60.0) {
+            return None;
+        }
+        let mean = |bands: std::ops::Range<usize>| {
+            let count = bands.len() as f64;
+            done[bands].iter().sum::<f64>() / count
+        };
+        if mean(HIGHS) - mean(MIDDLE) > self.highs.max(0.0) + 0.25 {
             return None;
         }
         let left: Bands = std::array::from_fn(|n| self.error[n] - done[n]);
@@ -479,7 +493,6 @@ fn over_the_band(hz: f64) -> Option<f64> {
         hz if hz < 900.0 => Some(0.0),
         hz if hz < 1_500.0 => Some(2.0),
         hz if hz < 5_500.0 => Some(5.0),
-        hz if hz < 7_000.0 => Some(4.0),
         _ => None,
     }
 }
@@ -665,10 +678,9 @@ pub(super) fn audible(tracks: &[TrackMix], parts: &[Vec<Part>], heard: &mut [Ban
         }
     }
     for (track, (sum, count)) in used.iter().zip(sums) {
-        // All of it from five parts in a hundred, nothing under three in a
-        // thousand.
+        // All of it from one part in ten, nothing under one in a hundred.
         heard[track.track] =
-            sum.map(|v| ((db(v / f64::max(count, 1.0)) + 25.0) / 12.0).clamp(0.0, 1.0));
+            sum.map(|v| ((db(v / f64::max(count, 1.0)) + 20.0) / 10.0).clamp(0.0, 1.0));
     }
 }
 
@@ -725,7 +737,8 @@ impl Studio<'_> {
                 let quiet = loud_level(&moments, 0.1);
                 mean_bands(moments.iter().filter(|m| m.0 <= quiet), -200.0)
             } else {
-                mean_bands(rest.iter(), -200.0)
+                let usual = loud_level(&rest, 0.5);
+                mean_bands(rest.iter().filter(|m| m.0 <= usual), -200.0)
             };
             let floor = floor.map(db);
             let goal = wanted_from(role, self.lowest(track.track));
@@ -750,21 +763,20 @@ impl Studio<'_> {
             let error: Bands =
                 std::array::from_fn(|b| 0.85 * own[b] + room[n][b] + bias[n][b]);
             let mut limits = habit(role).limits;
+            let mut highs = f64::INFINITY;
             if is_vocal(role) || role == Role::Speech {
                 // Highs that are hardly over the sound of the others would
                 // only bring those, and sharp ones stay sharp.
-                let high = (BANDS - 9)..(BANDS - 3);
-                let clear = high.clone().map(|b| has[b] - floor[b]).sum::<f64>();
-                let clear = (clear / high.len() as f64 * 0.4).max(1.0);
-                let hiss = hiss(&raw[n]).map_or(limits.shelf, |v| (HISS - v).max(0.0));
-                limits.shelf = limits.shelf.min(clear).min(hiss);
+                let clear = HIGHS.map(|b| has[b] - floor[b]).sum::<f64>();
+                let clear = (clear / HIGHS.len() as f64 * 0.6).max(3.0);
+                highs = hiss(&raw[n]).map_or(clear, |v| clear.min(HISS - v));
                 limits.boost = limits.boost.min(clear);
             }
             if !track.sure {
                 limits.boost *= 0.8;
             }
             if track.low.is_some() {
-                (limits.boost, limits.shelf) = (0.0, 0.0);
+                (limits.boost, limits.shelf, highs) = (0.0, 0.0, 0.0);
             }
             track.filters.truncate(1);
             let ring = without_ring(&self.take.heard[n]);
@@ -774,6 +786,7 @@ impl Studio<'_> {
                 error,
                 weight,
                 limits: &limits,
+                highs,
                 rate: self.rate(),
             };
             track.filters.extend(fit(&wish, count));
@@ -795,7 +808,7 @@ impl Studio<'_> {
 
 /// How loud the sharpest sounds of a voice may be against its loud moments,
 /// in dB.
-const HISS: f64 = -12.0;
+const HISS: f64 = -9.0;
 /// How loud they are.
 fn hiss(parts: &[Part]) -> Option<f64> {
     let mut sharp = Levels::new();
@@ -830,9 +843,16 @@ pub(super) fn lean(tracks: &[TrackMix], parts: &[Vec<Part>], tone: &Bands, bias:
         for n in 0..BANDS {
             let all: f64 = own.iter().map(|b| b[n]).sum();
             let share = (bands[n] / all.max(1e-30)).sqrt();
-            // The lead fills its own range, not what lies next to it.
-            let covers = gives_way(track.role) == 1.0 && over_the_band(CENTRES[n]).is_some();
-            let part = if covers && missing[n] > 0.0 { 0.4 } else { 0.8 };
+            // The lead fills its own range, not what lies next to it, and what
+            // is too much there goes from the others first.
+            let words = over_the_band(CENTRES[n]);
+            let covers = gives_way(track.role) == 1.0 && words.is_some();
+            let leads = gives_way(track.role) == 0.0 && words.is_some_and(|w| w > 0.0);
+            let part = match missing[n] > 0.0 {
+                true if covers => 0.4,
+                false if leads => 0.5,
+                _ => 0.8,
+            };
             let more = part * share * missing[n].clamp(-8.0, 8.0);
             let value = &mut bias[track.track][n];
             *value = (*value + more).clamp(-7.0, 7.0);
