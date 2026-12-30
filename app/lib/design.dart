@@ -114,6 +114,9 @@ abstract final class AppDesign {
   static const sheetTitle = 22.0;
   static const entryValue = 24.0;
   static const dialogMaxWidth = 520.0;
+
+  /// Of a panel with a list that has pictures beside the names.
+  static const widePanelMaxWidth = 680.0;
   static const parameterValue = 18.0;
   static const compactParameterValue = 16.0;
 

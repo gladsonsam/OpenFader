@@ -6,6 +6,8 @@ import '../core/plain_error.dart';
 import '../core/recorder_error.dart';
 import '../core/take_mix.dart';
 import '../ui/console.dart';
+import '../widgets/channel_symbol.dart';
+import '../widgets/track_pictures.dart';
 import 'recorder.dart';
 import 'recorder_header.dart';
 import 'recorder_mix_put.dart';
@@ -158,12 +160,18 @@ class _RecorderMixState extends State<_RecorderMix> {
     });
   }
 
-  Future<void> _hear(TakeMix mix) => _do(() async {
-    _heard = false;
-    final problem = await widget.hear(mix);
-    _heard = _store.state['listening'] == true;
-    _after = true;
-    return problem;
+  /// Plays the mix, or the sound as it was recorded.
+  Future<void> _hear(TakeMix mix, bool after) => _do(() async {
+    if (!_plays) {
+      _heard = false;
+      final problem = await widget.hear(mix);
+      _heard = _store.state['listening'] == true;
+      _after = true;
+      if (!_heard || problem != null || after) return problem;
+    }
+    await _store.command('set_mix', {'on': after});
+    if (_store.error == null) _after = after;
+    return _store.error;
   });
 
   Future<String?> _end() async {
@@ -171,12 +179,6 @@ class _RecorderMixState extends State<_RecorderMix> {
     _heard = false;
     return _store.error;
   }
-
-  Future<void> _compare(bool after) => _do(() async {
-    await _store.command('set_mix', {'on': after});
-    if (_store.error == null) _after = after;
-    return _store.error;
-  });
 
   /// A track as something else, or left alone where [role] is null.
   Future<void> _choose(int track, MixRole? role) async {
@@ -214,8 +216,37 @@ class _RecorderMixState extends State<_RecorderMix> {
     },
   );
 
-  List<Widget> _track(TrackMix track) {
+  /// What a track is taken for.
+  Future<void> _ask(BuildContext anchor, TrackMix track) => showConsoleMore(
+    anchor,
+    [
+      for (final role in MixRole.values)
+        ConsoleMoreAction(
+          role.label,
+          Icons.music_note,
+          (_) => _choose(track.track, role),
+          picture: SizedBox.square(
+            dimension: AppDesign.iconSize,
+            child: ChannelSymbol(
+              TrackLook.of(role).symbol,
+              color: TrackLook.of(role).color(ConsolePalette.of(anchor)),
+            ),
+          ),
+          on: track.skipped != 'left' && track.role == role ? true : null,
+        ),
+      ConsoleMoreAction(
+        'Leave alone',
+        Icons.block,
+        (_) => _choose(track.track, null),
+        on: track.skipped == 'left' ? true : null,
+        apart: true,
+      ),
+    ],
+  );
+
+  List<Widget> _track(TrackMix track, bool wide) {
     final name = _tracks.nameOf(track.track);
+    final look = TrackLook.of(track.role);
     final skipped = switch (track.skipped) {
       null => null,
       'silent' => 'No sound',
@@ -224,107 +255,71 @@ class _RecorderMixState extends State<_RecorderMix> {
       _ => 'Not in the mix',
     };
     final open = skipped == null && _open.contains(track.track);
-    final height = ConsoleSectionRow.twoLinesOf(context);
+    final eq = mixEqResponse(track.filters);
+    final asks = skipped == null && !track.sure;
     return [
-      ConsoleSectionRow(
-        height: height,
-        children: [
-          Expanded(
-            child: ConsoleKey(
-              label: name,
-              semanticLabel:
-                  '$name, ${skipped ?? track.summary}'
-                  '${skipped != null
-                      ? ''
-                      : open
-                      ? ', hide values'
-                      : ', show values'}',
-              section: true,
-              width: double.infinity,
-              height: height,
-              glyph: RecorderTitle(
-                title: name,
-                detail: skipped ?? track.summary,
-                dim: skipped != null,
+      TrackRow(
+        look: look,
+        title: name,
+        // The name often says it.
+        detail:
+            skipped ??
+            (asks
+                ? '${track.role.label}?'
+                : name.toLowerCase().contains(
+                    track.role.label.substring(0, 3).toLowerCase(),
+                  )
+                ? null
+                : track.role.label),
+        dim: skipped != null,
+        asks: asks,
+        open: open,
+        semanticLabel: skipped != null
+            ? '$name, $skipped'
+            : '$name, ${track.values.map((v) => '${v.$1} ${v.$2}').join(', ')}',
+        badgeLabel: 'Role of $name, ${track.role.label}',
+        onBadge: track.skipped == 'silent' || _building || _busy
+            ? null
+            : (anchor) => _ask(anchor, track),
+        onTap: skipped != null
+            ? null
+            : () => setState(
+                () => open ? _open.remove(track.track) : _open.add(track.track),
               ),
-              trailing: skipped == null
-                  ? ConsoleEndIcon(open ? Icons.expand_less : Icons.expand_more)
-                  : const SizedBox.shrink(),
-              onPressed: skipped != null
-                  ? null
-                  : () => setState(
-                      () => open
-                          ? _open.remove(track.track)
-                          : _open.add(track.track),
-                    ),
+        pictures: [
+          if (skipped == null) ...[
+            TrackEqPicture(eq, look, wide: wide),
+            TrackPlacePicture.pan(
+              track.pan,
+              look,
+              width: wide ? AppDesign.touchTarget * 2 : null,
             ),
-          ),
-          if (track.skipped != 'silent')
-            SizedBox(
-              width: AppDesign.touchTarget * 3,
-              child: ConsoleSelect<MixRole?>(
-                label: 'Role of $name',
-                displayLabel: track.skipped == 'left'
-                    ? 'Left alone'
-                    : track.sure
-                    ? track.role.label
-                    : '${track.role.label}?',
-                value: track.skipped == 'left' ? null : track.role,
-                options: [
-                  for (final role in MixRole.values) (role, role.label),
-                  (null, 'Leave alone'),
-                ],
-                section: true,
-                expand: true,
-                onChanged: _building || _busy
-                    ? null
-                    : (role) => _choose(track.track, role),
-              ),
-            ),
+          ],
         ],
       ),
       if (open)
         ConsoleSectionBody(
           children: [
-            for (final line in track.lines)
-              ConsoleText(line, tone: ConsoleTextTone.muted),
+            TrackEqPicture(eq, look, large: true),
+            TrackValues(track.values),
           ],
         ),
     ];
   }
 
   Widget _player(TakeMix mix) {
-    final plays = _plays;
-    final waits = plays
+    final waits = _plays
         ? (_store.canOperate ? null : recorderViewOnly)
         : recorderBusy(_store);
-    Widget compare(String label, bool after) => Expanded(
-      child: ConsoleKey(
-        label: label,
-        section: true,
-        toggle: true,
-        on: _after == after,
-        onPressed: _busy ? null : () => _compare(after),
-      ),
-    );
+    final free = !_busy && !_building && waits == null;
     return ConsoleSections(
       children: [
-        ConsoleSectionRow(
-          children: [
-            if (plays) ...[compare('Before', false), compare('After', true)],
-            Expanded(
-              child: ConsoleKey(
-                label: plays ? 'Stop' : 'Play',
-                section: true,
-                onPressed: _busy || _building || waits != null
-                    ? null
-                    : plays
-                    ? () => _do(_end)
-                    : () => _hear(mix),
-                unavailableReason: waits,
-              ),
-            ),
-          ],
+        BeforeAfterKeys(
+          plays: _plays,
+          after: _after,
+          onStop: free ? () => _do(_end) : null,
+          onHear: free ? (after) => _hear(mix, after) : null,
+          reason: waits,
         ),
       ],
     );
@@ -337,8 +332,11 @@ class _RecorderMixState extends State<_RecorderMix> {
       final mix = _mix;
       final job = _job;
       final mixed = mix?.tracks.any((track) => track.skipped == null) == true;
+      final wide =
+          MediaQuery.sizeOf(context).width >= AppDesign.narrowBreakpoint;
       return ConsoleToolPanel(
         title: 'Build my mix',
+        maxWidth: AppDesign.widePanelMaxWidth,
         header: Semantics(
           header: true,
           child: RecorderTitle(title: 'Build my mix', detail: widget.name),
@@ -357,12 +355,13 @@ class _RecorderMixState extends State<_RecorderMix> {
                   ? null
                   : () => _do(() async {
                       await job.undo();
-                      return job.problems.join(' ');
+                      return job.problems.firstOrNull?.text;
                     }),
             ),
           if (mix != null && mixed && widget.fixes != null)
             ConsoleButton(
               label: 'Put on mixer',
+              variant: ConsoleButtonVariant.primary,
               onPressed: _building || _busy || job?.running == true
                   ? null
                   : () => _put(mix),
@@ -387,7 +386,10 @@ class _RecorderMixState extends State<_RecorderMix> {
                 children: [
                   ConsoleSections(
                     children: [
-                      for (final track in mix.tracks) ..._track(track),
+                      for (final track in mix.tracks)
+                        if (track.skipped == null) ..._track(track, wide),
+                      for (final track in mix.tracks)
+                        if (track.skipped != null) ..._track(track, wide),
                     ],
                   ),
                 ],

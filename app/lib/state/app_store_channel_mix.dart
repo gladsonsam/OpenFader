@@ -10,7 +10,8 @@ class _MixDraft {
   /// a value can depend on another one.
   final after = <String, Object>{};
   final values = <FixValue>[];
-  final words = <String>[], notes = <String>[];
+  final words = <(String, String)>[];
+  final notes = <String>[];
   bool waits = false, lowers = false;
 
   /// Puts the values in the order of their [rank]. The rest stays as it is.
@@ -168,14 +169,14 @@ mixin _AppStoreChannelMix
         // Without a switch it is off at its lowest.
         _mixPut(d, 'hpf_freq', range.first);
       }
-      if (d.values.length > before) d.words.add('Low cut off');
+      if (d.values.length > before) d.words.add(('Low cut', 'off'));
       return;
     }
     final hz = _mixNumber(
       d, 'hpf_freq', cuts.reduce(math.max), 'Low cut', checkHz, //
     );
     if (switched) _mixPut(d, 'hpf_on', true);
-    if (hz != null) d.words.add('Low cut ${checkHz(hz)}');
+    if (hz != null) d.words.add(('Low cut', checkHz(hz)));
   }
 
   /// Whether another model of the processor is loaded, whose settings cannot
@@ -324,7 +325,9 @@ mixin _AppStoreChannelMix
           filter.q ?? (filter.shape == EqFilterShape.bell ? null : _shelfQ);
       if (width case final wanted?
           when _mixHas(d, '${id}_q') &&
-              (filter.shape == EqFilterShape.bell || policy.shelfUsesQ)) {
+              (filter.shape == EqFilterShape.bell ||
+                  policy.shelfUsesQ &&
+                      _mixShown(d, '${id}_type')?['curve'] != 'fixed_shelf')) {
         q = _fixStep(d.ch, '${id}_q', wanted, _mixShown(d, '${id}_q'));
         _mixPut(d, '${id}_q', q);
       }
@@ -332,11 +335,9 @@ mixin _AppStoreChannelMix
         d, '${id}_gain', filter.db, 'EQ at ${checkHz(hz)}', mixDb, //
       );
       _mixPut(d, '${id}_on', true);
-      d.words.add(
-        MixFilter(filter.shape, hz, db: db ?? 0, q: q).words,
-      );
+      d.words.add((checkHz(hz), mixDb(db ?? 0)));
     }
-    if (flattened) d.words.add('Other bands flat');
+    if (flattened) d.words.add(('Others', 'flat'));
     if (taken.isNotEmpty) _mixPut(d, 'eq_on', true);
   }
 
@@ -417,16 +418,16 @@ mixin _AppStoreChannelMix
   }
 
   /// Turns a processor off that the mix does not have.
-  void _mixOff(_MixDraft d, String field, String words) {
+  void _mixOff(_MixDraft d, String field, String name) {
     _mixPut(d, field, false);
-    if (d.values.isNotEmpty) d.words.add(words);
+    if (d.values.isNotEmpty) d.words.add((name, 'off'));
   }
 
   static String _ms(double value) => '${checkNumber(value)} ms';
 
   void _mixGate(_MixDraft d) {
     final gate = d.target.mix.gate;
-    if (gate == null) return _mixOff(d, 'gate_on', 'Gate off');
+    if (gate == null) return _mixOff(d, 'gate_on', 'Gate');
     if (!_mixHas(d, 'gate_on') || !_mixHas(d, 'gate_thr')) {
       d.notes.add('Gate: this channel has none.');
       return;
@@ -441,22 +442,19 @@ mixin _AppStoreChannelMix
     final threshold = _mixNumber(
       d, 'gate_thr', gate.threshold + offset, 'Gate', checkDb, near: 1, //
     );
-    final range = _mixNumber(
+    _mixNumber(
       d, 'gate_range', gate.range, 'Gate depth', checkDb, near: 1, //
     );
     _mixNumber(d, 'gate_att', gate.attack, 'Gate attack', _ms, near: 1);
     _mixNumber(d, 'gate_hold', gate.hold, 'Gate hold', _ms, near: 5);
     _mixNumber(d, 'gate_rel', gate.release, 'Gate release', _ms, near: 5);
     _mixPut(d, 'gate_on', true);
-    d.words.add(
-      'Gate at ${checkDb(threshold ?? 0)}'
-      '${range == null ? '' : ', closes by ${checkDb(range)}'}',
-    );
+    if (threshold != null) d.words.add(('Gate', checkDb(threshold)));
   }
 
   void _mixComp(_MixDraft d) {
     final comp = d.target.mix.comp;
-    if (comp == null) return _mixOff(d, 'comp_on', 'Compressor off');
+    if (comp == null) return _mixOff(d, 'comp_on', 'Comp');
     if (!_mixHas(d, 'comp_on') || !_mixHas(d, 'comp_thr')) {
       d.notes.add('Compressor: this channel has none.');
       return;
@@ -477,15 +475,17 @@ mixin _AppStoreChannelMix
     );
     _mixNumber(d, 'comp_att', comp.attack, 'Attack', _ms, near: 1);
     _mixNumber(d, 'comp_rel', comp.release, 'Release', _ms, near: 5);
-    final makeup = _mixNumber(d, 'comp_makeup', comp.makeup, 'Makeup', mixDb);
+    _mixNumber(d, 'comp_makeup', comp.makeup, 'Makeup', mixDb);
     _mixPut(d, 'comp_on', true);
-    d.words.add(
-      [
-        'Compressor at ${checkDb(threshold ?? 0)}',
-        if (ratio != null) '${checkNumber(ratio)}:1',
-        if (makeup != null) 'makeup ${mixDb(makeup)}',
-      ].join(', '),
-    );
+    if (threshold != null) {
+      d.words.add((
+        'Comp',
+        [
+          if (ratio != null) '${checkNumber(ratio)}:1',
+          checkDb(threshold),
+        ].join(' at '),
+      ));
+    }
   }
 
   /// Quieter first, then on, and the makeup last where it goes up.
@@ -604,7 +604,7 @@ mixin _AppStoreChannelMix
           settingOf(d.ch, mute) == mute.endsWith('_mute');
       if (muted) return;
       _mixPut(d, level, range.first);
-      if (now > range.first) d.words.add('$name ${shown(now)} → −∞ dB');
+      if (now > range.first) d.words.add((name, '${shown(now)} → −∞ dB'));
       return;
     }
     final policy = mixerProviderPolicy(engine.driver);
@@ -628,7 +628,7 @@ mixin _AppStoreChannelMix
     }
     final value = _mixNumber(d, level, db, name, mixDb);
     if (mute != null) _mixPut(d, mute, !mute.endsWith('_mute'));
-    if (value != null) d.words.add('$name ${shown(now)} → ${mixDb(value)}');
+    if (value != null) d.words.add((name, '${shown(now)} → ${mixDb(value)}'));
   }
 
   void _mixPan(_MixDraft d) {
@@ -656,9 +656,10 @@ mixin _AppStoreChannelMix
     }
     final value = scale.value(place);
     _mixPut(d, 'pan', value);
-    d.words.add(
-      'Pan ${mixPan(scale.position(now))} → ${mixPan(scale.position(value))}',
-    );
+    d.words.add((
+      'Pan',
+      '${mixPan(scale.position(now))} → ${mixPan(scale.position(value))}',
+    ));
   }
 
   double _faderToDb(double position) =>
@@ -739,7 +740,7 @@ mixin _AppStoreChannelMix
     _mixPut(d, 'fader', value);
     final after = _faderToDb(value);
     d.lowers = d.values.isNotEmpty && after < now!;
-    d.words.add('Fader ${mixDb(now!)} → ${mixDb(after)}');
+    d.words.add(('Fader', '${mixDb(now!)} → ${mixDb(after)}'));
     if (goal > most + .05) {
       d.notes.add('Held back, as an open fader goes up 6 dB at most.');
     }

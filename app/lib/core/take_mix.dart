@@ -150,33 +150,14 @@ class TrackMix {
     );
   }
 
-  /// In one line.
-  String get summary => [
-    mixDb(level),
-    if (pan.abs() >= .01) mixPan(pan),
-    if (gate != null) 'gate',
-    if (comp != null) 'compressor',
-    if (reverb != null) 'reverb',
-    if (delay != null) 'delay',
-  ].join(', ');
-
-  /// Everything, a line for each kind.
-  List<String> get lines => [
-    if (filters.isNotEmpty) filters.map((f) => f.words).join('; '),
-    if (gate case final gate?)
-      'Gate at ${checkDb(gate.threshold)}, closes by ${checkDb(gate.range)}, '
-          '${checkNumber(gate.attack)} / ${checkNumber(gate.hold)} / '
-          '${checkNumber(gate.release)} ms',
-    if (comp case final comp?)
-      'Compressor at ${checkDb(comp.threshold)}, '
-          '${checkNumber(comp.ratio)}:1, ${checkNumber(comp.attack)} / '
-          '${checkNumber(comp.release)} ms, makeup ${mixDb(comp.makeup)}',
-    [
-      'Level ${mixDb(level)}',
-      'pan ${mixPan(pan)}',
-      if (reverb case final db?) 'reverb ${mixDb(db)}',
-      if (delay case final db?) 'delay ${mixDb(db)}',
-    ].join(', '),
+  /// What it gets besides its EQ, each with its name.
+  List<(String, String)> get values => [
+    ('Level', mixDb(level)),
+    if (pan.abs() >= .01) ('Pan', mixPan(pan)),
+    if (gate case final gate?) ('Gate', checkDb(gate.threshold)),
+    if (comp case final comp?) ('Comp', '${checkNumber(comp.ratio)}:1'),
+    if (reverb case final db?) ('Reverb', mixDb(db)),
+    if (delay case final db?) ('Delay', mixDb(db)),
   ];
 }
 
@@ -262,8 +243,8 @@ class MixPartView {
   /// Only what differs from the mixer.
   final List<FixValue> values;
 
-  /// What the channel gets.
-  final List<String> words;
+  /// What the channel gets: a name and a value each.
+  final List<(String, String)> words;
 
   /// What it does not get or gets differently, and why.
   final List<String> notes;
@@ -351,16 +332,19 @@ typedef MixStep = ({
   double? fader,
 });
 
+/// What could not be set. Without a channel it ended the whole job.
+typedef MixProblem = ({int? channel, MixPart? part, String text});
+
 /// Puts channels of a mix on the mixer and takes all of it back.
 class MixJob extends ChangeNotifier {
   MixJob(this._store);
   final ChannelMixStore _store;
 
-  final _receipts = <({String name, FixReceipt receipt})>[];
+  final _receipts = <({String name, MixPart part, FixReceipt receipt})>[];
   bool _running = false, _undoing = false, _cancelled = false;
   int _done = 0, _total = 0;
   String? _now;
-  List<String> _problems = const [];
+  List<MixProblem> _problems = const [];
 
   bool get running => _running;
   bool get undoing => _undoing;
@@ -373,7 +357,7 @@ class MixJob extends ChangeNotifier {
   String? get now => _now;
 
   /// What went wrong the last time.
-  List<String> get problems => _problems;
+  List<MixProblem> get problems => _problems;
 
   /// Stops after what is being set now. What was set stays.
   void cancel() {
@@ -392,7 +376,7 @@ class MixJob extends ChangeNotifier {
     notifyListeners();
   }
 
-  void _end(List<String> problems) {
+  void _end(List<MixProblem> problems) {
     _running = false;
     _now = null;
     _problems = List.unmodifiable(problems);
@@ -407,7 +391,10 @@ class MixJob extends ChangeNotifier {
     String? Function(MixStep step) held,
   ) async {
     if (_running) return;
-    final problems = <String>[];
+    final problems = <MixProblem>[];
+    void tell(MixStep step, MixPart part, String text) => problems.add(
+      (channel: step.target.channel, part: part, text: text),
+    );
     _begin(steps.length, undoing: false);
     try {
       _store.readForFixes([for (final step in steps) step.target.channel]);
@@ -421,7 +408,7 @@ class MixJob extends ChangeNotifier {
           final level = await _read(step, MixPart.level);
           if (_cancelled) break channels;
           if (level == null) {
-            problems.add('${step.name}: the mixer did not tell its fader.');
+            tell(step, MixPart.level, 'The mixer did not tell its fader.');
             _done++;
             notifyListeners();
             continue;
@@ -435,7 +422,6 @@ class MixJob extends ChangeNotifier {
               part,
         ]) {
           if (_cancelled) break channels;
-          final name = '${step.name}, ${part.label}';
           final view = await _read(step, part);
           if (_cancelled) break channels;
           // From here to the first write nothing else can come between.
@@ -443,25 +429,25 @@ class MixJob extends ChangeNotifier {
               ? 'The mixer changed, so this stopped.'
               : held(step);
           if (reason != null) {
-            problems.add(reason);
+            problems.add((channel: null, part: null, text: reason));
             break channels;
           }
           if (view == null) {
-            problems.add('$name: the mixer did not tell its values.');
+            tell(step, part, 'The mixer did not tell its values.');
             unset |= part == MixPart.eq || part == MixPart.comp;
             continue;
           }
           if (view.values.isEmpty) continue;
           if (unset && part == MixPart.level && !view.lowers) {
-            problems.add('$name: not raised, as the sound is not all set.');
+            tell(step, part, 'Not raised, as the sound is not all set.');
             continue;
           }
           final result = await _store.applyFix(step.target.channel, view.values);
           if (result.receipt case final receipt?) {
-            _receipts.add((name: name, receipt: receipt));
+            _receipts.add((name: step.name, part: part, receipt: receipt));
           }
           if (result.error case final error?) {
-            problems.add('$name: $error');
+            tell(step, part, error);
             // The rest would be louder than it is meant to be.
             if (lowers && part == MixPart.level) break;
             unset |= part == MixPart.eq || part == MixPart.comp;
@@ -471,7 +457,7 @@ class MixJob extends ChangeNotifier {
         notifyListeners();
       }
     } catch (error) {
-      problems.add('$error');
+      problems.add((channel: null, part: null, text: '$error'));
     } finally {
       _store.readForFixes(const []);
       _end(problems);
@@ -496,7 +482,7 @@ class MixJob extends ChangeNotifier {
   Future<void> undo() async {
     if (_running || _receipts.isEmpty) return;
     _begin(_receipts.length, undoing: true);
-    final problems = <String>[];
+    final problems = <MixProblem>[];
     try {
       _store.readForFixes(
         {for (final set in _receipts) set.receipt.channel}.toList(),
@@ -506,18 +492,22 @@ class MixJob extends ChangeNotifier {
         notifyListeners();
         final result = await _store.undoFix(set.receipt);
         if (result.error case final error?) {
-          problems.add('${set.name}: $error');
+          problems.add((
+            channel: set.receipt.channel,
+            part: set.part,
+            text: error,
+          ));
         }
         final at = _receipts.indexOf(set);
         if (result.left case final left?) {
-          _receipts[at] = (name: set.name, receipt: left);
+          _receipts[at] = (name: set.name, part: set.part, receipt: left);
         } else {
           _receipts.removeAt(at);
         }
         _done++;
       }
     } catch (error) {
-      problems.add('$error');
+      problems.add((channel: null, part: null, text: '$error'));
     } finally {
       _store.readForFixes(const []);
       _end(problems);

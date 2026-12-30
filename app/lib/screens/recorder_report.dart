@@ -6,6 +6,8 @@ import '../core/plain_error.dart';
 import '../core/recorder_error.dart';
 import '../core/take_report.dart';
 import '../ui/console.dart';
+import '../widgets/report_timeline.dart';
+import '../widgets/track_pictures.dart';
 import 'recorder.dart';
 import 'recorder_header.dart';
 import 'recorder_track_source.dart';
@@ -65,13 +67,16 @@ class _RecorderReportState extends State<_RecorderReport> {
   Set<String> get _left => LeftAlone.instance.keys;
 
   /// The earlier take that this one is compared with.
-  ({String name, List<({int track, String text})> changes})? _compared;
+  ({String name, List<ReportChange> changes})? _compared;
 
   /// The one whose report is made for that now.
   String? _comparing;
 
   ReportPlace? _heard;
   bool _busy = false, _copied = false;
+
+  /// What more is told about.
+  final _open = <(int, String)>{};
 
   @override
   void initState() {
@@ -230,111 +235,185 @@ class _RecorderReportState extends State<_RecorderReport> {
     return recorderBusy(_store);
   }
 
-  Widget _place(ReportNote note, ReportPlace place) {
-    final heard = _heard == place && _store.state['listening'] == true;
-    final waits = heard ? null : _hearWaits;
+  bool _isHeard(ReportPlace place) =>
+      _heard == place && _store.state['listening'] == true;
+
+  VoidCallback? _press(ReportPlace place) =>
+      _busy || !_isHeard(place) && _hearWaits != null
+      ? null
+      : _isHeard(place)
+      ? _stop
+      : () => _hear(place);
+
+  Widget _placeKey(ReportNote note, ReportPlace place) {
+    final heard = _isHeard(place);
     final at = _report!.placeOf(place.frame);
     return Expanded(
       child: ConsoleKey(
-        label: heard ? 'Stop' : at,
+        label: reportTime(place.frame / _report!.rate),
         semanticLabel: heard ? 'Stop' : 'Play ${_nameOf(note.track)} from $at',
         icon: heard ? Icons.stop : Icons.play_arrow,
         section: true,
         horizontalPadding: AppDesign.spaceXs,
-        onPressed: _busy || waits != null
-            ? null
-            : heard
-            ? _stop
-            : () => _hear(place),
-        unavailableReason: waits,
+        onPressed: _press(place),
+        unavailableReason: heard ? null : _hearWaits,
       ),
     );
   }
 
-  Widget _text(List<Widget> children) => Padding(
-    padding: AppDesign.panelPadding,
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: AppDesign.spaceXs,
-      children: children,
-    ),
-  );
-
-  Widget _first(List<ReportNote> notes) => ConsoleSections(
-    children: [
-      if (reportFirst(notes).isEmpty)
-        _text([ConsoleText(reportNothing(notes))]),
-      for (final (:title, :tracks) in reportFirst(notes))
-        _text([
-          ConsoleText(title, tone: ConsoleTextTone.warning),
-          ConsoleText(tracks.map(_nameOf).join(', ')),
-        ]),
-    ],
-  );
-
-  Widget _track(int track, Iterable<ReportNote> notes) => ConsoleSections(
-    children: [
-      for (final (index, note) in notes.indexed) ...[
-        _text([
-          if (index == 0) RecorderTitle(title: _nameOf(track)),
-          ConsoleText(note.title, tone: ConsoleTextTone.warning),
-          ConsoleText(note.advice, tone: ConsoleTextTone.muted),
-        ]),
-        if (note.places.isNotEmpty)
+  List<Widget> _note(ReportNote note) {
+    final name = _nameOf(note.track), look = TrackLook.named(name);
+    final open = _open.contains((note.track, note.title));
+    final filters = note.finding?.filters ?? const [];
+    final heard = note.places.where(_isHeard).firstOrNull;
+    final first = heard ?? note.places.firstOrNull;
+    return [
+      TrackRow(
+        look: look,
+        title: name,
+        detail: note.title,
+        detailTone: note.urgent
+            ? ConsoleTextTone.warning
+            : ConsoleTextTone.muted,
+        open: open,
+        semanticLabel: '$name, ${note.title}. ${note.advice}',
+        onTap: () => setState(() {
+          final key = (note.track, note.title);
+          open ? _open.remove(key) : _open.add(key);
+        }),
+        pictures: [
+          if (filters.isNotEmpty)
+            TrackEqPicture(checkEqResponse(filters), look),
+        ],
+        keys: [
+          if (first != null)
+            ConsoleKey(
+              label: heard != null ? 'Stop $name' : 'Hear $name',
+              width: AppDesign.controlHeight,
+              height: TrackRow.heightOf(context),
+              horizontalPadding: 0,
+              section: true,
+              glyph: Icon(
+                heard != null ? Icons.stop : Icons.play_arrow,
+                size: AppDesign.iconSize,
+              ),
+              onPressed: _press(first),
+              unavailableReason: heard != null ? null : _hearWaits,
+            ),
+        ],
+      ),
+      if (open) ...[
+        ConsoleSectionBody(
+          children: [
+            if (filters.isNotEmpty)
+              TrackEqPicture(checkEqResponse(filters), look, large: true),
+            ConsoleText(note.advice),
+          ],
+        ),
+        if (note.places.length > 1)
           ConsoleSectionRow(
-            children: [for (final place in note.places) _place(note, place)],
+            children: [for (final place in note.places) _placeKey(note, place)],
           ),
       ],
+    ];
+  }
+
+  Widget _group(
+    String title,
+    IconData icon,
+    Iterable<(int, Widget?)> tracks, {
+    bool good = false,
+  }) => TrackGroup(
+    title: title,
+    icon: icon,
+    good: good,
+    tracks: [
+      for (final (track, value) in tracks)
+        (
+          name: _nameOf(track),
+          look: TrackLook.named(_nameOf(track)),
+          value: value,
+        ),
     ],
   );
 
-  Widget _others(String title, List<int> tracks) => _text([
-    RecorderTitle(title: title),
-    ConsoleText(tracks.map(_nameOf).join(', '), tone: ConsoleTextTone.muted),
-  ]);
+  Widget _change(int by) {
+    final p = ConsolePalette.of(context);
+    return Semantics(
+      label: reportChangeText(by),
+      excludeSemantics: true,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            by < 0 ? Icons.south : Icons.north,
+            size: AppDesign.removeIconSize,
+            color: p.warningInk,
+          ),
+          ConsoleText('${by.abs()} dB', tone: ConsoleTextTone.muted),
+        ],
+      ),
+    );
+  }
 
   List<Widget> _sections(TakeReport report) {
     final left = _leftTracks;
     final notes = report.notes(left);
     final (:fine, :silent) = report.others(notes, left);
     final alone = [...left]..sort();
+    final changes = [
+      for (final change in _compared?.changes ?? const <ReportChange>[])
+        if (!left.contains(change.track)) change,
+    ];
     return [
-      _first(notes),
-      if (notes.isNotEmpty)
-        for (final track in reportTracks(notes))
-          _track(track, notes.where((note) => note.track == track)),
+      if (report.frames > 0)
+        ReportTimeline(
+          report: report,
+          notes: notes,
+          heard: _store.state['listening'] == true ? _heard : null,
+          onPlace: _busy || _hearWaits != null ? null : _hear,
+        ),
+      ConsoleSections(
+        children: [
+          if (notes.isEmpty)
+            _group(
+              reportNothing(notes),
+              Icons.check_circle_outline,
+              const [],
+              good: true,
+            ),
+          for (final note in notes) ..._note(note),
+        ],
+      ),
+      if (_comparing != null || _compared != null)
+        ConsoleSections(
+          children: [
+            _group(
+              _comparing != null
+                  ? 'Comparing…'
+                  : changes.isEmpty
+                  ? 'As loud as last time'
+                  : 'Since last time',
+              Icons.history,
+              [for (final change in changes) (change.track, _change(change.by))],
+            ),
+          ],
+        ),
       if (fine.isNotEmpty || silent.isNotEmpty || alone.isNotEmpty)
         ConsoleSections(
           children: [
-            if (fine.isNotEmpty) _others('Nothing to change', fine),
-            if (silent.isNotEmpty) _others('No sound', silent),
-            if (alone.isNotEmpty) _others('Left alone', alone),
-          ],
-        ),
-      if (_comparing case final name?)
-        ConsoleText(
-          'Comparing with $name…',
-          tone: ConsoleTextTone.muted,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-      if (_compared case (:final name, :final changes))
-        ConsoleSections(
-          children: [
-            _text([
-              RecorderTitle(title: 'Last time', detail: name),
-              if (changes.every((change) => left.contains(change.track)))
-                const ConsoleText(
-                  'As loud as last time',
-                  tone: ConsoleTextTone.muted,
-                ),
-              for (final change in changes)
-                if (!left.contains(change.track))
-                  ConsoleText(
-                    '${_nameOf(change.track)}: ${change.text}',
-                    tone: ConsoleTextTone.muted,
-                  ),
-            ]),
+            if (fine.isNotEmpty)
+              _group('Good', Icons.check_circle_outline, [
+                for (final track in fine) (track, null),
+              ], good: true),
+            if (silent.isNotEmpty)
+              _group('No sound', Icons.volume_off_outlined, [
+                for (final track in silent) (track, null),
+              ]),
+            if (alone.isNotEmpty)
+              _group('Left alone', Icons.notifications_off_outlined, [
+                for (final track in alone) (track, null),
+              ]),
           ],
         ),
     ];
@@ -347,6 +426,7 @@ class _RecorderReportState extends State<_RecorderReport> {
       final report = _report;
       return ConsoleToolPanel(
         title: 'Report',
+        maxWidth: AppDesign.widePanelMaxWidth,
         header: Semantics(
           header: true,
           child: RecorderTitle(title: 'Report', detail: widget.name),

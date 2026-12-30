@@ -87,6 +87,14 @@ class CheckFinding {
     TakeProblem.rumble => 'Low rumble',
   };
 
+  /// How far the preamp gain should go, where that helps.
+  double? get gain => switch (problem) {
+    TakeProblem.clipping => -6,
+    TakeProblem.hot => -_value('lower_db'),
+    TakeProblem.weak => _value('raise_db'),
+    _ => null,
+  };
+
   /// What to do about it.
   String get advice => switch (problem) {
     TakeProblem.clipping =>

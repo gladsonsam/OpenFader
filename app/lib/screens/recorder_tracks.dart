@@ -44,6 +44,6 @@ class RecorderTracks {
 
   String nameOf(int track) => switch (_names[track]) {
     null => 'Track ${track + 1}',
-    final name => '${track + 1}, $name',
+    final name => name,
   };
 }

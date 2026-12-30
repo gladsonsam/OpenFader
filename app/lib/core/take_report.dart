@@ -14,14 +14,21 @@ class ReportNote {
   final String title, advice;
   final List<ReportPlace> places;
 
+  /// What it is about, where filters help.
+  final CheckFinding? finding;
+
   /// The higher, the sooner it is told.
   final int weight;
+
+  /// Below this it is no more than a detail of one track.
+  bool get urgent => weight >= 30;
   const ReportNote(
     this.track,
     this.title,
     this.advice,
     this.weight, [
     this.places = const [],
+    this.finding,
   ]);
 }
 
@@ -248,6 +255,7 @@ class TakeReport {
         _sentence(finding.advice),
         weight,
         [(frame: finding.frame, track: track)],
+        finding,
       );
     }
     final (noise, sound) = (of.noiseDb, of.typicalDb);
@@ -265,10 +273,16 @@ class TakeReport {
   static const _places = 3;
 }
 
-/// How loud the same input was in an earlier take: a line for each that is
-/// clearly louder or quieter now. Null when too few inputs are the same.
+/// An input that is louder or quieter than before, in dB.
+typedef ReportChange = ({int track, int by});
+
+String reportChangeText(int by) =>
+    '${by.abs()} dB ${by < 0 ? 'lower' : 'louder'}';
+
+/// How loud the same input was in an earlier take: each that is clearly louder
+/// or quieter now. Null when too few inputs are the same.
 /// [before] gives the track that an input had then.
-List<({int track, String text})>? reportChanges(
+List<ReportChange>? reportChanges(
   TakeReport now,
   TakeReport then,
   int? Function(int track) before,
@@ -276,7 +290,7 @@ List<({int track, String text})>? reportChanges(
 ) {
   final old = {for (final track in then.tracks) track.track: track};
   var same = 0;
-  final changes = <({int track, String text})>[];
+  final changes = <ReportChange>[];
   for (final track in now.tracks) {
     if (now.mixes.contains(track.track)) continue;
     final other = old[before(track.track)];
@@ -287,10 +301,7 @@ List<({int track, String text})>? reportChanges(
     if (loud == null || was == null) continue;
     final by = (loud - was).round();
     if (by.abs() < 4) continue;
-    changes.add((
-      track: track.track,
-      text: '${by.abs()} dB ${by < 0 ? 'lower' : 'louder'}',
-    ));
+    changes.add((track: track.track, by: by));
   }
   final inputs = now.tracks.where((t) => !now.mixes.contains(t.track)).length;
   return same * 2 < inputs || same == 0 ? null : changes;
@@ -303,7 +314,7 @@ String reportText({
   required String Function(int track) nameOf,
   required Set<int> leftAlone,
   String? previousName,
-  List<({int track, String text})>? changes,
+  List<ReportChange>? changes,
 }) {
   final notes = report.notes(leftAlone);
   final out = StringBuffer(
@@ -342,14 +353,11 @@ String reportText({
   if (changes != null) {
     part('Compared with $previousName', [
       if (changes.isEmpty) 'As loud as last time',
-      for (final change in changes) '${nameOf(change.track)}: ${change.text}',
+      for (final change in changes) '${nameOf(change.track)}: ${reportChangeText(change.by)}',
     ]);
   }
   return out.toString();
 }
-
-/// Below this weight it is no more than a detail of one track.
-const _urgent = 30;
 
 /// Instead of [reportFirst] where that has nothing.
 String reportNothing(List<ReportNote> notes) =>
@@ -359,7 +367,7 @@ String reportNothing(List<ReportNote> notes) =>
 List<({String title, List<int> tracks})> reportFirst(List<ReportNote> notes) {
   final first = <String, List<int>>{};
   for (final note in notes) {
-    if (note.weight < _urgent) continue;
+    if (!note.urgent) continue;
     if (first.length == 3 && !first.containsKey(note.title)) continue;
     (first[note.title] ??= []).add(note.track);
   }

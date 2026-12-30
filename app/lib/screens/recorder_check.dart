@@ -5,6 +5,7 @@ import '../core/plain_error.dart';
 import '../core/recorder_error.dart';
 import '../core/take_check.dart';
 import '../ui/console.dart';
+import '../widgets/track_pictures.dart';
 import 'recorder.dart';
 import 'recorder_header.dart';
 import 'recorder_tracks.dart';
@@ -81,6 +82,9 @@ class _RecorderCheckState extends State<_RecorderCheck> {
   (int, int)? _heard;
   bool _after = true;
 
+  /// What more is told about.
+  final _open = <(int, int)>{};
+
   @override
   void initState() {
     super.initState();
@@ -152,25 +156,26 @@ class _RecorderCheckState extends State<_RecorderCheck> {
     });
   }
 
-  Future<void> _hear((int, int) place, CheckFinding finding) => _do(() async {
-    _heard = null;
-    final problem = await widget.hear(place.$1, finding);
-    if (_store.state['listening'] == true) {
-      _heard = place;
-      _after = true;
-    }
-    return problem;
-  });
+  /// Plays a finding, with its filters or as it was recorded.
+  Future<void> _hear((int, int) place, CheckFinding finding, bool after) =>
+      _do(() async {
+        if (_heard != place || _store.state['listening'] != true) {
+          _heard = null;
+          final problem = await widget.hear(place.$1, finding);
+          if (_store.state['listening'] == true) {
+            _heard = place;
+            _after = true;
+          }
+          if (_heard == null || problem != null || after) return problem;
+        }
+        await _store.command('set_track_eq', {'on': after});
+        if (_store.error == null) _after = after;
+        return _store.error;
+      });
 
   Future<void> _stop() => _do(() async {
     await _store.command('return_live');
     _heard = null;
-    return _store.error;
-  });
-
-  Future<void> _compare(bool after) => _do(() async {
-    await _store.command('set_track_eq', {'on': after});
-    if (_store.error == null) _after = after;
     return _store.error;
   });
 
@@ -199,6 +204,9 @@ class _RecorderCheckState extends State<_RecorderCheck> {
     if (receipt != null) {
       return ConsoleKey(
         label: 'Undo',
+        width: _applyWidth,
+        height: TrackRow.heightOf(context),
+        horizontalPadding: AppDesign.spaceXs,
         section: true,
         onPressed: _busy ? null : () => _undo(place, receipt),
       );
@@ -208,7 +216,18 @@ class _RecorderCheckState extends State<_RecorderCheck> {
         ? FixBlocked(_tracks.noStrip(place.$1))
         : fixes.fixView(strip, finding.filters);
     return ConsoleKey(
-      label: view is FixIsSet ? 'Already set' : 'Apply',
+      label: 'Apply',
+      width: _applyWidth,
+      height: TrackRow.heightOf(context),
+      horizontalPadding: AppDesign.spaceXs,
+      glyph: view is FixIsSet
+          ? Icon(
+              Icons.check,
+              size: AppDesign.iconSize,
+              color: ConsolePalette.of(context).success,
+            )
+          : null,
+      foreground: view is FixReady ? ConsolePalette.of(context).accent : null,
       section: true,
       onPressed: _busy || view is! FixReady
           ? null
@@ -222,73 +241,96 @@ class _RecorderCheckState extends State<_RecorderCheck> {
     );
   }
 
+  static const _applyWidth = AppDesign.touchTarget * 1.6;
+
   List<Widget> _finding(int track, int index, CheckFinding finding) {
     final place = (track, index);
+    final name = _tracks.nameOf(track);
+    final look = TrackLook.named(name);
     final heard = _heard == place && _store.state['listening'] == true;
     final filters = finding.filters.isNotEmpty;
     final waits = heard ? null : _hearWaits;
-    Widget compare(String label, bool after) => Expanded(
-      child: ConsoleKey(
-        label: label,
-        section: true,
-        toggle: true,
-        on: _after == after,
-        onPressed: _busy ? null : () => _compare(after),
-      ),
-    );
+    final free = !_busy && waits == null;
+    final open = _open.contains(place);
     return [
-      Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            child: Padding(
-              padding: AppDesign.panelPadding,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                spacing: AppDesign.spaceXs,
-                children: [
-                  if (index == 0) RecorderTitle(title: _tracks.nameOf(track)),
-                  ConsoleText(finding.title, tone: ConsoleTextTone.warning),
-                  ConsoleText(finding.advice, tone: ConsoleTextTone.muted),
-                ],
+      TrackRow(
+        look: look,
+        title: name,
+        detail: finding.title,
+        detailTone: ConsoleTextTone.warning,
+        open: open,
+        semanticLabel: '$name, ${finding.title}. ${finding.advice}',
+        onTap: () =>
+            setState(() => open ? _open.remove(place) : _open.add(place)),
+        pictures: [
+          if (filters) TrackEqPicture(checkEqResponse(finding.filters), look),
+          if (finding.gain case final db?) _GainPicture(db),
+        ],
+        keys: [
+          ConsoleKey(
+            label: heard ? 'Stop $name' : 'Hear $name',
+            width: AppDesign.controlHeight,
+            height: TrackRow.heightOf(context),
+            horizontalPadding: 0,
+            section: true,
+            glyph: Icon(
+              heard ? Icons.stop : Icons.play_arrow,
+              size: AppDesign.iconSize,
+            ),
+            onPressed: !free
+                ? null
+                : heard
+                ? _stop
+                : () => _hear(place, finding, true),
+            unavailableReason: waits,
+          ),
+          if (filters && widget.fixes != null) _applyKey(place, finding),
+        ],
+      ),
+      if (heard && filters)
+        ConsoleSectionRow(
+          children: [
+            for (final (label, after) in const [
+              ('Before', false),
+              ('After', true),
+            ])
+              Expanded(
+                child: ConsoleKey(
+                  label: label,
+                  section: true,
+                  toggle: true,
+                  on: _after == after,
+                  onPressed: free ? () => _hear(place, finding, after) : null,
+                ),
+              ),
+          ],
+        ),
+      if (open) ...[
+        ConsoleSectionBody(
+          children: [
+            if (filters)
+              TrackEqPicture(
+                checkEqResponse(finding.filters),
+                look,
+                large: true,
+              ),
+            ConsoleText(finding.advice),
+          ],
+        ),
+        ConsoleSectionRow(
+          children: [
+            Expanded(
+              child: ConsoleKey(
+                label: 'Leave alone',
+                semanticLabel: 'Leave $name alone',
+                icon: Icons.notifications_off_outlined,
+                section: true,
+                onPressed: () => _leave(track, true),
               ),
             ),
-          ),
-          if (index == 0)
-            ConsoleMoreKey(
-              label: 'More for ${_tracks.nameOf(track)}',
-              actions: [
-                ConsoleMoreAction(
-                  'Leave alone',
-                  Icons.notifications_off_outlined,
-                  (_) => _leave(track, true),
-                ),
-              ],
-            ),
-        ],
-      ),
-      ConsoleSectionRow(
-        children: [
-          if (heard && filters) ...[
-            compare('Before', false),
-            compare('After', true),
           ],
-          Expanded(
-            child: ConsoleKey(
-              label: heard ? 'Stop' : 'Hear it',
-              section: true,
-              onPressed: _busy || waits != null
-                  ? null
-                  : heard
-                  ? _stop
-                  : () => _hear(place, finding),
-              unavailableReason: waits,
-            ),
-          ),
-          if (filters && widget.fixes != null)
-            Expanded(child: _applyKey(place, finding)),
-        ],
-      ),
+        ),
+      ],
     ];
   }
 
@@ -300,13 +342,6 @@ class _RecorderCheckState extends State<_RecorderCheck> {
     }
     return recorderBusy(_store);
   }
-
-  Widget _channel(CheckedChannel channel) => ConsoleSections(
-    children: [
-      for (final (index, finding) in channel.findings.indexed)
-        ..._finding(channel.track, index, finding),
-    ],
-  );
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -321,10 +356,12 @@ class _RecorderCheckState extends State<_RecorderCheck> {
           .toList();
       final silent = channels
           .where((channel) => channel.silent && !left(channel))
-          .map((channel) => _tracks.nameOf(channel.track));
+          .map((channel) => _tracks.nameOf(channel.track))
+          .toList();
       final alone = channels.where(left).toList();
       return ConsoleToolPanel(
         title: 'Check channels',
+        maxWidth: AppDesign.widePanelMaxWidth,
         header: Semantics(
           header: true,
           child: RecorderTitle(title: 'Check channels', detail: widget.name),
@@ -347,64 +384,80 @@ class _RecorderCheckState extends State<_RecorderCheck> {
               child: ListView(
                 shrinkWrap: true,
                 children: [
-                  if (found.isEmpty) const ConsoleText('No problems found.'),
-                  for (final (index, channel) in found.indexed)
-                    Padding(
-                      padding: EdgeInsets.only(
-                        top: index == 0 ? 0 : AppDesign.spaceMd,
-                      ),
-                      child: _channel(channel),
-                    ),
-                  if (silent.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(top: AppDesign.spaceMd),
-                      child: ConsoleText(
-                        'No sound: ${silent.join('; ')}',
-                        tone: ConsoleTextTone.muted,
-                      ),
-                    ),
-                  if (alone.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(top: AppDesign.spaceMd),
-                      child: ConsoleSections(
-                        children: [
-                          for (final channel in alone)
-                            ConsoleSectionRow(
-                              children: [
-                                Expanded(
-                                  child: Align(
-                                    alignment: Alignment.centerLeft,
-                                    child: Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: AppDesign.spaceMd,
-                                      ),
-                                      child: ConsoleText(
-                                        '${_tracks.nameOf(channel.track)}, left alone',
-                                        tone: ConsoleTextTone.muted,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                ConsoleKey(
-                                  label: 'Include',
-                                  semanticLabel:
-                                      'Include ${_tracks.nameOf(channel.track)}',
-                                  section: true,
-                                  width: AppDesign.touchTarget * 2,
-                                  onPressed: () => _leave(channel.track, false),
-                                ),
-                              ],
-                            ),
-                        ],
-                      ),
-                    ),
+                  ConsoleSections(
+                    children: [
+                      if (found.isEmpty)
+                        const TrackGroup(
+                          title: 'No problems found',
+                          icon: Icons.check_circle_outline,
+                          good: true,
+                          tracks: [],
+                        ),
+                      for (final channel in found)
+                        for (final (index, finding) in channel.findings.indexed)
+                          ..._finding(channel.track, index, finding),
+                      if (silent.isNotEmpty)
+                        TrackGroup(
+                          title: 'No sound',
+                          icon: Icons.volume_off_outlined,
+                          tracks: [
+                            for (final name in silent)
+                              (
+                                name: name,
+                                look: TrackLook.named(name),
+                                value: null,
+                              ),
+                          ],
+                        ),
+                      for (final channel in alone)
+                        if (_tracks.nameOf(channel.track) case final name)
+                          TrackRow(
+                            look: TrackLook.named(name),
+                            title: name,
+                            detail: 'Left alone',
+                            dim: true,
+                            keys: [
+                              ConsoleKey(
+                                label: 'Include',
+                                semanticLabel: 'Include $name',
+                                section: true,
+                                width: AppDesign.touchTarget * 2,
+                                height: TrackRow.heightOf(context),
+                                onPressed: () => _leave(channel.track, false),
+                              ),
+                            ],
+                          ),
+                    ],
+                  ),
                 ],
               ),
             ),
         ],
       );
     },
+  );
+}
+
+/// A preamp gain that should go up or down.
+class _GainPicture extends StatelessWidget {
+  const _GainPicture(this.db);
+  final double db;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    spacing: AppDesign.spaceXs,
+    children: [
+      Icon(
+        db < 0 ? Icons.south : Icons.north,
+        size: AppDesign.removeIconSize,
+        color: ConsolePalette.of(context).warningInk,
+      ),
+      ConsoleText(
+        'Gain ${checkDb(db.abs())}',
+        tone: ConsoleTextTone.muted,
+        maxLines: 1,
+      ),
+    ],
   );
 }

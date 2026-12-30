@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/take_mix.dart';
 import '../ui/console.dart';
+import '../widgets/track_pictures.dart';
 import 'recorder.dart';
 import 'recorder_tracks.dart';
 
@@ -49,7 +50,16 @@ class _MixPut extends StatefulWidget {
   State<_MixPut> createState() => _MixPutState();
 }
 
-typedef _Row = ({int track, String name, MixTarget target, String? note});
+typedef _Row = ({
+  int track,
+
+  /// The [title] of the track and its [channel], and both in one [name].
+  String title,
+  String channel,
+  String name,
+  MixTarget target,
+  String? note,
+});
 typedef _Views = Map<MixPart, MixPartView>;
 
 class _MixPutState extends State<_MixPut> {
@@ -117,7 +127,9 @@ class _MixPutState extends State<_MixPut> {
       final channel = _mixer.channelName(strip);
       _rows.add((
         track: mix.track,
-        name: '$name → $channel',
+        title: name,
+        channel: channel,
+        name: channel == name ? name : '$name → $channel',
         target: MixTarget(
           mix.track,
           strip,
@@ -280,99 +292,189 @@ class _MixPutState extends State<_MixPut> {
     if (!_gone) await _follow();
   }
 
-  Widget _lines(MixPartView view, {String? note}) => ConsoleSectionBody(
-    children: [
-      if (view.waits)
-        const ConsoleText('Reading the channel…', tone: ConsoleTextTone.muted)
-      else if (view.words.isNotEmpty)
-        ConsoleText(
-          view.values.isEmpty
-              ? 'Already set: ${view.words.join('; ')}'
-              : view.words.join('; '),
-          tone: ConsoleTextTone.muted,
-        ),
-      if (note != null) ConsoleText(note, tone: ConsoleTextTone.muted),
-      for (final note in view.notes)
-        ConsoleText(note, tone: ConsoleTextTone.warning),
-    ],
-  );
+  Widget _note(String text, ConsoleTextTone tone, IconData icon, Color color) =>
+      Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: AppDesign.spaceSm,
+        children: [
+          Icon(icon, size: AppDesign.removeIconSize, color: color),
+          Expanded(child: ConsoleText(text, tone: tone)),
+        ],
+      );
 
-  Widget _channel(_Row row, _Views views) {
+  /// All there is to tell about one channel.
+  Widget _details(
+    _Row row,
+    _Views views,
+    List<(int, MixPart)> can,
+    List<MixProblem> problems,
+  ) {
+    final p = ConsolePalette.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (can.isNotEmpty)
+          ConsoleSectionRow(
+            children: [
+              for (final (track, part) in can)
+                Expanded(
+                  child: ConsoleKey(
+                    label: part.label,
+                    semanticLabel: '${part.label} of ${row.name}',
+                    section: true,
+                    toggle: true,
+                    horizontalPadding: AppDesign.spaceXs,
+                    on: _on(row, part),
+                    onColor: p.control,
+                    onPressed: _job.running
+                        ? null
+                        : () => _switch([(track, part)]),
+                  ),
+                ),
+            ],
+          ),
+        ConsoleSectionBody(
+          children: [
+            for (final problem in problems)
+              _note(
+                [?problem.part?.label, problem.text].join(': '),
+                ConsoleTextTone.normal,
+                Icons.error_outline,
+                p.readable(p.mute),
+              ),
+            if (views.values.any((view) => view.waits))
+              const ConsoleText('Reading…', tone: ConsoleTextTone.muted),
+            TrackValues([
+              for (final MapEntry(key: part, value: view) in views.entries)
+                if (_on(row, part)) ...view.words,
+            ]),
+            if (row.note case final note?)
+              _note(note, ConsoleTextTone.muted, Icons.link, p.mutedText),
+            for (final view in views.values)
+              for (final note in view.notes)
+                _note(
+                  note,
+                  ConsoleTextTone.muted,
+                  Icons.info_outline,
+                  p.warningInk,
+                ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  List<Widget> _channel(_Row row, _Views views, double? shift) {
+    final p = ConsolePalette.of(context);
     final open = _open.contains(row.track);
     final can = [
       for (final MapEntry(key: part, value: view) in views.entries)
         if (view.waits || view.values.isNotEmpty) (row.track, part),
     ];
     final free = !_job.running;
-    return ConsoleSections(
-      children: [
-        ConsoleCheckRow(
+    final look = TrackLook.of(row.target.mix.role);
+    final checked = can.isEmpty ? false : _all(can);
+    final on = checked != false;
+    final problems = free
+        ? [
+            for (final problem in _job.problems)
+              if (problem.channel == row.target.channel) problem,
+          ]
+        : const <MixProblem>[];
+    final (from, to) = switch (_fader(row)) {
+      final fader? => (
+        fader.now,
+        _on(row, MixPart.level)
+            ? math.min(fader.planned + (shift ?? 0), fader.most)
+            : fader.now,
+      ),
+      _ => (null, null),
+    };
+    final wide =
+        MediaQuery.sizeOf(context).width >= AppDesign.narrowBreakpoint;
+    return [
+      TrackRow(
+        lead: Semantics(
+          container: true,
+          button: true,
+          checked: checked ?? false,
+          mixed: checked == null ? true : null,
+          enabled: can.isNotEmpty && free,
           label: row.name,
-          icon: can.isEmpty ? Icons.check : null,
-          checked: can.isEmpty ? false : _all(can),
+          excludeSemantics: true,
           onTap: can.isEmpty || !free ? null : () => _switch(can),
-          marks: [
-            ConsoleIconButton(
-              label: open ? 'Hide parts' : 'Choose parts',
-              onPressed: () => setState(
-                () => open ? _open.remove(row.track) : _open.add(row.track),
+          child: InkWell(
+            onTap: can.isEmpty || !free ? null : () => _switch(can),
+            child: SizedBox(
+              width: AppDesign.touchTarget,
+              child: Icon(
+                can.isEmpty
+                    ? Icons.check
+                    : switch (checked) {
+                        true => Icons.check_box,
+                        false => Icons.check_box_outline_blank,
+                        null => Icons.indeterminate_check_box,
+                      },
+                size: AppDesign.iconSize,
+                color: can.isEmpty
+                    ? p.success
+                    : on
+                    ? p.accent
+                    : p.mutedText,
               ),
-              child: Icon(open ? Icons.expand_less : Icons.expand_more),
             ),
-          ],
+          ),
         ),
-        if (!open)
-          _lines(
-            MixPartView(
-              waits: views.values.any((view) => view.waits),
-              values: [
-                for (final MapEntry(key: part, value: view) in views.entries)
-                  if (_on(row, part)) ...view.values,
-              ],
-              // The values are shown with the parts.
-              words: [
-                if (_on(row, MixPart.level)) ...?views[MixPart.level]?.words,
-                [
-                  for (final MapEntry(key: part, value: view) in views.entries)
-                    if (part != MixPart.level &&
-                        _on(row, part) &&
-                        view.values.isNotEmpty)
-                      part.label,
-                ].join(', '),
-              ].where((words) => words.isNotEmpty).toList(),
-              notes: [
-                for (final MapEntry(key: part, value: view) in views.entries)
-                  if (view.values.isEmpty || _on(row, part)) ...view.notes,
-              ],
+        look: look,
+        title: row.title,
+        detail: row.channel == row.title ? null : row.channel,
+        dim: !on && can.isNotEmpty,
+        open: open,
+        semanticLabel: [
+          row.name,
+          if (from != null && to != null)
+            'fader ${mixDb(from)} to ${mixDb(to)}',
+          if (problems.isNotEmpty) '${problems.length} not set',
+        ].join(', '),
+        onTap: () => setState(
+          () => open ? _open.remove(row.track) : _open.add(row.track),
+        ),
+        pictures: [
+          if (problems.isNotEmpty)
+            Icon(
+              Icons.error_outline,
+              size: AppDesign.iconSize,
+              color: p.readable(p.mute),
             ),
-            note: row.note,
-          )
-        else ...[
-          if (row.note case final note?)
-            ConsoleSectionBody(
-              children: [ConsoleText(note, tone: ConsoleTextTone.muted)],
+          if (wide || problems.isEmpty)
+            TrackEqPicture(
+              mixEqResponse(row.target.mix.filters),
+              look,
+              dim: !_on(row, MixPart.eq),
+              wide: wide,
             ),
-          for (final MapEntry(key: part, value: view) in views.entries)
-            if (view.waits || view.words.isNotEmpty || view.notes.isNotEmpty) ...[
-              if (can.contains((row.track, part)))
-                ConsoleCheckRow(
-                  label: part.label,
-                  semanticLabel: '${part.label} of ${row.name}',
-                  checked: _on(row, part),
-                  onTap: free ? () => _switch([(row.track, part)]) : null,
-                )
-              else
-                ConsoleCheckRow(
-                  label: part.label,
-                  checked: false,
-                  icon: view.words.isEmpty ? Icons.block : Icons.check,
-                  onTap: null,
+          if (from != null && to != null) ...[
+            TrackPlacePicture.fader(
+              to,
+              from,
+              look,
+              width: wide ? AppDesign.touchTarget * 3 : null,
+            ),
+            if (wide)
+              SizedBox(
+                width: AppDesign.touchTarget,
+                child: ConsoleText(
+                  to.isInfinite ? '−∞' : mixDb(to).replaceAll(' dB', ''),
+                  role: ConsoleTextRole.compactParameterValue,
+                  textAlign: TextAlign.right,
+                  maxLines: 1,
                 ),
-              _lines(view),
-            ],
+              ),
+          ],
         ],
-      ],
-    );
+      ),
+      if (open) _details(row, views, can, problems),
+    ];
   }
 
   /// Turns one part on or off for every channel.
@@ -395,6 +497,7 @@ class _MixPutState extends State<_MixPut> {
                   toggle: true,
                   horizontalPadding: AppDesign.spaceXs,
                   on: places.isNotEmpty && _all(places) != false,
+                  onColor: ConsolePalette.of(context).control,
                   onPressed: places.isEmpty || _job.running
                       ? null
                       : () => _switch(places),
@@ -405,6 +508,31 @@ class _MixPutState extends State<_MixPut> {
       ),
     ],
   );
+
+  /// How the last job went. What is wrong with a channel is told in its row.
+  Widget _result() {
+    final p = ConsolePalette.of(context);
+    final whole = _job.problems.where((problem) => problem.channel == null);
+    final failed = {for (final problem in _job.problems) ?problem.channel};
+    final good = whole.isEmpty && failed.isEmpty && !_job.cancelled;
+    return Semantics(
+      liveRegion: true,
+      child: _note(
+        [
+          for (final problem in whole) problem.text,
+          if (_job.cancelled) 'Stopped',
+          if (failed.isNotEmpty)
+            '${failed.length == 1 ? 'One channel is' : '${failed.length} channels are'} '
+                'not all ${_job.undoing ? 'put back' : 'set'}'
+          else if (good)
+            _job.undoing ? 'All put back' : 'All set',
+        ].join('. '),
+        ConsoleTextTone.normal,
+        good ? Icons.check_circle_outline : Icons.error_outline,
+        good ? p.success : p.warningInk,
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -424,6 +552,7 @@ class _MixPutState extends State<_MixPut> {
       final whole = widget.mix.whole;
       return ConsoleToolPanel(
         title: 'Put on mixer',
+        maxWidth: AppDesign.widePanelMaxWidth,
         busy: running,
         keys: [
           if (running) ...[
@@ -441,6 +570,10 @@ class _MixPutState extends State<_MixPut> {
             if (_rows.isNotEmpty)
               ConsoleButton(
                 label: 'Put on mixer',
+                // What a first go left to do is no longer the main thing.
+                variant: _ran
+                    ? ConsoleButtonVariant.secondary
+                    : ConsoleButtonVariant.primary,
                 onPressed: gone || !changes || reading
                     ? null
                     : () => _put(views, shift),
@@ -467,24 +600,12 @@ class _MixPutState extends State<_MixPut> {
               label: _job.undoing ? 'Putting back' : 'Setting channels',
             ),
           ] else if (_ran)
-            ConsoleText(
-              _job.undoing
-                  ? 'Put back${_job.problems.isEmpty ? '' : ', except:'}'
-                  : _job.cancelled
-                  ? 'Stopped. What was set stays until you undo it.'
-                  : _job.problems.isEmpty
-                  ? 'All of it is set.'
-                  : 'Set, except:',
-            ),
+            _result(),
+          if (_rows.isNotEmpty) _groups(views),
           Flexible(
             child: ListView(
               shrinkWrap: true,
               children: [
-                for (final problem in running ? const <String>[] : _job.problems)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: AppDesign.spaceSm),
-                    child: ConsoleText(problem, tone: ConsoleTextTone.danger),
-                  ),
                 if (!running &&
                     !_ran &&
                     !reading &&
@@ -504,11 +625,12 @@ class _MixPutState extends State<_MixPut> {
                 if (_rows.isEmpty)
                   const ConsoleText('No track has a channel on this mixer now.')
                 else
-                  _groups(views),
-                for (final MapEntry(key: row, value: parts) in views.entries)
-                  Padding(
-                    padding: const EdgeInsets.only(top: AppDesign.spaceMd),
-                    child: _channel(row, parts),
+                  ConsoleSections(
+                    children: [
+                      for (final MapEntry(key: row, value: parts)
+                          in views.entries)
+                        ..._channel(row, parts, shift),
+                    ],
                   ),
                 if (_none.isNotEmpty || whole.isNotEmpty)
                   Padding(
