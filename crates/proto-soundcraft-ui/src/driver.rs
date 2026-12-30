@@ -468,6 +468,28 @@ impl MixerDriver for SoundcraftUiDriver {
         self.metered_at().map(|at| (Some(at), Some(at)))
     }
 
+    fn console_controls_capability(&self) -> openfader_core::console_controls::ConsoleControlsCapability {
+        openfader_core::console_controls::ConsoleControlsCapability {
+            available: true,
+            ..Default::default()
+        }
+    }
+
+    async fn console_controls_node(
+        &self,
+        path: &str,
+    ) -> anyhow::Result<openfader_core::console_controls::ConsoleControlNode> {
+        self.console_node(path)
+    }
+
+    async fn console_control_write(
+        &self,
+        request: &openfader_core::console_controls::ConsoleControlWrite,
+        check: openfader_core::native_library::Check<'_>,
+    ) -> anyhow::Result<openfader_core::console_controls::ConsoleControlResult> {
+        self.console_write(request, check).await
+    }
+
     fn output_meter_targets(&self) -> Vec<String> {
         self.output_targets()
     }
@@ -532,6 +554,9 @@ impl SoundcraftUiDriver {
         }
         for strip in (0..strips::strip_count(live.facts) as u16).map(StripId) {
             stereo::partner(strip, live.facts, &state).hash(&mut hasher);
+        }
+        for bus in 0..usize::from(live.facts.aux) {
+            crate::sends::is_matrix(bus, &state).hash(&mut hasher);
         }
         hasher.finish()
     }

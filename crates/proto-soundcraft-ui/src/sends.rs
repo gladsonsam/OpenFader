@@ -1,6 +1,6 @@
 //! Sends to the aux buses and the effects.
 use crate::models::{ModelFacts, ALL_MODELS, LARGE, SIX_AUXES, SMALL};
-use crate::params::{row, Codec, Row, PAN};
+use crate::params::{row, Codec, Row, State, PAN};
 use crate::stereo::Reach;
 use crate::strips::Family;
 use crate::wire::Value;
@@ -11,6 +11,8 @@ use openfader_core::params::{ParamChoice, ParamPresentation};
 use openfader_core::{strip_key, ParamValue};
 
 const TO_AUX: &[Family] = &[Family::Ch, Family::Line, Family::Player, Family::FxRet];
+/// A bus that is a matrix is fed by the other buses, not by the inputs.
+const TO_MATRIX: &[Family] = &[Family::Sub, Family::Bus];
 const TO_EFFECTS: &[Family] = &[Family::Ch, Family::Line, Family::Player, Family::Sub];
 /// Sends from here on go to the effects.
 const FIRST_EFFECT: u16 = 11;
@@ -117,6 +119,25 @@ macro_rules! pans {
     };
 }
 
+macro_rules! matrices {
+    ($($send:literal $index:literal $models:expr;)*) => {
+        &[$(
+            row(concat!("send", $send, "_level"), concat!("mtx.", $index, ".value"), LEVEL, TO_MATRIX)
+                .models(LARGE),
+            row(
+                concat!("send", $send, "_on"),
+                concat!("mtx.", $index, ".mute"),
+                Codec::InvertedSwitch,
+                TO_MATRIX,
+            )
+            .models(LARGE),
+            row(concat!("send", $send, "_pan"), concat!("mtx.", $index, ".pan"), PAN, TO_MATRIX)
+                .models(LARGE)
+                .reach(Reach::Buses),
+        )*]
+    };
+}
+
 macro_rules! auxes {
     ($make:ident ! ($($first:tt)*)) => {
         $make! { $($first)*
@@ -129,10 +150,29 @@ macro_rules! auxes {
 
 pub static AUX: &[Row] = auxes!(sends!("aux.", TO_AUX, ALL_MODELS, true,));
 pub static AUX_PAN: &[Row] = auxes!(pans!());
+pub static MATRIX: &[Row] = auxes!(matrices!());
 // The small models do not report where a send to an effect is taken.
 pub static EFFECTS: &[Row] = sends! { "fx.", TO_EFFECTS, LARGE, false,
     11 0 ALL_MODELS; 12 1 ALL_MODELS; 13 2 ALL_MODELS; 14 3 ALL_MODELS;
 };
+
+/// Whether the mixer uses this bus, from 0, as a matrix now.
+pub(crate) fn is_matrix(bus: usize, state: &State) -> bool {
+    matches!(state.get(&format!("a.{bus}.matrix")), Some(Value::Number(on)) if *on != 0.0)
+}
+
+/// Whether this strip feeds the bus of this send, as the bus is used now.
+pub(crate) fn feeds(id: &str, family: Family, index: usize, state: &State) -> bool {
+    let send = id.strip_prefix("send").and_then(|id| id.split_once('_'));
+    let Some(send) = send.and_then(|(send, _)| send.parse::<u16>().ok()) else {
+        return true;
+    };
+    if send >= FIRST_EFFECT {
+        return true;
+    }
+    let from_bus = family == Family::Bus && is_matrix(index, state);
+    TO_MATRIX.contains(&family) == is_matrix(usize::from(send) - 1, state) && !from_bus
+}
 
 const TAPS: &[ParamChoice] = &[
     ParamChoice {
@@ -217,36 +257,20 @@ const AUTOMIX_GROUPS: &[ParamChoice] = &[
     },
 ];
 
+const AUX_TAPS: [&str; 10] = [
+    "send1_tap", "send2_tap", "send3_tap", "send4_tap", "send5_tap",
+    "send6_tap", "send7_tap", "send8_tap", "send9_tap", "send10_tap",
+];
+const EFFECT_TAPS: [&str; 4] = ["send11_tap", "send12_tap", "send13_tap", "send14_tap"];
+
 fn presentation_list(taps_util: bool) -> &'static [ParamPresentation] {
     let mut rows = vec![
         ratio("comp_ratio"),
         ratio(crate::eq::DEESSER_RATIO),
     ];
-    for n in 1..=10 {
-        let id = match n {
-            1 => "send1_tap",
-            2 => "send2_tap",
-            3 => "send3_tap",
-            4 => "send4_tap",
-            5 => "send5_tap",
-            6 => "send6_tap",
-            7 => "send7_tap",
-            8 => "send8_tap",
-            9 => "send9_tap",
-            _ => "send10_tap",
-        };
-        let taps = if taps_util { TAPS_UTIL } else { TAPS };
-        rows.push(choices(id, taps));
-    }
-    rows.extend((11..=14).map(|n| {
-        let id = match n {
-            11 => "send11_tap",
-            12 => "send12_tap",
-            13 => "send13_tap",
-            _ => "send14_tap",
-        };
-        choices(id, TAPS)
-    }));
+    let taps = if taps_util { TAPS_UTIL } else { TAPS };
+    rows.extend(AUX_TAPS.map(|id| choices(id, taps)));
+    rows.extend(EFFECT_TAPS.map(|id| choices(id, TAPS)));
     rows.push(choices("hpf_slope", SLOPES));
     rows.push(choices(crate::eq::LPF_SLOPE, SLOPES));
     rows.push(choices("automix_group", AUTOMIX_GROUPS));
@@ -280,11 +304,12 @@ impl SoundcraftUiDriver {
         let facts = self.model_facts();
         if (1..=facts.aux).contains(&send) {
             let guard = self.link.read().unwrap();
-            let link = guard.as_ref();
-            let link = link.and_then(|live| live.get(&format!("a.{}.stereoIndex", send - 1)));
+            let live = guard.as_ref();
+            let link = live.and_then(|live| live.get(&format!("a.{}.stereoIndex", send - 1)));
+            let matrix = live.is_some_and(|live| is_matrix(usize::from(send) - 1, &live.state()));
             return Some(Destination {
                 key: strip_key("bus", send),
-                label: format!("Aux {send}"),
+                label: format!("{} {send}", if matrix { "Matrix" } else { "Aux" }),
                 master_key: None,
                 stereo: matches!(link, Some(Value::Number(side)) if side >= 0.0),
             });

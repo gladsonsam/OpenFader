@@ -1,8 +1,5 @@
 //! Conversion formulas of the Soundcraft Ui. Pure functions.
 
-/// Fader position that is exactly 0 dB.
-pub const ZERO_DB_POSITION: f32 = 0.764_705_9;
-
 /// Linear amplitude for a fader position in 0..1
 pub fn fader_linear(position: f32) -> f32 {
     let v = f64::from(position);

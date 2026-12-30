@@ -175,8 +175,6 @@ pub fn key(strip: StripId, suffix: &str, facts: &ModelFacts) -> Option<String> {
     Some(format!("{}.{suffix}", root_key(strip, facts)?))
 }
 
-pub const MAIN_ROOT: &str = "m";
-
 /// Root of an incoming key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Root {

@@ -67,11 +67,12 @@ pub(crate) fn targets(
     state: &State,
 ) -> Vec<(StripId, &'static Row)> {
     let other_bus = || {
-        let (bus, field) = row.suffix.strip_prefix("aux.")?.split_once('.')?;
+        let (kind, place) = row.suffix.split_once('.').filter(|(kind, _)| matches!(*kind, "aux" | "mtx"))?;
+        let (bus, field) = place.split_once('.')?;
         let bus = strips::strip_of(Family::Bus, bus.parse().ok()?, facts)?;
         let (_, other) = strips::resolve(partner(bus, facts, state)?, facts)?;
         let (family, _) = strips::resolve(strip, facts)?;
-        params::row_at(&format!("aux.{other}.{field}"), family, facts)
+        params::row_at(&format!("{kind}.{other}.{field}"), family, facts)
     };
     let rows = [Some(row), other_bus().filter(|_| row.reach != Reach::Own)];
     let other = partner(strip, facts, state).filter(|_| is_paired(row, facts));

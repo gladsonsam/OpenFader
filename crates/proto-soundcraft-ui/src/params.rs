@@ -440,6 +440,7 @@ static PARTS: &[&[Row]] = &[
     crate::input::ROWS,
     crate::sends::AUX,
     crate::sends::AUX_PAN,
+    crate::sends::MATRIX,
     crate::sends::EFFECTS,
     crate::groups::ROWS,
     crate::eq::ROWS,
@@ -751,8 +752,11 @@ pub fn extra_param_families(id: &str, facts: &ModelFacts) -> &'static [&'static 
 pub fn applicable_strips(id: &str, facts: &ModelFacts, state: Option<&State>) -> Vec<u16> {
     let has = |strip: &u16| {
         let strip = StripId(*strip);
-        let family = strips::resolve(strip, facts).map(|(family, _)| family);
-        let row = family.and_then(|family| row_for(id, family, facts));
+        let fits = |(family, index): &(Family, usize)| {
+            state.is_none_or(|state| crate::sends::feeds(id, *family, *index, state))
+        };
+        let place = strips::resolve(strip, facts).filter(fits);
+        let row = place.and_then(|(family, _)| row_for(id, family, facts));
         row.is_some_and(|row| {
             let reported = state.is_none_or(|state| {
                 let own = !row.reported
