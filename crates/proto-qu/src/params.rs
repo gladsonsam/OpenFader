@@ -473,6 +473,10 @@ pub(crate) fn write_row(
             let key = row
                 .key(ch)
                 .ok_or_else(|| anyhow!("qu: {} has no state key", row.id))?;
+            if let Some(group) = crate::sends::group_of(row, key) {
+                // The same message puts an input in a group that is no mix.
+                anyhow::ensure!(crate::sends::is_mix(&live.state(), group), "qu: group {} is not a mix", group + 1);
+            }
             write_nrpn(live, updates, key, (raw, wire_va, wire_vx), written)
         }
         Wire::Preamp { .. } => crate::input::write_preamp(row, ch, value, live, updates, written),
