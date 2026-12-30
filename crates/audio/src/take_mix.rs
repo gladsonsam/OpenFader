@@ -165,20 +165,21 @@ fn habit(role: Role) -> Habit {
         low: if is_low(role) { 4.0 } else { 0.0 },
     };
     let voice = Habit {
-        low_cut: (90.0, 150.0),
-        limits: limits(7.0, 4.0, 6.0),
+        low_cut: (110.0, 200.0),
+        limits: limits(7.0, 4.0, 4.0),
         reverb: Some(-14.5),
         delay: Some(-22.0),
     };
     match role {
         Role::LeadVocal => voice,
         Role::BackingVocal => Habit {
-            low_cut: (110.0, 170.0),
+            low_cut: (120.0, 200.0),
             reverb: Some(-11.0),
             delay: None,
             ..voice
         },
         Role::Speech => Habit {
+            low_cut: (90.0, 150.0),
             reverb: None,
             delay: None,
             ..voice
