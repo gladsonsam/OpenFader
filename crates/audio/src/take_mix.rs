@@ -1,13 +1,15 @@
 //! Makes a mix of a finished take with nothing but what a mixer has: low cut,
 //! equaliser, gate, compressor, fader, pan, a reverb and a delay. Every value
 //! comes from the sound of the track and its place among the others.
+mod dynamics;
 mod role;
+mod space;
 mod tone;
 
 use crate::{
     mix_player::{Limited, Meter, MixPlayer, Strip, COMP_MS},
     take_check::{
-        db, listen_to, read_place, stopped, tenth, without_ring, Bins, Fft, Listened, SILENT_DB,
+        db, listen_to, read_place, stopped, tenth, Bins, Fft, Listened, SILENT_DB,
     },
     take_eq::{Filter, Section},
 };
@@ -23,7 +25,8 @@ use std::{
         Arc, Mutex,
     },
 };
-use tone::{bands, fit, power, smooth, wanted, Bands, Limits, BANDS, CENTRES, WHOLE};
+use space::{place_in_room, settle_sends};
+use tone::{bands, lean, power, Bands, Limits, BANDS, CENTRES, WHOLE};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -120,8 +123,6 @@ const PEAK_DB: f64 = -3.0;
 /// The lead against all others together while it sings, in dB. Bass and drums do
 /// not count: they cover no words and follow the low end.
 const LEAD_OVER_REST: f64 = 3.0;
-/// The reverb below the mix.
-const REVERB_BELOW: f64 = 9.0;
 /// Ranges in which a mix is taken apart, and those where a voice is strongest.
 const RANGES: [(f64, f64); 5] = [
     (80.0, 200.0),
@@ -964,152 +965,6 @@ impl Studio<'_> {
         Ok(most.filter(|m| m.1 > 0.1).map(|m| m.0))
     }
 
-    /// Low cut and gate, from the recorded sound. Returns that sound.
-    fn clean(&self, tracks: &mut [TrackMix]) -> io::Result<Vec<Vec<Part>>> {
-        for track in tracks.iter_mut().filter(|t| t.skipped.is_none()) {
-            let (from, to) = habit(track.role).low_cut;
-            let heard = &self.take.heard[track.track];
-            let top = heard.moments.iter().map(|m| m.level).fold(-120.0, f64::max);
-            let mut low: Vec<f64> = heard
-                .moments
-                .iter()
-                .filter(|m| m.level > top - 20.0)
-                .filter_map(|m| m.lowest)
-                .collect();
-            low.sort_by(f64::total_cmp);
-            // Under the lowest notes. Without a tone, in the middle.
-            let hz = match low.get(low.len() / 10) {
-                Some(hz) if to > 65.0 => (hz * 0.75).clamp(from, to),
-                _ => (from + to) / 2.0,
-            };
-            track.filters = vec![Filter::LowCut {
-                hz: (hz / 5.0).round() * 5.0,
-            }];
-        }
-        let parts = self.parts(tracks, 5.0)?;
-        for track in tracks.iter_mut().filter(|t| t.skipped.is_none()) {
-            let Some((most, attack_ms, hold_ms, release_ms)) = habit(track.role).gate else {
-                continue;
-            };
-            let levels = joined(&parts[track.track]);
-            let loud = levels.part(0.95, levels.part(0.5, -100.0));
-            let Some((valley, apart)) = levels.split(-100.0) else {
-                continue;
-            };
-            // It never stops, so there is nothing to close it for.
-            if apart < 12.0 {
-                continue;
-            }
-            let (low, high) = if is_vocal(track.role) || track.role == Role::Speech {
-                (loud - 28.0, loud - 17.0)
-            } else {
-                (loud - 24.0, loud - 12.0)
-            };
-            track.gate = Some(Gate {
-                threshold_db: half(valley.clamp(low, high)),
-                range_db: (apart * 0.5).clamp(6.0, most).round(),
-                attack_ms,
-                hold_ms,
-                release_ms,
-            });
-        }
-        Ok(parts)
-    }
-
-    /// Four bands at most, from what is missing or too much.
-    fn equalise(&self, tracks: &mut [TrackMix], raw: &[Vec<Part>], bias: &[Bands]) {
-        for track in tracks.iter_mut().filter(|t| t.skipped.is_none()) {
-            let role = track.role;
-            let moments: Vec<(f64, Bands)> = raw[track.track]
-                .iter()
-                .flat_map(|p| p.moments.iter().copied())
-                .collect();
-            let loud = loud_level(&moments, 0.9);
-            let has = mean_bands(moments.iter(), loud - 12.0).map(db);
-            let quiet = loud_level(&moments, 0.1);
-            let floor = moments.iter().filter(|m| m.0 <= quiet);
-            let floor = mean_bands(floor, -200.0).map(db);
-            let has = smooth(&has);
-            let goal = wanted(role);
-            let most = has.iter().copied().fold(-200.0, f64::max);
-            let top = goal.iter().copied().fold(-200.0, f64::max);
-            let mut weight: Bands = std::array::from_fn(|n| {
-                // What matters is what the ear gets of it, and nothing can be
-                // made louder that is not there.
-                let wanted = ((goal[n] - top + 30.0) / 30.0).clamp(0.0, 1.0);
-                let there = ((has[n] - most + 50.0) / 12.0).clamp(0.0, 1.0);
-                let clear = if track.gate.is_some() && goal[n] > has[n] {
-                    ((has[n] - floor[n]) / 10.0).clamp(0.2, 1.0)
-                } else {
-                    1.0
-                };
-                wanted * there * clear
-            });
-            if let Some(Filter::LowCut { hz }) = track.filters.first() {
-                for (weight, centre) in weight.iter_mut().zip(CENTRES) {
-                    if centre < hz * 1.2 {
-                        *weight = 0.0;
-                    }
-                }
-            }
-            let error: Bands =
-                std::array::from_fn(|n| 0.8 * (goal[n] - has[n]) + bias[track.track][n]);
-            track.filters.truncate(1);
-            let ring = without_ring(&self.take.heard[track.track]);
-            let count = 4 - usize::from(ring.is_some());
-            track.filters.extend(ring);
-            let limits = habit(role).limits;
-            track
-                .filters
-                .extend(fit(&error, &weight, count, &limits, self.rate()));
-        }
-        for (one, other) in pairs(tracks, &self.take.manifest.channel_names) {
-            tracks[other].filters = tracks[one].filters.clone();
-        }
-    }
-
-    /// Compressors, from how much the level of each track moves.
-    fn press(&self, tracks: &mut [TrackMix]) -> io::Result<()> {
-        for track in tracks.iter_mut() {
-            track.comp = None;
-        }
-        let parts = self.parts(tracks, COMP_MS)?;
-        for track in tracks.iter_mut().filter(|t| t.skipped.is_none()) {
-            let Some((most, least_ratio, most_ratio, attack_ms, release_ms)) =
-                habit(track.role).comp
-            else {
-                continue;
-            };
-            let levels = joined(&parts[track.track]);
-            let peak = levels.part(0.99, -100.0);
-            let from = peak - 24.0;
-            let loud = levels.part(0.95, from);
-            let spread = loud - levels.part(0.25, from);
-            let ratio = half((1.0 + spread / 5.0).clamp(least_ratio, most_ratio));
-            // A steady track needs less.
-            let most = most * (spread / 10.0).clamp(0.6, 1.2);
-            let threshold = half(loud - most / (1.0 - 1.0 / ratio)).clamp(-80.0, -3.0);
-            let (mut before, mut after) = (0.0, 0.0);
-            for (level, count) in levels.steps().filter(|s| s.0 >= from) {
-                let cut = (level - threshold).max(0.0) * (1.0 - 1.0 / ratio);
-                before += count * power(level);
-                after += count * power(level - cut);
-            }
-            track.comp = Some(Comp {
-                threshold_db: threshold,
-                ratio,
-                attack_ms,
-                release_ms,
-                makeup_db: half(db(before / f64::max(after, 1e-20))),
-            });
-        }
-        for (one, other) in pairs(tracks, &self.take.manifest.channel_names) {
-            tracks[other].comp = tracks[one].comp;
-            tracks[other].gate = tracks[one].gate;
-        }
-        Ok(())
-    }
-
     /// Plays the plan, all of it.
     fn whole(&self, plan: &MixPlan) -> io::Result<Whole> {
         let mut plan = plan.clone();
@@ -1268,67 +1123,6 @@ fn pairs(tracks: &[TrackMix], names: &[String]) -> Vec<(usize, usize)> {
     out
 }
 
-/// Who stands where. What carries the song and the low end is in the middle.
-fn place_in_room(tracks: &mut [TrackMix], names: &[String]) {
-    let pairs = pairs(tracks, names);
-    for (left, right) in &pairs {
-        tracks[*left].pan = -0.8;
-        tracks[*right].pan = 0.8;
-    }
-    let single = |n: usize| !pairs.iter().any(|(a, b)| *a == n || *b == n);
-    let count = |role: Role| {
-        let same = |t: &&TrackMix| t.role == role && t.skipped.is_none() && single(t.track);
-        tracks.iter().filter(same).count()
-    };
-    let has_guitars = count(Role::AcousticGuitar) + count(Role::ElectricGuitar) > 0;
-    let numbers: BTreeMap<usize, usize> = [
-        Role::BackingVocal,
-        Role::AcousticGuitar,
-        Role::ElectricGuitar,
-        Role::Keys,
-        Role::Other,
-        Role::Cymbals,
-        Role::Drums,
-    ]
-    .into_iter()
-    .flat_map(|role| {
-        let same = tracks
-            .iter()
-            .filter(move |t| t.role == role && t.skipped.is_none());
-        let same: Vec<usize> = same.map(|t| t.track).filter(|t| single(*t)).collect();
-        same.into_iter().enumerate().map(|(n, t)| (t, n))
-    })
-    .collect();
-    let of = count(Role::BackingVocal);
-    let (keys, drums) = (count(Role::Keys), count(Role::Drums));
-    for track in tracks.iter_mut() {
-        let Some(n) = numbers.get(&track.track) else {
-            continue;
-        };
-        let side = if n % 2 == 0 { -1.0 } else { 1.0 };
-        let out = (n / 2) as f64;
-        track.pan = match track.role {
-            Role::BackingVocal if of == 1 => 0.2,
-            Role::BackingVocal => side * (0.3 + 0.15 * out).min(0.6),
-            Role::AcousticGuitar => side * (0.45 + 0.2 * out).min(0.8),
-            Role::ElectricGuitar => -side * (0.5 + 0.2 * out).min(0.8),
-            // One keyboard gives the guitars the sides and stays near the middle.
-            Role::Keys if keys == 1 => {
-                if has_guitars {
-                    -0.15
-                } else {
-                    0.0
-                }
-            }
-            Role::Keys => side * 0.45,
-            Role::Drums if drums > 1 => side * (0.2 + 0.15 * out).min(0.5),
-            Role::Cymbals => side * 0.5,
-            Role::Other => side * 0.35,
-            _ => 0.0,
-        };
-    }
-}
-
 /// Faders: each track at its usual place under the lead, then the lead over
 /// all others together, then the low end as strong as in a finished mix.
 fn balance(tracks: &mut [TrackMix], parts: &[Vec<Part>]) {
@@ -1462,64 +1256,6 @@ fn low_end(
             if is_low(tracks[*n].role) {
                 *gain += more;
             }
-        }
-    }
-}
-
-/// Reverb and delay as loud as they should be, whatever is sent there.
-fn settle_sends(plan: &mut MixPlan, studio: &Studio, whole: &Whole) -> io::Result<()> {
-    let full = lufs(&whole.mix);
-    let mut dry = plan.clone();
-    for track in &mut dry.tracks {
-        track.reverb_db = None;
-    }
-    let dry = lufs(&studio.whole(&dry)?.mix);
-    let wet = db((power(full) - power(dry)).max(power(full) * 1e-3));
-    let more = half((full - REVERB_BELOW - wet).clamp(-6.0, 6.0));
-    for track in &mut plan.tracks {
-        if let Some(send) = &mut track.reverb_db {
-            *send = (*send + more).clamp(-40.0, 0.0);
-        }
-    }
-    Ok(())
-}
-
-/// Where the mix is still away from a finished one, the tracks that make this
-/// part of the sound go there. What covers the words of the lead makes room.
-fn lean(tracks: &[TrackMix], parts: &[Vec<Part>], tone: &Bands, bias: &mut [Bands]) {
-    let total: f64 = tone.iter().sum();
-    let goal = WHOLE.map(power);
-    let goal_sum: f64 = goal.iter().sum();
-    let missing = smooth(&std::array::from_fn(|n| {
-        db(goal[n] / goal_sum) - db(tone[n] / total)
-    }));
-    let own: Vec<Bands> = tracks
-        .iter()
-        .map(|t| {
-            let all = parts[t.track].iter().flat_map(|p| &p.moments);
-            mean_bands(all, -200.0).map(|v| v * power(t.level_db))
-        })
-        .collect();
-    let lead: Bands = std::array::from_fn(|n| {
-        let leads = tracks.iter().zip(&own);
-        let leads = leads.filter(|(t, _)| t.role == Role::LeadVocal);
-        leads.map(|(_, b)| b[n]).sum()
-    });
-    for (track, bands) in tracks.iter().zip(&own) {
-        if track.skipped.is_some() {
-            continue;
-        }
-        for n in 0..BANDS {
-            let all: f64 = own.iter().map(|b| b[n]).sum();
-            let share = (bands[n] / all.max(1e-30)).sqrt();
-            let part = if track.role == Role::LeadVocal { 0.5 } else { 0.8 };
-            let mut more = part * share * missing[n].clamp(-8.0, 8.0);
-            let covers = !is_vocal(track.role) && !matches!(track.role, Role::Speech | Role::Bass);
-            if covers && (1_600.0..3_600.0).contains(&CENTRES[n]) && lead[n] > 0.0 {
-                more -= (db(bands[n] / lead[n]) + 7.0).clamp(0.0, 5.0) * 0.7;
-            }
-            let value = &mut bias[track.track][n];
-            *value = (*value + more).clamp(-7.0, 7.0);
         }
     }
 }

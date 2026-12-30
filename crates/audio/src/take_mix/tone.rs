@@ -1,7 +1,12 @@
 //! Thirds of an octave: what a track of each kind sounds like in a finished
 //! mix, and the few filters that bring a recorded one there.
-use super::role::Role;
-use crate::take_eq::{Filter, Section};
+use super::{
+    db, habit, is_vocal, loud_level, mean_bands, pairs, role::Role, Part, Studio, TrackMix,
+};
+use crate::{
+    take_check::without_ring,
+    take_eq::{Filter, Section},
+};
 
 pub(super) const BANDS: usize = 27;
 pub(super) type Bands = [f64; BANDS];
@@ -357,4 +362,98 @@ pub(super) fn fit(
         }
     }
     filters
+}
+
+impl Studio<'_> {
+    /// Four bands at most, from what is missing or too much.
+    pub(super) fn equalise(&self, tracks: &mut [TrackMix], raw: &[Vec<Part>], bias: &[Bands]) {
+        for track in tracks.iter_mut().filter(|t| t.skipped.is_none()) {
+            let role = track.role;
+            let moments: Vec<(f64, Bands)> = raw[track.track]
+                .iter()
+                .flat_map(|p| p.moments.iter().copied())
+                .collect();
+            let loud = loud_level(&moments, 0.9);
+            let has = mean_bands(moments.iter(), loud - 12.0).map(db);
+            let quiet = loud_level(&moments, 0.1);
+            let floor = moments.iter().filter(|m| m.0 <= quiet);
+            let floor = mean_bands(floor, -200.0).map(db);
+            let has = smooth(&has);
+            let goal = wanted(role);
+            let most = has.iter().copied().fold(-200.0, f64::max);
+            let top = goal.iter().copied().fold(-200.0, f64::max);
+            let mut weight: Bands = std::array::from_fn(|n| {
+                // What matters is what the ear gets of it, and nothing can be
+                // made louder that is not there.
+                let wanted = ((goal[n] - top + 30.0) / 30.0).clamp(0.0, 1.0);
+                let there = ((has[n] - most + 50.0) / 12.0).clamp(0.0, 1.0);
+                let clear = if track.gate.is_some() && goal[n] > has[n] {
+                    ((has[n] - floor[n]) / 10.0).clamp(0.2, 1.0)
+                } else {
+                    1.0
+                };
+                wanted * there * clear
+            });
+            if let Some(Filter::LowCut { hz }) = track.filters.first() {
+                for (weight, centre) in weight.iter_mut().zip(CENTRES) {
+                    if centre < hz * 1.2 {
+                        *weight = 0.0;
+                    }
+                }
+            }
+            let error: Bands =
+                std::array::from_fn(|n| 0.8 * (goal[n] - has[n]) + bias[track.track][n]);
+            track.filters.truncate(1);
+            let ring = without_ring(&self.take.heard[track.track]);
+            let count = 4 - usize::from(ring.is_some());
+            track.filters.extend(ring);
+            let limits = habit(role).limits;
+            track
+                .filters
+                .extend(fit(&error, &weight, count, &limits, self.rate()));
+        }
+        for (one, other) in pairs(tracks, &self.take.manifest.channel_names) {
+            tracks[other].filters = tracks[one].filters.clone();
+        }
+    }
+}
+
+/// Where the mix is still away from a finished one, the tracks that make this
+/// part of the sound go there. What covers the words of the lead makes room.
+pub(super) fn lean(tracks: &[TrackMix], parts: &[Vec<Part>], tone: &Bands, bias: &mut [Bands]) {
+    let total: f64 = tone.iter().sum();
+    let goal = WHOLE.map(power);
+    let goal_sum: f64 = goal.iter().sum();
+    let missing = smooth(&std::array::from_fn(|n| {
+        db(goal[n] / goal_sum) - db(tone[n] / total)
+    }));
+    let own: Vec<Bands> = tracks
+        .iter()
+        .map(|t| {
+            let all = parts[t.track].iter().flat_map(|p| &p.moments);
+            mean_bands(all, -200.0).map(|v| v * power(t.level_db))
+        })
+        .collect();
+    let lead: Bands = std::array::from_fn(|n| {
+        let leads = tracks.iter().zip(&own);
+        let leads = leads.filter(|(t, _)| t.role == Role::LeadVocal);
+        leads.map(|(_, b)| b[n]).sum()
+    });
+    for (track, bands) in tracks.iter().zip(&own) {
+        if track.skipped.is_some() {
+            continue;
+        }
+        for n in 0..BANDS {
+            let all: f64 = own.iter().map(|b| b[n]).sum();
+            let share = (bands[n] / all.max(1e-30)).sqrt();
+            let part = if track.role == Role::LeadVocal { 0.5 } else { 0.8 };
+            let mut more = part * share * missing[n].clamp(-8.0, 8.0);
+            let covers = !is_vocal(track.role) && !matches!(track.role, Role::Speech | Role::Bass);
+            if covers && (1_600.0..3_600.0).contains(&CENTRES[n]) && lead[n] > 0.0 {
+                more -= (db(bands[n] / lead[n]) + 7.0).clamp(0.0, 5.0) * 0.7;
+            }
+            let value = &mut bias[track.track][n];
+            *value = (*value + more).clamp(-7.0, 7.0);
+        }
+    }
 }
