@@ -64,7 +64,23 @@ class _HelpDetail extends StatelessWidget {
                 },
               ),
           ]),
+          if (store.updates case final updates?)
+            ConsoleFormSection('Updates', [
+              _Line(
+                updates.action,
+                value: updates.status,
+                unavailableReason: updates.working ? updates.status : null,
+                onTap: (_) => updates.act(),
+              ),
+              _switch(
+                'Update automatically',
+                store.prefs.autoUpdate,
+                store.prefs.setAutoUpdate,
+              ),
+              site('What is new', releasesPage),
+            ]),
           ConsoleFormSection('About OpenFader', [
+            const _Line('Version', value: appVersion, onTap: null),
             site('Source code', _repo),
             site('Contributors', '$_repo/graphs/contributors'),
             _Line(

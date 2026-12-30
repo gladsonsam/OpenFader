@@ -53,6 +53,9 @@ class BarActions {
 
   /// Whether the settings of several chosen channels can be opened from here.
   final bool sharedSettings;
+
+  /// A downloaded update waits for Restart to update in Settings.
+  final bool updateReady;
   const BarActions({
     required this.onNavigate,
     this.onHome,
@@ -69,6 +72,7 @@ class BarActions {
     this.unavailable = const {},
     this.absent = const {},
     this.sharedSettings = true,
+    this.updateReady = false,
   });
 
   List<BarItem> shown(List<BarItem> items) => absent.isEmpty
@@ -275,12 +279,14 @@ class BarKey extends StatelessWidget {
     final marked = badge && item == BarItem.tools;
     final activity = marked ? actions.activity : null;
     final access = marked ? actions.access : null;
+    final updateMark = item == BarItem.settings && actions.updateReady;
     // Where it can be cleared, the toolbar has a key for it.
     final hiddenSolo =
         marked && controller.hasSolo && actions.absent.contains(BarItem.solo);
     final label = [
       name,
       if (hiddenSolo) 'a channel is soloed',
+      if (updateMark) 'update ready',
       ?activity?.label,
       ?access?.label,
     ].join(', ');
@@ -324,6 +330,13 @@ class BarKey extends StatelessWidget {
             backgroundColor: access.color,
             smallSize: AppDesign.spaceSm,
             alignment: AlignmentDirectional.topStart,
+            child: icon,
+          );
+        }
+        if (updateMark) {
+          icon = Badge(
+            backgroundColor: p.accent,
+            smallSize: AppDesign.spaceSm,
             child: icon,
           );
         }

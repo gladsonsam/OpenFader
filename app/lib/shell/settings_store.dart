@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import '../core/access_limits.dart';
+import '../core/app_updates.dart';
 import '../core/app_version.dart';
 import '../core/destination_controls.dart';
 import '../core/error_log.dart';
@@ -22,7 +23,8 @@ import '../screens/settings.dart';
 import 'store_adapter.dart';
 
 class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
-  ShellSettingsStore(super.app) {
+  ShellSettingsStore(super.app, this.updates) {
+    updates?.addListener(forwardChange);
     _lastTalkbackMode = prefs.talkbackMode;
     prefs.addListener(_onSettingsPrefs);
     recents.addListener(forwardChange);
@@ -30,6 +32,9 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
     recents.load();
     mixes.refresh();
   }
+
+  @override
+  final AppUpdates? updates;
 
   /// Set by the shell, which has the mixer page.
   @override
@@ -40,6 +45,7 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
     for (final gesture in _talkback.values) {
       gesture.dispose();
     }
+    updates?.dispose();
     prefs.removeListener(_onSettingsPrefs);
     recents.removeListener(forwardChange);
     mixes.removeListener(forwardChange);

@@ -12,11 +12,16 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import androidx.core.content.FileProvider
+import java.io.File
 import java.net.Inet4Address
 import java.net.InetAddress
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+
+/// Lets the installer of Android read a downloaded update.
+class UpdateFiles : FileProvider()
 
 class MainActivity : FlutterActivity() {
     private var netCallback: ConnectivityManager.NetworkCallback? = null
@@ -73,6 +78,19 @@ class MainActivity : FlutterActivity() {
         ).setMethodCallHandler { call, result ->
             when (call.method) {
                 "toBackground" -> result.success(moveTaskToBack(true))
+                "install" -> {
+                    // Android itself asks whether this app may install others.
+                    val file = File(call.arguments as String)
+                    startActivity(
+                        Intent(Intent.ACTION_VIEW)
+                            .setDataAndType(
+                                FileProvider.getUriForFile(this, "$packageName.updates", file),
+                                "application/vnd.android.package-archive"
+                            )
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    )
+                    result.success(null)
+                }
                 else -> result.notImplemented()
             }
         }

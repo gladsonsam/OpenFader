@@ -23,5 +23,5 @@ class DesktopIntegration {
   Future<void> setStartAtSignIn(bool value) async {}
   Future<void> finishLaunch({required bool startInTray}) async {}
   Future<void> show() async {}
-  Future<void> requestQuit() async {}
+  Future<void> requestQuit({String? reopen}) async {}
 }

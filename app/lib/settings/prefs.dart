@@ -876,6 +876,9 @@ class PrefsService extends ChangeNotifier {
   // --- mixes ------------------------------------------------------------------
   bool get autoBackup => _read<bool>('openfader.autoBackup') ?? true;
 
+  bool get autoUpdate => _read<bool>('openfader.autoUpdate') ?? true;
+  Future<void> setAutoUpdate(bool v) => _set('openfader.autoUpdate', v);
+
   Future<SharedPreferences> _store() async {
     final p = _prefs ?? await SharedPreferences.getInstance();
     _prefs ??= p;
@@ -1112,6 +1115,7 @@ class PrefsService extends ChangeNotifier {
       'openfader.nameHold',
       ...p.getKeys().where((key) => key.startsWith(_exclusiveSoloPrefix)),
       'openfader.autoBackup',
+      'openfader.autoUpdate',
       'desktop.closeToTray',
     ]) {
       if (p.containsKey(key)) await _remove(p, key);

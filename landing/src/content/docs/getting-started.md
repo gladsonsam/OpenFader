@@ -21,6 +21,8 @@ There is no app for iPhone, iPad or Mac yet. They can use the browser page of a 
 
 To start the AppImage, make it executable in the file properties, or run `chmod +x OpenFader-*.AppImage`. Then open it.
 
+OpenFader looks for a new version once a day. When one is ready, press **Restart to update** in **Settings**, **Help**. Nothing is installed before you press it. On Android it asks before it downloads.
+
 Before you install on Windows:
 
 - Stop a recording that runs. Setup closes OpenFader by itself.

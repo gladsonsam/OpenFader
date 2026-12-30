@@ -355,7 +355,8 @@ class DesktopIntegration {
     }
   }
 
-  Future<void> requestQuit() async {
+  /// Quits, and then starts the program [reopen], which only Linux needs.
+  Future<void> requestQuit({String? reopen}) async {
     if (_quitting) return;
     _quitting = true;
     var shutdownPrepared = false;
@@ -394,6 +395,19 @@ class DesktopIntegration {
       if (Platform.isMacOS || Platform.isWindows) {
         await _native.invokeMethod<void>('terminate');
       } else if (Platform.isLinux) {
+        if (reopen != null) {
+          await Process.start(
+            '/bin/sh',
+            [
+              '-c',
+              r'while kill -0 "$0" 2>/dev/null; do sleep 0.2; done; exec "$1"',
+              '$pid',
+              reopen,
+            ],
+            workingDirectory: '/',
+            mode: ProcessStartMode.detached,
+          );
+        }
         // The embedded engine has already disconnected. Exit the process
         // without closing GTK's implicit Flutter view from a method callback
         // (Flutter 3.47 rejects removing that view during window teardown).

@@ -20,6 +20,7 @@ import '../boot/browser_place.dart';
 import '../boot/browser_session.dart';
 import '../boot/desktop_host.dart';
 import '../boot/remote_host.dart';
+import '../desktop/app_updates.dart';
 import '../desktop/desktop_integration.dart';
 import '../desktop/page_windows.dart';
 import '../ui/console.dart';
@@ -431,7 +432,14 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         _ => null,
       },
     );
-    _settings = ShellSettingsStore(widget.store);
+    _settings = ShellSettingsStore(
+      widget.store,
+      createAppUpdates(
+        desktop: widget.desktop,
+        automatic: () => PrefsService.instance.autoUpdate,
+        busy: _updateBusy,
+      )?..addListener(_onUpdates),
+    );
     _monitor = ShellMonitorStore(widget.store, _settings);
     _fx = ShellFxStore(widget.store);
     _mixer = MixerController(
@@ -529,6 +537,21 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         unawaited(_reconnectLast(prefs.lastMixerAddr));
       }
     }
+  }
+
+  /// Why no new version can be downloaded or installed now.
+  String? _updateBusy() => switch (_recorder.state) {
+    {'transport': 'recording'} => 'Stop recording first.',
+    {'transport': 'playing' || 'paused'} ||
+    {'listening': true} => 'Close playback first.',
+    _ => null,
+  };
+
+  bool _updateReady = false;
+
+  void _onUpdates() {
+    final ready = _settings.updates?.ready == true;
+    if (mounted && ready != _updateReady) setState(() => _updateReady = ready);
   }
 
   void _updateDesktopStatus() {
@@ -3955,6 +3978,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       activity: _activity(context),
       access: _access(context),
       talkback: _talkback,
+      updateReady: _updateReady,
       absent: _absentKeys(),
       unavailable: {
         if (_needsMixer(AppTab.mixer))

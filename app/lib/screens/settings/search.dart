@@ -115,6 +115,10 @@ const _settingsRows = <(SettingsSection, List<(String, String)>)>[
       ('Report a bug', 'support problem issue'),
       ('Request a feature', 'support idea'),
       ('Export diagnostics', 'log support'),
+      ('Check now', 'app update upgrade release'),
+      ('Update automatically', 'app upgrade download'),
+      ('What is new', 'update release notes changelog'),
+      ('Version', 'app release number'),
       ('Source code', 'project'),
       ('Contributors', 'project'),
       ('Licences & credits', 'license project'),
@@ -149,6 +153,7 @@ List<_Found> _findSettings(
 ) {
   final words = query.toLowerCase().split(' ').where((w) => w.isNotEmpty);
   if (words.isEmpty) return const [];
+  const ofUpdates = {'Check now', 'Update automatically', 'What is new'};
   const onDesktop = {'Close to tray', 'Start in tray at sign-in'};
   // Without files of its own a browser has none of these.
   const withFiles = {
@@ -197,6 +202,7 @@ List<_Found> _findSettings(
         own(section, section.label),
       for (final (row, words) in rows)
         if ((desktop || !onDesktop.contains(row)) &&
+            (store.updates != null || !ofUpdates.contains(row)) &&
             (files || !withFiles.contains(row)) &&
             (layout || !ofLayout.contains(row)) &&
             (row != 'Share' || store.layouts.canShare) &&

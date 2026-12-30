@@ -36,7 +36,8 @@ Name: "{userstartup}\OpenFader"; Filename: "{app}\openfader.exe"; Parameters: "-
 Type: files; Name: "{userstartup}\OpenFader.lnk"
 
 [Run]
-Filename: "{app}\openfader.exe"; Description: "Open OpenFader"; Flags: nowait postinstall skipifsilent; Check: WasRunning
+; Starts again after a silent update too, when it was running.
+Filename: "{app}\openfader.exe"; Description: "Open OpenFader"; Flags: nowait postinstall; Check: WasRunning
 
 [Code]
 var

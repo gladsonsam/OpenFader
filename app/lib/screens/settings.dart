@@ -6,6 +6,8 @@ library;
 
 import 'dart:async';
 
+import '../core/app_updates.dart';
+import '../core/app_version.dart';
 import '../core/layout_file_store.dart';
 import '../core/plain_error.dart';
 import '../widgets/inline_feedback.dart';
@@ -205,6 +207,9 @@ abstract class SettingsStore extends ChangeNotifier {
   Future<void> deleteMixes();
   Future<void> fullReset();
   Future<void> exportDiagnostics();
+
+  /// Null where the app cannot get new versions by itself.
+  AppUpdates? get updates;
 }
 
 /// Puts lines on a page, with what is rarely needed in its menu.
