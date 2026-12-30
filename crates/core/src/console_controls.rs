@@ -77,6 +77,8 @@ pub enum RecorderRole {
     Record,
     Marker,
     Problem,
+    /// A folder in a list of files.
+    Folder,
 }
 
 impl Default for ConsoleControl {

@@ -10,8 +10,8 @@ use anyhow::ensure;
 use futures::future::join_all;
 use openfader_core::{
     console_controls::{
-        ConsoleControlChoice, ConsoleControlLayout, ConsoleControlNode, ConsoleControlResult,
-        ConsoleControlStatus as Status, ConsoleControlWrite,
+        ConsoleControl, ConsoleControlChoice, ConsoleControlLayout, ConsoleControlNode,
+        ConsoleControlResult, ConsoleControlStatus as Status, ConsoleControlWrite, RecorderRole,
     },
     native_library::Check,
 };
@@ -65,13 +65,14 @@ pub(super) async fn node(driver: &X32Driver, session: &Arc<OscSession>, generati
     driver.ensure_current(session)?;
     let items = (1..).zip(names).filter_map(|(index, name)| {
         let name = text_field(name).ok()?;
-        let (label, verb) = match folder_label(&name) {
-            Some(label) => (label, "Open"),
-            None if is_wav(&name) => (name.clone(), "Play"),
+        let (label, verb, role) = match folder_label(&name) {
+            Some(label) => (label, "Open", Some(RecorderRole::Folder)),
+            None if is_wav(&name) => (name.clone(), "Play", None),
             None => return None,
         };
         let choice = ConsoleControlChoice { label: verb.into(), value: json!(index) };
-        Some(action(&format!("/usb/{index:03}"), &label, vec![choice], revision(generation, epoch, &open, index, &name), None))
+        let item = action(&format!("/usb/{index:03}"), &label, vec![choice], revision(generation, epoch, &open, index, &name), None);
+        Some(ConsoleControl { role, ..item })
     }).collect();
     Ok(ConsoleControlNode { path: "/usb".into(), label: "USB files".into(), items, unavailable_reason: None, layout: ConsoleControlLayout::List })
 }

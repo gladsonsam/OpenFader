@@ -29,7 +29,7 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
 
   String _value(ConsoleControlItem item) {
     final value = _shown(item);
-    if (!item.valueKnown || value == null) return '–';
+    if (!item.valueKnown || value == null || value == '') return '–';
     if (item.kind == ConsoleControlKind.bitset && value is int) {
       final labels = item.choices
           .where(
@@ -299,6 +299,8 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
                 ? Icons.chevron_right
                 : item.choices.length > 1
                 ? Icons.arrow_drop_down
+                : item.role == 'folder'
+                ? Icons.folder_open_outlined
                 : Icons.play_arrow,
             size: AppDesign.iconSize,
           ),
@@ -495,7 +497,11 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
                               refresh,
                             ),
                             ConsoleControlLayout.list => [
-                              _listGroup('Entries', items, end: refresh),
+                              _listGroup(
+                                store.breadcrumbs.last.label,
+                                items,
+                                end: refresh,
+                              ),
                             ],
                             ConsoleControlLayout.standard => [
                               for (final (index, (title, shown))

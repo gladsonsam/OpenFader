@@ -106,7 +106,11 @@ class ShellConsoleControlsStore extends ShellStoreAdapter
       _readId = null;
       final node = response['node'];
       if (node is Map && node['path'] == _path && node['items'] is List) {
-        if (node['label'] case final String label) _labels[_path] = label;
+        // A page that could not be read does not say its own name.
+        if (node['label'] case final String label
+            when response['error'] == null) {
+          _labels[_path] = label;
+        }
         _reason = switch (response['error'] ?? node['unavailable_reason']) {
           final String reason => plainMessage(reason),
           _ => null,
