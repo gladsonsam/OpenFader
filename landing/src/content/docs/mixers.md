@@ -17,6 +17,7 @@ description: Which mixers work and what each one supports.
 | Allen & Heath SQ-5, SQ-6, SQ-7 | Testing needed. Not yet tried on a real desk. |
 | Allen & Heath Qu-5, Qu-6, Qu-7 | Testing needed. Levels, mutes, pan, sends and scene recall only. |
 | Allen & Heath CQ-12T, CQ-18T, CQ-20B | Testing needed. Levels, mutes, pan, sends and scene recall only. |
+| Allen & Heath dLive | Testing needed. Levels, mutes, sends, EQ, high-pass filter and scene recall. |
 | PreSonus StudioLive Series III | Testing needed. Not yet tried on a real desk. |
 | Yamaha TF1, TF3, TF5, TF-RACK, DM3 | Testing needed. Not yet tried on a real desk. |
 | Yamaha CL1, CL3, CL5, QL1, QL5, DM7, DM7 Compact | Testing needed. Not yet tried on a real desk. |
@@ -70,6 +71,7 @@ Your device and the mixer need to be on the same network and subnet. If your net
 | Soundcraft Ui | TCP 80 |
 | Allen & Heath Qu | TCP 51325. Qu-SB also TCP and UDP 51326 |
 | Allen & Heath SQ, CQ, Qu-5/6/7 | TCP 51325, UDP 51320 to find an SQ or Qu. SQ-5 and SQ-6 also TCP and UDP 51326 |
+| Allen & Heath dLive | TCP 51325 on the MixRack, TCP 51328 on the surface |
 | PreSonus StudioLive | TCP 53000, UDP 47809 to find it, and a UDP port the app picks for meters |
 | Yamaha | TCP 49280. DM7 also TCP 50368, CL and QL also TCP 50000 |
 
@@ -81,7 +83,7 @@ Your device and the mixer need to be on the same network and subnet. If your net
 
 **WING.** Preamp controls only appear when the channel's source is a local or AES50 input. OpenFader has no stereo link switch for a WING.
 
-**Input source.** On a Soundcraft Ui and an Allen & Heath Qu, the source of an input is shown. Switch it on the mixer.
+**Input source.** On a Soundcraft Ui, the source of an input is shown. Switch it on the mixer. On an Allen & Heath Qu, it can be switched in the app.
 
 **Soundcraft Ui.** Outputs have high-pass and low-pass filters and feedback suppression. A Ui24R also has automix.
 
@@ -90,6 +92,8 @@ Your device and the mixer need to be on the same network and subnet. If your net
 **Allen & Heath SQ.** The mixer offers no meters and no solo over the network. Of the EQ, gate and compressor, only part can be controlled.
 
 **Allen & Heath CQ.** The mixer accepts one MIDI connection over the network at a time. It does not tell whether a DCA or mute group is muted. To pan sends, turn **Follow Main LR Pan** off on the mixer.
+
+**Allen & Heath dLive.** Add the MixRack by its address. The app uses the connection without encryption. The app finds the groups, auxes and matrices when it connects, so connect again after you change them on the mixer. The mixer offers no meters, pan, solo, gate or compressor over the network.
 
 **PreSonus StudioLive.** Effect settings are not there yet. The effect returns are strips.
 
