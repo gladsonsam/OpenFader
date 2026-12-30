@@ -264,6 +264,9 @@ abstract class ChannelStore extends ChangeNotifier
 
   void setEqBandType(int band, int value);
   void setEqOn(bool on);
+
+  /// An EQ may have no switch, and is always on then.
+  bool get hasEq;
   void setEqBandOn(int band, bool on);
 
   void setDynParam(DynKind kind, String prop, double value);
@@ -899,7 +902,7 @@ List<ChannelTab> _availableTabs(ChannelStore store) => [
       ChannelTab.input => true,
       ChannelTab.gate => store.paramApplies('gate_on'),
       ChannelTab.comp => store.paramApplies('comp_on'),
-      ChannelTab.eq => store.paramApplies('eq_on'),
+      ChannelTab.eq => store.hasEq,
     })
       tab,
 ];

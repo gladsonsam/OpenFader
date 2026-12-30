@@ -1009,9 +1009,11 @@ class EngineState {
 
   /// False for an output that the mixer reports no level for.
   bool hasOutputMeter(String target) =>
-      _outputMeterTargetSet.isEmpty ||
       _outputMeterTargetSet.contains(target) ||
-      strips.any((strip) => strip.key == target && hasMeter(strip.ch));
+      switch (strips.where((strip) => strip.key == target).firstOrNull) {
+        final strip? => hasMeter(strip.ch),
+        null => _outputMeterTargetSet.isEmpty,
+      };
 
   /// False for a strip that the mixer reports no level for.
   bool hasMeter(int ch) {

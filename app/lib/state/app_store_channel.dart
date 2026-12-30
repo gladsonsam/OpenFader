@@ -823,7 +823,7 @@ mixin _AppStoreChannel on _AppStoreContext {
 
   bool stripHasProcessor(int channel, ChannelTab tab) {
     final leaf = switch (tab) {
-      ChannelTab.eq => 'eq_on',
+      ChannelTab.eq => _eqLeaf(channel),
       ChannelTab.gate => 'gate_on',
       ChannelTab.comp => 'comp_on',
       ChannelTab.input => null,
@@ -877,7 +877,7 @@ mixin _AppStoreChannel on _AppStoreContext {
 
     bool applies(String leaf) =>
         _stripParamApplies(channel, _providerLeaf(engine, leaf));
-    final on = value('eq_on');
+    final on = applies('eq_on') ? value('eq_on') : applies('eq1_gain');
     if (on is! bool) return null;
     if (!on) return const ChannelEqVm(on: false);
     final count = mixerProviderPolicy(engine.driver).eqBandCount(
@@ -1032,11 +1032,14 @@ mixin _AppStoreChannel on _AppStoreContext {
       _leafApplies('eq6_gain'));
 
   @override
+  bool get hasEq => paramApplies(_eqLeaf(_channel));
+
+  @override
   ValueListenable<int> get eqChanges => eqChangesOf(_channel);
 
   @override
   ChannelEqVm get eq => ChannelEqVm(
-        on: paramBool('eq_on') ?? false,
+        on: _leafApplies('eq_on') ? paramBool('eq_on') ?? false : hasEq,
         hpfF: paramNum('hpf_freq') ?? 80,
         hpfRange: _editableRange('hpf_freq'),
         hpfOn: paramApplies('hpf_on') || !paramApplies('hpf_freq')

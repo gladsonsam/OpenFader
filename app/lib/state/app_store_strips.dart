@@ -766,7 +766,7 @@ mixin _AppStoreStrips on _AppStoreContext {
     };
   }
 
-  bool hasStripEq(int ch) => _stripParamApplies(ch, 'eq_on');
+  bool hasStripEq(int ch) => _stripParamApplies(ch, _eqLeaf(ch));
 
   bool _canEditMixerPan(int ch) {
     if (mixerPanScale(ch) == null) return false;

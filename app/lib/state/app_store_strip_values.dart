@@ -151,6 +151,10 @@ extension _StripValues on _AppStoreContext {
     return _stripParams[(ch, field)] ??= _readStripParam(ch, field);
   }
 
+  /// The setting that every EQ of this strip has. Some have no switch.
+  String _eqLeaf(int ch) =>
+      _stripParamApplies(ch, 'eq_on') ? 'eq_on' : 'eq1_gain';
+
   bool _readStripParam(int ch, String field) {
     final metadata = engine.parameterMetadata[field];
     final rows = metadata?['presentations'];

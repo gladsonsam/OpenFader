@@ -65,9 +65,9 @@ mixin _AppStoreFeedbackEq on _AppStoreContext {
     for (final ch in members) {
       final holder = engine.locks[ch];
       if ((holder != null && holder != engine.clientId) ||
-          !_accessParamAllowed(ch, 'eq_on') ||
+          !_accessParamAllowed(ch, _eqLeaf(ch)) ||
           (band != null && !_accessParamAllowed(ch, 'eq${band}_gain')) ||
-          _presetEditingBlocked(ch, 'eq_on')) {
+          _presetEditingBlocked(ch, _eqLeaf(ch))) {
         return false;
       }
     }

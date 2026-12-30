@@ -255,6 +255,7 @@ extension StripParts on AppStore {
   /// and patches are apart.
   static const _channelPageLeaves = [
     'eq_on',
+    'eq1_gain',
     'comp_on',
     'gate_on',
     'gain',

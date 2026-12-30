@@ -1962,7 +1962,6 @@ impl WingDriver {
     }
 }
 
-
 impl WingDriver {
     pub(crate) async fn player_songs_node(
         &self,
