@@ -1,92 +1,45 @@
 //! Conversion scales of the Qu. Pure functions.
 
+use openfader_core::curve;
+
 /// Fader position that is exactly 0 dB.
 pub const ZERO_DB_POSITION: f32 = 98.0 / 127.0;
 
-/// Fader and send level points in raw value and dB. Raw 0 is off.
+/// Fader and send level points in position and dB. Position 0 is off.
 const FADER_POINTS: [(f32, f32); 13] = [
-    (1.0, -60.0),
-    (12.0, -45.0),
-    (16.0, -40.0),
-    (23.0, -35.0),
-    (31.0, -30.0),
-    (39.0, -25.0),
-    (47.0, -20.0),
-    (54.0, -15.0),
-    (63.0, -10.0),
-    (79.0, -5.0),
-    (98.0, 0.0),
-    (114.0, 5.0),
-    (127.0, 10.0),
+    (1.0 / 127.0, -60.0),
+    (12.0 / 127.0, -45.0),
+    (16.0 / 127.0, -40.0),
+    (23.0 / 127.0, -35.0),
+    (31.0 / 127.0, -30.0),
+    (39.0 / 127.0, -25.0),
+    (47.0 / 127.0, -20.0),
+    (54.0 / 127.0, -15.0),
+    (63.0 / 127.0, -10.0),
+    (79.0 / 127.0, -5.0),
+    (98.0 / 127.0, 0.0),
+    (114.0 / 127.0, 5.0),
+    (1.0, 10.0),
 ];
 
-/// Fader or send position in 0..1 to dB. Position 0 is silent (`-inf`).
+/// Fader or send position in 0..1 to dB. Position 0 is off.
 pub fn fader_db(position: f32) -> f32 {
-    if !position.is_finite() || position <= 0.0 {
-        return f32::NEG_INFINITY;
-    }
-    let va = position.clamp(0.0, 1.0) * 127.0;
-    if va <= 1.0 {
-        return -60.0;
-    }
-    for pair in FADER_POINTS.windows(2) {
-        let (a, b) = (pair[0], pair[1]);
-        if va <= b.0 {
-            return a.1 + (b.1 - a.1) * (va - a.0) / (b.0 - a.0);
-        }
-    }
-    10.0
+    curve::fader_db(&FADER_POINTS, position)
 }
 
-/// dB to fader or send position in 0..1. `-inf` is 0, `>= 10 dB` is 1.
+/// dB to fader or send position in 0..1. A level below the scale is off.
 pub fn db_to_position(db: f32) -> anyhow::Result<f32> {
-    if db.is_nan() {
-        anyhow::bail!("qu: fader dB is not a number");
-    }
-    if !db.is_finite() {
-        return Ok(if db.is_sign_negative() { 0.0 } else { 1.0 });
-    }
-    if db < FADER_POINTS[0].1 {
-        return Ok(0.0);
-    }
-    if db >= 10.0 {
-        return Ok(1.0);
-    }
-    for pair in FADER_POINTS.windows(2) {
-        let (a, b) = (pair[0], pair[1]);
-        if db <= b.1 {
-            let va = a.0 + (b.0 - a.0) * (db - a.1) / (b.1 - a.1);
-            return Ok((va / 127.0).clamp(0.0, 1.0));
-        }
-    }
-    Ok(1.0)
-}
-
-/// Value between two known points, `x` and `y` both in rising order.
-fn between(points: &[(f32, f32)], x: f32) -> f32 {
-    for pair in points.windows(2) {
-        let (a, b) = (pair[0], pair[1]);
-        if x <= b.0 {
-            return a.1 + (b.1 - a.1) * (x - a.0) / (b.0 - a.0);
-        }
-    }
-    points.last().map_or(0.0, |point| point.1)
+    curve::fader_position(&FADER_POINTS, db)
 }
 
 /// Value of a raw number on a scale of straight lines between points.
 pub fn from_points(points: &[(f32, f32)], raw: u8) -> f32 {
-    between(points, f32::from(raw))
+    curve::value_at(points, raw.into())
 }
 
-/// Nearest raw number on a scale of straight lines between rising points.
+/// Nearest raw number on a scale of straight lines between points.
 pub fn to_points(points: &[(f32, f32)], value: f32) -> u8 {
-    for pair in points.windows(2) {
-        let (a, b) = (pair[0], pair[1]);
-        if value <= b.1 {
-            return (a.0 + (b.0 - a.0) * (value - a.1) / (b.1 - a.1)).round() as u8;
-        }
-    }
-    points.last().map_or(0, |point| point.0 as u8)
+    curve::place_of(points, value).round() as u8
 }
 
 /// Value of a raw number on a scale of equal ratios per step.

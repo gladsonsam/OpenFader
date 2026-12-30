@@ -475,17 +475,7 @@ fn meter_db(byte: u8, scale: MeterScale) -> f32 {
             if byte == 255 {
                 return 34.0;
             }
-            if byte <= WIDE_POINTS[0].0 {
-                return WIDE_POINTS[0].1;
-            }
-            for pair in WIDE_POINTS.windows(2) {
-                let (a, b) = (pair[0], pair[1]);
-                if byte <= b.0 {
-                    let span = f32::from(b.0 - a.0);
-                    return a.1 + (b.1 - a.1) * f32::from(byte - a.0) / span;
-                }
-            }
-            WIDE_POINTS[WIDE_POINTS.len() - 1].1
+            openfader_core::curve::value_at(&WIDE_POINTS, byte.into())
         }
     }
 }

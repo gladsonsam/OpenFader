@@ -32,6 +32,7 @@ pub fn unsupported_model(family: &str, model: &str) -> String {
 pub mod access;
 pub mod analyzer;
 pub mod console_controls;
+pub mod curve;
 pub mod destinations;
 pub mod effect_inserts;
 pub mod fx;
@@ -618,12 +619,12 @@ impl FaderLaw {
         self.lowest_db
     }
 
-    /// Fader position 0..=1 to dB; `None` means off (silence).
+    /// Fader position 0..=1 to dB; `None` means off (silence), as does `-inf`.
     pub fn position_to_db(&self, position: f32) -> anyhow::Result<Option<f32>> {
         if !position.is_finite() || !(0.0..=1.0).contains(&position) {
             anyhow::bail!("fader position {position} out of range 0..1");
         }
-        (self.position_to_db)(position)
+        Ok((self.position_to_db)(position)?.filter(|db| db.is_finite()))
     }
 
     /// dB to fader position 0..=1. Levels at or below the lowest off point
@@ -729,8 +730,11 @@ pub trait MixerDriver: Send + Sync {
     }
     /// Position of a send level on the fader scale, which places the main mix
     /// limit of a role. Without a known law, limited fader writes are refused.
-    fn send_level_position(&self, _db: f32) -> anyhow::Result<f32> {
-        anyhow::bail!("send level conversion unavailable")
+    fn send_level_position(&self, db: f32) -> anyhow::Result<f32> {
+        match self.fader_law() {
+            Some(law) => law.db_to_position(db),
+            None => anyhow::bail!("send level conversion unavailable"),
+        }
     }
     async fn set_fader(&self, strip: StripId, value: f32) -> anyhow::Result<()> {
         let value = validate_fader(value)?;

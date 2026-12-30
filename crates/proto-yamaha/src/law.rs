@@ -1,5 +1,7 @@
 //! Conversion scales of the Yamaha text protocol. Pure functions.
 
+use openfader_core::curve;
+
 /// Wire level that stands for off (minus infinity).
 pub const SILENT_RAW: i64 = -32768;
 /// Quietest level the mixer reports, in dB.
@@ -24,46 +26,14 @@ const FADER_POINTS: [(f32, f32); 12] = [
     (1.0, 10.0),
 ];
 
-/// Fader position in 0..1 to dB. Position 0 is silent.
+/// Fader position in 0..1 to dB. Position 0 is off.
 pub fn fader_db(position: f32) -> f32 {
-    if !position.is_finite() || position <= 0.0 {
-        return f32::NEG_INFINITY;
-    }
-    let position = position.clamp(0.0, 1.0);
-    if position < FADER_POINTS[0].0 {
-        return MIN_LEVEL_DB;
-    }
-    for pair in FADER_POINTS.windows(2) {
-        let (a, b) = (pair[0], pair[1]);
-        if position <= b.0 {
-            return a.1 + (b.1 - a.1) * (position - a.0) / (b.0 - a.0);
-        }
-    }
-    MAX_LEVEL_DB
+    curve::fader_db(&FADER_POINTS, position)
 }
 
 /// dB to fader position in 0..1. A level below the quietest point is off.
 pub fn db_to_position(db: f32) -> anyhow::Result<f32> {
-    if db.is_nan() {
-        anyhow::bail!("yamaha: fader dB is not a number");
-    }
-    if !db.is_finite() {
-        return Ok(if db.is_sign_negative() { 0.0 } else { 1.0 });
-    }
-    if db < MIN_LEVEL_DB {
-        return Ok(0.0);
-    }
-    if db >= MAX_LEVEL_DB {
-        return Ok(1.0);
-    }
-    for pair in FADER_POINTS.windows(2) {
-        let (a, b) = (pair[0], pair[1]);
-        if db <= b.1 {
-            let position = a.0 + (b.0 - a.0) * (db - a.1) / (b.1 - a.1);
-            return Ok(position.clamp(0.0, 1.0));
-        }
-    }
-    Ok(1.0)
+    curve::fader_position(&FADER_POINTS, db)
 }
 
 /// Fader position to the mixer's whole number in dB times 100.

@@ -24,10 +24,7 @@ impl MixerDriver for SoundcraftUiDriver {
     fn fader_law(&self) -> Option<openfader_core::FaderLaw> {
         Some(openfader_core::FaderLaw::new(
             -120.0,
-            |position| {
-                let db = law::fader_db(position);
-                Ok(db.is_finite().then_some(db))
-            },
+            |position| Ok(Some(law::fader_db(position))),
             |db| {
                 if db <= -120.0 || (!db.is_finite() && db.is_sign_negative()) {
                     return Ok(0.0);

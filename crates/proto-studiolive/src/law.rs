@@ -1,5 +1,7 @@
 //! Conversion formulas of the StudioLive Series III. Pure functions.
 
+use openfader_core::curve;
+
 pub const FLOOR_DB: f32 = -84.0;
 pub const TOP_DB: f32 = 10.0;
 pub const SEND_FLOOR_DB: f32 = -90.0;
@@ -255,59 +257,6 @@ const GATE_ATTACK_ANCHORS: [(f32, f32); 7] = [
     (1.0, 500.0),
 ];
 
-fn anchor_value(anchors: &[(f32, f32)], position: f32) -> f32 {
-    let p = position.clamp(0.0, 1.0);
-    if p <= anchors[0].0 {
-        return anchors[0].1;
-    }
-    let last = anchors[anchors.len() - 1];
-    if p >= last.0 {
-        return last.1;
-    }
-    for pair in anchors.windows(2) {
-        let (left, right) = (pair[0], pair[1]);
-        if p <= right.0 {
-            let span = right.0 - left.0;
-            let t = if span <= 0.0 {
-                0.0
-            } else {
-                (p - left.0) / span
-            };
-            return left.1 + t * (right.1 - left.1);
-        }
-    }
-    last.1
-}
-
-fn anchor_position(anchors: &[(f32, f32)], value: f32) -> f32 {
-    let first = anchors[0];
-    if value <= first.1.min(anchors[anchors.len() - 1].1) {
-        return first.0;
-    }
-    let last = anchors[anchors.len() - 1];
-    if value >= last.1.max(first.1) {
-        return last.0;
-    }
-    for pair in anchors.windows(2) {
-        let (left, right) = (pair[0], pair[1]);
-        let (low, high) = if left.1 <= right.1 {
-            (left, right)
-        } else {
-            (right, left)
-        };
-        if value >= low.1 && value <= high.1 {
-            let span = high.1 - low.1;
-            let t = if span <= 0.0 {
-                0.0
-            } else {
-                (value - low.1) / span
-            };
-            return low.0 + t * (high.0 - low.0);
-        }
-    }
-    last.0
-}
-
 /// Gate threshold wire 0..1 to -84..0 dB.
 pub fn gate_threshold_db(position: f32) -> f32 {
     (position.clamp(0.0, 1.0) - 1.0) * 84.0
@@ -324,7 +273,7 @@ pub fn gate_threshold_position(db: f32) -> anyhow::Result<f32> {
 
 /// Gate range wire 0..1 to the measured reduction, 84..0 dB.
 pub fn gate_range_db(position: f32) -> f32 {
-    0.0 - anchor_value(&GATE_RANGE_ANCHORS, position)
+    0.0 - curve::value_at(&GATE_RANGE_ANCHORS, position)
 }
 
 /// Gate range reduction to wire 0..1.
@@ -333,12 +282,12 @@ pub fn gate_range_position(db: f32) -> anyhow::Result<f32> {
         db.is_finite() && (0.0..=84.0).contains(&db),
         "studiolive: gate range {db} dB out of range 0..84"
     );
-    Ok(anchor_position(&GATE_RANGE_ANCHORS, -db))
+    Ok(curve::place_of(&GATE_RANGE_ANCHORS, -db))
 }
 
 /// Gate attack wire 0..1 to the measured time table.
 pub fn gate_attack_ms(position: f32) -> f32 {
-    anchor_value(&GATE_ATTACK_ANCHORS, position)
+    curve::value_at(&GATE_ATTACK_ANCHORS, position)
 }
 
 /// Gate attack time to wire 0..1.
@@ -347,7 +296,7 @@ pub fn gate_attack_position(ms: f32) -> anyhow::Result<f32> {
         ms.is_finite() && (0.02..=500.0).contains(&ms),
         "studiolive: gate attack {ms} ms out of range 0.02..500"
     );
-    Ok(anchor_position(&GATE_ATTACK_ANCHORS, ms))
+    Ok(curve::place_of(&GATE_ATTACK_ANCHORS, ms))
 }
 
 /// Gate release wire 0..1 to 50..2000 ms.

@@ -89,14 +89,11 @@ impl MixerDriver for DliveDriver {
     fn fader_law(&self) -> Option<FaderLaw> {
         Some(FaderLaw::new(
             law::LOWEST_DB,
-            |position| Ok(Some(law::fader_db(position)).filter(|db| db.is_finite())),
+            |position| Ok(Some(law::fader_db(position))),
             law::db_to_position,
         ))
     }
 
-    fn send_level_position(&self, db: f32) -> anyhow::Result<f32> {
-        law::db_to_position(db)
-    }
 
     fn name(&self) -> &'static str {
         models::DLIVE.name

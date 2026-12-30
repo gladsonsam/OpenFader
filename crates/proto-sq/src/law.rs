@@ -1,5 +1,7 @@
 //! Conversion scales of the SQ. Pure functions.
 
+use openfader_core::curve;
+
 /// Quietest non-off level the mixer reports, in dB.
 pub const FLOOR_DB: f32 = -89.0;
 /// Loudest level the mixer takes, in dB.
@@ -19,63 +21,15 @@ const FADER_POINTS: [(f32, f32); 12] = [
     (0.90, 5.0),
     (1.0, 10.0),
 ];
-const ROOM: f32 = 1e-3;
-
-/// Fader position in 0..1 to dB. Position 0 is silent.
-pub fn fader_db(position: f32) -> f32 {
-    if !position.is_finite() || position <= 0.0 {
-        return f32::NEG_INFINITY;
-    }
-    let position = position.clamp(0.0, 1.0);
-    if position < FADER_POINTS[0].0 {
-        return FADER_POINTS[0].1;
-    }
-    for pair in FADER_POINTS.windows(2) {
-        let (a, b) = (pair[0], pair[1]);
-        if position <= b.0 {
-            return a.1 + (b.1 - a.1) * (position - a.0) / (b.0 - a.0);
-        }
-    }
-    TOP_DB
-}
 
 /// Fader position in 0..1 to dB. Position 0 is off.
-pub fn position_to_db(position: f32) -> anyhow::Result<f32> {
-    if !position.is_finite() {
-        anyhow::bail!("sq: fader position is not a number");
-    }
-    if !((-ROOM)..=(1.0 + ROOM)).contains(&position) {
-        anyhow::bail!("sq: fader position {position} out of range 0..1");
-    }
-    let position = position.clamp(0.0, 1.0);
-    if position <= 0.0 {
-        return Ok(f32::NEG_INFINITY);
-    }
-    Ok(fader_db(position))
+pub fn fader_db(position: f32) -> f32 {
+    curve::fader_db(&FADER_POINTS, position)
 }
 
 /// dB to fader position in 0..1. A level below the quietest point is off.
 pub fn db_to_position(db: f32) -> anyhow::Result<f32> {
-    if db.is_nan() {
-        anyhow::bail!("sq: fader dB is not a number");
-    }
-    if !db.is_finite() {
-        return Ok(if db.is_sign_negative() { 0.0 } else { 1.0 });
-    }
-    if db < FADER_POINTS[0].1 {
-        return Ok(0.0);
-    }
-    if db >= TOP_DB {
-        return Ok(1.0);
-    }
-    for pair in FADER_POINTS.windows(2) {
-        let (a, b) = (pair[0], pair[1]);
-        if db <= b.1 {
-            let position = a.0 + (b.0 - a.0) * (db - a.1) / (b.1 - a.1);
-            return Ok(position.clamp(0.0, 1.0));
-        }
-    }
-    Ok(1.0)
+    curve::fader_position(&FADER_POINTS, db)
 }
 
 /// Which of the two desk level tables the mixer uses.
@@ -280,78 +234,25 @@ fn level_points(law: WireLaw) -> &'static [(u16, f32)] {
 /// Level in dB for a 14-bit wire value. `None` is off.
 pub fn level_db(law: WireLaw, raw: u16) -> Option<f32> {
     let points = level_points(law);
-    let first = points.first()?;
-    if raw < first.0 {
-        return None;
-    }
-    let mut previous = *first;
-    for &point in points.iter().skip(1) {
-        if raw <= point.0 {
-            return Some(
-                previous.1
-                    + (point.1 - previous.1) * (raw - previous.0) as f32
-                        / (point.0 - previous.0) as f32,
-            );
-        }
-        previous = point;
-    }
-    Some(TOP_DB)
+    (raw >= points[0].0).then(|| curve::value_at(points, raw.into()))
 }
 
 /// 14-bit wire value for a level in dB. Off is zero.
 pub fn level_wire(law: WireLaw, db: f32) -> u16 {
     let points = level_points(law);
-    let Some(first) = points.first().copied() else {
-        return 0;
-    };
-    let last = points.last().copied().unwrap_or(first);
-    if !db.is_finite() || db < first.1 {
-        return 0;
+    if db >= points[0].1 {
+        curve::place_of(points, db).round() as u16
+    } else {
+        0
     }
-    if db >= last.1 {
-        return last.0;
-    }
-    let mut previous = first;
-    for &point in points.iter().skip(1) {
-        if db <= point.1 {
-            let value = f64::from(previous.0)
-                + f64::from(point.0 - previous.0) * f64::from(db - previous.1)
-                    / f64::from(point.1 - previous.1);
-            return (value.round() as i64).clamp(0, 0x3FFF) as u16;
-        }
-        previous = point;
-    }
-    last.0
 }
 
 /// Pan in -1..1 for a 14-bit wire value.
 pub fn pan_from_wire(raw: u16) -> f32 {
-    let raw = raw.min(0x3FFF);
-    let mut previous = PAN_POINTS[0];
-    for &point in PAN_POINTS.iter().skip(1) {
-        if raw <= point.0 {
-            let percent = previous.1
-                + (point.1 - previous.1) * (raw - previous.0) as f32
-                    / (point.0 - previous.0) as f32;
-            return (percent / 100.0).clamp(-1.0, 1.0);
-        }
-        previous = point;
-    }
-    1.0
+    curve::value_at(PAN_POINTS, raw.into()) / 100.0
 }
 
 /// 14-bit wire value for pan in -1..1.
 pub fn pan_to_wire(pan: f32) -> u16 {
-    let percent = pan.clamp(-1.0, 1.0) * 100.0;
-    let mut previous = PAN_POINTS[0];
-    for &point in PAN_POINTS.iter().skip(1) {
-        if percent <= point.1 {
-            let value = f64::from(previous.0)
-                + f64::from(point.0 - previous.0) * f64::from(percent - previous.1)
-                    / f64::from(point.1 - previous.1);
-            return (value.round() as i64).clamp(0, 0x3FFF) as u16;
-        }
-        previous = point;
-    }
-    0x3FFF
+    curve::place_of(PAN_POINTS, pan * 100.0).round() as u16
 }

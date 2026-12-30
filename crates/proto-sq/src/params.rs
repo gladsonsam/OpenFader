@@ -780,7 +780,7 @@ fn value_from_param(codec: Codec, value: &ParamValue) -> anyhow::Result<Value> {
     match codec {
         Codec::Fader => {
             let position = float_in(value, 0.0, 1.0)?;
-            Ok(Value::Db(law::position_to_db(position)?))
+            Ok(Value::Db(law::fader_db(position)))
         }
         Codec::Level => {
             let db = float_in(value, SILENT_DB, LOUDEST_DB)?;
