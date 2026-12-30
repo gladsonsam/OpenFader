@@ -63,100 +63,39 @@ pub struct ModelFacts {
     pub pad_firmware: Option<&'static str>,
 }
 
-static QU16_FACTS: ModelFacts = ModelFacts {
-    model: Model::Qu16,
-    name: "qu16",
-    label: "Qu-16",
-    brand: "Allen & Heath",
-    box_id: 1,
-    inputs: 16,
-    stereo: 3,
-    fx_returns: 4,
-    fx_sends: 2,
-    mono_mixes: 4,
-    stereo_mixes: 3,
-    groups: 0,
-    matrices: 0,
-    dcas: 4,
-    mute_groups: 4,
-    pad_firmware: None,
-};
+const fn make(model: Model) -> ModelFacts {
+    let (name, label, inputs, fx_sends, groups, matrices, pad_firmware) = match model {
+        Model::Qu16 => ("qu16", "Qu-16", 16, 2, 0, 0, None),
+        Model::Qu24 => ("qu24", "Qu-24", 24, 4, 2, 2, None),
+        Model::Qu32 => ("qu32", "Qu-32", 32, 4, 4, 2, None),
+        Model::QuPac => ("qupac", "Qu-Pac", 32, 4, 4, 2, None),
+        Model::QuSb => ("qusb", "Qu-SB", 32, 4, 4, 2, Some("1.97")),
+    };
+    ModelFacts {
+        model,
+        name,
+        label,
+        brand: "Allen & Heath",
+        box_id: model.index() as u8 + 1,
+        inputs,
+        stereo: 3,
+        fx_returns: 4,
+        fx_sends,
+        mono_mixes: 4,
+        stereo_mixes: 3,
+        groups,
+        matrices,
+        dcas: 4,
+        mute_groups: 4,
+        pad_firmware,
+    }
+}
 
-static QU24_FACTS: ModelFacts = ModelFacts {
-    model: Model::Qu24,
-    name: "qu24",
-    label: "Qu-24",
-    brand: "Allen & Heath",
-    box_id: 2,
-    inputs: 24,
-    stereo: 3,
-    fx_returns: 4,
-    fx_sends: 4,
-    mono_mixes: 4,
-    stereo_mixes: 3,
-    groups: 2,
-    matrices: 2,
-    dcas: 4,
-    mute_groups: 4,
-    pad_firmware: None,
-};
-
-static QU32_FACTS: ModelFacts = ModelFacts {
-    model: Model::Qu32,
-    name: "qu32",
-    label: "Qu-32",
-    brand: "Allen & Heath",
-    box_id: 3,
-    inputs: 32,
-    stereo: 3,
-    fx_returns: 4,
-    fx_sends: 4,
-    mono_mixes: 4,
-    stereo_mixes: 3,
-    groups: 4,
-    matrices: 2,
-    dcas: 4,
-    mute_groups: 4,
-    pad_firmware: None,
-};
-
-static QUPAC_FACTS: ModelFacts = ModelFacts {
-    model: Model::QuPac,
-    name: "qupac",
-    label: "Qu-Pac",
-    brand: "Allen & Heath",
-    box_id: 4,
-    inputs: 32,
-    stereo: 3,
-    fx_returns: 4,
-    fx_sends: 4,
-    mono_mixes: 4,
-    stereo_mixes: 3,
-    groups: 4,
-    matrices: 2,
-    dcas: 4,
-    mute_groups: 4,
-    pad_firmware: None,
-};
-
-static QUSB_FACTS: ModelFacts = ModelFacts {
-    model: Model::QuSb,
-    name: "qusb",
-    label: "Qu-SB",
-    brand: "Allen & Heath",
-    box_id: 5,
-    inputs: 32,
-    stereo: 3,
-    fx_returns: 4,
-    fx_sends: 4,
-    mono_mixes: 4,
-    stereo_mixes: 3,
-    groups: 4,
-    matrices: 2,
-    dcas: 4,
-    mute_groups: 4,
-    pad_firmware: Some("1.97"),
-};
+static QU16_FACTS: ModelFacts = make(Model::Qu16);
+static QU24_FACTS: ModelFacts = make(Model::Qu24);
+static QU32_FACTS: ModelFacts = make(Model::Qu32);
+static QUPAC_FACTS: ModelFacts = make(Model::QuPac);
+static QUSB_FACTS: ModelFacts = make(Model::QuSb);
 
 /// Every model, in the order people choose from.
 pub static ALL: [&ModelFacts; 5] = [

@@ -218,23 +218,6 @@ pub fn strip_of_ch(ch: u8, facts: &ModelFacts) -> Option<StripId> {
     strip_of(family, index, facts)
 }
 
-/// Send index VX of a destination family slot.
-pub fn send_vx(family: Family, index: usize, facts: &ModelFacts) -> Option<u8> {
-    match family {
-        Family::Bus if index < Family::Bus.count(facts) => u8::try_from(index).ok(),
-        Family::Grp if index < Family::Grp.count(facts) => u8::try_from(index)
-            .ok()
-            .and_then(|n| 0x08_u8.checked_add(n)),
-        Family::Mtx if index < Family::Mtx.count(facts) => u8::try_from(index)
-            .ok()
-            .and_then(|n| 0x0C_u8.checked_add(n)),
-        Family::FxSnd if index < Family::FxSnd.count(facts) => u8::try_from(index)
-            .ok()
-            .and_then(|n| 0x10_u8.checked_add(n)),
-        _ => None,
-    }
-}
-
 /// Both numbers of a stereo strip counted from 1, such as "3-4".
 pub(crate) fn pair(number: u16) -> String {
     format!("{}-{}", number * 2 - 1, number * 2)

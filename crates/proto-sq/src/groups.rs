@@ -29,37 +29,23 @@ const fn subgroup(
     .internal()
 }
 
-pub static ROWS: &[Row] = &[
-    subgroup("_sg1", 0, ASSIGN_SOURCES, models::SQ),
-    subgroup("_sg2", 1, ASSIGN_SOURCES, models::SQ),
-    subgroup("_sg3", 2, ASSIGN_SOURCES, models::SQ),
-    subgroup("_sg4", 3, ASSIGN_SOURCES, models::SQ),
-    subgroup("_sg5", 4, ASSIGN_SOURCES, models::SQ),
-    subgroup("_sg6", 5, ASSIGN_SOURCES, models::SQ),
-    subgroup("_sg7", 6, ASSIGN_SOURCES, models::SQ),
-    subgroup("_sg8", 7, ASSIGN_SOURCES, models::SQ),
-    subgroup("_sg9", 8, ASSIGN_SOURCES, models::SQ),
-    subgroup("_sg10", 9, ASSIGN_SOURCES, models::SQ),
-    subgroup("_sg11", 10, ASSIGN_SOURCES, models::SQ),
-    subgroup("_sg12", 11, ASSIGN_SOURCES, models::SQ),
-    subgroup("_sg1", 0, RETURN_SOURCES, models::QU),
-    subgroup("_sg2", 1, RETURN_SOURCES, models::QU),
-    subgroup("_sg3", 2, RETURN_SOURCES, models::QU),
-    subgroup("_sg4", 3, RETURN_SOURCES, models::QU),
-    subgroup("_sg5", 4, RETURN_SOURCES, models::QU),
-    subgroup("_sg6", 5, RETURN_SOURCES, models::QU),
-    subgroup("_sg7", 6, RETURN_SOURCES, models::QU),
-    subgroup("_sg8", 7, RETURN_SOURCES, models::QU),
-    subgroup("_sg9", 8, RETURN_SOURCES, models::QU),
-    subgroup("_sg10", 9, RETURN_SOURCES, models::QU),
-    subgroup("_sg11", 10, RETURN_SOURCES, models::QU),
-    subgroup("_sg12", 11, RETURN_SOURCES, models::QU),
-];
+macro_rules! subgroup_table {
+    ($($id:literal $group:literal),*) => {
+        pub static ROWS: &[Row] = &[
+            $(
+                subgroup($id, $group, ASSIGN_SOURCES, models::SQ),
+                subgroup($id, $group, RETURN_SOURCES, models::QU),
+            )*
+        ];
+        const SUBGROUP_IDS: [&str; 12] = [$($id),*];
+    };
+}
 
-const SUBGROUP_IDS: [&str; 12] = [
-    "_sg1", "_sg2", "_sg3", "_sg4", "_sg5", "_sg6", "_sg7", "_sg8", "_sg9", "_sg10", "_sg11",
-    "_sg12",
-];
+subgroup_table! {
+    "_sg1" 0, "_sg2" 1, "_sg3" 2, "_sg4" 3,
+    "_sg5" 4, "_sg6" 5, "_sg7" 6, "_sg8" 7,
+    "_sg9" 8, "_sg10" 9, "_sg11" 10, "_sg12" 11
+}
 
 fn subgroup_id(group: u8) -> anyhow::Result<&'static str> {
     SUBGROUP_IDS

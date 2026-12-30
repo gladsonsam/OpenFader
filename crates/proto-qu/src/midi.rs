@@ -259,22 +259,6 @@ pub fn mute_note(midi_channel: u8, ch: u8, on: bool) -> Vec<u8> {
     vec![status, ch & 0x7F, velocity, status, ch & 0x7F, 0x00]
 }
 
-/// Pack 8-bit bytes into 7-bit MIDI bytes, seven at a time.
-pub fn pack_7bit(data: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(data.len().div_ceil(7) * 8);
-    for chunk in data.chunks(7) {
-        let mut high = 0_u8;
-        for (index, &byte) in chunk.iter().enumerate() {
-            if byte & 0x80 != 0 {
-                high |= 1 << (6 - index);
-            }
-        }
-        out.push(high);
-        out.extend(chunk.iter().map(|byte| *byte & 0x7F));
-    }
-    out
-}
-
 /// Unpack 7-bit MIDI bytes back to 8-bit bytes.
 pub fn unpack_7bit(packed: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(packed.len());
