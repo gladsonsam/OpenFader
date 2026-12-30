@@ -94,7 +94,6 @@ impl MixerDriver for DliveDriver {
         ))
     }
 
-
     fn name(&self) -> &'static str {
         models::DLIVE.name
     }

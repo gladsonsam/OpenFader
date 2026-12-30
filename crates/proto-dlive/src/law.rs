@@ -1,10 +1,12 @@
-//! Conversions of the dLive MIDI protocol, from the documented formulas.
+//! Conversions of the dLive MIDI protocol, from the documented formulas
+//! and tables.
 
 /// Send level that stands for off.
 pub const SILENT_DB: f32 = -90.0;
 pub const LOUDEST_DB: f32 = 10.0;
-/// Where the fader scale ends; the value below its last step is off.
-pub const LOWEST_DB: f32 = -54.0;
+/// The bottom of the fader scale of 127 steps of half a dB, where it is off.
+pub const LOWEST_DB: f32 = -53.5;
+const RANGE_DB: f32 = LOUDEST_DB - LOWEST_DB;
 pub const HPF_TOP: f32 = 41314.0;
 pub const EQ_TOP: f32 = 45922.0;
 
@@ -13,13 +15,13 @@ pub fn fader_db(position: f32) -> f32 {
     if position <= 0.0 {
         f32::NEG_INFINITY
     } else {
-        position.min(1.0) * 64.0 + LOWEST_DB
+        position.min(1.0) * RANGE_DB + LOWEST_DB
     }
 }
 
 pub fn db_to_position(db: f32) -> anyhow::Result<f32> {
     anyhow::ensure!(!db.is_nan(), "dlive: fader dB is not a number");
-    Ok(((db - LOWEST_DB) / 64.0).clamp(0.0, 1.0))
+    Ok(((db - LOWEST_DB) / RANGE_DB).clamp(0.0, 1.0))
 }
 
 pub fn raw_to_level(raw: u8) -> f32 {
@@ -31,7 +33,7 @@ pub fn raw_to_level(raw: u8) -> f32 {
 }
 
 pub fn level_to_raw(db: f32) -> u8 {
-    ((db - LOWEST_DB) / 64.0 * 127.0).round() as u8
+    ((db - LOWEST_DB) / RANGE_DB * 127.0).round() as u8
 }
 
 /// `top` is [`EQ_TOP`] or [`HPF_TOP`]. A step stands for the frequencies up to

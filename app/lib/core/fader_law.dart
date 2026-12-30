@@ -388,15 +388,15 @@ const FaderLaw sqLaw = FaderLaw(
   topDb: topDb,
 );
 
-// Allen & Heath dLive: linear in dB, off at the bottom.
+// Allen & Heath dLive: steps of half a dB, off at the bottom.
 double _dliveToDb(double f) {
   if (!f.isFinite || f <= 0) return double.negativeInfinity;
-  return f.clamp(0.0, 1.0) * 64.0 - 54.0;
+  return f.clamp(0.0, 1.0) * 63.5 - 53.5;
 }
 
 double _dliveFromDb(double db) {
   if (!db.isFinite) return db > 0 ? 1 : 0;
-  return ((db + 54.0) / 64.0).clamp(0.0, 1.0);
+  return ((db + 53.5) / 63.5).clamp(0.0, 1.0);
 }
 
 const FaderLaw dliveLaw = FaderLaw(
@@ -404,7 +404,7 @@ const FaderLaw dliveLaw = FaderLaw(
   label: 'Allen & Heath dLive',
   toDb: _dliveToDb,
   fromDb: _dliveFromDb,
-  floorDb: -54,
+  floorDb: -53.5,
   topDb: topDb,
 );
 
