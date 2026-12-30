@@ -232,13 +232,11 @@ impl Engine {
         let policy_revision = self
             .client_policy_revision(writer)
             .ok_or_else(|| anyhow!("Layer action client unavailable"))?;
-        let _lane = self
-            .native_lane
-            .try_lock()
+        let _lane = crate::engine::turn(&self.native_lane)
+            .await
             .map_err(|_| anyhow!("Mixer busy"))?;
-        let _routing = self
-            .routing_mutation
-            .try_lock()
+        let _routing = crate::engine::turn(&self.routing_mutation)
+            .await
             .map_err(|_| anyhow!("Routing busy"))?;
         let inputs = self.layer_inputs(writer, req, req.scene.is_some())?;
         if req.remap.is_some() {
@@ -505,8 +503,8 @@ impl Engine {
             }
             Ok(())
         };
-        let lane = self.native_lane.try_lock();
-        let routing = self.routing_mutation.try_lock();
+        let lane = crate::engine::turn(&self.native_lane).await;
+        let routing = crate::engine::turn(&self.routing_mutation).await;
         let library = review.scene.as_ref().map(|_| self.lib_lock.try_lock());
         let result: Result<(String, Vec<Instant>)> = async {
             ensure!(

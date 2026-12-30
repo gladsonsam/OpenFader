@@ -35,7 +35,7 @@ impl Engine {
                 // A duplicate write could already have been dispatched.
                 return interrupted();
             }
-            let Ok(_lane) = self.native_lane.try_lock() else {
+            let Ok(_lane) = crate::engine::turn(&self.native_lane).await else {
                 return Receipt::Rejected;
             };
             let current = || {

@@ -400,9 +400,8 @@ impl Engine {
                 && req.driver.len() <= 128,
             "Invalid EQ request"
         );
-        let _lane = self
-            .native_lane
-            .try_lock()
+        let _lane = crate::engine::turn(&self.native_lane)
+            .await
             .map_err(|_| anyhow::anyhow!("Another mixer operation is active"))?;
         let pending = self
             .feedback_eq

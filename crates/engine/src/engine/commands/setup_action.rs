@@ -241,7 +241,7 @@ impl Engine {
             }
             "apply" => {
                 let review = pending.context("Review the change again")?.review;
-                let _lane = self.native_lane.try_lock().context("Mixer is busy")?;
+                let _lane = crate::engine::turn(&self.native_lane).await.context("Mixer is busy")?;
                 check()?;
                 let receipt = review
                     .apply(req.secret.clone(), &allowed, attempted)

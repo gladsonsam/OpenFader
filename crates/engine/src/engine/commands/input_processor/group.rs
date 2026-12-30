@@ -292,8 +292,8 @@ impl Client<'_> {
         }
         let started = Instant::now();
         self.session(started)?;
-        let _lane = self.e.native_lane.try_lock().context("Mixer busy")?;
-        let _routing = self.e.routing_mutation.try_lock().context("Routing busy")?;
+        let _lane = crate::engine::turn(&self.e.native_lane).await.context("Mixer busy")?;
+        let _routing = crate::engine::turn(&self.e.routing_mutation).await.context("Routing busy")?;
         match self.req.operation.as_str() {
             "inspect" => self.inspect(started).await,
             "capture" => self.capture(started).await,

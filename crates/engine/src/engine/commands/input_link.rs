@@ -182,7 +182,7 @@ impl Engine {
                 return Ok("preview");
             }
             let review = pending.context("Review the pair again")?.review;
-            let _lane = self.native_lane.try_lock().context("Mixer is busy")?;
+            let _lane = crate::engine::turn(&self.native_lane).await.context("Mixer is busy")?;
             check(review.members())?;
             changes = review.changes();
             let reads = review.apply(&check, &mut attempted).await?;

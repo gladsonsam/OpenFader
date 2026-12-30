@@ -621,11 +621,9 @@ impl Client<'_> {
         let Some(profile) = driver.local_group_profile() else {
             return Ok(json!({"status":"unavailable","message":"Input groups unavailable"}));
         };
-        let _lane = self.engine.native_lane.try_lock().context("Mixer busy")?;
-        let _routing = self
-            .engine
-            .routing_mutation
-            .try_lock()
+        let _lane = crate::engine::turn(&self.engine.native_lane).await.context("Mixer busy")?;
+        let _routing = crate::engine::turn(&self.engine.routing_mutation)
+            .await
             .context("Routing busy")?;
         match req.operation.as_str() {
             "inspect" | "inspect_pairs" => self.inspect(profile).await,

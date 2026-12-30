@@ -181,13 +181,11 @@ impl Engine {
         }
         let revision = self.client_policy_revision(writer);
         let inputs = self.layer_inputs(writer, req, true)?;
-        let _lane = self
-            .native_lane
-            .try_lock()
+        let _lane = crate::engine::turn(&self.native_lane)
+            .await
             .map_err(|_| anyhow!("Mixer busy"))?;
-        let _routing = self
-            .routing_mutation
-            .try_lock()
+        let _routing = crate::engine::turn(&self.routing_mutation)
+            .await
             .map_err(|_| anyhow!("Routing busy"))?;
         let _library = self
             .lib_lock

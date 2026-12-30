@@ -336,11 +336,9 @@ impl Client<'_> {
                 && keys.iter().all(|key| !key.is_empty() && key.len() <= 128),
             "Invalid Main selection"
         );
-        let _lane = self.engine.native_lane.try_lock().context("Mixer busy")?;
-        let _routing = self
-            .engine
-            .routing_mutation
-            .try_lock()
+        let _lane = crate::engine::turn(&self.engine.native_lane).await.context("Mixer busy")?;
+        let _routing = crate::engine::turn(&self.engine.routing_mutation)
+            .await
             .context("Routing busy")?;
         match (req.operation.as_str(), req.tick, &req.capture_id) {
             ("main_capture", None, None) => self.capture(keys).await,

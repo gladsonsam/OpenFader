@@ -346,15 +346,14 @@ impl Engine {
                 self.reserve_native_request(writer, req.epoch, &req.request_id),
                 "This recall was already sent. Check the mixer"
             );
-            ensure!(active(), "Recall stopped");
             // Same non-queuing order as selective recall. Decline while a
             // copy, soundcheck or library mutation owns a required lane.
-            let _native = self.native_lane.try_lock().map_err(|_| anyhow!(BUSY))?;
-            let _routing = self
-                .routing_mutation
-                .try_lock()
+            let _native = crate::engine::turn(&self.native_lane).await.map_err(|_| anyhow!(BUSY))?;
+            let _routing = crate::engine::turn(&self.routing_mutation)
+                .await
                 .map_err(|_| anyhow!(BUSY))?;
             let _library = self.lib_lock.try_lock().map_err(|_| anyhow!(BUSY))?;
+            ensure!(active(), "Recall stopped");
             self.begin_presses();
             revision = self.lib_revision.load(Ordering::Acquire);
             let (scene, strips) = self.reviewed_scene(&req.scene, &req.driver)?;

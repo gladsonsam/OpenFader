@@ -1160,13 +1160,11 @@ impl Engine {
             self.reserve_native_request(ask.writer, epoch, ask.request_id),
             "This was already sent. Check the mixer"
         );
-        let _native = self
-            .native_lane
-            .try_lock()
+        let _native = crate::engine::turn(&self.native_lane)
+            .await
             .map_err(|_| anyhow::anyhow!(BUSY))?;
-        let _routing = self
-            .routing_mutation
-            .try_lock()
+        let _routing = crate::engine::turn(&self.routing_mutation)
+            .await
             .map_err(|_| anyhow::anyhow!(BUSY))?;
         let drv = self.drv(driver);
         let desk = if effects.is_empty() {

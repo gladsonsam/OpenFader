@@ -221,7 +221,7 @@ impl Engine {
                         .context("Input control unavailable")
                 })
                 .transpose()?;
-            let _lane = self.native_lane.try_lock().context("Mixer busy")?;
+            let _lane = crate::engine::turn(&self.native_lane).await.context("Mixer busy")?;
             let access = |locks: &ReviewedLocks, preview: Option<&Preview>| -> Result<()> {
                 session()?;
                 ensure!(resolve(key)? == strip, "Input changed");

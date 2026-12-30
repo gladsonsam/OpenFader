@@ -483,6 +483,12 @@ pub struct Engine {
     reads_suspended: Arc<AtomicBool>,
 }
 
+/// Waits for its turn behind a short read, such as the names for the recorder.
+/// Behind a longer change of the mixer it gives up, so that no action queues.
+async fn turn<T>(lane: &Mutex<T>) -> Result<tokio::sync::MutexGuard<'_, T>, tokio::time::error::Elapsed> {
+    tokio::time::timeout(Duration::from_secs(1), lane.lock()).await
+}
+
 impl Engine {
     /// Exclusively reserve routing mutations after all earlier routing writes drain.
     /// Callers holding this guard must not dispatch a routing command or scene recall.

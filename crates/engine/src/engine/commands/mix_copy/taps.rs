@@ -352,9 +352,8 @@ impl Engine {
                     access(Some(plan))
                 };
                 check()?;
-                let _lane = self
-                    .native_lane
-                    .try_lock()
+                let _lane = crate::engine::turn(&self.native_lane)
+                    .await
                     .map_err(|_| anyhow!("Another mixer operation is active"))?;
                 let started = Instant::now();
                 let outcome = driver

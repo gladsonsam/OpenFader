@@ -465,14 +465,14 @@ impl Engine {
             );
             Ok(())
         };
-        let lane = || {
-            self.native_lane
-                .try_lock()
+        let lane = || async {
+            crate::engine::turn(&self.native_lane)
+                .await
                 .map_err(|_| anyhow::anyhow!("Another mixer operation is active"))
         };
         match req.operation.as_str() {
             "capture" | "target_capture" if req.capture_id.is_none() && req.offset_db.is_none() => {
-                let _lane = lane()?;
+                let _lane = lane().await?;
                 let started = reviewed_at.unwrap_or_else(Instant::now);
                 {
                     let mut groups = self.monitor_groups.lock().unwrap();
@@ -599,7 +599,7 @@ impl Engine {
                     .find(|step| Some(step.offset_db) == req.offset_db)
                     .ok_or_else(|| anyhow::anyhow!("Choose a supported nonzero group offset"))?;
                 let expected = Expected::group(&capture, step, &fields)?;
-                let _lane = lane()?;
+                let _lane = lane().await?;
                 let access =
                     || -> anyhow::Result<Vec<StripId>> {
                         let strips =
