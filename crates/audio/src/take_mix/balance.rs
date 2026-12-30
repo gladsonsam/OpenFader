@@ -13,9 +13,9 @@ use std::collections::BTreeMap;
 /// The lead against everything else together while it sings, in LU. In mixes of
 /// engineers a voice is about as loud as the rest (De Man 2017), and listeners
 /// like it a little louder (Knoll and Siedenburg 2022).
-const LEAD_OVER_REST: f64 = 0.0;
+const LEAD_OVER_REST: f64 = 1.0;
 /// The same where the words are.
-const WORDS_OVER_REST: f64 = 2.0;
+const WORDS_OVER_REST: f64 = 3.0;
 const WORDS: std::ops::Range<f64> = 500.0..5_500.0;
 /// What it costs that a kind of track leaves its place, against a lead that is
 /// covered by as much.
@@ -24,8 +24,8 @@ const MOVE: f64 = 0.03;
 const LOW_ROOM: f64 = 5.0;
 /// How much of the distance to the other singers a faint one keeps.
 const FAINT: f64 = 0.6;
-/// How far an acoustic guitar goes back where keys and electric guitars carry
-/// the song all the time. It adds only its strokes then.
+/// How far an acoustic guitar goes back where keys or electric guitars carry
+/// the song. One of them all the time is enough: it adds only its strokes then.
 const BEHIND: f64 = 10.0;
 /// From here on a covered lead costs in proportion only, so that one place
 /// where the lead is far away does not set the levels of all songs.
@@ -304,7 +304,7 @@ pub(super) fn balance(
             0.0
         };
         let carried = if tracks[*n].role == Role::AcousticGuitar {
-            BEHIND * ((heard.carried(tracks, *n) - 1.4) / 0.6).clamp(0.0, 1.0)
+            BEHIND * ((heard.carried(tracks, *n) - 0.4) / 0.6).clamp(0.0, 1.0)
         } else {
             0.0
         };
