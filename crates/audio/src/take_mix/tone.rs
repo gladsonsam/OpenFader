@@ -567,24 +567,29 @@ pub(super) fn make_room(tracks: &[TrackMix], parts: &[Vec<Part>], room: &mut [Ba
             db(sum.sum::<f64>().max(1e-14))
         })
     };
-    let (bass, strokes) = (
-        who(&|r| r == Role::Bass),
-        who(&|r| matches!(r, Role::Kick | Role::Drums)),
-    );
-    if !bass.is_empty() && !strokes.is_empty() {
-        const LOW: std::ops::Range<usize> = 1..7;
-        let (a, b) = (mean(&bass), mean(&strokes));
-        let middle = LOW.map(|n| a[n] - b[n]).sum::<f64>() / LOW.len() as f64;
-        for n in LOW {
-            let more = (a[n] - b[n] - middle) * 0.4;
-            for track in &bass {
-                room[*track][n] = more.clamp(-2.5, 0.0);
-            }
-            for track in &strokes {
-                room[*track][n] = (-more).clamp(-2.5, 0.0);
+    // What has the most of its sound in a band keeps it, and the others leave
+    // it a little.
+    let mut at_home = |who: &[usize], bands: std::ops::Range<usize>, much: f64, most: f64| {
+        let own: Vec<Bands> = who
+            .iter()
+            .map(|n| {
+                let own = mean(&[*n]);
+                let middle = own[bands.clone()].iter().sum::<f64>() / bands.len() as f64;
+                own.map(|v| v - middle)
+            })
+            .collect();
+        for band in bands.clone() {
+            let best = own.iter().map(|o| o[band]).fold(-200.0, f64::max);
+            for (track, own) in who.iter().zip(&own) {
+                let less = ((best - own[band]) * much).min(most);
+                room[*track][band] = room[*track][band].min(-less);
             }
         }
+    };
+    if !who(&|r| r == Role::Bass).is_empty() {
+        at_home(&low, 1..7, 0.4, 2.5);
     }
+    at_home(&who(&|r| gives_way(r) == 1.0), 7..24, 0.25, 3.0);
 }
 
 impl Studio<'_> {
@@ -640,7 +645,7 @@ impl Studio<'_> {
                 // What matters is what the ear gets of it, and nothing can be
                 // made louder that is not there.
                 let wanted = ((goal[n] - top + 30.0) / 30.0).clamp(0.0, 1.0);
-                let there = ((has[n] - most + 50.0) / 12.0).clamp(0.0, 1.0);
+                let there = ((has[n] - most + 40.0) / 12.0).clamp(0.0, 1.0);
                 wanted * there
             });
             if let Some(Filter::LowCut { hz }) = track.filters.first() {
@@ -732,7 +737,9 @@ pub(super) fn lean(tracks: &[TrackMix], parts: &[Vec<Part>], tone: &Bands, bias:
         for n in 0..BANDS {
             let all: f64 = own.iter().map(|b| b[n]).sum();
             let share = (bands[n] / all.max(1e-30)).sqrt();
-            let part = if track.role == Role::LeadVocal { 0.5 } else { 0.8 };
+            // The lead fills its own range, not what lies next to it.
+            let covers = gives_way(track.role) == 1.0 && over_the_band(CENTRES[n]).is_some();
+            let part = if covers && missing[n] > 0.0 { 0.4 } else { 0.8 };
             let more = part * share * missing[n].clamp(-8.0, 8.0);
             let value = &mut bias[track.track][n];
             *value = (*value + more).clamp(-7.0, 7.0);

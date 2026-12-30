@@ -5,8 +5,9 @@ use super::{
 };
 use std::{collections::BTreeMap, f64::consts::PI, io};
 
-/// The reverb below the mix.
-const REVERB_BELOW: f64 = 9.0;
+/// The reverb below the mix. Louder than any one instrument, it would be what
+/// covers the words most.
+const REVERB_BELOW: f64 = 10.5;
 
 /// The parts of the sound that are weighed against each other on both sides:
 /// body, words and shine.
@@ -258,7 +259,8 @@ impl Studio<'_> {
             Reverb {
                 seconds: tenth(bar.unwrap_or(usual).clamp(2.2, most)),
                 predelay_ms: beat.map_or(40.0, |ms| (ms / 10.0).clamp(30.0, 55.0).round()),
-                low_cut_hz: 250.0,
+                // Its low half is only mud.
+                low_cut_hz: 400.0,
                 high_cut_hz: 7_000.0,
             },
             Delay {
