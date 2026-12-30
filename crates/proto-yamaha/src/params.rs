@@ -1320,7 +1320,7 @@ impl YamahaDriver {
         if crate::editor::is_param(param, &self.model_facts()) {
             return self.editor_applicable(param).unwrap_or_default();
         }
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let (facts, state) = match guard.as_ref() {
             Some(live) => (live.facts, Some(live.state())),
             None => (*self.planned, None),
@@ -1333,7 +1333,7 @@ impl YamahaDriver {
         if crate::editor::is_param(param, &self.model_facts()) {
             return self.editor_read(strip, param);
         }
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard
             .as_ref()
             .ok_or_else(|| anyhow!("yamaha: not connected"))?;
@@ -1357,7 +1357,7 @@ impl YamahaDriver {
         if crate::editor::is_param(param, &self.model_facts()) {
             return self.editor_write(strip, param, value);
         }
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard
             .as_ref()
             .ok_or_else(|| anyhow!("yamaha: not connected"))?;

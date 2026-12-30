@@ -393,7 +393,7 @@ pub fn numeric_default(param: &str) -> Option<f32> {
 impl QuDriver {
     /// What an input plays: its place in [`SOURCES`], counted from 1.
     pub fn input_source(&self, strip: StripId) -> anyhow::Result<usize> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard.as_ref().ok_or_else(|| anyhow!("qu: not connected"))?;
         let ch = input_ch(strip, live.facts)?;
         let route = route(&live.state(), ch)?;
@@ -406,7 +406,7 @@ impl QuDriver {
 
     pub fn set_input_source(&self, strip: StripId, source: usize) -> anyhow::Result<()> {
         ensure!((1..=SOURCES.len()).contains(&source), "qu: unknown source {source}");
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard.as_ref().ok_or_else(|| anyhow!("qu: not connected"))?;
         let ch = input_ch(strip, live.facts)?;
         for (id, on) in [(0x57, source == 2), (0x12, source == 3)] {
@@ -414,7 +414,7 @@ impl QuDriver {
             if id == 0x57 && source == 3 {
                 continue;
             }
-            params::write_nrpn(live, &self.updates, Key { ch, id, vx: 0 }, (u8::from(on), u8::from(on), 0), None)?;
+            params::write_nrpn(live, &self.session.updates, Key { ch, id, vx: 0 }, (u8::from(on), u8::from(on), 0), None)?;
         }
         Ok(())
     }
@@ -422,7 +422,7 @@ impl QuDriver {
     /// Another number when an input plays something else, or when the mixer
     /// reports a setting for the first time.
     pub fn patch_revision(&self) -> u64 {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let Some(live) = guard.as_ref() else {
             return 0;
         };

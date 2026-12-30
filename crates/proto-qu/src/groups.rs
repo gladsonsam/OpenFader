@@ -110,7 +110,7 @@ fn boolean(value: ParamValue) -> anyhow::Result<bool> {
 
 impl QuDriver {
     pub(crate) fn mute_group_read(&self, group: u8) -> anyhow::Result<bool> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard.as_ref().ok_or_else(|| anyhow!("qu: not connected"))?;
         check_group(group, live.facts)?;
         let state = live.state();
@@ -122,12 +122,12 @@ impl QuDriver {
     }
 
     pub(crate) fn mute_group_write(&self, group: u8, muted: bool) -> anyhow::Result<()> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard.as_ref().ok_or_else(|| anyhow!("qu: not connected"))?;
         check_group(group, live.facts)?;
         params::write_mute(
             live,
-            &self.updates,
+            &self.session.updates,
             strips::MUTE_GROUP_CH + group,
             muted,
             Some((StripId(u16::from(group)), "_mute_group")),
@@ -135,7 +135,7 @@ impl QuDriver {
     }
 
     pub(crate) fn mute_group_name_read(&self, group: u8) -> anyhow::Result<String> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard.as_ref().ok_or_else(|| anyhow!("qu: not connected"))?;
         check_group(group, live.facts)?;
         let state = live.state();
@@ -147,7 +147,7 @@ impl QuDriver {
     }
 
     pub fn snapshot_mute_group_mask(&self, ch: StripId) -> anyhow::Result<u32> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard.as_ref().ok_or_else(|| anyhow!("qu: not connected"))?;
         let facts = live.facts;
         let state = live.state();
@@ -168,7 +168,7 @@ impl QuDriver {
         mask: u32,
         check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync),
     ) -> anyhow::Result<()> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard.as_ref().ok_or_else(|| anyhow!("qu: not connected"))?;
         let facts = live.facts;
         ensure!(
@@ -194,7 +194,7 @@ impl QuDriver {
                 wire_ch,
                 &ParamValue::Bool(member),
                 live,
-                &self.updates,
+                &self.session.updates,
                 Some((ch, row.id)),
             )?;
         }
@@ -207,13 +207,13 @@ impl QuDriver {
         muted: bool,
         check: &(dyn Fn() -> anyhow::Result<()> + Send + Sync),
     ) -> anyhow::Result<()> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard.as_ref().ok_or_else(|| anyhow!("qu: not connected"))?;
         check_group(group, live.facts)?;
         check()?;
         params::write_mute(
             live,
-            &self.updates,
+            &self.session.updates,
             strips::MUTE_GROUP_CH + group,
             muted,
             Some((StripId(u16::from(group)), "_mute_group")),
@@ -221,7 +221,7 @@ impl QuDriver {
     }
 
     pub(crate) fn mute_group_assign_read(&self, ch: StripId, group: u8) -> anyhow::Result<bool> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard.as_ref().ok_or_else(|| anyhow!("qu: not connected"))?;
         let facts = live.facts;
         check_group(group, facts)?;
@@ -237,7 +237,7 @@ impl QuDriver {
         group: u8,
         member: bool,
     ) -> anyhow::Result<()> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard.as_ref().ok_or_else(|| anyhow!("qu: not connected"))?;
         let facts = live.facts;
         check_group(group, facts)?;
@@ -248,13 +248,13 @@ impl QuDriver {
             wire_ch,
             &ParamValue::Bool(member),
             live,
-            &self.updates,
+            &self.session.updates,
             Some((ch, row.id)),
         )
     }
 
     pub(crate) fn subgroup_assign_read(&self, ch: StripId, group: u8) -> anyhow::Result<bool> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard.as_ref().ok_or_else(|| anyhow!("qu: not connected"))?;
         let facts = live.facts;
         check_subgroup(group, facts)?;
@@ -270,7 +270,7 @@ impl QuDriver {
         group: u8,
         member: bool,
     ) -> anyhow::Result<()> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard.as_ref().ok_or_else(|| anyhow!("qu: not connected"))?;
         let facts = live.facts;
         check_subgroup(group, facts)?;
@@ -281,7 +281,7 @@ impl QuDriver {
             wire_ch,
             &ParamValue::Bool(member),
             live,
-            &self.updates,
+            &self.session.updates,
             Some((ch, row.id)),
         )
     }

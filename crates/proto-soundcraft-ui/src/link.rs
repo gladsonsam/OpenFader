@@ -6,11 +6,12 @@ use crate::params;
 use crate::strips;
 use crate::wire::{self, Line, Value};
 use crate::SoundcraftUiDriver;
-use anyhow::{anyhow, bail, Context};
+use anyhow::{anyhow, bail};
 use futures::{SinkExt, StreamExt};
 use openfader_core::{MixerIdentity, MixerInfo, ParamUpdate, ParamValue, StripId};
 use openfader_transport::discovery::DiscoveredDevice;
 use openfader_transport::read_only::{Access, Traffic};
+use openfader_transport::session_slot::LiveLink;
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -40,7 +41,6 @@ const HEALTH_SILENCE: Duration = Duration::from_secs(5);
 const WAITING_CHANGES: usize = 1024;
 const SEND_LIMIT: Duration = Duration::from_secs(3);
 const ALIVE_EVERY: Duration = Duration::from_secs(1);
-const IDENTITY_WAIT: Duration = Duration::from_secs(2);
 
 enum Outbound {
     Command(String),
@@ -54,7 +54,7 @@ pub(crate) struct Stats {
     keys_dropped: AtomicU64,
 }
 
-pub(crate) struct Live {
+pub struct Live {
     pub(crate) facts: &'static ModelFacts,
     pub(crate) info: MixerInfo,
     pub(crate) addr: String,
@@ -83,94 +83,6 @@ impl Drop for Live {
 }
 
 impl Live {
-    pub(crate) async fn open(
-        addr: &str,
-        access: Access,
-        hold: Arc<AtomicBool>,
-        updates: broadcast::Sender<ParamUpdate>,
-    ) -> anyhow::Result<Self> {
-        let authority = normalize_authority(addr)?;
-        let ws = open_ws_authority(&authority).await?;
-        let (sink, stream) = ws.split();
-        let now = Instant::now();
-        let store = Arc::new(Mutex::new(HashMap::new()));
-        let last_received = Arc::new(Mutex::new(now));
-        let state_changed = Arc::new(Mutex::new(None));
-        let meters = Arc::new(Meters::new());
-        let library = Arc::new(Mutex::new(Library::default()));
-        let ended = Arc::new(AtomicBool::new(false));
-        let ready = Arc::new(AtomicBool::new(false));
-        let (out_tx, out_rx) = mpsc::channel(WAITING_CHANGES);
-        let writer = Arc::new(Mutex::new(Some(out_tx)));
-        let (stop_tx, stop_rx) = watch::channel(false);
-        let traffic = Arc::new(Traffic::default());
-        let stats = Arc::new(Stats::default());
-
-        let write_task = tokio::spawn(writer_task(
-            sink,
-            out_rx,
-            stop_rx,
-            ended.clone(),
-            writer.clone(),
-            access,
-            traffic.clone(),
-        ));
-        let read_task = tokio::spawn(reader_task(
-            stream,
-            store.clone(),
-            last_received.clone(),
-            state_changed.clone(),
-            ended.clone(),
-            writer.clone(),
-            updates,
-            ready.clone(),
-            library.clone(),
-            meters.clone(),
-            stats.clone(),
-            stop_tx.clone(),
-        ));
-
-        let mut live = Live {
-            facts: models::offline(),
-            info: MixerInfo {
-                name: models::display_name(models::offline().name),
-                model: models::offline().name.to_string(),
-                firmware: String::new(),
-                addr: authority.clone(),
-            },
-            addr: authority,
-            store,
-            last_received,
-            ended,
-            writer,
-            read_task,
-            write_task,
-            stop: stop_tx,
-            traffic,
-            access,
-            hold,
-            state_changed,
-            ready,
-            library,
-            meters,
-        };
-        let facts = live.wait_ready().await?;
-        let firmware = live.text("firmware").unwrap_or_default();
-        live.ready.store(true, Ordering::Release);
-        let request = library::request(&live.state());
-        if let Some(request) = request {
-            live.send_command(&request)?;
-        }
-        live.facts = facts;
-        live.info = MixerInfo {
-            name: models::display_name(facts.name),
-            model: facts.name.to_string(),
-            firmware,
-            addr: live.addr.clone(),
-        };
-        Ok(live)
-    }
-
     async fn wait_ready(&self) -> anyhow::Result<&'static ModelFacts> {
         let deadline = Instant::now() + STATE_LIMIT;
         loop {
@@ -311,14 +223,6 @@ impl Live {
 
     pub(crate) fn writes_held(&self) -> bool {
         self.hold.load(Ordering::Acquire)
-    }
-
-    pub(crate) fn ended(&self) -> bool {
-        self.ended.load(Ordering::Acquire)
-    }
-
-    pub(crate) fn silent_for(&self) -> Duration {
-        self.last_received.lock().unwrap().elapsed()
     }
 }
 
@@ -568,31 +472,6 @@ fn missing_mixes(store: &HashMap<String, Value>, facts: &ModelFacts) -> Vec<Stri
     missing
 }
 
-fn normalize_authority(addr: &str) -> anyhow::Result<String> {
-    let mut text = addr.trim();
-    if let Some(rest) = text.strip_prefix("ws://") {
-        text = rest;
-    } else if let Some(rest) = text.strip_prefix("http://") {
-        text = rest;
-    }
-    let text = text.trim_end_matches('/');
-    if text.is_empty() {
-        bail!("soundcraft-ui: empty mixer address");
-    }
-    if text.parse::<SocketAddr>().is_ok() {
-        return Ok(text.to_string());
-    }
-    if let Some((host, port)) = text.rsplit_once(':') {
-        if port.parse::<u16>().is_ok() && !host.is_empty() && !host.contains(':') {
-            return Ok(text.to_string());
-        }
-    }
-    if let Ok(ip) = text.parse::<IpAddr>() {
-        return Ok(SocketAddr::new(ip, PORT).to_string());
-    }
-    Ok(format!("{text}:{PORT}"))
-}
-
 fn ws_config() -> WebSocketConfig {
     WebSocketConfig::default()
         .max_message_size(Some(wire::MAX_MESSAGE_BYTES))
@@ -653,16 +532,15 @@ async fn open_ws_authority(authority: &str) -> anyhow::Result<Ws> {
     }
 }
 
-async fn probe_identity(
+async fn probe(
     addr: &str,
     budget: Duration,
     want_firmware: bool,
 ) -> anyhow::Result<MixerIdentity> {
-    let authority = normalize_authority(addr)?;
     let deadline = tokio::time::Instant::now() + budget;
-    let mut ws = match tokio::time::timeout_at(deadline, open_ws_authority(&authority)).await {
+    let mut ws = match tokio::time::timeout_at(deadline, open_ws_authority(addr)).await {
         Ok(result) => result?,
-        Err(_) => bail!("soundcraft-ui: no answer from {authority}"),
+        Err(_) => bail!("soundcraft-ui: no answer from {addr}"),
     };
     let mut model: Option<String> = None;
     let mut firmware: Option<String> = None;
@@ -698,99 +576,142 @@ async fn probe_identity(
             break;
         }
     }
-    let model = model.ok_or_else(|| anyhow!("soundcraft-ui: no model reported by {authority}"))?;
+    let model = model.ok_or_else(|| anyhow!("soundcraft-ui: no model reported by {addr}"))?;
     Ok(MixerIdentity {
-        model,
+        model: models::facts(&model).map_or(model, |facts| facts.name.to_string()),
         firmware: firmware.unwrap_or_default(),
     })
 }
 
-impl SoundcraftUiDriver {
-    pub(crate) async fn connect_access(
-        &self,
-        addr: &str,
+impl LiveLink for Live {
+    const NAME: &'static str = "soundcraft-ui";
+    const PORT: u16 = PORT;
+    const HEALTH_SILENCE: Duration = HEALTH_SILENCE;
+    type Plan = ();
+
+    async fn open(
+        addr: String,
         access: Access,
-    ) -> anyhow::Result<Arc<Traffic>> {
-        let _guard = self.lifecycle.lock().await;
-        *self.link.write().unwrap() = None;
-        *self.spectrum.lock().unwrap() = None;
-        let live = Live::open(addr, access, self.hold.clone(), self.updates.clone())
-            .await
-            .with_context(|| format!("soundcraft-ui: cannot open {addr}"))?;
-        let traffic = live.traffic.clone();
-        let mut link = self.link.write().unwrap();
-        // What was held back belonged to the connection before.
-        self.hold.store(false, Ordering::Release);
-        *link = Some(live);
-        Ok(traffic)
+        hold: Arc<AtomicBool>,
+        updates: broadcast::Sender<ParamUpdate>,
+        _: (),
+    ) -> anyhow::Result<Self> {
+        let ws = open_ws_authority(&addr).await?;
+        let (sink, stream) = ws.split();
+        let now = Instant::now();
+        let store = Arc::new(Mutex::new(HashMap::new()));
+        let last_received = Arc::new(Mutex::new(now));
+        let state_changed = Arc::new(Mutex::new(None));
+        let meters = Arc::new(Meters::new());
+        let library = Arc::new(Mutex::new(Library::default()));
+        let ended = Arc::new(AtomicBool::new(false));
+        let ready = Arc::new(AtomicBool::new(false));
+        let (out_tx, out_rx) = mpsc::channel(WAITING_CHANGES);
+        let writer = Arc::new(Mutex::new(Some(out_tx)));
+        let (stop_tx, stop_rx) = watch::channel(false);
+        let traffic = Arc::new(Traffic::default());
+        let stats = Arc::new(Stats::default());
+
+        let write_task = tokio::spawn(writer_task(
+            sink,
+            out_rx,
+            stop_rx,
+            ended.clone(),
+            writer.clone(),
+            access,
+            traffic.clone(),
+        ));
+        let read_task = tokio::spawn(reader_task(
+            stream,
+            store.clone(),
+            last_received.clone(),
+            state_changed.clone(),
+            ended.clone(),
+            writer.clone(),
+            updates,
+            ready.clone(),
+            library.clone(),
+            meters.clone(),
+            stats.clone(),
+            stop_tx.clone(),
+        ));
+
+        let mut live = Live {
+            facts: models::offline(),
+            info: MixerInfo {
+                name: models::display_name(models::offline().name),
+                model: models::offline().name.to_string(),
+                firmware: String::new(),
+                addr: addr.clone(),
+            },
+            addr,
+            store,
+            last_received,
+            ended,
+            writer,
+            read_task,
+            write_task,
+            stop: stop_tx,
+            traffic,
+            access,
+            hold,
+            state_changed,
+            ready,
+            library,
+            meters,
+        };
+        let facts = live.wait_ready().await?;
+        let firmware = live.text("firmware").unwrap_or_default();
+        live.ready.store(true, Ordering::Release);
+        let request = library::request(&live.state());
+        if let Some(request) = request {
+            live.send_command(&request)?;
+        }
+        live.facts = facts;
+        live.info = MixerInfo {
+            name: models::display_name(facts.name),
+            model: facts.name.to_string(),
+            firmware,
+            addr: live.addr.clone(),
+        };
+        Ok(live)
     }
 
+    fn ended(&self) -> bool {
+        self.ended.load(Ordering::Acquire)
+    }
+
+    fn silent_for(&self) -> Duration {
+        self.last_received.lock().unwrap().elapsed()
+    }
+
+    fn info(&self) -> &MixerInfo {
+        &self.info
+    }
+
+    fn traffic(&self) -> Arc<Traffic> {
+        self.traffic.clone()
+    }
+
+    async fn probe_identity(addr: &str, budget: Duration) -> anyhow::Result<MixerIdentity> {
+        probe(addr, budget, true).await
+    }
+}
+
+impl SoundcraftUiDriver {
     /// The mixer does not send our own changes back. This tells the app what
     /// else changed with them.
     pub(crate) fn announce(&self, live: &Live, key: &str, written: Option<(StripId, &str)>) {
         let found = updates_for_key(key, live.facts, &live.state());
         if let Ok(mut found) = found {
             found.retain(|(strip, param, _)| Some((*strip, param.as_str())) != written);
-            publish(&self.updates, found);
+            publish(&self.session.updates, found);
         }
-    }
-
-    pub async fn connect_read_only(&self, addr: &str) -> anyhow::Result<Arc<Traffic>> {
-        self.connect_access(addr, Access::ReadOnly).await
-    }
-
-    pub async fn disconnect_session(&self) -> anyhow::Result<()> {
-        let _guard = self.lifecycle.lock().await;
-        *self.link.write().unwrap() = None;
-        *self.spectrum.lock().unwrap() = None;
-        Ok(())
-    }
-
-    pub fn session_identity(&self) -> Option<MixerIdentity> {
-        let guard = self.link.read().unwrap();
-        let live = guard.as_ref()?;
-        let model = live.text("model")?;
-        if model.is_empty() {
-            return None;
-        }
-        Some(MixerIdentity {
-            model,
-            firmware: live.text("firmware").unwrap_or_default(),
-        })
-    }
-
-    pub async fn read_identity(&self) -> anyhow::Result<MixerIdentity> {
-        let addr = {
-            let guard = self.link.read().unwrap();
-            guard
-                .as_ref()
-                .map(|live| live.addr.clone())
-                .ok_or_else(|| anyhow!("soundcraft-ui: not connected"))?
-        };
-        probe_identity(&addr, IDENTITY_WAIT, true).await
-    }
-
-    pub async fn check_control_health(&self) -> anyhow::Result<()> {
-        let guard = self.link.read().unwrap();
-        let live = guard
-            .as_ref()
-            .ok_or_else(|| anyhow!("soundcraft-ui: not connected"))?;
-        if live.ended() {
-            bail!("soundcraft-ui: connection is closed");
-        }
-        let silent = live.silent_for();
-        if silent >= HEALTH_SILENCE {
-            bail!(
-                "soundcraft-ui: no message from the mixer for {:.1} s",
-                silent.as_secs_f32()
-            );
-        }
-        Ok(())
     }
 
     pub async fn identify(ip: IpAddr, budget: Duration) -> Option<DiscoveredDevice> {
         let addr = SocketAddr::new(ip, PORT);
-        let identity = probe_identity(&addr.to_string(), budget, false)
+        let identity = probe(&addr.to_string(), budget, false)
             .await
             .ok()?;
         Some(DiscoveredDevice {
@@ -807,19 +728,5 @@ impl SoundcraftUiDriver {
 
     pub fn discovered_name(device: &DiscoveredDevice) -> String {
         models::display_name(&device.model)
-    }
-
-    pub fn connection_ended(&self) -> bool {
-        let guard = self.link.read().unwrap();
-        guard.as_ref().is_some_and(Live::ended)
-    }
-
-    pub fn silent_for(&self) -> Duration {
-        let guard = self.link.read().unwrap();
-        guard.as_ref().map_or(Duration::ZERO, Live::silent_for)
-    }
-
-    pub fn hold_writes(&self, hold: bool) {
-        self.hold.store(hold, Ordering::Release);
     }
 }

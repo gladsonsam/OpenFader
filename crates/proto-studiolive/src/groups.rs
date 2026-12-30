@@ -156,7 +156,7 @@ pub fn dca_member_parse(key: &str, facts: &Facts) -> Option<(StripId, &'static s
 impl StudioLiveDriver {
     /// Subgroup membership for every routable strip and group.
     pub fn sub_assign_bulk(&self) -> Option<HashMap<(u16, u8), bool>> {
-        let guard = self.link.read().ok()?;
+        let guard = self.session.read();
         let live = guard.as_ref()?;
         let facts = live.facts();
         let state = live.state();
@@ -188,7 +188,7 @@ impl StudioLiveDriver {
             "studiolive: mute group {} out of range",
             u16::from(group) + 1
         );
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard
             .as_ref()
             .ok_or_else(|| anyhow!("studiolive: not connected"))?;
@@ -209,7 +209,7 @@ impl StudioLiveDriver {
             "studiolive: mute group {} out of range",
             u16::from(group) + 1
         );
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard
             .as_ref()
             .ok_or_else(|| anyhow!("studiolive: not connected"))?;
@@ -230,7 +230,7 @@ impl StudioLiveDriver {
             "studiolive: mute group {} out of range",
             u16::from(group) + 1
         );
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard
             .as_ref()
             .ok_or_else(|| anyhow!("studiolive: not connected"))?;

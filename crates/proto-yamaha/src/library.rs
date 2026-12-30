@@ -7,6 +7,7 @@ use crate::YamahaDriver;
 use anyhow::{anyhow, bail, ensure};
 use openfader_core::native_library::{receipt, Check};
 use serde_json::{json, Value};
+use openfader_transport::session_slot::LiveLink;
 use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -422,7 +423,7 @@ fn scene_slot(action: &Value, facts: &ModelFacts) -> anyhow::Result<u16> {
 
 impl YamahaDriver {
     fn library_view(&self) -> View {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard.as_ref().filter(|live| !live.ended());
         live.map(View::of).unwrap_or_else(|| View {
             capacity: u32::from(self.planned.scene_count()),
@@ -451,7 +452,7 @@ impl YamahaDriver {
 
     async fn refresh_library(&self, expected: &Value, check: Check<'_>) -> anyhow::Result<Value> {
         let before = {
-            let guard = self.link.read().unwrap();
+            let guard = self.session.read();
             let live = guard
                 .as_ref()
                 .ok_or_else(|| anyhow!("yamaha: not connected"))?;
@@ -497,7 +498,7 @@ impl YamahaDriver {
         check: Check<'_>,
     ) -> anyhow::Result<Value> {
         let before = {
-            let guard = self.link.read().unwrap();
+            let guard = self.session.read();
             let live = guard
                 .as_ref()
                 .ok_or_else(|| anyhow!("yamaha: not connected"))?;
@@ -526,7 +527,7 @@ impl YamahaDriver {
                 break;
             }
             let refusal = {
-                let guard = self.link.read().unwrap();
+                let guard = self.session.read();
                 let Some(live) = guard.as_ref() else {
                     break;
                 };
@@ -549,7 +550,7 @@ impl YamahaDriver {
             }
         }
         let message = {
-            let guard = self.link.read().unwrap();
+            let guard = self.session.read();
             match guard.as_ref() {
                 Some(live) => {
                     let mut library = live.library.lock().unwrap();
@@ -568,7 +569,7 @@ impl YamahaDriver {
         check: Check<'_>,
     ) -> anyhow::Result<Value> {
         let (before, slot) = {
-            let guard = self.link.read().unwrap();
+            let guard = self.session.read();
             let live = guard
                 .as_ref()
                 .ok_or_else(|| anyhow!("yamaha: not connected"))?;
@@ -597,7 +598,7 @@ impl YamahaDriver {
                 break;
             }
             let refusal = {
-                let guard = self.link.read().unwrap();
+                let guard = self.session.read();
                 let Some(live) = guard.as_ref() else {
                     break;
                 };
@@ -620,7 +621,7 @@ impl YamahaDriver {
             }
         }
         {
-            let guard = self.link.read().unwrap();
+            let guard = self.session.read();
             if let Some(live) = guard.as_ref() {
                 let mut library = live.library.lock().unwrap();
                 if library.store.as_ref().is_some_and(|wait| wait.slot == slot) {

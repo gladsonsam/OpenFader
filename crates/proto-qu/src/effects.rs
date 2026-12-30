@@ -426,7 +426,7 @@ impl QuDriver {
             .pad()
             .filter(|pad| pad.ready())
             .ok_or_else(|| anyhow::anyhow!("qu: the extra connection is not available"))?;
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         guard.as_ref().ok_or_else(|| anyhow::anyhow!("qu: not connected"))?.admit_write()?;
         let unit = usize::from(slot)
             .checked_sub(1)

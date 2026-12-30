@@ -836,11 +836,11 @@ impl crate::QuDriver {
             if !self.pad().is_some_and(|pad| pad.ready()) {
                 return Vec::new();
             }
-            let guard = self.link.read().unwrap();
+            let guard = self.session.read();
             let facts = guard.as_ref().map_or(self.planned, |live| live.facts);
             return (0..facts.inputs).collect();
         }
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let (facts, state) = match guard.as_ref() {
             Some(live) => (live.facts, Some(live.state())),
             None => (self.planned, None),
@@ -852,7 +852,7 @@ impl crate::QuDriver {
         if param == "link" {
             return crate::links::read(self, strip);
         }
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard.as_ref().ok_or_else(|| anyhow!("qu: not connected"))?;
         let facts = live.facts;
         let (row, ch) = lookup(param, strip, facts)?;
@@ -869,10 +869,10 @@ impl crate::QuDriver {
         if param == "link" {
             return crate::links::write(self, strip, &value);
         }
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard.as_ref().ok_or_else(|| anyhow!("qu: not connected"))?;
         let facts = live.facts;
         let (row, ch) = lookup(param, strip, facts)?;
-        write_row(row, ch, &value, live, &self.updates, Some((strip, row.id)))
+        write_row(row, ch, &value, live, &self.session.updates, Some((strip, row.id)))
     }
 }

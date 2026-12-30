@@ -16,22 +16,15 @@ pub mod wire;
 mod driver;
 mod link;
 
-use link::Live;
-use openfader_core::ParamUpdate;
-use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, RwLock};
-use tokio::sync::broadcast;
+use openfader_transport::session_slot::SessionSlot;
 
 /// Default control port.
 pub const PORT: u16 = link::PORT;
 
 pub struct YamahaDriver {
-    link: RwLock<Option<Live>>,
+    pub session: SessionSlot<link::Live>,
     planned: &'static models::ModelFacts,
     offline_planned: bool,
-    lifecycle: tokio::sync::Mutex<()>,
-    updates: broadcast::Sender<ParamUpdate>,
-    hold: Arc<AtomicBool>,
 }
 
 impl Default for YamahaDriver {
@@ -43,13 +36,10 @@ impl Default for YamahaDriver {
 impl YamahaDriver {
     pub fn new() -> Self {
         Self {
-            link: RwLock::new(None),
+            session: SessionSlot::default(),
             planned: models::offline(),
             offline_planned: false,
-            lifecycle: tokio::sync::Mutex::new(()),
-            updates: broadcast::channel(8192).0,
-            hold: Arc::new(AtomicBool::new(false)),
-        }
+                                }
     }
 
     /// A driver that describes a model without a connection.
@@ -64,7 +54,7 @@ impl YamahaDriver {
 
     /// Facts for the connected model, or the TF5 before connecting.
     pub fn model_facts(&self) -> models::ModelFacts {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         guard.as_ref().map_or(*self.planned, |live| live.facts)
     }
 }

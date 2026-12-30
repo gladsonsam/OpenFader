@@ -63,7 +63,7 @@ pub(crate) fn write(driver: &QuDriver, strip: StripId, value: &ParamValue) -> an
     let (left, ..) = input_pair(index, facts)?;
     let pad = ready_pad(driver)?;
     {
-        let guard = driver.link.read().unwrap();
+        let guard = driver.session.read();
         let live = guard.as_ref().ok_or_else(|| anyhow!("qu: not connected"))?;
         live.admit_write()?;
     }
@@ -120,7 +120,7 @@ pub(crate) async fn set_stereo_link(
     let (left, first, second) = input_pair(index, facts)?;
     let pad = ready_pad(driver)?;
     {
-        let guard = driver.link.read().unwrap();
+        let guard = driver.session.read();
         let live = guard.as_ref().ok_or_else(|| anyhow!("qu: not connected"))?;
         live.admit_write()?;
     }

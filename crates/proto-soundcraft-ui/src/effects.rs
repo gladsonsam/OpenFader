@@ -437,7 +437,7 @@ impl SoundcraftUiDriver {
     }
 
     fn with_effects<T>(&self, run: impl FnOnce(&Live) -> anyhow::Result<T>) -> anyhow::Result<T> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard.as_ref();
         run(live.ok_or_else(|| anyhow!("soundcraft-ui: not connected"))?)
     }

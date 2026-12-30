@@ -181,7 +181,7 @@ impl SoundcraftUiDriver {
         group: u8,
         run: impl FnOnce(&Live) -> anyhow::Result<T>,
     ) -> anyhow::Result<T> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard.as_ref();
         let live = live.ok_or_else(|| anyhow!("soundcraft-ui: not connected"))?;
         ensure!(
@@ -204,7 +204,7 @@ impl SoundcraftUiDriver {
     }
 
     pub fn snapshot_mute_group_mask(&self, strip: StripId) -> anyhow::Result<u32> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard
             .as_ref()
             .ok_or_else(|| anyhow!("soundcraft-ui: not connected"))?;
@@ -220,7 +220,7 @@ impl SoundcraftUiDriver {
         membership: u32,
         check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync),
     ) -> anyhow::Result<()> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard
             .as_ref()
             .ok_or_else(|| anyhow!("soundcraft-ui: not connected"))?;

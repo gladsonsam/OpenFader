@@ -75,7 +75,7 @@ fn mute_group_number(group: u8) -> anyhow::Result<Number> {
 
 impl SqDriver {
     pub(crate) fn mute_group_read(&self, group: u8) -> anyhow::Result<bool> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard.as_ref().ok_or_else(|| anyhow!("sq: not connected"))?;
         check_mute_group(group, live.facts)?;
         let state = live.state();
@@ -90,7 +90,7 @@ impl SqDriver {
     }
 
     pub(crate) fn mute_group_write(&self, group: u8, muted: bool) -> anyhow::Result<()> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard.as_ref().ok_or_else(|| anyhow!("sq: not connected"))?;
         check_mute_group(group, live.facts)?;
         let number = mute_group_number(group)?;
@@ -110,7 +110,7 @@ impl SqDriver {
             ParamValue::Bool(muted),
         )];
         params::announce(
-            &self.updates,
+            &self.session.updates,
             found,
             Some((StripId(u16::from(group)), "_mute_group")),
         );
@@ -118,7 +118,7 @@ impl SqDriver {
     }
 
     pub(crate) fn subgroup_assign_read(&self, ch: StripId, group: u8) -> anyhow::Result<bool> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard.as_ref().ok_or_else(|| anyhow!("sq: not connected"))?;
         let id = subgroup_id(group)?;
         let (row_id, _, _) = params::lookup(id, ch, live.facts)?;
@@ -135,13 +135,13 @@ impl SqDriver {
         group: u8,
         member: bool,
     ) -> anyhow::Result<()> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard.as_ref().ok_or_else(|| anyhow!("sq: not connected"))?;
         let id = subgroup_id(group)?;
         let (row_id, _, _) = params::lookup(id, ch, live.facts)?;
         params::write_row(
             live,
-            &self.updates,
+            &self.session.updates,
             ch,
             row_id,
             ParamValue::Bool(member),

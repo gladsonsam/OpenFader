@@ -247,7 +247,7 @@ fn controls_for(live: &Live, state: &State) -> Vec<DestinationControl> {
 
 impl SoundcraftUiDriver {
     pub(crate) fn automix_controls(&self) -> Vec<DestinationControl> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let Some(live) = guard.as_ref() else {
             return Vec::new();
         };
@@ -262,7 +262,7 @@ impl SoundcraftUiDriver {
         expected: f32,
         snapshot: Option<&[DestinationControl]>,
     ) -> anyhow::Result<()> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard
             .as_ref()
             .ok_or_else(|| anyhow!("soundcraft-ui: not connected"))?;

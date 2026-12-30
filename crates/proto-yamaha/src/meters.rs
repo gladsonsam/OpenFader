@@ -596,7 +596,7 @@ fn output_targets(facts: &ModelFacts) -> Vec<String> {
 
 impl YamahaDriver {
     pub(crate) fn meter_frame(&self) -> MeterFrame {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let Some(live) = guard.as_ref() else {
             return MeterFrame { levels: Vec::new() };
         };
@@ -604,19 +604,19 @@ impl YamahaDriver {
     }
 
     pub fn meter_taps(&self) -> Option<Vec<Tap>> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard.as_ref()?;
         live.meters.taps(&live.facts)
     }
 
     pub(crate) fn metered_at(&self) -> Option<Instant> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard.as_ref()?;
         live.meters.fresh_instant()
     }
 
     pub fn effect_levels(&self) -> Vec<(u8, Option<f32>)> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let Some(live) = guard.as_ref() else {
             let facts = *self.planned;
             return (1..=Family::FxRet.count(&facts) as u8)
@@ -631,7 +631,7 @@ impl YamahaDriver {
     }
 
     pub(crate) fn output_levels(&self) -> OutputMeterSnapshot {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let Some(live) = guard.as_ref() else {
             return OutputMeterSnapshot {
                 generation: 0,

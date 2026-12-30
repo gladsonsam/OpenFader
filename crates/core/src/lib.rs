@@ -640,6 +640,10 @@ impl FaderLaw {
     }
 }
 
+const BUSES: &[&str] = &["bus"];
+const SUBGROUPS: &[&str] = &["grp", "sub"];
+const MAIN: &[&str] = &["main"];
+
 /// Async-trait style is intentional: every driver method is async and the
 /// desugar to `fn ... -> impl Future` would be a breaking API change across
 /// all driver crates, so the `async_fn_in_trait` lint is allowed here.
@@ -728,68 +732,81 @@ pub trait MixerDriver: Send + Sync {
     fn send_level_position(&self, _db: f32) -> anyhow::Result<f32> {
         anyhow::bail!("send level conversion unavailable")
     }
-    async fn set_fader(&self, strip: StripId, value: f32) -> anyhow::Result<()>;
-    async fn get_fader(&self, strip: StripId) -> anyhow::Result<f32> {
-        let _ = strip;
-        anyhow::bail!("{}: get_fader not supported", self.name())
+    async fn set_fader(&self, strip: StripId, value: f32) -> anyhow::Result<()> {
+        let value = validate_fader(value)?;
+        self.set_param(strip, "fader", ParamValue::Float(value)).await
     }
-    async fn set_mute(&self, strip: StripId, muted: bool) -> anyhow::Result<()>;
+    async fn get_fader(&self, strip: StripId) -> anyhow::Result<f32> {
+        match self.get_param(strip, "fader").await? {
+            ParamValue::Float(value) => Ok(value),
+            _ => anyhow::bail!("{}: the fader is not a number", self.name()),
+        }
+    }
+    async fn set_mute(&self, strip: StripId, muted: bool) -> anyhow::Result<()> {
+        self.set_param(strip, "mute", ParamValue::Bool(muted)).await
+    }
     async fn get_mute(&self, strip: StripId) -> anyhow::Result<bool> {
-        let _ = strip;
-        anyhow::bail!("{}: get_mute not supported", self.name())
+        match self.get_param(strip, "mute").await? {
+            ParamValue::Bool(muted) => Ok(muted),
+            _ => anyhow::bail!("{}: the mute is not a switch", self.name()),
+        }
     }
     async fn set_name(&self, strip: StripId, name: &str) -> anyhow::Result<()> {
-        let _ = (strip, name);
-        anyhow::bail!("{}: set_name not supported", self.name())
+        self.set_param(strip, "name", ParamValue::Text(name.into())).await
     }
     async fn get_name(&self, strip: StripId) -> anyhow::Result<String> {
-        let _ = strip;
-        anyhow::bail!("{}: get_name not supported", self.name())
+        match self.get_param(strip, "name").await? {
+            ParamValue::Text(name) => Ok(name),
+            _ => anyhow::bail!("{}: the name is not a text", self.name()),
+        }
     }
 
-    // ---- buses / main (default: unsupported) ----
+    // ---- buses / main ----
+    /// Global strip of a member, from 0, of the first of these families that
+    /// the topology has.
+    fn member(&self, families: &[&str], index: u8) -> anyhow::Result<StripId> {
+        let topology = self.topology();
+        topology
+            .iter()
+            .find(|family| families.contains(&family.key))
+            .filter(|family| usize::from(index) < family.count)
+            .map(|family| StripId((family.first + usize::from(index)) as u16))
+            .ok_or_else(|| anyhow::anyhow!("{}: {} {index} not supported", self.name(), families[0]))
+    }
     async fn set_bus_fader(&self, bus: u8, value: f32) -> anyhow::Result<()> {
-        let _ = (bus, value);
-        anyhow::bail!("{}: bus faders not supported", self.name())
+        self.set_fader(self.member(BUSES, bus)?, value).await
     }
     async fn get_bus_fader(&self, bus: u8) -> anyhow::Result<f32> {
-        let _ = bus;
-        anyhow::bail!("{}: bus faders not supported", self.name())
+        self.get_fader(self.member(BUSES, bus)?).await
     }
     /// 0-based bus over `0..bus_count()`.
     async fn set_bus_mute(&self, bus: u8, muted: bool) -> anyhow::Result<()> {
-        let _ = (bus, muted);
-        anyhow::bail!("{}: bus mutes not supported", self.name())
+        self.set_mute(self.member(BUSES, bus)?, muted).await
     }
     async fn get_bus_mute(&self, bus: u8) -> anyhow::Result<bool> {
-        let _ = bus;
-        anyhow::bail!("{}: bus mutes not supported", self.name())
+        self.get_mute(self.member(BUSES, bus)?).await
     }
     /// Mix-bus master count (0-based range `0..bus_count()`). Default 0 =
     /// no bus masters (honest `unsupported`, never faked).
     fn bus_count(&self) -> u8 {
         0
     }
-    // ---- subgroups (default: unsupported) ----
+    // ---- subgroups ----
     /// 0-based `0..subgroup_count()`.
     fn subgroup_count(&self) -> u8 {
         0
     }
     async fn set_subgroup_fader(&self, group: u8, value: f32) -> anyhow::Result<()> {
-        let _ = (group, value);
-        anyhow::bail!("{}: subgroup faders not supported", self.name())
+        self.set_fader(self.member(SUBGROUPS, group)?, value).await
     }
     async fn get_subgroup_fader(&self, group: u8) -> anyhow::Result<f32> {
-        let _ = group;
-        anyhow::bail!("{}: subgroup faders not supported", self.name())
+        self.get_fader(self.member(SUBGROUPS, group)?).await
     }
     async fn set_subgroup_mute(&self, group: u8, muted: bool) -> anyhow::Result<()> {
-        let _ = (group, muted);
-        anyhow::bail!("{}: subgroup mutes not supported", self.name())
+        self.set_mute(self.member(SUBGROUPS, group)?, muted).await
     }
     async fn get_subgroup_mute(&self, group: u8) -> anyhow::Result<bool> {
-        let _ = group;
-        anyhow::bail!("{}: subgroup mutes not supported", self.name())
+        self.get_mute(self.member(SUBGROUPS, group)?).await
     }
     /// Channel -> subgroup membership (DL32S `subN` leaf). Default: unsupported.
     async fn set_subgroup_assign(
@@ -852,20 +869,16 @@ pub trait MixerDriver: Send + Sync {
         anyhow::bail!("{}: file transfer not supported", self.name())
     }
     async fn set_main_fader(&self, value: f32) -> anyhow::Result<()> {
-        let _ = value;
-        anyhow::bail!("{}: main fader not supported", self.name())
+        self.set_fader(self.member(MAIN, 0)?, value).await
     }
     async fn get_main_fader(&self) -> anyhow::Result<f32> {
-        anyhow::bail!("{}: main fader not supported", self.name())
+        self.get_fader(self.member(MAIN, 0)?).await
     }
-    /// Set the Main LR master mute. Default: unsupported (never faked).
     async fn set_main_mute(&self, muted: bool) -> anyhow::Result<()> {
-        let _ = muted;
-        anyhow::bail!("{}: main mute not supported", self.name())
+        self.set_mute(self.member(MAIN, 0)?, muted).await
     }
-    /// Read the Main LR master mute. Default: unsupported.
     async fn get_main_mute(&self) -> anyhow::Result<bool> {
-        anyhow::bail!("{}: main mute not supported", self.name())
+        self.get_mute(self.member(MAIN, 0)?).await
     }
     /// Set per-strip solo (monitor bus; never touches the FOH mix).
     /// Default: unsupported (never faked).
@@ -879,9 +892,9 @@ pub trait MixerDriver: Send + Sync {
         anyhow::bail!("{}: solo not supported", self.name())
     }
 
-    // ---- generic params (default: thin dispatch to the above) ----
+    // ---- generic params ----
     /// Well-known ids: `"fader"`, `"mute"`, `"name"`, `"pan"`.
-    /// Driver-specific ids pass through to the driver override.
+    /// Driver-specific ids pass through to the driver.
     ///
     /// [`capabilities`](MixerDriver::capabilities) advertises which
     /// [`params`] catalogue ids this driver implements;
@@ -891,26 +904,8 @@ pub trait MixerDriver: Send + Sync {
         strip: StripId,
         param: &str,
         value: ParamValue,
-    ) -> anyhow::Result<()> {
-        match (param, value) {
-            ("fader", ParamValue::Float(v)) => self.set_fader(strip, v).await,
-            ("mute", ParamValue::Bool(m)) => self.set_mute(strip, m).await,
-            ("name", ParamValue::Text(n)) => self.set_name(strip, &n).await,
-            ("pan", ParamValue::Float(_)) => {
-                anyhow::bail!("{}: pan not supported", self.name())
-            }
-            (p, _) => anyhow::bail!("{}: unknown param {p:?}", self.name()),
-        }
-    }
-
-    async fn get_param(&self, strip: StripId, param: &str) -> anyhow::Result<ParamValue> {
-        match param {
-            "fader" => self.get_fader(strip).await.map(ParamValue::Float),
-            "mute" => self.get_mute(strip).await.map(ParamValue::Bool),
-            "name" => self.get_name(strip).await.map(ParamValue::Text),
-            _ => anyhow::bail!("{}: unknown param {param:?}", self.name()),
-        }
-    }
+    ) -> anyhow::Result<()>;
+    async fn get_param(&self, strip: StripId, param: &str) -> anyhow::Result<ParamValue>;
 
     // ---- capabilities ----
     /// Catalogue ids ([`crate::params::CATALOGUE`]) this driver implements

@@ -23,21 +23,14 @@ pub mod defaults;
 mod driver;
 mod link;
 
-use link::Live;
-use openfader_core::ParamUpdate;
-use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, RwLock};
-use tokio::sync::broadcast;
+use openfader_transport::session_slot::SessionSlot;
 
 /// Default control port.
 pub const PORT: u16 = link::PORT;
 
 pub struct SoundcraftUiDriver {
-    link: RwLock<Option<Live>>,
+    pub session: SessionSlot<link::Live>,
     planned: &'static models::ModelFacts,
-    lifecycle: tokio::sync::Mutex<()>,
-    updates: broadcast::Sender<ParamUpdate>,
-    hold: Arc<AtomicBool>,
     spectrum: std::sync::Mutex<Option<rta::Loan>>,
 }
 
@@ -50,12 +43,9 @@ impl Default for SoundcraftUiDriver {
 impl SoundcraftUiDriver {
     pub fn new() -> Self {
         Self {
-            link: RwLock::new(None),
+            session: SessionSlot::default(),
             planned: models::offline(),
-            lifecycle: tokio::sync::Mutex::new(()),
-            updates: broadcast::channel(8192).0,
-            hold: Arc::new(AtomicBool::new(false)),
-            spectrum: std::sync::Mutex::new(None),
+                                    spectrum: std::sync::Mutex::new(None),
         }
     }
 
@@ -70,7 +60,7 @@ impl SoundcraftUiDriver {
 
     /// Facts for the connected model, or the Ui24R before connecting.
     pub fn model_facts(&self) -> &'static models::ModelFacts {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         guard.as_ref().map_or(self.planned, |live| live.facts)
     }
 }

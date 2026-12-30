@@ -11,6 +11,7 @@ use anyhow::{anyhow, bail};
 use openfader_core::{MixerIdentity, MixerInfo, ParamUpdate, StripId};
 use openfader_transport::discovery::DiscoveredDevice;
 use openfader_transport::read_only::{Access, Traffic};
+use openfader_transport::session_slot::LiveLink;
 use std::collections::{HashSet, VecDeque};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -339,7 +340,7 @@ impl Shared {
     }
 }
 
-pub(crate) struct Live {
+pub struct Live {
     pub(crate) facts: &'static ModelFacts,
     pub(crate) info: MixerInfo,
     pub(crate) addr: String,
@@ -365,91 +366,6 @@ impl Drop for Live {
 }
 
 impl Live {
-    pub(crate) async fn open(
-        addr: &str,
-        access: Access,
-        hold: Arc<AtomicBool>,
-        updates: broadcast::Sender<ParamUpdate>,
-        facts: &'static ModelFacts,
-        model_known: bool,
-    ) -> anyhow::Result<Self> {
-        let authority = normalize_addr(addr)?;
-        let stream = match tokio::time::timeout(
-            CONNECT_TIMEOUT,
-            TcpStream::connect(&authority),
-        )
-        .await
-        {
-            Ok(Ok(stream)) => stream,
-            Ok(Err(error)) => bail!("sq: cannot connect to {authority}: {error}"),
-            Err(_) => bail!("sq: no answer from {authority}"),
-        };
-        let (mut read_half, mut write_half) = stream.into_split();
-        let (facts, drained) = if model_known {
-            (facts, false)
-        } else {
-            drain_stream(&mut read_half, STARTUP_DRAIN).await?;
-            (detect_model(&mut read_half, &mut write_half, IDENTITY_WAIT).await?, true)
-        };
-        let traffic = Arc::new(Traffic::default());
-        let (stop, stop_rx) = watch::channel(false);
-        let shared = Arc::new(Shared {
-            store: Mutex::new(State::default()),
-            library: Mutex::new(Library::new()),
-            questions: Mutex::new(QuestionState::new(facts)),
-            outbound: Outbound {
-                writes: Mutex::new(VecDeque::new()),
-            },
-            last_received: Mutex::new(Instant::now()),
-            ended: AtomicBool::new(false),
-            ready: AtomicBool::new(false),
-            stop,
-            updates,
-            traffic: traffic.clone(),
-            facts,
-            wake: Notify::new(),
-        });
-        let write_task = tokio::spawn(writer_task(write_half, shared.clone(), stop_rx.clone()));
-        let read_task = tokio::spawn(reader_task(read_half, shared.clone(), stop_rx));
-        let model = if model_known { facts.name } else { facts.told_name() };
-        let mut live = Live {
-            facts,
-            info: MixerInfo {
-                name: models::display_name(model),
-                model: model.to_string(),
-                firmware: String::new(),
-                addr: authority.clone(),
-            },
-            addr: authority,
-            shared,
-            read_task,
-            write_task: Some(write_task),
-            access,
-            hold,
-            pad: None,
-        };
-        if !drained {
-            tokio::time::sleep(STARTUP_DRAIN).await;
-        }
-        if live.shared.ended.load(Ordering::Acquire) {
-            bail!("sq: connection closed before the mixer answered");
-        }
-        live.shared
-            .questions
-            .lock()
-            .unwrap()
-            .start_ready(facts);
-        live.shared.wake.notify_one();
-        live.wait_ready().await?;
-        live.shared.ready.store(true, Ordering::Release);
-        live.shared.questions.lock().unwrap().start_background();
-        live.shared.wake.notify_one();
-        if facts.has_app {
-            live.pad = Some(pad::Pad::spawn(live.shared.clone(), live.addr.clone()));
-        }
-        Ok(live)
-    }
-
     async fn wait_ready(&self) -> anyhow::Result<()> {
         let deadline = Instant::now() + READY_LIMIT;
         loop {
@@ -507,14 +423,6 @@ impl Live {
         Ok(())
     }
 
-    pub(crate) fn ended(&self) -> bool {
-        self.shared.ended.load(Ordering::Acquire)
-    }
-
-    pub(crate) fn silent_for(&self) -> Duration {
-        self.shared.last_received.lock().unwrap().elapsed()
-    }
-
     pub(crate) fn app_healthy(&self) -> bool {
         self.state().app_healthy
     }
@@ -540,17 +448,6 @@ impl Live {
         self.shared.outbound.clear_state_writes();
         let bytes = midi::scene_recall(0, scene);
         self.queue_write(WriteKey::Scene, bytes)
-    }
-
-    pub(crate) async fn close(mut self) {
-        self.shared.end();
-        self.read_task.abort();
-        if let Some(pad) = self.pad.take() {
-            pad.abort();
-        }
-        if let Some(task) = self.write_task.take() {
-            let _ = tokio::time::timeout(SEND_LIMIT, task).await;
-        }
     }
 }
 
@@ -799,43 +696,6 @@ async fn detect_model(
     }
 }
 
-fn normalize_addr(addr: &str) -> anyhow::Result<String> {
-    let text = addr.trim();
-    if text.is_empty() {
-        bail!("sq: empty mixer address");
-    }
-    if text.parse::<SocketAddr>().is_ok() {
-        return Ok(text.to_string());
-    }
-    if let Some((host, port)) = text.rsplit_once(':') {
-        if !host.is_empty() && !host.contains(':') && port.parse::<u16>().is_ok() {
-            return Ok(text.to_string());
-        }
-    }
-    if let Ok(ip) = text.parse::<IpAddr>() {
-        return Ok(SocketAddr::new(ip, PORT).to_string());
-    }
-    Ok(format!("{text}:{PORT}"))
-}
-
-async fn probe_identity(addr: &str, budget: Duration) -> anyhow::Result<MixerIdentity> {
-    let authority = normalize_addr(addr)?;
-    let deadline = tokio::time::Instant::now() + budget;
-    let stream = match tokio::time::timeout_at(deadline, TcpStream::connect(&authority)).await {
-        Ok(Ok(stream)) => stream,
-        Ok(Err(error)) => bail!("sq: cannot connect to {authority}: {error}"),
-        Err(_) => bail!("sq: no answer from {authority}"),
-    };
-    let (mut read_half, mut write_half) = stream.into_split();
-    drain_stream(&mut read_half, STARTUP_DRAIN.min(budget / 3)).await?;
-    let left = deadline.saturating_duration_since(tokio::time::Instant::now());
-    let facts = detect_model(&mut read_half, &mut write_half, left).await?;
-    Ok(MixerIdentity {
-        model: facts.told_name().to_string(),
-        firmware: String::new(),
-    })
-}
-
 fn push_target(targets: &mut Vec<String>, target: String) {
     if !targets.contains(&target) {
         targets.push(target);
@@ -868,99 +728,149 @@ fn push_device(devices: &mut Vec<DiscoveredDevice>, device: DiscoveredDevice) {
     }
 }
 
-impl SqDriver {
-    pub(crate) async fn connect_access(
-        &self,
-        addr: &str,
+impl LiveLink for Live {
+    const NAME: &'static str = "sq";
+    const PORT: u16 = PORT;
+    const HEALTH_SILENCE: Duration = HEALTH_SILENCE;
+    type Plan = (&'static ModelFacts, bool);
+
+    async fn open(
+        addr: String,
         access: Access,
-    ) -> anyhow::Result<Arc<Traffic>> {
-        let _guard = self.lifecycle.lock().await;
-        let previous = self.link.write().unwrap().take();
-        if let Some(previous) = previous {
-            previous.close().await;
-        }
-        let live = Live::open(
-            addr,
-            access,
-            self.hold.clone(),
-            self.updates.clone(),
-            self.planned,
-            self.planned_known,
+        hold: Arc<AtomicBool>,
+        updates: broadcast::Sender<ParamUpdate>,
+        (facts, model_known): Self::Plan,
+    ) -> anyhow::Result<Self> {
+        let stream = match tokio::time::timeout(
+            CONNECT_TIMEOUT,
+            TcpStream::connect(&addr),
         )
-        .await?;
-        let traffic = live.shared.traffic.clone();
-        let mut link = self.link.write().unwrap();
-        self.hold.store(false, Ordering::Release);
-        *link = Some(live);
-        Ok(traffic)
-    }
-
-    pub async fn connect_read_only(&self, addr: &str) -> anyhow::Result<Arc<Traffic>> {
-        self.connect_access(addr, Access::ReadOnly).await
-    }
-
-    pub(crate) async fn disconnect_session(&self) -> anyhow::Result<()> {
-        let _guard = self.lifecycle.lock().await;
-        let live = self.link.write().unwrap().take();
-        if let Some(live) = live {
-            live.close().await;
+        .await
+        {
+            Ok(Ok(stream)) => stream,
+            Ok(Err(error)) => bail!("sq: cannot connect to {addr}: {error}"),
+            Err(_) => bail!("sq: no answer from {addr}"),
+        };
+        let (mut read_half, mut write_half) = stream.into_split();
+        let (facts, drained) = if model_known {
+            (facts, false)
+        } else {
+            drain_stream(&mut read_half, STARTUP_DRAIN).await?;
+            (detect_model(&mut read_half, &mut write_half, IDENTITY_WAIT).await?, true)
+        };
+        let traffic = Arc::new(Traffic::default());
+        let (stop, stop_rx) = watch::channel(false);
+        let shared = Arc::new(Shared {
+            store: Mutex::new(State::default()),
+            library: Mutex::new(Library::new()),
+            questions: Mutex::new(QuestionState::new(facts)),
+            outbound: Outbound {
+                writes: Mutex::new(VecDeque::new()),
+            },
+            last_received: Mutex::new(Instant::now()),
+            ended: AtomicBool::new(false),
+            ready: AtomicBool::new(false),
+            stop,
+            updates,
+            traffic: traffic.clone(),
+            facts,
+            wake: Notify::new(),
+        });
+        let write_task = tokio::spawn(writer_task(write_half, shared.clone(), stop_rx.clone()));
+        let read_task = tokio::spawn(reader_task(read_half, shared.clone(), stop_rx));
+        let model = if model_known { facts.name } else { facts.told_name() };
+        let mut live = Live {
+            facts,
+            info: MixerInfo {
+                name: models::display_name(model),
+                model: model.to_string(),
+                firmware: String::new(),
+                addr: addr.clone(),
+            },
+            addr,
+            shared,
+            read_task,
+            write_task: Some(write_task),
+            access,
+            hold,
+            pad: None,
+        };
+        if !drained {
+            tokio::time::sleep(STARTUP_DRAIN).await;
         }
-        Ok(())
+        if live.shared.ended.load(Ordering::Acquire) {
+            bail!("sq: connection closed before the mixer answered");
+        }
+        live.shared
+            .questions
+            .lock()
+            .unwrap()
+            .start_ready(facts);
+        live.shared.wake.notify_one();
+        live.wait_ready().await?;
+        live.shared.ready.store(true, Ordering::Release);
+        live.shared.questions.lock().unwrap().start_background();
+        live.shared.wake.notify_one();
+        if facts.has_app {
+            live.pad = Some(pad::Pad::spawn(live.shared.clone(), live.addr.clone()));
+        }
+        Ok(live)
     }
 
-    pub fn session_identity(&self) -> Option<MixerIdentity> {
-        let guard = self.link.read().unwrap();
-        let live = guard.as_ref()?;
-        Some(MixerIdentity {
-            model: live.info.model.clone(),
-            firmware: live.info.firmware.clone(),
+    async fn close(mut self) {
+        self.shared.end();
+        self.read_task.abort();
+        if let Some(pad) = self.pad.take() {
+            pad.abort();
+        }
+        if let Some(task) = self.write_task.take() {
+            let _ = tokio::time::timeout(SEND_LIMIT, task).await;
+        }
+    }
+
+    fn ended(&self) -> bool {
+        self.shared.ended.load(Ordering::Acquire)
+    }
+
+    fn silent_for(&self) -> Duration {
+        self.shared.last_received.lock().unwrap().elapsed()
+    }
+
+    fn info(&self) -> &MixerInfo {
+        &self.info
+    }
+
+    fn traffic(&self) -> Arc<Traffic> {
+        self.shared.traffic.clone()
+    }
+
+    async fn probe_identity(addr: &str, budget: Duration) -> anyhow::Result<MixerIdentity> {
+        let deadline = tokio::time::Instant::now() + budget;
+        let stream = match tokio::time::timeout_at(deadline, TcpStream::connect(&addr)).await {
+            Ok(Ok(stream)) => stream,
+            Ok(Err(error)) => bail!("sq: cannot connect to {addr}: {error}"),
+            Err(_) => bail!("sq: no answer from {addr}"),
+        };
+        let (mut read_half, mut write_half) = stream.into_split();
+        drain_stream(&mut read_half, STARTUP_DRAIN.min(budget / 3)).await?;
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let facts = detect_model(&mut read_half, &mut write_half, left).await?;
+        Ok(MixerIdentity {
+            model: facts.told_name().to_string(),
+            firmware: String::new(),
         })
     }
+}
 
-    pub async fn read_identity(&self) -> anyhow::Result<MixerIdentity> {
-        let (addr, identity) = {
-            let guard = self.link.read().unwrap();
-            let live = guard
-                .as_ref()
-                .ok_or_else(|| anyhow!("sq: not connected"))?;
-            (
-                live.addr.clone(),
-                MixerIdentity {
-                    model: live.info.model.clone(),
-                    firmware: live.info.firmware.clone(),
-                },
-            )
-        };
-        if !self.connection_ended() {
-            return Ok(identity);
-        }
-        probe_identity(&addr, IDENTITY_WAIT).await
-    }
-
-    pub async fn check_control_health(&self) -> anyhow::Result<()> {
-        let guard = self.link.read().unwrap();
-        let live = guard.as_ref().ok_or_else(|| anyhow!("sq: not connected"))?;
-        if live.ended() {
-            bail!("sq: connection is closed");
-        }
-        let silent = live.silent_for();
-        if silent >= HEALTH_SILENCE {
-            bail!(
-                "sq: no message from the mixer for {:.1} s",
-                silent.as_secs_f32()
-            );
-        }
-        Ok(())
-    }
-
+impl SqDriver {
     pub async fn identify(&self, ip: IpAddr, budget: Duration) -> Option<DiscoveredDevice> {
         let addr = SocketAddr::new(ip, PORT);
-        let identity = probe_identity(&addr.to_string(), budget).await.ok()?;
+        let identity = Live::probe_identity(&addr.to_string(), budget).await.ok()?;
         Some(DiscoveredDevice {
             driver: "sq",
             addr,
-            model: if self.planned_known {
-                self.planned.name.to_string()
+            model: if self.session.plan.1 {
+                self.session.plan.0.name.to_string()
             } else {
                 identity.model
             },
@@ -1021,36 +931,22 @@ impl SqDriver {
         models::display_name(&device.model)
     }
 
-    pub fn connection_ended(&self) -> bool {
-        let guard = self.link.read().unwrap();
-        guard.as_ref().is_some_and(Live::ended)
-    }
-
-    pub fn silent_for(&self) -> Duration {
-        let guard = self.link.read().unwrap();
-        guard.as_ref().map_or(Duration::ZERO, Live::silent_for)
-    }
-
-    pub fn hold_writes(&self, hold: bool) {
-        self.hold.store(hold, Ordering::Release);
-    }
-
     pub fn set_app_health(&self, healthy: bool) {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         if let Some(live) = guard.as_ref() {
             live.set_app_health(healthy);
         }
     }
 
     pub fn app_healthy(&self) -> bool {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         guard
             .as_ref()
             .is_some_and(|live| live.app_healthy())
     }
 
     pub fn state_revision(&self) -> u64 {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         guard
             .as_ref()
             .map_or(0, |live| live.catalogue_revision())

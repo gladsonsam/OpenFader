@@ -123,13 +123,13 @@ pub(crate) fn supported(facts: &ModelFacts) -> bool {
 
 impl YamahaDriver {
     pub fn solo_supported(&self) -> bool {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let facts = guard.as_ref().map_or(*self.planned, |live| live.facts);
         supported(&facts)
     }
 
     pub(crate) fn solo_read(&self, strip: StripId) -> anyhow::Result<bool> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard
             .as_ref()
             .ok_or_else(|| anyhow!("yamaha: not connected"))?;
@@ -150,7 +150,7 @@ impl YamahaDriver {
     }
 
     pub(crate) fn solo_write(&self, strip: StripId, on: bool) -> anyhow::Result<()> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard
             .as_ref()
             .ok_or_else(|| anyhow!("yamaha: not connected"))?;
@@ -163,7 +163,7 @@ impl YamahaDriver {
 
     /// Every strip whose cue switch the mixer reported.
     pub fn solos(&self) -> Option<HashMap<u16, bool>> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard.as_ref()?;
         let facts = live.facts;
         if !supported(&facts) {

@@ -2110,6 +2110,25 @@ pub trait DynDriver: Send + Sync {
 /// different signatures) plus the driver-specific `$ext` items. Emitted as
 /// a single `#[async_trait]` impl so the attribute sees every `async fn`.
 macro_rules! impl_dyn_driver {
+    // A driver that keeps its connection in a session slot.
+    ($t:ty, session { $($ext:item)* }) => {
+        impl_dyn_driver!($t {
+            async fn control_health(&self) -> anyhow::Result<()> { self.session.check_health() }
+            fn session_identity(&self) -> Option<openfader_core::MixerIdentity> { self.session.identity() }
+            async fn read_identity(&self) -> anyhow::Result<openfader_core::MixerIdentity> {
+                self.session.read_identity().await
+            }
+            fn can_be_checked(&self) -> bool { true }
+            async fn connect_read_only(&self, addr: &str) -> anyhow::Result<Arc<openfader_transport::read_only::Traffic>> {
+                self.session.connect(addr, openfader_transport::read_only::Access::ReadOnly).await
+            }
+            fn hold_writes(&self, hold: bool) { self.session.hold_writes(hold); }
+            fn connection_ended(&self) -> bool { self.session.ended() }
+            fn silent_for(&self) -> std::time::Duration { self.session.silent_for() }
+            fn is_hardware(&self) -> bool { true }
+            $($ext)*
+        });
+    };
     ($t:ty { $($ext:item)* }) => {
         impl_dyn_driver!(@forward $t { $($ext)* } sync {
             // ---- Identity and connection ----

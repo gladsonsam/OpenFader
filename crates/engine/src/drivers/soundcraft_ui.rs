@@ -3,7 +3,7 @@ use super::*;
 use openfader_proto_soundcraft_ui::effects;
 use openfader_proto_soundcraft_ui::models::ModelFacts;
 
-impl_dyn_driver!(openfader_proto_soundcraft_ui::SoundcraftUiDriver {
+impl_dyn_driver!(openfader_proto_soundcraft_ui::SoundcraftUiDriver, session {
     // ---- Identity and connection ----
     async fn identify(&self, ip: IpAddr, budget: std::time::Duration) -> Option<openfader_transport::discovery::DiscoveredDevice> {
         Self::identify(ip, budget).await
@@ -14,19 +14,6 @@ impl_dyn_driver!(openfader_proto_soundcraft_ui::SoundcraftUiDriver {
     fn discovered_name(&self, device: &openfader_transport::discovery::DiscoveredDevice) -> String {
         Self::discovered_name(device)
     }
-    async fn control_health(&self) -> anyhow::Result<()> {
-        self.check_control_health().await
-    }
-    fn session_identity(&self) -> Option<openfader_core::MixerIdentity> { Self::session_identity(self) }
-    async fn read_identity(&self) -> anyhow::Result<openfader_core::MixerIdentity> { Self::read_identity(self).await }
-    fn can_be_checked(&self) -> bool { true }
-    async fn connect_read_only(&self, addr: &str) -> anyhow::Result<Arc<openfader_transport::read_only::Traffic>> {
-        Self::connect_read_only(self, addr).await
-    }
-    fn hold_writes(&self, hold: bool) { Self::hold_writes(self, hold); }
-    fn connection_ended(&self) -> bool { Self::connection_ended(self) }
-    fn silent_for(&self) -> std::time::Duration { Self::silent_for(self) }
-    fn is_hardware(&self) -> bool { true }
     fn claims_device(&self, id: &str, model: &str) -> bool {
         id.starts_with("soundcraft-ui-") || openfader_proto_soundcraft_ui::models::facts(model).is_some()
     }

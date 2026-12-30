@@ -339,20 +339,6 @@ impl OfflineDesk {
         .collect()
     }
 
-    fn number(&self, strip: StripId, param: &str) -> anyhow::Result<f32> {
-        match self.read(strip, param)? {
-            ParamValue::Float(value) => Ok(value),
-            _ => anyhow::bail!("{param} is not a number"),
-        }
-    }
-
-    fn switch(&self, strip: StripId, param: &str) -> anyhow::Result<bool> {
-        match self.read(strip, param)? {
-            ParamValue::Bool(value) => Ok(value),
-            _ => anyhow::bail!("{param} is not a switch"),
-        }
-    }
-
     fn read(&self, strip: StripId, param: &str) -> anyhow::Result<ParamValue> {
         let (def, family) = self.def(strip, param)?;
         let work = self.work.lock().unwrap();
@@ -364,15 +350,6 @@ impl OfflineDesk {
             .or_else(|| work.taken.params.get(&key))
             .cloned()
             .unwrap_or_else(|| self.start(def, family)))
-    }
-
-    /// The strip of a master, such as the first bus.
-    fn master(&self, kind: StripKind, index: u8) -> anyhow::Result<StripId> {
-        self.families
-            .iter()
-            .find(|family| family.kind == kind && usize::from(index) < family.count)
-            .map(|family| StripId((family.first + usize::from(index)) as u16))
-            .ok_or_else(|| anyhow::anyhow!("This mixer does not have this strip"))
     }
 
     fn slot_effects(&self, slot: u8) -> impl Iterator<Item = &crate::protocol::FxTypeCaps> {
@@ -569,51 +546,6 @@ impl MixerDriver for OfflineDesk {
             }
         }
         self.read(strip, param)
-    }
-    async fn set_fader(&self, strip: StripId, value: f32) -> anyhow::Result<()> {
-        self.write(strip, "fader", ParamValue::Float(value))
-    }
-    async fn get_fader(&self, strip: StripId) -> anyhow::Result<f32> {
-        self.number(strip, "fader")
-    }
-    async fn set_mute(&self, strip: StripId, muted: bool) -> anyhow::Result<()> {
-        self.write(strip, "mute", ParamValue::Bool(muted))
-    }
-    async fn get_mute(&self, strip: StripId) -> anyhow::Result<bool> {
-        self.switch(strip, "mute")
-    }
-    async fn set_name(&self, strip: StripId, name: &str) -> anyhow::Result<()> {
-        self.write(strip, "name", ParamValue::Text(name.to_string()))
-    }
-    async fn get_name(&self, strip: StripId) -> anyhow::Result<String> {
-        match self.read(strip, "name")? {
-            ParamValue::Text(name) => Ok(name),
-            _ => anyhow::bail!("This strip has no name"),
-        }
-    }
-    async fn set_bus_fader(&self, bus: u8, value: f32) -> anyhow::Result<()> {
-        MixerDriver::set_fader(self, self.master(StripKind::Bus, bus)?, value).await
-    }
-    async fn get_bus_fader(&self, bus: u8) -> anyhow::Result<f32> {
-        self.number(self.master(StripKind::Bus, bus)?, "fader")
-    }
-    async fn set_bus_mute(&self, bus: u8, muted: bool) -> anyhow::Result<()> {
-        MixerDriver::set_mute(self, self.master(StripKind::Bus, bus)?, muted).await
-    }
-    async fn get_bus_mute(&self, bus: u8) -> anyhow::Result<bool> {
-        self.switch(self.master(StripKind::Bus, bus)?, "mute")
-    }
-    async fn set_main_fader(&self, value: f32) -> anyhow::Result<()> {
-        MixerDriver::set_fader(self, self.master(StripKind::Main, 0)?, value).await
-    }
-    async fn get_main_fader(&self) -> anyhow::Result<f32> {
-        self.number(self.master(StripKind::Main, 0)?, "fader")
-    }
-    async fn set_main_mute(&self, muted: bool) -> anyhow::Result<()> {
-        MixerDriver::set_mute(self, self.master(StripKind::Main, 0)?, muted).await
-    }
-    async fn get_main_mute(&self) -> anyhow::Result<bool> {
-        self.switch(self.master(StripKind::Main, 0)?, "mute")
     }
     async fn get_fx_param(&self, slot: u8, param: u8) -> anyhow::Result<f32> {
         self.effect(slot)?

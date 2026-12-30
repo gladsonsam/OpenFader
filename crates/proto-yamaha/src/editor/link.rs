@@ -468,7 +468,7 @@ async fn reader_task(
 
 impl YamahaDriver {
     pub fn editor_revision(&self) -> u64 {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         guard
             .as_ref()
             .and_then(|live| live.editor.as_ref())
@@ -476,21 +476,21 @@ impl YamahaDriver {
     }
 
     pub(crate) fn editor_capabilities(&self) -> Option<&'static [&'static str]> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard.as_ref()?;
         let editor = live.editor.as_ref()?;
         Some(editor.capabilities())
     }
 
     pub(crate) fn editor_applicable(&self, param: &str) -> Option<Vec<u16>> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard.as_ref()?;
         let editor = live.editor.as_ref()?;
         Some(editor.applicable(param))
     }
 
     pub(crate) fn editor_read(&self, strip: StripId, param: &str) -> anyhow::Result<ParamValue> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard
             .as_ref()
             .ok_or_else(|| anyhow!("yamaha: not connected"))?;
@@ -510,7 +510,7 @@ impl YamahaDriver {
         param: &str,
         value: ParamValue,
     ) -> anyhow::Result<()> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard
             .as_ref()
             .ok_or_else(|| anyhow!("yamaha: not connected"))?;

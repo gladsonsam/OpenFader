@@ -1,28 +1,14 @@
 //! `MixerDriver` adapter for the Allen & Heath SQ.
 
 use crate::params::{self, ParamDef};
-use crate::strips::{self, Family};
+use crate::strips;
 use crate::{law, SqDriver};
-use anyhow::{anyhow, bail};
 use openfader_core::{
-    validate_fader, MeterFrame, MixerDriver, MixerInfo, ParamUpdate, ParamValue, StripFamily,
+    MeterFrame, MixerDriver, MixerInfo, ParamUpdate, ParamValue, StripFamily,
     StripId,
 };
+use openfader_transport::read_only::Access;
 use tokio::sync::broadcast;
-
-fn param_float(value: ParamValue) -> anyhow::Result<f32> {
-    match value {
-        ParamValue::Float(value) => Ok(value),
-        _ => bail!("sq: expected a number"),
-    }
-}
-
-fn param_bool(value: ParamValue) -> anyhow::Result<bool> {
-    match value {
-        ParamValue::Bool(value) => Ok(value),
-        _ => bail!("sq: expected a switch"),
-    }
-}
 
 impl MixerDriver for SqDriver {
     fn fader_law(&self) -> Option<openfader_core::FaderLaw> {
@@ -88,23 +74,20 @@ impl MixerDriver for SqDriver {
     }
 
     fn subscribe_updates(&self) -> Option<broadcast::Receiver<ParamUpdate>> {
-        Some(self.updates.subscribe())
+        Some(self.session.updates.subscribe())
     }
 
     async fn connect(&self, addr: &str) -> anyhow::Result<()> {
-        self.connect_access(addr, openfader_transport::read_only::Access::Full)
-            .await
-            .map(drop)
+        self.session.connect(addr, Access::Full).await.map(drop)
     }
 
     async fn disconnect(&self) -> anyhow::Result<()> {
-        self.disconnect_session().await
+        self.session.disconnect().await;
+        Ok(())
     }
 
     async fn query_info(&self) -> anyhow::Result<MixerInfo> {
-        let guard = self.link.read().unwrap();
-        let live = guard.as_ref().ok_or_else(|| anyhow!("sq: not connected"))?;
-        Ok(live.info.clone())
+        self.session.info()
     }
 
     async fn get_param(&self, strip: StripId, param: &str) -> anyhow::Result<ParamValue> {
@@ -120,63 +103,6 @@ impl MixerDriver for SqDriver {
         self.param_write(strip, param, value)
     }
 
-    async fn set_fader(&self, strip: StripId, value: f32) -> anyhow::Result<()> {
-        let value = validate_fader(value)?;
-        self.param_write(strip, "fader", ParamValue::Float(value))
-    }
-
-    async fn get_fader(&self, strip: StripId) -> anyhow::Result<f32> {
-        param_float(self.param_read(strip, "fader")?)
-    }
-
-    async fn set_mute(&self, strip: StripId, muted: bool) -> anyhow::Result<()> {
-        self.param_write(strip, "mute", ParamValue::Bool(muted))
-    }
-
-    async fn get_mute(&self, strip: StripId) -> anyhow::Result<bool> {
-        param_bool(self.param_read(strip, "mute")?)
-    }
-
-    async fn set_bus_fader(&self, bus: u8, value: f32) -> anyhow::Result<()> {
-        let strip = self.family_strip(Family::Bus, bus)?;
-        self.set_fader(strip, value).await
-    }
-
-    async fn get_bus_fader(&self, bus: u8) -> anyhow::Result<f32> {
-        let strip = self.family_strip(Family::Bus, bus)?;
-        self.get_fader(strip).await
-    }
-
-    async fn set_bus_mute(&self, bus: u8, muted: bool) -> anyhow::Result<()> {
-        let strip = self.family_strip(Family::Bus, bus)?;
-        self.set_mute(strip, muted).await
-    }
-
-    async fn get_bus_mute(&self, bus: u8) -> anyhow::Result<bool> {
-        let strip = self.family_strip(Family::Bus, bus)?;
-        self.get_mute(strip).await
-    }
-
-    async fn set_subgroup_fader(&self, group: u8, value: f32) -> anyhow::Result<()> {
-        let strip = self.family_strip(Family::Grp, group)?;
-        self.set_fader(strip, value).await
-    }
-
-    async fn get_subgroup_fader(&self, group: u8) -> anyhow::Result<f32> {
-        let strip = self.family_strip(Family::Grp, group)?;
-        self.get_fader(strip).await
-    }
-
-    async fn set_subgroup_mute(&self, group: u8, muted: bool) -> anyhow::Result<()> {
-        let strip = self.family_strip(Family::Grp, group)?;
-        self.set_mute(strip, muted).await
-    }
-
-    async fn get_subgroup_mute(&self, group: u8) -> anyhow::Result<bool> {
-        let strip = self.family_strip(Family::Grp, group)?;
-        self.get_mute(strip).await
-    }
-
     async fn set_subgroup_assign(
         &self,
         ch: StripId,
@@ -188,26 +114,6 @@ impl MixerDriver for SqDriver {
 
     async fn get_subgroup_assign(&self, ch: StripId, group: u8) -> anyhow::Result<bool> {
         self.subgroup_assign_read(ch, group)
-    }
-
-    async fn set_main_fader(&self, value: f32) -> anyhow::Result<()> {
-        let strip = self.family_strip(Family::Main, 0)?;
-        self.set_fader(strip, value).await
-    }
-
-    async fn get_main_fader(&self) -> anyhow::Result<f32> {
-        let strip = self.family_strip(Family::Main, 0)?;
-        self.get_fader(strip).await
-    }
-
-    async fn set_main_mute(&self, muted: bool) -> anyhow::Result<()> {
-        let strip = self.family_strip(Family::Main, 0)?;
-        self.set_mute(strip, muted).await
-    }
-
-    async fn get_main_mute(&self) -> anyhow::Result<bool> {
-        let strip = self.family_strip(Family::Main, 0)?;
-        self.get_mute(strip).await
     }
 
     async fn set_mute_group(&self, group: u8, muted: bool) -> anyhow::Result<()> {
@@ -245,13 +151,5 @@ impl MixerDriver for SqDriver {
 
     fn meter_taps(&self) -> &'static [&'static str] {
         &[]
-    }
-}
-
-impl SqDriver {
-    fn family_strip(&self, family: Family, index: u8) -> anyhow::Result<StripId> {
-        let facts = self.model_facts();
-        strips::strip_of(family, usize::from(index), facts)
-            .ok_or_else(|| anyhow!("sq: {} {index} out of range", family.label()))
     }
 }

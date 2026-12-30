@@ -303,7 +303,7 @@ impl SoundcraftUiDriver {
     pub fn destination(&self, send: u16) -> Option<Destination> {
         let facts = self.model_facts();
         if (1..=facts.aux).contains(&send) {
-            let guard = self.link.read().unwrap();
+            let guard = self.session.read();
             let live = guard.as_ref();
             let link = live.and_then(|live| live.get(&format!("a.{}.stereoIndex", send - 1)));
             let matrix = live.is_some_and(|live| is_matrix(usize::from(send) - 1, &live.state()));

@@ -3,7 +3,7 @@
 use crate::link::Live;
 use crate::strips::Layout;
 use crate::{law, models, params, DliveDriver};
-use anyhow::{bail, Context};
+use anyhow::bail;
 use openfader_core::params::{ParamDef, ParamPresentation};
 use openfader_core::{
     strip_key, FaderLaw, MeterFrame, MixerDriver, MixerInfo, ParamUpdate, ParamValue, StripFamily, StripId,
@@ -30,22 +30,11 @@ fn switch(value: ParamValue) -> anyhow::Result<bool> {
 }
 
 impl DliveDriver {
-    pub(crate) fn live<T>(&self, use_it: impl FnOnce(&Live) -> anyhow::Result<T>) -> anyhow::Result<T> {
-        use_it(self.session.read().as_ref().context("dlive: not connected")?)
-    }
-
     fn layout<T>(&self, use_it: impl FnOnce(&Layout) -> T) -> T {
         match self.session.read().as_ref() {
             Some(live) => use_it(&live.state().layout),
             None => use_it(&UNCONNECTED),
         }
-    }
-
-    /// Strip number of a member of a family, both from 0.
-    fn member(&self, family: &str, index: u8) -> anyhow::Result<StripId> {
-        let (first, count) = self.layout(|layout| layout.span(family));
-        anyhow::ensure!(usize::from(index) < count, "dlive: {family} {index} does not exist");
-        Ok(StripId((first + usize::from(index)) as u16))
     }
 
     fn count(&self, family: &str) -> u8 {
@@ -154,7 +143,7 @@ impl MixerDriver for DliveDriver {
     }
 
     fn subscribe_updates(&self) -> Option<broadcast::Receiver<ParamUpdate>> {
-        Some(self.session.updates())
+        Some(self.session.updates.subscribe())
     }
 
     async fn connect(&self, addr: &str) -> anyhow::Result<()> {
@@ -167,73 +156,15 @@ impl MixerDriver for DliveDriver {
     }
 
     async fn query_info(&self) -> anyhow::Result<MixerInfo> {
-        self.live(|live| {
-            Ok(MixerInfo {
-                name: models::display_name(models::DLIVE.name),
-                model: models::DLIVE.name.into(),
-                firmware: String::new(),
-                addr: live.addr.clone(),
-            })
-        })
+        self.session.info()
     }
 
     async fn get_param(&self, strip: StripId, param: &str) -> anyhow::Result<ParamValue> {
-        self.live(|live| live.state().read(strip, param))
+        self.session.live(|live| live.state().read(strip, param))
     }
 
     async fn set_param(&self, strip: StripId, param: &str, value: ParamValue) -> anyhow::Result<()> {
-        self.live(|live| live.write(strip, param, &value, (strip, param)))
-    }
-
-    async fn set_fader(&self, strip: StripId, value: f32) -> anyhow::Result<()> {
-        self.set_param(strip, "fader", ParamValue::Float(value)).await
-    }
-
-    async fn get_fader(&self, strip: StripId) -> anyhow::Result<f32> {
-        match self.get_param(strip, "fader").await? {
-            ParamValue::Float(value) => Ok(value),
-            _ => bail!("dlive: not a level"),
-        }
-    }
-
-    async fn set_mute(&self, strip: StripId, muted: bool) -> anyhow::Result<()> {
-        self.set_param(strip, "mute", ParamValue::Bool(muted)).await
-    }
-
-    async fn get_mute(&self, strip: StripId) -> anyhow::Result<bool> {
-        switch(self.get_param(strip, "mute").await?)
-    }
-
-    async fn set_bus_fader(&self, bus: u8, value: f32) -> anyhow::Result<()> {
-        self.set_fader(self.member("bus", bus)?, value).await
-    }
-
-    async fn get_bus_fader(&self, bus: u8) -> anyhow::Result<f32> {
-        self.get_fader(self.member("bus", bus)?).await
-    }
-
-    async fn set_bus_mute(&self, bus: u8, muted: bool) -> anyhow::Result<()> {
-        self.set_mute(self.member("bus", bus)?, muted).await
-    }
-
-    async fn get_bus_mute(&self, bus: u8) -> anyhow::Result<bool> {
-        self.get_mute(self.member("bus", bus)?).await
-    }
-
-    async fn set_subgroup_fader(&self, group: u8, value: f32) -> anyhow::Result<()> {
-        self.set_fader(self.member("grp", group)?, value).await
-    }
-
-    async fn get_subgroup_fader(&self, group: u8) -> anyhow::Result<f32> {
-        self.get_fader(self.member("grp", group)?).await
-    }
-
-    async fn set_subgroup_mute(&self, group: u8, muted: bool) -> anyhow::Result<()> {
-        self.set_mute(self.member("grp", group)?, muted).await
-    }
-
-    async fn get_subgroup_mute(&self, group: u8) -> anyhow::Result<bool> {
-        self.get_mute(self.member("grp", group)?).await
+        self.session.live(|live| live.write(strip, param, &value, (strip, param)))
     }
 
     async fn set_subgroup_assign(&self, ch: StripId, group: u8, member: bool) -> anyhow::Result<()> {
@@ -245,30 +176,14 @@ impl MixerDriver for DliveDriver {
         switch(self.get_param(ch, &format!("_sg{}", u16::from(group) + 1)).await?)
     }
 
-    async fn set_main_fader(&self, value: f32) -> anyhow::Result<()> {
-        self.set_fader(self.member("main", 0)?, value).await
-    }
-
-    async fn get_main_fader(&self) -> anyhow::Result<f32> {
-        self.get_fader(self.member("main", 0)?).await
-    }
-
-    async fn set_main_mute(&self, muted: bool) -> anyhow::Result<()> {
-        self.set_mute(self.member("main", 0)?, muted).await
-    }
-
-    async fn get_main_mute(&self) -> anyhow::Result<bool> {
-        self.get_mute(self.member("main", 0)?).await
-    }
-
     async fn set_mute_group(&self, group: u8, muted: bool) -> anyhow::Result<()> {
-        let strip = self.member("mgroup", group)?;
+        let strip = self.member(&["mgroup"], group)?;
         let own = (StripId(group.into()), "_mute_group");
-        self.live(|live| live.write(strip, "mute", &ParamValue::Bool(muted), own))
+        self.session.live(|live| live.write(strip, "mute", &ParamValue::Bool(muted), own))
     }
 
     async fn get_mute_group(&self, group: u8) -> anyhow::Result<bool> {
-        self.get_mute(self.member("mgroup", group)?).await
+        self.get_mute(self.member(&["mgroup"], group)?).await
     }
 
     fn native_library(&self) -> Option<serde_json::Value> {

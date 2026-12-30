@@ -632,7 +632,7 @@ fn write(
 
 impl YamahaDriver {
     pub(crate) fn output_controls(&self) -> Vec<DestinationControl> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let Some(live) = guard.as_ref() else {
             return Vec::new();
         };
@@ -648,7 +648,7 @@ impl YamahaDriver {
         expected: f32,
         snapshot: Option<&[DestinationControl]>,
     ) -> anyhow::Result<()> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard
             .as_ref()
             .ok_or_else(|| anyhow!("yamaha: not connected"))?;

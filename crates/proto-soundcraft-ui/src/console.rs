@@ -13,6 +13,7 @@ use openfader_core::console_controls::{
 use openfader_core::native_library::Check;
 use openfader_core::ParamValue;
 use serde_json::json;
+use openfader_transport::session_slot::LiveLink;
 use std::time::Duration;
 
 const CONFIRM_STEPS: u8 = 30;
@@ -222,7 +223,7 @@ fn receipt(status: ConsoleControlStatus, message: Option<&str>) -> ConsoleContro
 
 impl SoundcraftUiDriver {
     fn with_live<T>(&self, read: impl FnOnce(&Live) -> anyhow::Result<T>) -> anyhow::Result<T> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard.as_ref().filter(|live| !live.ended());
         read(live.ok_or_else(|| anyhow!("soundcraft-ui: not connected"))?)
     }

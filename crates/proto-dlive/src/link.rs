@@ -5,7 +5,7 @@ use crate::params;
 use crate::strips::{self, Layout, Strip};
 use crate::{models, PORT, SURFACE_PORT};
 use anyhow::{anyhow, bail, ensure, Context};
-use openfader_core::{MixerIdentity, ParamUpdate, ParamValue, StripId};
+use openfader_core::{MixerIdentity, MixerInfo, ParamUpdate, ParamValue, StripId};
 use openfader_transport::midi::{Message, Parser};
 use openfader_transport::read_only::{Access, Traffic};
 use openfader_transport::session_slot::LiveLink;
@@ -141,7 +141,7 @@ impl Shared {
 }
 
 pub struct Live {
-    pub(crate) addr: String,
+    info: MixerInfo,
     base: u8,
     shared: Arc<Shared>,
     access: Access,
@@ -155,7 +155,7 @@ impl Live {
 
     /// The surface answers scene numbers with its cues.
     pub(crate) fn has_scenes(&self) -> bool {
-        !self.addr.ends_with(&format!(":{SURFACE_PORT}"))
+        !self.info.addr.ends_with(&format!(":{SURFACE_PORT}"))
     }
 
     fn admit(&self) -> anyhow::Result<MutexGuard<'_, State>> {
@@ -210,12 +210,14 @@ impl LiveLink for Live {
     const NAME: &'static str = "dlive";
     const PORT: u16 = PORT;
     const HEALTH_SILENCE: Duration = LOST_SILENCE;
+    type Plan = ();
 
     async fn open(
         addr: String,
         access: Access,
         hold: Arc<AtomicBool>,
         updates: broadcast::Sender<ParamUpdate>,
+        _: (),
     ) -> anyhow::Result<Self> {
         let (stream, base) = dial(&addr).await?;
         let state = State {
@@ -236,7 +238,14 @@ impl LiveLink for Live {
             updates,
         });
         tokio::spawn(run(stream, base, shared.clone()));
-        let live = Self { addr, base, shared, access, hold };
+        // The protocol tells neither the model nor the firmware.
+        let info = MixerInfo {
+            name: models::display_name(models::DLIVE.name),
+            model: models::DLIVE.name.into(),
+            firmware: String::new(),
+            addr,
+        };
+        let live = Self { info, base, shared, access, hold };
         let limit = Instant::now() + READY_LIMIT;
         loop {
             {
@@ -252,12 +261,8 @@ impl LiveLink for Live {
         Ok(live)
     }
 
-    fn addr(&self) -> &str {
-        &self.addr
-    }
-
-    fn identity(&self) -> MixerIdentity {
-        identity()
+    fn info(&self) -> &MixerInfo {
+        &self.info
     }
 
     fn traffic(&self) -> Arc<Traffic> {
@@ -275,13 +280,8 @@ impl LiveLink for Live {
     async fn probe_identity(addr: &str, budget: Duration) -> anyhow::Result<MixerIdentity> {
         let answer = timeout(budget, dial(addr)).await;
         answer.map_err(|_| anyhow!("dlive: no answer from {addr}"))??;
-        Ok(identity())
+        Ok(MixerIdentity { model: models::DLIVE.name.into(), firmware: String::new() })
     }
-}
-
-/// The protocol tells neither the model nor the firmware.
-fn identity() -> MixerIdentity {
-    MixerIdentity { model: models::DLIVE.name.into(), firmware: String::new() }
 }
 
 /// Connect and find the base MIDI channel, which is a setting of the mixer.

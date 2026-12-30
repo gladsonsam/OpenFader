@@ -323,16 +323,10 @@ impl StudioLiveDriver {
         let facts = self.model_facts();
         let aux = aux_count(&facts);
         if send <= aux {
-            let stereo = match self.link.read() {
-                Ok(guard) => match guard.as_ref() {
-                    Some(live) => {
-                        let state = live.state();
-                        aux_pair_linked(send, &facts, &state.values)
-                    }
-                    None => false,
-                },
-                Err(_) => false,
-            };
+            let guard = self.session.read();
+            let stereo = guard
+                .as_ref()
+                .is_some_and(|live| aux_pair_linked(send, &facts, &live.state().values));
             return Some(Destination {
                 key: strip_key("bus", send),
                 label: format!("Aux {send}"),

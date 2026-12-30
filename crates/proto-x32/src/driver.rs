@@ -463,13 +463,6 @@ impl MixerDriver for X32Driver {
         self.set_guarded(strip, param, value, &Default::default())
             .await
     }
-    async fn set_fader(&self, strip: StripId, value: f32) -> anyhow::Result<()> {
-        self.set_param(strip, "fader", ParamValue::Float(value))
-            .await
-    }
-    async fn get_fader(&self, strip: StripId) -> anyhow::Result<f32> {
-        number(self.get_param(strip, "fader").await?)
-    }
     async fn set_mute(&self, strip: StripId, muted: bool) -> anyhow::Result<()> {
         // Desk `mix/on` ON = audible; canonical `mute` is inverted.
         let m = mapping(strip, "mute")?;
@@ -478,50 +471,11 @@ impl MixerDriver for X32Driver {
     async fn get_mute(&self, strip: StripId) -> anyhow::Result<bool> {
         Ok(!boolean(self.read(&mapping(strip, "mute")?).await?)?)
     }
-    async fn set_name(&self, strip: StripId, value: &str) -> anyhow::Result<()> {
-        self.set_param(strip, "name", ParamValue::Text(value.into()))
-            .await
-    }
-    async fn get_name(&self, strip: StripId) -> anyhow::Result<String> {
-        if let ParamValue::Text(v) = self.get_param(strip, "name").await? {
-            Ok(v)
-        } else {
-            anyhow::bail!("x32: invalid name")
-        }
-    }
     async fn set_solo(&self, strip: StripId, soloed: bool) -> anyhow::Result<()> {
         self.set_solo_state(strip, soloed).await
     }
     async fn get_solo(&self, strip: StripId) -> anyhow::Result<bool> {
         self.get_solo_state(strip).await
-    }
-    async fn set_bus_fader(&self, bus: u8, value: f32) -> anyhow::Result<()> {
-        ensure!(bus < 16, "x32: bus out of range");
-        self.set_fader(StripId(48 + bus as u16), value).await
-    }
-    async fn get_bus_fader(&self, bus: u8) -> anyhow::Result<f32> {
-        ensure!(bus < 16, "x32: bus out of range");
-        self.get_fader(StripId(48 + bus as u16)).await
-    }
-    async fn set_bus_mute(&self, bus: u8, muted: bool) -> anyhow::Result<()> {
-        ensure!(bus < 16, "x32: bus out of range");
-        self.set_mute(StripId(48 + bus as u16), muted).await
-    }
-    async fn get_bus_mute(&self, bus: u8) -> anyhow::Result<bool> {
-        ensure!(bus < 16, "x32: bus out of range");
-        self.get_mute(StripId(48 + bus as u16)).await
-    }
-    async fn set_main_fader(&self, value: f32) -> anyhow::Result<()> {
-        self.set_fader(StripId(70), value).await
-    }
-    async fn get_main_fader(&self) -> anyhow::Result<f32> {
-        self.get_fader(StripId(70)).await
-    }
-    async fn set_main_mute(&self, muted: bool) -> anyhow::Result<()> {
-        self.set_mute(StripId(70), muted).await
-    }
-    async fn get_main_mute(&self) -> anyhow::Result<bool> {
-        self.get_mute(StripId(70)).await
     }
     async fn set_mute_group(&self, group: u8, muted: bool) -> anyhow::Result<()> {
         ensure!(group < addrs::MUTE_GROUPS, "x32: mute group out of range");

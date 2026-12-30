@@ -39,7 +39,7 @@ fn boolean(value: ParamValue) -> anyhow::Result<bool> {
 
 impl QuDriver {
     pub(crate) fn solo_read(&self, strip: StripId) -> anyhow::Result<bool> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard.as_ref().ok_or_else(|| anyhow!("qu: not connected"))?;
         let (row, ch) = params::lookup("solo", strip, live.facts)?;
         let state = live.state();
@@ -47,15 +47,15 @@ impl QuDriver {
     }
 
     pub(crate) fn solo_write(&self, strip: StripId, on: bool) -> anyhow::Result<()> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard.as_ref().ok_or_else(|| anyhow!("qu: not connected"))?;
         let (row, ch) = params::lookup("solo", strip, live.facts)?;
-        params::write_row(row, ch, &ParamValue::Bool(on), live, &self.updates, None)
+        params::write_row(row, ch, &ParamValue::Bool(on), live, &self.session.updates, None)
     }
 
     /// Every strip whose PAFL switch the mixer reported.
     pub fn solos(&self) -> Option<HashMap<u16, bool>> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard.as_ref()?;
         let facts = live.facts;
         let row = params::row_for("solo", Family::Ch, facts)?;

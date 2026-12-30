@@ -26,7 +26,7 @@ pub(crate) fn update_for_key(
 impl SoundcraftUiDriver {
     /// Every strip whose solo the mixer reported.
     pub fn solos(&self) -> Option<HashMap<u16, bool>> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard.as_ref()?;
         let state = live.state();
         let strips = 0..strips::strip_count(live.facts) as u16;
@@ -48,7 +48,7 @@ impl SoundcraftUiDriver {
     }
 
     pub(crate) fn write_solo(&self, strip: StripId, on: bool) -> anyhow::Result<()> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard
             .as_ref()
             .ok_or_else(|| anyhow!("soundcraft-ui: not connected"))?;

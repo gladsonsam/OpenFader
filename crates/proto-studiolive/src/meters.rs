@@ -279,14 +279,14 @@ pub struct Tap {
 
 impl StudioLiveDriver {
     fn levels(&self) -> Option<(u64, Instant, Arc<Packet>, Facts)> {
-        let guard = self.link.read().ok()?;
+        let guard = self.session.read();
         let live = guard.as_ref()?;
         let (at, packet) = live.meters.fresh_levels()?;
         Some((live.meters.generation, at, packet, live.facts()))
     }
 
     fn reductions(&self) -> Option<Arc<Packet>> {
-        let guard = self.link.read().ok()?;
+        let guard = self.session.read();
         let live = guard.as_ref()?;
         live.meters.fresh_reduction().map(|(_, packet)| packet)
     }
@@ -301,7 +301,7 @@ impl StudioLiveDriver {
     pub(crate) fn listen_to_meters(
         &self,
     ) -> anyhow::Result<tokio::sync::broadcast::Receiver<MeterFrame>> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("studiolive: not connected"))?;
@@ -309,7 +309,7 @@ impl StudioLiveDriver {
     }
 
     pub(crate) fn meter_timestamps(&self) -> Option<(Option<Instant>, Option<Instant>)> {
-        let guard = self.link.read().ok()?;
+        let guard = self.session.read();
         let live = guard.as_ref()?;
         live.meters.timestamps()
     }
@@ -384,12 +384,8 @@ impl StudioLiveDriver {
 
     pub(crate) fn output_levels(&self) -> OutputMeterSnapshot {
         let Some((generation, at, packet, facts)) = self.levels() else {
-            let generation = {
-                let guard = self.link.read().ok();
-                guard
-                    .and_then(|guard| guard.as_ref().map(|live| live.meters.generation))
-                    .unwrap_or(0)
-            };
+            let guard = self.session.read();
+            let generation = guard.as_ref().map_or(0, |live| live.meters.generation);
             return OutputMeterSnapshot {
                 generation,
                 age_ms: 0,

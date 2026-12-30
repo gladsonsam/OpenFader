@@ -139,7 +139,6 @@ const fn rel(source: SourceKind, sink: SinkKind, field: Field, msb: u8, lsb: u8)
     }
 }
 
-
 const RELATIONS: &[Relation] = &[
     rel(SInput, SKMain, Level, 0x40, 0x00),
     rel(SInput, SKMain, Pan, 0x50, 0x00),

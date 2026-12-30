@@ -292,7 +292,7 @@ impl Pad {
 
 impl QuDriver {
     pub(crate) fn pad(&self) -> Option<Arc<Pad>> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         guard.as_ref().and_then(|live| live.pad.clone())
     }
 }

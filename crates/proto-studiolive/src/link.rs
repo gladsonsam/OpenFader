@@ -12,6 +12,7 @@ use anyhow::{anyhow, bail, ensure};
 use openfader_core::{MixerIdentity, MixerInfo, ParamUpdate, ParamValue, StripId};
 use openfader_transport::discovery::DiscoveredDevice;
 use openfader_transport::read_only::{Access, Traffic};
+use openfader_transport::session_slot::LiveLink;
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -36,7 +37,6 @@ const KEEPALIVE_EVERY: Duration = Duration::from_secs(1);
 const EXPIRE_EVERY: Duration = Duration::from_millis(250);
 const PENDING_LIMIT: Duration = Duration::from_secs(3);
 const SEND_LIMIT: Duration = Duration::from_secs(3);
-const IDENTITY_WAIT: Duration = Duration::from_secs(2);
 const BURST: usize = 40;
 const BURST_REST: Duration = Duration::from_millis(10);
 const OUTBOUND_QUEUE: usize = 4096;
@@ -95,7 +95,7 @@ fn current_facts(shared: &Shared) -> Facts {
     }
 }
 
-pub(crate) struct Live {
+pub struct Live {
     pub(crate) info: MixerInfo,
     pub(crate) addr: String,
     pub(crate) meters: Arc<Meters>,
@@ -116,109 +116,11 @@ impl Drop for Live {
 }
 
 impl Live {
-    pub(crate) async fn open(
-        addr: &str,
-        access: Access,
-        hold: Arc<AtomicBool>,
-        updates: broadcast::Sender<ParamUpdate>,
-    ) -> anyhow::Result<Self> {
-        let authority = normalize_addr(addr)?;
-        let stream =
-            match tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(&authority)).await {
-                Ok(Ok(stream)) => stream,
-                Ok(Err(error)) => bail!("studiolive: cannot connect to {authority}: {error}"),
-                Err(_) => bail!("studiolive: no answer from {authority}"),
-            };
-        let _ = stream.set_nodelay(true);
-        let mixer_ip = stream
-            .peer_addr()
-            .map_err(|error| anyhow!("studiolive: cannot read mixer address: {error}"))?
-            .ip();
-        let meter_socket =
-            tokio::net::UdpSocket::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0))
-                .await
-                .map_err(|error| anyhow!("studiolive: cannot bind meter port: {error}"))?;
-        let meter_port = meter_socket
-            .local_addr()
-            .map_err(|error| anyhow!("studiolive: cannot read meter port: {error}"))?
-            .port();
-        let meters = Arc::new(Meters::new());
-        let library = Arc::new(Mutex::new(Library::new()));
-        let offline = models::offline();
-        let (read_half, write_half) = stream.into_split();
-        let (out_tx, out_rx) = mpsc::channel(OUTBOUND_QUEUE);
-        let (stop_tx, stop_rx) = watch::channel(false);
-        let traffic = Arc::new(Traffic::default());
-        let shared = Arc::new(Shared {
-            facts: Mutex::new(models::offline()),
-            store: Mutex::new(Store::default()),
-            last_received: Mutex::new(Instant::now()),
-            ended: AtomicBool::new(false),
-            end_error: Mutex::new(None),
-            ready: AtomicBool::new(false),
-            state_in: AtomicBool::new(false),
-            reply_in: AtomicBool::new(false),
-            traffic,
-            access,
-            hold,
-            updates,
-            stop: stop_tx,
-            outbound: out_tx,
-            meters: meters.clone(),
-            library: library.clone(),
-        });
-        let write_task = tokio::spawn(writer_task(
-            write_half,
-            out_rx,
-            shared.clone(),
-            stop_rx.clone(),
-        ));
-        let read_task = tokio::spawn(reader_task(read_half, shared.clone(), stop_rx.clone()));
-        let meter_task = tokio::spawn(meter_receiver_task(
-            meter_socket,
-            mixer_ip,
-            shared.clone(),
-            stop_rx,
-        ));
-        let mut live = Self {
-            info: MixerInfo {
-                name: offline.display_name(),
-                model: offline.name,
-                firmware: String::new(),
-                addr: authority.clone(),
-            },
-            addr: authority,
-            meters,
-            library,
-            shared,
-            read_task,
-            write_task,
-            meter_task,
-        };
-        let subscribe = wire::jm_subscribe()?;
-        live.queue_frame("JM", &subscribe)?;
-        live.wait_ready().await?;
-        let facts = live.facts();
-        let firmware = match live.get("global/mixer_version") {
-            Some(Value::Text(text)) => text,
-            _ => String::new(),
-        };
-        live.info = MixerInfo {
-            name: facts.display_name(),
-            model: facts.name.clone(),
-            firmware,
-            addr: live.addr.clone(),
-        };
-        live.shared.ready.store(true, Ordering::Release);
-        let _ = live.queue_frame("UM", &meter_port.to_le_bytes());
-        Ok(live)
-    }
-
     async fn wait_ready(&self) -> anyhow::Result<()> {
         let deadline = tokio::time::Instant::now() + STATE_LIMIT;
         loop {
             if self.shared.ended.load(Ordering::Acquire) {
-                let error = self.end_error().unwrap_or_else(|| {
+                let error = self.end_reason().unwrap_or_else(|| {
                     "studiolive: connection closed before the mixer state arrived".into()
                 });
                 bail!("{error}");
@@ -357,37 +259,6 @@ impl Live {
             return Err(error);
         }
         Ok(())
-    }
-
-    pub(crate) fn ended(&self) -> bool {
-        self.shared.ended.load(Ordering::Acquire)
-    }
-
-    pub(crate) fn end_error(&self) -> Option<String> {
-        match self.shared.end_error.lock() {
-            Ok(error) => error.clone(),
-            Err(_) => None,
-        }
-    }
-
-    pub(crate) fn silent_for(&self) -> Duration {
-        self.shared
-            .last_received
-            .lock()
-            .map_or(Duration::ZERO, |at| at.elapsed())
-    }
-
-    pub(crate) async fn close(self) {
-        if !self.shared.ended.load(Ordering::Acquire) {
-            if let Ok(unsubscribe) = wire::jm_unsubscribe() {
-                let _ = self.queue_frame("JM", &unsubscribe);
-                tokio::time::sleep(Duration::from_millis(80)).await;
-            }
-        }
-        let _ = self.shared.stop.send(true);
-        self.read_task.abort();
-        self.write_task.abort();
-        self.meter_task.abort();
     }
 }
 
@@ -823,25 +694,6 @@ fn publish(
     }
 }
 
-fn normalize_addr(addr: &str) -> anyhow::Result<String> {
-    let text = addr.trim();
-    if text.is_empty() {
-        bail!("studiolive: empty mixer address");
-    }
-    if text.parse::<SocketAddr>().is_ok() {
-        return Ok(text.to_string());
-    }
-    if let Some((host, port)) = text.rsplit_once(':') {
-        if !host.is_empty() && !host.contains(':') && port.parse::<u16>().is_ok() {
-            return Ok(text.to_string());
-        }
-    }
-    if let Ok(ip) = text.parse::<IpAddr>() {
-        return Ok(SocketAddr::new(ip, PORT).to_string());
-    }
-    Ok(format!("{text}:{PORT}"))
-}
-
 fn identity_from_tree(tree: &Tree) -> anyhow::Result<MixerIdentity> {
     let name = match tree.values.get("global/mixer_name") {
         Some(Value::Text(name)) if !name.trim().is_empty() => name.clone(),
@@ -857,68 +709,6 @@ fn identity_from_tree(tree: &Tree) -> anyhow::Result<MixerIdentity> {
         model: facts.name,
         firmware,
     })
-}
-
-async fn probe_identity(addr: &str, budget: Duration) -> anyhow::Result<MixerIdentity> {
-    let authority = normalize_addr(addr)?;
-    let deadline = tokio::time::Instant::now() + budget;
-    let mut stream = match tokio::time::timeout_at(deadline, TcpStream::connect(&authority)).await {
-        Ok(Ok(stream)) => stream,
-        Ok(Err(error)) => bail!("studiolive: cannot connect to {authority}: {error}"),
-        Err(_) => bail!("studiolive: no answer from {authority}"),
-    };
-    let subscribe = wire::encode_frame("JM", &wire::jm_subscribe()?)?;
-    match tokio::time::timeout_at(deadline, stream.write_all(&subscribe)).await {
-        Ok(Ok(())) => {}
-        Ok(Err(error)) => bail!("studiolive: cannot send to {authority}: {error}"),
-        Err(_) => bail!("studiolive: no answer from {authority}"),
-    }
-    let mut buffer = Vec::new();
-    let mut chunks = wire::Chunks::default();
-    let mut read_buf = [0_u8; 8192];
-    loop {
-        loop {
-            let total = match wire::frame_length(&buffer)? {
-                Some(total) if buffer.len() >= total => total,
-                _ => break,
-            };
-            let frame = wire::decode_frame(&buffer[..total])?;
-            let rest = buffer.split_off(total);
-            buffer = rest;
-            let tree = if frame.code == wire::ZB {
-                Some(tree::parse_zlib(wire::zb_blob(&frame.payload)?)?)
-            } else if frame.code == wire::CK {
-                let chunk = wire::parse_ck(&frame.payload)?;
-                chunks
-                    .push(chunk)?
-                    .map(|blob| tree::parse_zlib(&blob))
-                    .transpose()?
-            } else {
-                None
-            };
-            if let Some(tree) = tree {
-                let identity = identity_from_tree(&tree)?;
-                if let Ok(unsubscribe) = wire::jm_unsubscribe() {
-                    if let Ok(frame) = wire::encode_frame("JM", &unsubscribe) {
-                        let _ = tokio::time::timeout_at(deadline, stream.write_all(&frame)).await;
-                    }
-                }
-                return Ok(identity);
-            }
-        }
-        let read = tokio::time::timeout_at(deadline, stream.read(&mut read_buf)).await;
-        match read {
-            Ok(Ok(0)) | Err(_) => bail!("studiolive: no identity from {authority}"),
-            Ok(Err(error)) => bail!("studiolive: connection to {authority} failed: {error}"),
-            Ok(Ok(count)) => {
-                buffer.extend_from_slice(&read_buf[..count]);
-                ensure!(
-                    buffer.len() <= wire::MAX_FRAME_BYTES + 16,
-                    "studiolive: reply from {authority} is too large"
-                );
-            }
-        }
-    }
 }
 
 async fn bind_discovery() -> anyhow::Result<tokio::net::UdpSocket> {
@@ -974,94 +764,215 @@ fn parse_announcement(data: &[u8], from: SocketAddr) -> Option<Announcement> {
     })
 }
 
-impl StudioLiveDriver {
-    pub(crate) async fn connect_access(
-        &self,
-        addr: &str,
+impl LiveLink for Live {
+    const NAME: &'static str = "studiolive";
+    const PORT: u16 = PORT;
+    const HEALTH_SILENCE: Duration = HEALTH_SILENCE;
+    type Plan = ();
+
+    async fn open(
+        addr: String,
         access: Access,
-    ) -> anyhow::Result<Arc<Traffic>> {
-        let _guard = self.lifecycle.lock().await;
-        let previous = { self.link.write().unwrap().take() };
-        if let Some(previous) = previous {
-            previous.close().await;
-        }
-        let live = Live::open(addr, access, self.hold.clone(), self.updates.clone()).await?;
-        let traffic = live.shared.traffic.clone();
-        let mut link = self.link.write().unwrap();
-        self.hold.store(false, Ordering::Release);
-        *link = Some(live);
-        Ok(traffic)
-    }
-
-    pub async fn connect_read_only(&self, addr: &str) -> anyhow::Result<Arc<Traffic>> {
-        self.connect_access(addr, Access::ReadOnly).await
-    }
-
-    pub(crate) async fn disconnect_session(&self) -> anyhow::Result<()> {
-        let _guard = self.lifecycle.lock().await;
-        let live = { self.link.write().unwrap().take() };
-        if let Some(live) = live {
-            live.close().await;
-        }
-        Ok(())
-    }
-
-    pub fn session_identity(&self) -> Option<MixerIdentity> {
-        let guard = self.link.read().ok()?;
-        let live = guard.as_ref()?;
-        let facts = live.facts();
-        Some(MixerIdentity {
-            model: facts.name,
-            firmware: live.info.firmware.clone(),
-        })
-    }
-
-    pub async fn read_identity(&self) -> anyhow::Result<MixerIdentity> {
-        let (addr, ended, identity) = {
-            let guard = self.link.read().unwrap();
-            let live = guard
-                .as_ref()
-                .ok_or_else(|| anyhow!("studiolive: not connected"))?;
-            let facts = live.facts();
-            (
-                live.addr.clone(),
-                live.ended(),
-                MixerIdentity {
-                    model: facts.name,
-                    firmware: live.info.firmware.clone(),
-                },
-            )
+        hold: Arc<AtomicBool>,
+        updates: broadcast::Sender<ParamUpdate>,
+        _: (),
+    ) -> anyhow::Result<Self> {
+        let stream =
+            match tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(&addr)).await {
+                Ok(Ok(stream)) => stream,
+                Ok(Err(error)) => bail!("studiolive: cannot connect to {addr}: {error}"),
+                Err(_) => bail!("studiolive: no answer from {addr}"),
+            };
+        let _ = stream.set_nodelay(true);
+        let mixer_ip = stream
+            .peer_addr()
+            .map_err(|error| anyhow!("studiolive: cannot read mixer address: {error}"))?
+            .ip();
+        let meter_socket =
+            tokio::net::UdpSocket::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0))
+                .await
+                .map_err(|error| anyhow!("studiolive: cannot bind meter port: {error}"))?;
+        let meter_port = meter_socket
+            .local_addr()
+            .map_err(|error| anyhow!("studiolive: cannot read meter port: {error}"))?
+            .port();
+        let meters = Arc::new(Meters::new());
+        let library = Arc::new(Mutex::new(Library::new()));
+        let offline = models::offline();
+        let (read_half, write_half) = stream.into_split();
+        let (out_tx, out_rx) = mpsc::channel(OUTBOUND_QUEUE);
+        let (stop_tx, stop_rx) = watch::channel(false);
+        let traffic = Arc::new(Traffic::default());
+        let shared = Arc::new(Shared {
+            facts: Mutex::new(models::offline()),
+            store: Mutex::new(Store::default()),
+            last_received: Mutex::new(Instant::now()),
+            ended: AtomicBool::new(false),
+            end_error: Mutex::new(None),
+            ready: AtomicBool::new(false),
+            state_in: AtomicBool::new(false),
+            reply_in: AtomicBool::new(false),
+            traffic,
+            access,
+            hold,
+            updates,
+            stop: stop_tx,
+            outbound: out_tx,
+            meters: meters.clone(),
+            library: library.clone(),
+        });
+        let write_task = tokio::spawn(writer_task(
+            write_half,
+            out_rx,
+            shared.clone(),
+            stop_rx.clone(),
+        ));
+        let read_task = tokio::spawn(reader_task(read_half, shared.clone(), stop_rx.clone()));
+        let meter_task = tokio::spawn(meter_receiver_task(
+            meter_socket,
+            mixer_ip,
+            shared.clone(),
+            stop_rx,
+        ));
+        let mut live = Self {
+            info: MixerInfo {
+                name: offline.display_name(),
+                model: offline.name,
+                firmware: String::new(),
+                addr: addr.clone(),
+            },
+            addr,
+            meters,
+            library,
+            shared,
+            read_task,
+            write_task,
+            meter_task,
         };
-        if !ended {
-            return Ok(identity);
-        }
-        probe_identity(&addr, IDENTITY_WAIT).await
+        let subscribe = wire::jm_subscribe()?;
+        live.queue_frame("JM", &subscribe)?;
+        live.wait_ready().await?;
+        let facts = live.facts();
+        let firmware = match live.get("global/mixer_version") {
+            Some(Value::Text(text)) => text,
+            _ => String::new(),
+        };
+        live.info = MixerInfo {
+            name: facts.display_name(),
+            model: facts.name.clone(),
+            firmware,
+            addr: live.addr.clone(),
+        };
+        live.shared.ready.store(true, Ordering::Release);
+        let _ = live.queue_frame("UM", &meter_port.to_le_bytes());
+        Ok(live)
     }
 
-    pub async fn check_control_health(&self) -> anyhow::Result<()> {
-        let guard = self.link.read().unwrap();
-        let live = guard
-            .as_ref()
-            .ok_or_else(|| anyhow!("studiolive: not connected"))?;
-        if live.ended() {
-            if let Some(error) = live.end_error() {
-                bail!("{error}");
+    async fn close(self) {
+        if !self.shared.ended.load(Ordering::Acquire) {
+            if let Ok(unsubscribe) = wire::jm_unsubscribe() {
+                let _ = self.queue_frame("JM", &unsubscribe);
+                tokio::time::sleep(Duration::from_millis(80)).await;
             }
-            bail!("studiolive: connection is closed");
         }
-        let silent = live.silent_for();
-        if silent >= HEALTH_SILENCE {
-            bail!(
-                "studiolive: no message from the mixer for {:.1} s",
-                silent.as_secs_f32()
-            );
-        }
-        Ok(())
+        let _ = self.shared.stop.send(true);
+        self.read_task.abort();
+        self.write_task.abort();
+        self.meter_task.abort();
     }
 
+    fn ended(&self) -> bool {
+        self.shared.ended.load(Ordering::Acquire)
+    }
+
+    fn silent_for(&self) -> Duration {
+        self.shared
+            .last_received
+            .lock()
+            .map_or(Duration::ZERO, |at| at.elapsed())
+    }
+
+    fn end_reason(&self) -> Option<String> {
+        match self.shared.end_error.lock() {
+            Ok(error) => error.clone(),
+            Err(_) => None,
+        }
+    }
+
+    fn info(&self) -> &MixerInfo {
+        &self.info
+    }
+
+    fn traffic(&self) -> Arc<Traffic> {
+        self.shared.traffic.clone()
+    }
+
+    async fn probe_identity(addr: &str, budget: Duration) -> anyhow::Result<MixerIdentity> {
+        let deadline = tokio::time::Instant::now() + budget;
+        let mut stream = match tokio::time::timeout_at(deadline, TcpStream::connect(&addr)).await {
+            Ok(Ok(stream)) => stream,
+            Ok(Err(error)) => bail!("studiolive: cannot connect to {addr}: {error}"),
+            Err(_) => bail!("studiolive: no answer from {addr}"),
+        };
+        let subscribe = wire::encode_frame("JM", &wire::jm_subscribe()?)?;
+        match tokio::time::timeout_at(deadline, stream.write_all(&subscribe)).await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => bail!("studiolive: cannot send to {addr}: {error}"),
+            Err(_) => bail!("studiolive: no answer from {addr}"),
+        }
+        let mut buffer = Vec::new();
+        let mut chunks = wire::Chunks::default();
+        let mut read_buf = [0_u8; 8192];
+        loop {
+            loop {
+                let total = match wire::frame_length(&buffer)? {
+                    Some(total) if buffer.len() >= total => total,
+                    _ => break,
+                };
+                let frame = wire::decode_frame(&buffer[..total])?;
+                let rest = buffer.split_off(total);
+                buffer = rest;
+                let tree = if frame.code == wire::ZB {
+                    Some(tree::parse_zlib(wire::zb_blob(&frame.payload)?)?)
+                } else if frame.code == wire::CK {
+                    let chunk = wire::parse_ck(&frame.payload)?;
+                    chunks
+                        .push(chunk)?
+                        .map(|blob| tree::parse_zlib(&blob))
+                        .transpose()?
+                } else {
+                    None
+                };
+                if let Some(tree) = tree {
+                    let identity = identity_from_tree(&tree)?;
+                    if let Ok(unsubscribe) = wire::jm_unsubscribe() {
+                        if let Ok(frame) = wire::encode_frame("JM", &unsubscribe) {
+                            let _ = tokio::time::timeout_at(deadline, stream.write_all(&frame)).await;
+                        }
+                    }
+                    return Ok(identity);
+                }
+            }
+            let read = tokio::time::timeout_at(deadline, stream.read(&mut read_buf)).await;
+            match read {
+                Ok(Ok(0)) | Err(_) => bail!("studiolive: no identity from {addr}"),
+                Ok(Err(error)) => bail!("studiolive: connection to {addr} failed: {error}"),
+                Ok(Ok(count)) => {
+                    buffer.extend_from_slice(&read_buf[..count]);
+                    ensure!(
+                        buffer.len() <= wire::MAX_FRAME_BYTES + 16,
+                        "studiolive: reply from {addr} is too large"
+                    );
+                }
+            }
+        }
+    }
+}
+
+impl StudioLiveDriver {
     pub async fn identify(ip: IpAddr, budget: Duration) -> Option<DiscoveredDevice> {
         let addr = SocketAddr::new(ip, PORT);
-        let identity = probe_identity(&addr.to_string(), budget).await.ok()?;
+        let identity = Live::probe_identity(&addr.to_string(), budget).await.ok()?;
         Some(DiscoveredDevice {
             driver: "studiolive",
             addr,
@@ -1100,19 +1011,5 @@ impl StudioLiveDriver {
 
     pub fn discovered_name(device: &DiscoveredDevice) -> String {
         models::display_name(&device.model)
-    }
-
-    pub fn connection_ended(&self) -> bool {
-        let guard = self.link.read().unwrap();
-        guard.as_ref().is_some_and(Live::ended)
-    }
-
-    pub fn silent_for(&self) -> Duration {
-        let guard = self.link.read().unwrap();
-        guard.as_ref().map_or(Duration::ZERO, Live::silent_for)
-    }
-
-    pub fn hold_writes(&self, hold: bool) {
-        self.hold.store(hold, Ordering::Release);
     }
 }

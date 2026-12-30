@@ -6,6 +6,7 @@ use anyhow::{anyhow, bail, ensure};
 use openfader_core::native_library::{receipt, validate_name, Check};
 use openfader_core::{NativeSnapshotSlot, NativeSnapshots};
 use serde_json::{json, Value as Json};
+use openfader_transport::session_slot::LiveLink;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::time::Duration;
@@ -505,10 +506,7 @@ fn valid_preset_file(file: &str) -> bool {
 
 impl StudioLiveDriver {
     fn library_view(&self) -> View {
-        let guard = match self.link.read() {
-            Ok(guard) => guard,
-            Err(_) => return View::default(),
-        };
+        let guard = self.session.read();
         let Some(live) = guard.as_ref().filter(|live| !live.ended()) else {
             return View::default();
         };
@@ -556,7 +554,7 @@ impl StudioLiveDriver {
 
     async fn refresh_library(&self, expected: &Json, check: Check<'_>) -> anyhow::Result<Json> {
         let (before, requests) = {
-            let guard = self.link.read().unwrap();
+            let guard = self.session.read();
             let live = guard
                 .as_ref()
                 .filter(|live| !live.ended())
@@ -590,7 +588,7 @@ impl StudioLiveDriver {
                 break;
             }
             let (pending, done, error) = {
-                let guard = self.link.read().unwrap();
+                let guard = self.session.read();
                 let Some(live) = guard.as_ref() else {
                     break;
                 };
@@ -634,7 +632,7 @@ impl StudioLiveDriver {
         check: Check<'_>,
     ) -> anyhow::Result<Json> {
         let (before, relative) = {
-            let guard = self.link.read().unwrap();
+            let guard = self.session.read();
             let live = guard
                 .as_ref()
                 .filter(|live| !live.ended())
@@ -734,7 +732,7 @@ impl StudioLiveDriver {
         check: Check<'_>,
     ) -> anyhow::Result<Json> {
         let (before, project, slot, file, title, relative, preset_file) = {
-            let guard = self.link.read().unwrap();
+            let guard = self.session.read();
             let live = guard
                 .as_ref()
                 .filter(|live| !live.ended())
@@ -804,9 +802,8 @@ impl StudioLiveDriver {
             let loaded = now.loaded_scene_name.as_deref() == Some(relative.as_str());
             if acknowledged && loaded {
                 let request = {
-                    let guard = self.link.read().ok();
-                    guard.as_ref().and_then(|guard| {
-                        let live = guard.as_ref().filter(|live| !live.ended())?;
+                    let guard = self.session.read();
+                    guard.as_ref().filter(|live| !live.ended()).and_then(|live| {
                         let resource = format!("Listpresets/proj/{project}");
                         let before_count = live
                             .library
@@ -828,7 +825,7 @@ impl StudioLiveDriver {
                             break;
                         }
                         let (pending, done, failed) = {
-                            let guard = self.link.read().unwrap();
+                            let guard = self.session.read();
                             let Some(live) = guard.as_ref() else {
                                 break;
                             };
@@ -851,11 +848,9 @@ impl StudioLiveDriver {
                     }
                 }
                 if !refreshed {
-                    if let Ok(guard) = self.link.read() {
-                        if let Some(live) = guard.as_ref() {
-                            if let Ok(mut library) = live.library.lock() {
-                                library.record_stored(&project, slot, &file, &title);
-                            }
+                    if let Some(live) = self.session.read().as_ref() {
+                        if let Ok(mut library) = live.library.lock() {
+                            library.record_stored(&project, slot, &file, &title);
                         }
                     }
                 }
@@ -890,7 +885,7 @@ impl StudioLiveDriver {
     ) -> anyhow::Result<Json> {
         let new_title = action["name"].as_str().filter(|_| action["op"] == "rename");
         let (before, project, name) = {
-            let guard = self.link.read().unwrap();
+            let guard = self.session.read();
             let live = guard
                 .as_ref()
                 .filter(|live| !live.ended())
@@ -933,7 +928,7 @@ impl StudioLiveDriver {
             let message = match new_title {
                 None if now.deleted > before.deleted => "Scene deleted.",
                 Some(title) if now.renamed > before.renamed => {
-                    let guard = self.link.read().unwrap();
+                    let guard = self.session.read();
                     let library = guard.as_ref().and_then(|live| live.library.lock().ok());
                     if let Some(mut library) = library {
                         library.record_renamed(&project, &name, title);

@@ -6,6 +6,7 @@ use anyhow::{anyhow, bail, ensure};
 use openfader_core::native_library::{receipt, validate_name, Check};
 use openfader_core::{NativeSnapshotSlot, NativeSnapshots};
 use serde_json::{json, Value as Json};
+use openfader_transport::session_slot::LiveLink;
 use std::collections::HashMap;
 use std::time::Duration;
 use tokio::time::{sleep, Instant};
@@ -257,7 +258,7 @@ impl Change {
 
 impl SoundcraftUiDriver {
     fn library_view(&self) -> View {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard.as_ref().filter(|live| !live.ended());
         live.map(View::of).unwrap_or_default()
     }
@@ -325,7 +326,7 @@ impl SoundcraftUiDriver {
         expected: &Json,
         check: Check<'_>,
     ) -> anyhow::Result<(Change, View)> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard
             .as_ref()
             .ok_or_else(|| anyhow!("soundcraft-ui: not connected"))?;
@@ -354,7 +355,7 @@ impl SoundcraftUiDriver {
     }
 
     fn name_loaded(&self, name: &str) {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         if let Some(live) = guard.as_ref() {
             if live.text(SNAPSHOT).as_deref() != Some(name) {
                 let _ = live.write_value(SNAPSHOT, &Value::Text(name.to_string()));

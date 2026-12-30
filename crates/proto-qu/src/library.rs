@@ -6,6 +6,7 @@ use crate::QuDriver;
 use anyhow::{anyhow, bail, ensure};
 use openfader_core::native_library::{receipt, Check};
 use serde_json::{json, Value};
+use openfader_transport::session_slot::LiveLink;
 use std::time::Duration;
 use tokio::time::{sleep, Instant};
 
@@ -211,7 +212,7 @@ impl View {
 
 impl QuDriver {
     fn admit_write(&self) -> anyhow::Result<()> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard.as_ref().ok_or_else(|| anyhow!("qu: not connected"))?;
         if live.ended() {
             bail!("qu: connection is closed; reconnect first");
@@ -220,7 +221,7 @@ impl QuDriver {
     }
 
     fn library_view(&self) -> View {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard.as_ref().filter(|live| !live.ended());
         live.map(View::of).unwrap_or_default()
     }
@@ -248,7 +249,7 @@ impl QuDriver {
 
     async fn refresh_library(&self, expected: &Value, check: Check<'_>) -> anyhow::Result<Value> {
         let before = {
-            let guard = self.link.read().unwrap();
+            let guard = self.session.read();
             let live = guard.as_ref().ok_or_else(|| anyhow!("qu: not connected"))?;
             if live.ended() {
                 bail!("qu: connection is closed; reconnect first");
@@ -303,7 +304,7 @@ impl QuDriver {
             .filter(|slot| (1..=SCENES).contains(slot))
             .ok_or_else(|| anyhow!("That scene is not in the list"))?;
         let before = {
-            let guard = self.link.read().unwrap();
+            let guard = self.session.read();
             let live = guard.as_ref().ok_or_else(|| anyhow!("qu: not connected"))?;
             if live.ended() {
                 bail!("qu: connection is closed; reconnect first");
@@ -367,7 +368,7 @@ impl QuDriver {
             ensure!(name.is_some(), "Enter a name");
         }
         let (pad, before) = {
-            let guard = self.link.read().unwrap();
+            let guard = self.session.read();
             let live = guard.as_ref().ok_or_else(|| anyhow!("qu: not connected"))?;
             if live.ended() {
                 bail!("qu: connection is closed; reconnect first");

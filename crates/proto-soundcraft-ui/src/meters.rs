@@ -258,7 +258,7 @@ pub(crate) fn input_level(family: &StripFamily) -> bool {
 
 impl SoundcraftUiDriver {
     fn levels(&self) -> Option<(u64, Instant, Arc<Levels>, &'static ModelFacts)> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard.as_ref()?;
         let (at, levels) = live.meters.fresh()?;
         Some((live.meters.generation, at, levels, live.facts))
@@ -274,7 +274,7 @@ impl SoundcraftUiDriver {
     pub(crate) fn listen_to_meters(
         &self,
     ) -> anyhow::Result<tokio::sync::broadcast::Receiver<MeterFrame>> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard.as_ref();
         let live = live.ok_or_else(|| anyhow::anyhow!("soundcraft-ui: not connected"))?;
         Ok(live.meters.listeners.subscribe())
@@ -312,7 +312,7 @@ impl SoundcraftUiDriver {
 
     pub(crate) fn output_levels(&self) -> OutputMeterSnapshot {
         let Some((generation, at, levels, facts)) = self.levels() else {
-            let guard = self.link.read().unwrap();
+            let guard = self.session.read();
             return OutputMeterSnapshot {
                 generation: guard.as_ref().map_or(0, |live| live.meters.generation),
                 age_ms: 0,

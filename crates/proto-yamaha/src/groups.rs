@@ -272,7 +272,7 @@ fn group_key(
 
 impl YamahaDriver {
     pub(crate) fn mute_group_read(&self, group: u8) -> anyhow::Result<bool> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard
             .as_ref()
             .ok_or_else(|| anyhow!("yamaha: not connected"))?;
@@ -287,7 +287,7 @@ impl YamahaDriver {
     }
 
     pub(crate) fn mute_group_write(&self, group: u8, muted: bool) -> anyhow::Result<()> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard
             .as_ref()
             .ok_or_else(|| anyhow!("yamaha: not connected"))?;
@@ -298,7 +298,7 @@ impl YamahaDriver {
     }
 
     pub(crate) fn mute_group_name_read(&self, group: u8) -> anyhow::Result<String> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard
             .as_ref()
             .ok_or_else(|| anyhow!("yamaha: not connected"))?;

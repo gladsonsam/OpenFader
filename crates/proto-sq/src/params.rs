@@ -1351,18 +1351,18 @@ pub(crate) fn applicable_strips(
 
 impl SqDriver {
     pub fn applicable_strips(&self, param: &str) -> Vec<u16> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         match guard.as_ref() {
             Some(live) => {
                 let state = live.state();
                 applicable_strips(param, live.facts, Some(&state))
             }
-            None => applicable_strips(param, self.planned, None),
+            None => applicable_strips(param, self.session.plan.0, None),
         }
     }
 
     pub(crate) fn param_read(&self, strip: StripId, param: &str) -> anyhow::Result<ParamValue> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard.as_ref().ok_or_else(|| anyhow!("sq: not connected"))?;
         let facts = live.facts;
         let (row, _, _) = lookup(param, strip, facts)?;
@@ -1376,10 +1376,10 @@ impl SqDriver {
         param: &str,
         value: ParamValue,
     ) -> anyhow::Result<()> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard.as_ref().ok_or_else(|| anyhow!("sq: not connected"))?;
         let facts = live.facts;
         let (row, _, _) = lookup(param, strip, facts)?;
-        write_row(live, &self.updates, strip, row, value, Some((strip, row.id)))
+        write_row(live, &self.session.updates, strip, row, value, Some((strip, row.id)))
     }
 }

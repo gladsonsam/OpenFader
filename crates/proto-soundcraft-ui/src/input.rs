@@ -196,7 +196,7 @@ impl SoundcraftUiDriver {
 
     /// Every strip that a change of this setting reaches.
     pub fn affected(&self, strip: StripId, param: &str) -> Vec<StripId> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let Some(live) = guard.as_ref() else {
             return vec![strip];
         };

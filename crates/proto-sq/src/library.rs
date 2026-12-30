@@ -5,6 +5,7 @@ use crate::SqDriver;
 use anyhow::{anyhow, bail, ensure};
 use openfader_core::native_library::{receipt, Check};
 use serde_json::{json, Value};
+use openfader_transport::session_slot::LiveLink;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use tokio::time::{sleep, Instant};
@@ -121,10 +122,10 @@ impl View {
 
 impl SqDriver {
     fn library_view(&self) -> View {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard.as_ref().filter(|live| !live.ended());
         live.map(View::of).unwrap_or_else(|| View {
-            capacity: guard.as_ref().map_or(self.planned, |live| live.facts).scenes,
+            capacity: guard.as_ref().map_or(self.session.plan.0, |live| live.facts).scenes,
             ..View::default()
         })
     }
@@ -149,7 +150,7 @@ impl SqDriver {
 
     async fn refresh_library(&self, expected: &Value, check: Check<'_>) -> anyhow::Result<Value> {
         let before = {
-            let guard = self.link.read().unwrap();
+            let guard = self.session.read();
             let live = guard
                 .as_ref()
                 .ok_or_else(|| anyhow!("sq: not connected"))?;
@@ -181,7 +182,7 @@ impl SqDriver {
             .filter(|slot| (1..=self.library_view().capacity).contains(slot))
             .ok_or_else(|| anyhow!("That scene is not in the list"))?;
         let before = {
-            let guard = self.link.read().unwrap();
+            let guard = self.session.read();
             let live = guard
                 .as_ref()
                 .ok_or_else(|| anyhow!("sq: not connected"))?;

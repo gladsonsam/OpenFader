@@ -161,7 +161,7 @@ fn link_writes(
 
 impl SoundcraftUiDriver {
     pub(crate) fn link_pairs(&self) -> Vec<[u16; 2]> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         match guard.as_ref() {
             Some(live) => pairs(live.facts, &live.state()),
             None => pairs(self.planned, &State::new()),
@@ -180,7 +180,7 @@ impl SoundcraftUiDriver {
             .ok_or_else(|| anyhow!("soundcraft-ui: this strip has no partner"))?;
         let strips = pair.map(StripId);
         check(&strips)?;
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard
             .as_ref()
             .ok_or_else(|| anyhow!("soundcraft-ui: not connected"))?;

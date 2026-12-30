@@ -454,62 +454,11 @@ impl MixerDriver for WingDriver {
         self.set_guarded(strip, param, value, &Default::default())
             .await
     }
-    async fn set_fader(&self, strip: StripId, v: f32) -> anyhow::Result<()> {
-        self.set_param(strip, "fader", ParamValue::Float(v)).await
-    }
-    async fn get_fader(&self, strip: StripId) -> anyhow::Result<f32> {
-        number(self.get_param(strip, "fader").await?)
-    }
-    async fn set_mute(&self, strip: StripId, v: bool) -> anyhow::Result<()> {
-        self.set_param(strip, "mute", ParamValue::Bool(v)).await
-    }
-    async fn get_mute(&self, strip: StripId) -> anyhow::Result<bool> {
-        boolean(self.get_param(strip, "mute").await?)
-    }
-    async fn set_name(&self, strip: StripId, v: &str) -> anyhow::Result<()> {
-        self.set_param(strip, "name", ParamValue::Text(v.into()))
-            .await
-    }
-    async fn get_name(&self, strip: StripId) -> anyhow::Result<String> {
-        if let ParamValue::Text(v) = self.get_param(strip, "name").await? {
-            Ok(v)
-        } else {
-            anyhow::bail!("invalid WING name")
-        }
-    }
     async fn set_solo(&self, strip: StripId, v: bool) -> anyhow::Result<()> {
         self.set_param(strip, "solo", ParamValue::Bool(v)).await
     }
     async fn get_solo(&self, strip: StripId) -> anyhow::Result<bool> {
         boolean(self.get_param(strip, "solo").await?)
-    }
-    async fn set_bus_fader(&self, bus: u8, v: f32) -> anyhow::Result<()> {
-        ensure!(bus < 16, "bus out of range");
-        self.set_fader(StripId(48 + bus as u16), v).await
-    }
-    async fn get_bus_fader(&self, bus: u8) -> anyhow::Result<f32> {
-        ensure!(bus < 16, "bus out of range");
-        self.get_fader(StripId(48 + bus as u16)).await
-    }
-    async fn set_bus_mute(&self, bus: u8, v: bool) -> anyhow::Result<()> {
-        ensure!(bus < 16, "bus out of range");
-        self.set_mute(StripId(48 + bus as u16), v).await
-    }
-    async fn get_bus_mute(&self, bus: u8) -> anyhow::Result<bool> {
-        ensure!(bus < 16, "bus out of range");
-        self.get_mute(StripId(48 + bus as u16)).await
-    }
-    async fn set_main_fader(&self, v: f32) -> anyhow::Result<()> {
-        self.set_fader(StripId(64), v).await
-    }
-    async fn get_main_fader(&self) -> anyhow::Result<f32> {
-        self.get_fader(StripId(64)).await
-    }
-    async fn set_main_mute(&self, v: bool) -> anyhow::Result<()> {
-        self.set_mute(StripId(64), v).await
-    }
-    async fn get_main_mute(&self) -> anyhow::Result<bool> {
-        self.get_mute(StripId(64)).await
     }
     async fn get_fx_param(&self, slot: u8, param: u8) -> anyhow::Result<f32> {
         self.read_fx(slot, param, None).await

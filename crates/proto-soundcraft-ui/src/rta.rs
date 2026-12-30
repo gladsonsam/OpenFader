@@ -128,7 +128,7 @@ pub(crate) fn controls_for(live: &Live, state: &State) -> Vec<DestinationControl
 
 impl SoundcraftUiDriver {
     pub(crate) fn rta_controls(&self) -> Vec<DestinationControl> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let Some(live) = guard.as_ref() else {
             return Vec::new();
         };
@@ -144,7 +144,7 @@ impl SoundcraftUiDriver {
         snapshot: Option<&[DestinationControl]>,
     ) -> anyhow::Result<()> {
         ensure!(control == "source", "soundcraft-ui: unknown analyzer control");
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard
             .as_ref()
             .ok_or_else(|| anyhow!("soundcraft-ui: not connected"))?;
@@ -196,7 +196,7 @@ impl SoundcraftUiDriver {
         owner: &str,
         strip: Option<StripId>,
     ) -> anyhow::Result<()> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard
             .as_ref()
             .ok_or_else(|| anyhow!("soundcraft-ui: not connected"))?;
@@ -246,7 +246,7 @@ impl SoundcraftUiDriver {
     }
 
     pub(crate) fn spectrum_frames(&self) -> Vec<AudioSpectrum> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let Some(live) = guard.as_ref() else {
             return Vec::new();
         };

@@ -2,21 +2,8 @@
 use super::*;
 use openfader_proto_dlive::{models, params};
 
-impl_dyn_driver!(openfader_proto_dlive::DliveDriver {
+impl_dyn_driver!(openfader_proto_dlive::DliveDriver, session {
     // ---- Identity and connection ----
-    async fn control_health(&self) -> anyhow::Result<()> { self.session.check_health() }
-    fn session_identity(&self) -> Option<openfader_core::MixerIdentity> { self.session.identity() }
-    async fn read_identity(&self) -> anyhow::Result<openfader_core::MixerIdentity> {
-        self.session.read_identity().await
-    }
-    fn can_be_checked(&self) -> bool { true }
-    async fn connect_read_only(&self, addr: &str) -> anyhow::Result<Arc<openfader_transport::read_only::Traffic>> {
-        self.session.connect(addr, openfader_transport::read_only::Access::ReadOnly).await
-    }
-    fn hold_writes(&self, hold: bool) { self.session.hold_writes(hold); }
-    fn connection_ended(&self) -> bool { self.session.ended() }
-    fn silent_for(&self) -> std::time::Duration { self.session.silent_for() }
-    fn is_hardware(&self) -> bool { true }
     fn claims_device(&self, id: &str, model: &str) -> bool {
         id.starts_with("dlive") || models::facts(model).is_some()
     }

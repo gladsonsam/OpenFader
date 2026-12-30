@@ -22,7 +22,7 @@ pub static ROWS: &[Row] =
 impl StudioLiveDriver {
     /// Every strip whose solo the mixer reported.
     pub fn solos(&self) -> Option<HashMap<u16, bool>> {
-        let guard = self.link.read().ok()?;
+        let guard = self.session.read();
         let live = guard.as_ref()?;
         let facts = live.facts();
         let state = live.state();
@@ -49,7 +49,7 @@ impl StudioLiveDriver {
     }
 
     pub(crate) fn solo(&self, strip: StripId) -> anyhow::Result<bool> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard
             .as_ref()
             .ok_or_else(|| anyhow!("studiolive: not connected"))?;
@@ -64,7 +64,7 @@ impl StudioLiveDriver {
     }
 
     pub(crate) fn write_solo(&self, strip: StripId, on: bool) -> anyhow::Result<()> {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         let live = guard
             .as_ref()
             .ok_or_else(|| anyhow!("studiolive: not connected"))?;

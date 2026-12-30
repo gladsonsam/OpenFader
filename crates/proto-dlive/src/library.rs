@@ -61,7 +61,7 @@ impl DliveDriver {
         let slot = action["slot"].as_u64().and_then(|slot| u16::try_from(slot).ok());
         let slot = slot.filter(|slot| (1..=DLIVE.scenes).contains(slot)).context("That scene is not in the list")?;
         let (_, before) = self.scene().context("dlive: not connected")?;
-        self.live(|live: &Live| live.recall(slot))?;
+        self.session.live(|live: &Live| live.recall(slot))?;
         let limit = Instant::now() + ANSWER_LIMIT;
         while Instant::now() < limit {
             sleep(Duration::from_millis(20)).await;

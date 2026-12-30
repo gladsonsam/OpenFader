@@ -232,7 +232,7 @@ impl QuDriver {
     }
 
     fn group_is_mix(&self, group: u16) -> bool {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         guard.as_ref().is_some_and(|live| is_mix(&live.state(), (group - 1) as u8))
     }
 }

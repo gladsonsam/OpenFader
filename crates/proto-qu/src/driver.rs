@@ -1,35 +1,14 @@
 //! `MixerDriver` adapter for the Allen & Heath Qu.
 
 use crate::params::{self, ParamDef};
-use crate::strips::{self, Family};
+use crate::strips;
 use crate::{law, QuDriver};
-use anyhow::{anyhow, bail, ensure};
 use openfader_core::{
-    validate_fader, MeterFrame, MixerDriver, MixerInfo, ParamUpdate, ParamValue, StripFamily,
+    MeterFrame, MixerDriver, MixerInfo, ParamUpdate, ParamValue, StripFamily,
     StripId,
 };
+use openfader_transport::read_only::Access;
 use tokio::sync::broadcast;
-
-fn param_float(value: ParamValue) -> anyhow::Result<f32> {
-    match value {
-        ParamValue::Float(value) => Ok(value),
-        _ => bail!("qu: expected a number"),
-    }
-}
-
-fn param_bool(value: ParamValue) -> anyhow::Result<bool> {
-    match value {
-        ParamValue::Bool(value) => Ok(value),
-        _ => bail!("qu: expected a switch"),
-    }
-}
-
-fn param_text(value: ParamValue) -> anyhow::Result<String> {
-    match value {
-        ParamValue::Text(value) => Ok(value),
-        _ => bail!("qu: invalid name"),
-    }
-}
 
 impl MixerDriver for QuDriver {
     fn fader_law(&self) -> Option<openfader_core::FaderLaw> {
@@ -168,23 +147,20 @@ impl MixerDriver for QuDriver {
     }
 
     fn subscribe_updates(&self) -> Option<broadcast::Receiver<ParamUpdate>> {
-        Some(self.updates.subscribe())
+        Some(self.session.updates.subscribe())
     }
 
     async fn connect(&self, addr: &str) -> anyhow::Result<()> {
-        self.connect_access(addr, openfader_transport::read_only::Access::Full)
-            .await
-            .map(drop)
+        self.session.connect(addr, Access::Full).await.map(drop)
     }
 
     async fn disconnect(&self) -> anyhow::Result<()> {
-        self.disconnect_session().await
+        self.session.disconnect().await;
+        Ok(())
     }
 
     async fn query_info(&self) -> anyhow::Result<MixerInfo> {
-        let guard = self.link.read().unwrap();
-        let live = guard.as_ref().ok_or_else(|| anyhow!("qu: not connected"))?;
-        Ok(live.info.clone())
+        self.session.info()
     }
 
     async fn get_param(&self, strip: StripId, param: &str) -> anyhow::Result<ParamValue> {
@@ -200,71 +176,6 @@ impl MixerDriver for QuDriver {
         self.param_write(strip, param, value)
     }
 
-    async fn set_fader(&self, strip: StripId, value: f32) -> anyhow::Result<()> {
-        let value = validate_fader(value)?;
-        self.param_write(strip, "fader", ParamValue::Float(value))
-    }
-
-    async fn get_fader(&self, strip: StripId) -> anyhow::Result<f32> {
-        param_float(self.param_read(strip, "fader")?)
-    }
-
-    async fn set_mute(&self, strip: StripId, muted: bool) -> anyhow::Result<()> {
-        self.param_write(strip, "mute", ParamValue::Bool(muted))
-    }
-
-    async fn get_mute(&self, strip: StripId) -> anyhow::Result<bool> {
-        param_bool(self.param_read(strip, "mute")?)
-    }
-
-    async fn set_name(&self, strip: StripId, name: &str) -> anyhow::Result<()> {
-        self.param_write(strip, "name", ParamValue::Text(name.to_string()))
-    }
-
-    async fn get_name(&self, strip: StripId) -> anyhow::Result<String> {
-        param_text(self.param_read(strip, "name")?)
-    }
-
-    async fn set_bus_fader(&self, bus: u8, value: f32) -> anyhow::Result<()> {
-        let strip = self.family_strip(Family::Bus, bus)?;
-        self.set_fader(strip, value).await
-    }
-
-    async fn get_bus_fader(&self, bus: u8) -> anyhow::Result<f32> {
-        let strip = self.family_strip(Family::Bus, bus)?;
-        self.get_fader(strip).await
-    }
-
-    async fn set_bus_mute(&self, bus: u8, muted: bool) -> anyhow::Result<()> {
-        let strip = self.family_strip(Family::Bus, bus)?;
-        self.set_mute(strip, muted).await
-    }
-
-    async fn get_bus_mute(&self, bus: u8) -> anyhow::Result<bool> {
-        let strip = self.family_strip(Family::Bus, bus)?;
-        self.get_mute(strip).await
-    }
-
-    async fn set_subgroup_fader(&self, group: u8, value: f32) -> anyhow::Result<()> {
-        let strip = self.family_strip(Family::Grp, group)?;
-        self.set_fader(strip, value).await
-    }
-
-    async fn get_subgroup_fader(&self, group: u8) -> anyhow::Result<f32> {
-        let strip = self.family_strip(Family::Grp, group)?;
-        self.get_fader(strip).await
-    }
-
-    async fn set_subgroup_mute(&self, group: u8, muted: bool) -> anyhow::Result<()> {
-        let strip = self.family_strip(Family::Grp, group)?;
-        self.set_mute(strip, muted).await
-    }
-
-    async fn get_subgroup_mute(&self, group: u8) -> anyhow::Result<bool> {
-        let strip = self.family_strip(Family::Grp, group)?;
-        self.get_mute(strip).await
-    }
-
     async fn set_subgroup_assign(
         &self,
         ch: StripId,
@@ -278,46 +189,8 @@ impl MixerDriver for QuDriver {
         self.subgroup_assign_read(ch, group)
     }
 
-    async fn set_main_fader(&self, value: f32) -> anyhow::Result<()> {
-        let strip = self.family_strip(Family::Main, 0)?;
-        self.set_fader(strip, value).await
-    }
-
-    async fn get_main_fader(&self) -> anyhow::Result<f32> {
-        let strip = self.family_strip(Family::Main, 0)?;
-        self.get_fader(strip).await
-    }
-
-    async fn set_main_mute(&self, muted: bool) -> anyhow::Result<()> {
-        let strip = self.family_strip(Family::Main, 0)?;
-        self.set_mute(strip, muted).await
-    }
-
-    async fn get_main_mute(&self) -> anyhow::Result<bool> {
-        let strip = self.family_strip(Family::Main, 0)?;
-        self.get_mute(strip).await
-    }
-
     fn destination_controls(&self) -> Vec<openfader_core::destinations::DestinationControl> {
         self.output_controls()
-    }
-
-    async fn set_output_processor_guarded(
-        &self,
-        target: &str,
-        control: &str,
-        value: f32,
-        expected: f32,
-        snapshot: &[openfader_core::destinations::DestinationControl],
-        context: &(dyn Fn() -> bool + Send + Sync),
-    ) -> anyhow::Result<Option<openfader_core::destinations::DestinationControl>> {
-        ensure!(context(), "Output processor context changed");
-        self.write_output_control(target, control, value, expected, Some(snapshot))?;
-        ensure!(
-            context(),
-            "Output processor result uncertain: context changed"
-        );
-        Ok(None)
     }
 
     async fn set_destination_control_guarded(
@@ -386,13 +259,5 @@ impl MixerDriver for QuDriver {
         check: openfader_core::native_library::Check<'_>,
     ) -> anyhow::Result<serde_json::Value> {
         self.library_action(action, expected, check).await
-    }
-}
-
-impl QuDriver {
-    fn family_strip(&self, family: Family, index: u8) -> anyhow::Result<StripId> {
-        let facts = self.model_facts();
-        strips::strip_of(family, usize::from(index), facts)
-            .ok_or_else(|| anyhow!("qu: {} {index} out of range", family.label()))
     }
 }

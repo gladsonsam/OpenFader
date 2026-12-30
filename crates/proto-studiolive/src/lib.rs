@@ -17,21 +17,14 @@ pub mod wire;
 mod driver;
 mod link;
 
-use link::Live;
-use openfader_core::ParamUpdate;
-use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, RwLock};
-use tokio::sync::broadcast;
+use openfader_transport::session_slot::SessionSlot;
 
 /// Default control port.
 pub const PORT: u16 = link::PORT;
 
 pub struct StudioLiveDriver {
-    link: RwLock<Option<Live>>,
+    pub session: SessionSlot<link::Live>,
     planned: models::Facts,
-    lifecycle: tokio::sync::Mutex<()>,
-    updates: broadcast::Sender<ParamUpdate>,
-    hold: Arc<AtomicBool>,
 }
 
 impl Default for StudioLiveDriver {
@@ -43,12 +36,9 @@ impl Default for StudioLiveDriver {
 impl StudioLiveDriver {
     pub fn new() -> Self {
         Self {
-            link: RwLock::new(None),
+            session: SessionSlot::default(),
             planned: models::offline(),
-            lifecycle: tokio::sync::Mutex::new(()),
-            updates: broadcast::channel(8192).0,
-            hold: Arc::new(AtomicBool::new(false)),
-        }
+                                }
     }
 
     /// A driver that describes this model without a connection.
@@ -62,7 +52,7 @@ impl StudioLiveDriver {
 
     /// Facts for the connected model, or the StudioLive 32SC before connecting.
     pub fn model_facts(&self) -> models::Facts {
-        let guard = self.link.read().unwrap();
+        let guard = self.session.read();
         guard
             .as_ref()
             .map_or_else(|| self.planned.clone(), |live| live.facts())
