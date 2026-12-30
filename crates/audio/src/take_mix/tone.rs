@@ -20,7 +20,7 @@ pub(super) const CENTRES: Bands = [
 
 /// A big and clear finished mix, against its loudness.
 pub(super) const WHOLE: Bands = [
-    -25.0, -14.0, -13.0, -13.4, -14.7, -15.3, -14.5, -15.6, -15.7, -16.0, -15.4, -14.6, -12.8,
+    -25.0, -12.0, -13.0, -13.4, -14.7, -15.3, -14.5, -15.6, -15.7, -16.0, -15.4, -14.6, -12.8,
     -11.0, -11.8, -13.6, -14.8, -17.0, -18.4, -19.8, -20.9, -23.3, -24.4, -25.2, -26.6, -32.1,
     -39.8,
 ];
@@ -749,7 +749,9 @@ impl Studio<'_> {
                 // made louder that is not there.
                 let wanted = ((goal[n] - top + 30.0) / 30.0).clamp(0.0, 1.0);
                 let there = ((has[n] - most + 40.0) / 12.0).clamp(0.0, 1.0);
-                wanted * there * heard[track.track][n]
+                // The bottom of the mix hangs on these alone.
+                let bottom = matches!(role, Role::Bass | Role::Kick) && CENTRES[n] < 130.0;
+                wanted * there * heard[track.track][n] * if bottom { 2.0 } else { 1.0 }
             });
             if let Some(Filter::LowCut { hz }) = track.filters.first() {
                 for (weight, centre) in weight.iter_mut().zip(CENTRES) {
