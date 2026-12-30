@@ -35,15 +35,15 @@ pub(super) fn press_of(role: Role) -> Option<Press> {
         })
     };
     match role {
-        Role::LeadVocal => press(6.0, (2.0, 3.5), (6.0, 20.0), (90.0, 250.0)),
-        Role::BackingVocal => press(6.0, (2.0, 3.5), (6.0, 20.0), (90.0, 250.0)),
+        Role::LeadVocal => press(5.5, (2.5, 4.0), (6.0, 20.0), (90.0, 200.0)),
+        Role::BackingVocal => press(5.5, (2.5, 4.0), (6.0, 20.0), (90.0, 200.0)),
         Role::Speech => press(5.0, (2.0, 3.0), (6.0, 20.0), (90.0, 250.0)),
         // Slow enough to leave the strokes their beginning.
         Role::Drums => press(3.0, (2.0, 3.0), (20.0, 40.0), (100.0, 200.0)),
         Role::Kick => press(4.0, (2.5, 4.0), (15.0, 30.0), (80.0, 150.0)),
         Role::Snare => press(4.0, (2.5, 4.0), (10.0, 20.0), (80.0, 150.0)),
         // Slower than its own waves, which would bend them.
-        Role::Bass => press(6.0, (2.5, 4.0), (20.0, 40.0), (150.0, 300.0)),
+        Role::Bass => press(6.0, (3.0, 4.0), (20.0, 40.0), (120.0, 250.0)),
         Role::AcousticGuitar => press(4.0, (2.0, 3.0), (12.0, 30.0), (120.0, 250.0)),
         Role::ElectricGuitar => press(3.0, (1.5, 2.5), (15.0, 35.0), (150.0, 300.0)),
         Role::Keys => press(2.5, (1.5, 2.0), (15.0, 35.0), (150.0, 350.0)),
@@ -167,7 +167,7 @@ fn comp_for(
     let strokes = power(crest);
     let mut comp = Comp {
         threshold_db: 0.0,
-        ratio: half((1.5 + spread / 8.0).clamp(press.ratio.0, press.ratio.1)),
+        ratio: half((1.5 + spread / 5.0).clamp(press.ratio.0, press.ratio.1)),
         attack_ms: (160.0 / strokes).clamp(press.attack_ms.0, press.attack_ms.1).round(),
         release_ms: (2_000.0 / strokes)
             .clamp(press.release_ms.0, press.release_ms.1)

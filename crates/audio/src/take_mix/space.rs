@@ -257,10 +257,10 @@ impl Studio<'_> {
         Ok((
             Reverb {
                 seconds: tenth(bar.unwrap_or(usual).clamp(1.8, most)),
-                predelay_ms: beat.map_or(40.0, |ms| (ms / 10.0).clamp(30.0, 55.0).round()),
+                predelay_ms: beat.map_or(55.0, |ms| (ms / 8.0).clamp(50.0, 80.0).round()),
                 // Its low half is only mud.
-                low_cut_hz: 400.0,
-                high_cut_hz: 7_000.0,
+                low_cut_hz: 380.0,
+                high_cut_hz: 5_600.0,
             },
             Delay {
                 ms: beat.unwrap_or(420.0).round(),

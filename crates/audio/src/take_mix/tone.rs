@@ -248,6 +248,8 @@ pub(super) struct Wish<'a> {
     /// How far the highs may come up against the middle, whichever filters do
     /// it: a cut everywhere else is a boost as well.
     pub(super) highs: f64,
+    /// The most that is taken from 2 to 4 kHz, where the words are.
+    pub(super) words: f64,
     pub(super) rate: u32,
 }
 impl Wish<'_> {
@@ -269,12 +271,18 @@ impl Wish<'_> {
                 // Nor does one add mud where a track is not at home.
                 let mud = limits.low == 0.0 && *hz < 350.0;
                 // Narrow filters take away, and wide ones leave no hole.
+                let cut = limits.cut * if *q < 1.2 { 0.7 } else { 1.0 };
+                let words = (1_900.0..4_500.0).contains(hz);
                 (
-                    -limits.cut * if *q < 1.2 { 0.7 } else { 1.0 },
+                    -if words { cut.min(self.words * if *q < 2.0 { 1.0 } else { 1.6 }) } else { cut },
                     if *q > 1.2 || mud || !there { 0.0 } else { limits.boost },
                 )
             }
             Filter::LowShelf { .. } => (-limits.cut, limits.low),
+            // The air of a voice begins over its words.
+            Filter::HighShelf { hz, .. } if self.words.is_finite() && *hz < 5_000.0 => {
+                (-limits.cut, 0.0)
+            }
             _ => (-limits.cut, limits.shelf),
         }
     }
@@ -409,6 +417,13 @@ fn apart(a: &Filter, b: &Filter) -> bool {
     match (a, b) {
         (Filter::LowShelf { .. }, Filter::LowShelf { .. })
         | (Filter::HighShelf { .. }, Filter::HighShelf { .. }) => false,
+        // Next to the edge of a shelf there is room for a narrow one.
+        (Filter::Bell { q, .. }, Filter::HighShelf { .. })
+        | (Filter::HighShelf { .. }, Filter::Bell { q, .. })
+            if *q >= 2.0 =>
+        {
+            (hz_of(a) / hz_of(b)).log2().abs() > 0.4
+        }
         _ => (hz_of(a) / hz_of(b)).log2().abs() > 0.8,
     }
 }
@@ -700,6 +715,7 @@ impl Studio<'_> {
             low.sort_by(f64::total_cmp);
             // Under the lowest notes. Without a tone, in the middle.
             let hz = match low.get(low.len() / 10) {
+                Some(hz) if is_vocal(track.role) => (hz * 0.85).clamp(from, to),
                 Some(hz) if to > 65.0 => (hz * 0.75).clamp(from, to),
                 _ => (from + to) / 2.0,
             };
@@ -766,6 +782,7 @@ impl Studio<'_> {
                 std::array::from_fn(|b| 0.85 * own[b] + room[n][b] + bias[n][b]);
             let mut limits = habit(role).limits;
             let mut highs = f64::INFINITY;
+            let words = if is_vocal(role) { 2.5 } else { f64::INFINITY };
             if is_vocal(role) || role == Role::Speech {
                 // Highs that are hardly over the sound of the others would
                 // only bring those, and sharp ones stay sharp.
@@ -789,6 +806,7 @@ impl Studio<'_> {
                 weight,
                 limits: &limits,
                 highs,
+                words,
                 rate: self.rate(),
             };
             track.filters.extend(fit(&wish, count));
@@ -887,6 +905,7 @@ mod tests {
             weight: [1.0; BANDS],
             limits: &limits,
             highs: f64::INFINITY,
+            words: f64::INFINITY,
             rate: RATE,
         };
         let filters = fit(&wish, 4);
