@@ -7,6 +7,7 @@ import '../core/plain_error.dart';
 import '../core/recorder_error.dart';
 import '../core/steady_clock.dart';
 import '../core/take_check.dart';
+import '../core/take_report.dart';
 import '../boot/desktop_host.dart';
 import 'dart:math';
 import 'dart:typed_data';
@@ -980,6 +981,46 @@ class ShellRecorderStore extends RecorderStore {
         body: {'take_id': takeId}, timeout: const Duration(minutes: 3));
     if (result['error'] != null) throw StateError('${result['error']}');
     return TakeCheck.read(result);
+  }
+
+  @override
+  Future<({TakeReport report, bool prepare})?> reportTake(String takeId,
+      {required void Function(double progress) onProgress,
+      required bool Function() wanted}) async {
+    var failed = 0;
+    while (wanted()) {
+      final Map<String, dynamic> result;
+      try {
+        // The first one can end what failed before, and begins anew.
+        result = await _request('report',
+            body: {'take_id': takeId, 'begin': true},
+            timeout: const Duration(seconds: 15));
+        failed = 0;
+      } on TimeoutException {
+        // The work goes on in the recorder computer.
+        if (++failed > 3) rethrow;
+        continue;
+      }
+      if (result['error'] != null) throw StateError('${result['error']}');
+      if (result['report'] case final Map report) {
+        return (
+          report: TakeReport.read(report, result['markers']),
+          prepare: result['prepare'] == true
+        );
+      }
+      if (!wanted()) return null;
+      onProgress((result['progress'] as num? ?? 0).toDouble().clamp(0, 1));
+      await Future<void>.delayed(const Duration(milliseconds: 700));
+    }
+    return null;
+  }
+
+  @override
+  Future<void> prepareReports(bool on) async {
+    final result = await _request('report', body: {'prepare': on});
+    if (result['prepare'] != on) {
+      throw StateError('${result['error'] ?? 'Not saved'}');
+    }
   }
 
   /// Enough for two views of the widest window.

@@ -22,6 +22,7 @@ import '../core/native_library_store.dart';
 import '../core/plugin_access.dart';
 import '../core/plugin_rack.dart';
 import '../core/take_check.dart';
+import '../core/take_report.dart';
 
 import '../ui/console.dart';
 import '../mixer/components/stop_inserts.dart' show insertsStopped;
@@ -30,6 +31,7 @@ import 'recorder_check.dart';
 import 'recorder_header.dart';
 import 'recorder_keys.dart';
 import 'recorder_monitor.dart';
+import 'recorder_report.dart';
 import 'recorder_setup.dart';
 import 'recorder_takes.dart';
 import 'recorder_undo.dart';
@@ -234,6 +236,22 @@ abstract class RecorderStore extends ChangeNotifier {
 
   /// Listens to each channel of a take, which takes some seconds.
   Future<TakeCheck> checkTake(String takeId);
+
+  /// Whether the recorder can tell how a whole take went.
+  bool get reportsTakes {
+    final caps = state['capabilities'];
+    return caps is Map && caps['take_report'] == true;
+  }
+
+  /// The report of a take, and whether one is prepared after each recording.
+  /// It is made when there is none, which takes a while. Null once it is no
+  /// longer [wanted]; the recorder still finishes it.
+  Future<({TakeReport report, bool prepare})?> reportTake(
+    String takeId, {
+    required void Function(double progress) onProgress,
+    required bool Function() wanted,
+  });
+  Future<void> prepareReports(bool on);
 
   /// Reads how the recorder is now.
   Future<bool> refresh();
@@ -2057,18 +2075,67 @@ class _RecorderPageState extends State<RecorderPage> {
   Future<void> _checkTake(String id) async {
     final take = store.takes.where((take) => take['id'] == id).firstOrNull;
     if (take == null) return;
+    await _whileHearing(
+      (hears) => showRecorderCheck(
+        context,
+        store: store,
+        fixes: widget.fixes,
+        checks: widget.place.checks,
+        take: take,
+        name: _takeName(take),
+        hear: (track, finding) => hears(
+          (wanted) => _hearTrack(
+            take,
+            track,
+            finding.frame,
+            wanted,
+            filters: finding.filters,
+            gainDb: finding.gainDb,
+            seconds: _hearSeconds,
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Says how a whole take went.
+  Future<void> _reportTake(String id) async {
+    final take = store.takes.where((take) => take['id'] == id).firstOrNull;
+    if (take == null) return;
+    final at = recorderTakeTime(take);
+    final before = [
+      for (final other in store.takes)
+        if (other['complete'] == true && recorderTakeTime(other) < at) other,
+    ]..sort((a, b) => recorderTakeTime(b).compareTo(recorderTakeTime(a)));
+    await _whileHearing(
+      (hears) => showRecorderReport(
+        context,
+        store: store,
+        take: take,
+        name: _takeName(take),
+        previous: [
+          for (final other in before) (take: other, name: _takeName(other)),
+        ],
+        hear: (place) => hears(
+          (wanted) => _hearTrack(take, place.track, place.frame, wanted),
+        ),
+      ),
+    );
+  }
+
+  /// Ends what a panel plays once the panel is closed.
+  Future<void> _whileHearing(
+    Future<void> Function(
+      Future<String?> Function(
+        Future<String?> Function(bool Function() wanted) play,
+      )
+      hears,
+    )
+    show,
+  ) async {
     var open = true;
     Future<String?>? hearing;
-    await showRecorderCheck(
-      context,
-      store: store,
-      fixes: widget.fixes,
-      checks: widget.place.checks,
-      take: take,
-      name: _takeName(take),
-      hear: (track, finding) =>
-          hearing = _hearFinding(take, track, finding, () => open),
-    );
+    await show((play) => hearing = play(() => open));
     open = false;
     if (hearing == null) return;
     // It can still be loading, and would play on with nothing to stop it.
@@ -2082,14 +2149,17 @@ class _RecorderPageState extends State<RecorderPage> {
     }
   }
 
-  /// Plays one track where [finding] is heard, over and over, with the
-  /// suggested filters. Null when it plays, and why not otherwise.
-  Future<String?> _hearFinding(
+  /// Plays one track from [frame], with suggested [filters]. With [seconds]
+  /// that much of it over and over. Null when it plays, and why not otherwise.
+  Future<String?> _hearTrack(
     Map<String, dynamic> take,
     int track,
-    CheckFinding finding,
-    bool Function() wanted,
-  ) async {
+    int frame,
+    bool Function() wanted, {
+    List<CheckFilter> filters = const [],
+    double gainDb = 0,
+    int? seconds,
+  }) async {
     if (!await insertsStopped(context, widget.insertStop) || !mounted) {
       return '';
     }
@@ -2134,17 +2204,19 @@ class _RecorderPageState extends State<RecorderPage> {
     await store.command('listen_take', {
       'take_id': id,
       'expected_device_id': device,
-      'start_frame': finding.frame,
+      'start_frame': frame,
       'track_eq': {
         'track': track,
-        'filters': [for (final filter in finding.filters) filter.toJson()],
-        'gain_db': finding.gainDb,
+        'filters': [for (final filter in filters) filter.toJson()],
+        'gain_db': gainDb,
       },
     });
     if (store.error case final error?) return error;
     if (!mounted || !wanted() || !_loaded(id)) return '';
-    final end = min(frames, finding.frame + rate * _hearSeconds);
-    if (end > finding.frame) await _repeat((finding.frame, end), end);
+    if (seconds != null) {
+      final end = min(frames, frame + rate * seconds);
+      if (end > frame) await _repeat((frame, end), end);
+    }
     return store.error;
   }
 
@@ -3002,6 +3074,7 @@ class _RecorderPageState extends State<RecorderPage> {
       snapshots: _linksSnapshots,
       recovers: store.canAdminRemote,
       checks: store.checksTakes,
+      reports: store.reportsTakes,
       reasons: RecorderTakeReasons(
         check: _checkWaits,
         open: store.pending
@@ -3059,6 +3132,8 @@ class _RecorderPageState extends State<RecorderPage> {
         if (id != null) await _recoverTake(id);
       case RecorderTakeAction.check:
         if (id != null) await _checkTake(id);
+      case RecorderTakeAction.report:
+        if (id != null) await _reportTake(id);
       case RecorderTakeAction.rename:
         if (id != null) await _renameTake(id);
     }
@@ -3137,6 +3212,14 @@ class _RecorderPageState extends State<RecorderPage> {
               'check',
               'Check channels',
               icon: Icons.troubleshoot,
+              enabled: _checkWaits == null,
+              reason: _checkWaits,
+            ),
+          if (store.reportsTakes)
+            _menuItem(
+              'report',
+              'Report',
+              icon: Icons.assignment_outlined,
               enabled: _checkWaits == null,
               reason: _checkWaits,
             ),
@@ -3293,6 +3376,8 @@ class _RecorderPageState extends State<RecorderPage> {
         setState(() => _followTimelineRequest++);
       case 'check':
         if (take != null) await _checkTake(take['id'] as String);
+      case 'report':
+        if (take != null) await _reportTake(take['id'] as String);
       case 'rename':
         if (take != null) await _renameTake(take['id'] as String);
       case 'goto':

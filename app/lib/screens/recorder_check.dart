@@ -7,6 +7,7 @@ import '../core/take_check.dart';
 import '../ui/console.dart';
 import 'recorder.dart';
 import 'recorder_header.dart';
+import 'recorder_track_source.dart';
 
 /// What was found in the takes and what was set on the mixer since. Kept until
 /// the app quits.
@@ -117,23 +118,9 @@ class _RecorderCheckState extends State<_RecorderCheck> {
         ?_stripOf(channel.track),
   ]);
 
-  Object? _ofTake(String field) {
-    final manifest = widget.take['manifest'];
-    return widget.take[field] ?? (manifest is Map ? manifest[field] : null);
-  }
-
-  /// The input of the mixer that a track was recorded from.
-  String? _sourceOf(int track) {
-    final sources = _ofTake('playback_sources') ?? _ofTake('capture_sources');
-    final source = sources is List && track < sources.length
-        ? sources[track]
-        : null;
-    return source is String && source.isNotEmpty ? source : null;
-  }
-
   /// The mixer channel that carries this input now.
   int? _stripOf(int track) {
-    final source = _sourceOf(track);
+    final source = recorderTrackSource(widget.take, track);
     final sources = _store.state['capture_sources'];
     final strips = _store.state['capture_strip_ids'];
     if (source == null || sources is! List || strips is! List) return null;
@@ -145,7 +132,7 @@ class _RecorderCheckState extends State<_RecorderCheck> {
     };
   }
 
-  String _keptAs(int track) => _sourceOf(track) ?? 'track:${track + 1}';
+  String _keptAs(int track) => leftAloneKey(widget.take, track);
   String _nameOf(int track) => switch (_names[track]) {
     null => 'Track ${track + 1}',
     final name => '${track + 1}, $name',
