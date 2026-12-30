@@ -701,7 +701,7 @@ class _MixPutState extends State<_MixPut> {
                         ..._channel(row, parts, shift),
                     ],
                   ),
-                if (_none.isNotEmpty || whole.isNotEmpty)
+                if (_none.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(top: AppDesign.spaceMd),
                     child: Column(
@@ -710,19 +710,19 @@ class _MixPutState extends State<_MixPut> {
                       children: [
                         for (final reason in _none)
                           ConsoleText(reason, tone: ConsoleTextTone.muted),
-                        if (whole.isNotEmpty)
-                          _note(
-                            'By hand: ${whole.join(', ')}',
-                            ConsoleTextTone.muted,
-                            Icons.back_hand_outlined,
-                            p.warningInk,
-                          ),
                       ],
                     ),
                   ),
               ],
             ),
           ),
+          if (whole.isNotEmpty)
+            _note(
+              'By hand: ${whole.join(', ')}',
+              ConsoleTextTone.normal,
+              Icons.back_hand_outlined,
+              p.warningInk,
+            ),
         ],
       );
     },

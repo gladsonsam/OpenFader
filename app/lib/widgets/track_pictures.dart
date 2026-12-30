@@ -91,8 +91,12 @@ class TrackBadge extends StatelessWidget {
     super.key,
     this.dim = false,
     this.asks = false,
+    this.icon,
   });
   final TrackLook look;
+
+  /// Instead of an instrument, for what several tracks have.
+  final IconData? icon;
 
   /// For what is not in use.
   final bool dim;
@@ -105,7 +109,11 @@ class TrackBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
-    final color = dim ? p.disabledText : look.color(p);
+    final color = icon != null
+        ? p.mutedText
+        : dim
+        ? p.disabledText
+        : look.color(p);
     return SizedBox.square(
       dimension: size,
       child: Stack(
@@ -119,7 +127,9 @@ class TrackBadge extends StatelessWidget {
               ),
               child: Padding(
                 padding: const EdgeInsets.all(AppDesign.spaceSm),
-                child: ChannelSymbol(look.symbol, color: color),
+                child: icon == null
+                    ? ChannelSymbol(look.symbol, color: color)
+                    : Icon(icon, size: AppDesign.iconSize, color: color),
               ),
             ),
           ),
@@ -130,8 +140,11 @@ class TrackBadge extends StatelessWidget {
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: p.warningInk,
-                  border: Border.all(color: p.well, width: 2),
+                  color: p.meterAmber,
+                  border: Border.all(
+                    color: p.isLight ? p.text : p.well,
+                    width: p.isLight ? 1 : 2,
+                  ),
                 ),
                 child: const SizedBox.square(dimension: AppDesign.spaceMd),
               ),
@@ -398,20 +411,26 @@ class _PlacePicture extends CustomPainter {
         ..color = color.withValues(alpha: .6)
         ..strokeWidth = AppDesign.spaceXs,
     );
-    if (!centre) {
-      // Where it is now.
-      canvas
-        ..drawCircle(Offset(x(from), y), knob - 1, Paint()..color = palette.well)
-        ..drawCircle(
-          Offset(x(from), y),
-          knob - 2,
-          Paint()
-            ..color = palette.mutedText
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 2,
-        );
-    }
     canvas.drawCircle(Offset(x(at), y), knob, Paint()..color = color);
+    if (!centre) {
+      // Where it is now, also where that is the same place.
+      final over = (x(at) - x(from)).abs() < knob * 2;
+      if (!over) {
+        canvas.drawCircle(
+          Offset(x(from), y),
+          knob - 1,
+          Paint()..color = palette.well,
+        );
+      }
+      canvas.drawCircle(
+        Offset(x(from), y),
+        knob - 1,
+        Paint()
+          ..color = over ? palette.text : palette.mutedText
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2,
+      );
+    }
   }
 
   @override
@@ -434,6 +453,7 @@ class TrackRow extends StatelessWidget {
     this.detailTone = ConsoleTextTone.muted,
     this.dim = false,
     this.asks = false,
+    this.icon,
     this.lead,
     this.pictures = const [],
     this.keys = const [],
@@ -448,6 +468,7 @@ class TrackRow extends StatelessWidget {
   final String? detail;
   final ConsoleTextTone detailTone;
   final bool dim, asks;
+  final IconData? icon;
 
   /// Before the badge.
   final Widget? lead;
@@ -469,7 +490,7 @@ class TrackRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
     final height = heightOf(context);
-    final badge = TrackBadge(look, dim: dim, asks: asks);
+    final badge = TrackBadge(look, dim: dim, asks: asks, icon: icon);
     const inset = AppDesign.spaceMd;
     final keyed = onBadge != null;
     return Material(
@@ -570,7 +591,9 @@ class TrackValues extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Wrap(
-    spacing: AppDesign.spaceXl,
+    spacing: MediaQuery.sizeOf(context).width < AppDesign.narrowBreakpoint
+        ? AppDesign.spaceMd
+        : AppDesign.spaceXl,
     runSpacing: AppDesign.spaceSm,
     children: [
       for (final (name, value) in values)
@@ -639,28 +662,40 @@ class TrackGroup extends StatelessWidget {
               ),
             ],
           ),
-          Wrap(
-            spacing: AppDesign.spaceLg,
-            runSpacing: AppDesign.spaceSm,
-            children: [
-              for (final (:name, :look, :value) in tracks)
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  spacing: AppDesign.spaceSm,
-                  children: [
-                    TrackBadge(look, dim: !good && value == null),
-                    Flexible(
-                      child: ConsoleText(
-                        name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        shrinks: false,
+          LayoutBuilder(
+            builder: (context, box) {
+              const gap = AppDesign.spaceMd;
+              final columns = box.maxWidth < AppDesign.dialogMaxWidth
+                  ? 2
+                  : tracks.any((track) => track.value != null)
+                  ? 3
+                  : 4;
+              return Wrap(
+                spacing: gap,
+                runSpacing: AppDesign.spaceSm,
+                children: [
+                  for (final (:name, :look, :value) in tracks)
+                    SizedBox(
+                      width: (box.maxWidth - gap * (columns - 1)) / columns - .1,
+                      child: Row(
+                        spacing: AppDesign.spaceSm,
+                        children: [
+                          TrackBadge(look, dim: !good && value == null),
+                          Expanded(
+                            child: ConsoleText(
+                              name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              shrinks: false,
+                            ),
+                          ),
+                          ?value,
+                        ],
                       ),
                     ),
-                    ?value,
-                  ],
-                ),
-            ],
+                ],
+              );
+            },
           ),
         ],
       ),
@@ -713,7 +748,7 @@ class BeforeAfterKeys extends StatelessWidget {
             height: AppDesign.controlHeight,
             section: true,
             toggle: true,
-            on: plays && after == value,
+            on: after == value,
             onPressed: onHear == null ? null : () => onHear!(value),
             unavailableReason: reason,
           ),

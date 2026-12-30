@@ -288,7 +288,7 @@ class _RecorderMixState extends State<_RecorderMix> {
               ),
         pictures: [
           if (skipped == null) ...[
-            TrackEqPicture(eq, look, wide: wide),
+            if (!open) TrackEqPicture(eq, look, wide: wide),
             TrackPlacePicture.pan(
               track.pan,
               look,
@@ -360,7 +360,7 @@ class _RecorderMixState extends State<_RecorderMix> {
             ),
           if (mix != null && mixed && widget.fixes != null)
             ConsoleButton(
-              label: 'Put on mixer',
+              label: 'Review changes',
               variant: ConsoleButtonVariant.primary,
               onPressed: _building || _busy || job?.running == true
                   ? null

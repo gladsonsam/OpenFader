@@ -150,9 +150,9 @@ class TrackMix {
     );
   }
 
-  /// What it gets besides its EQ, each with its name.
+  /// What it gets besides its EQ, each with its name. The level is told where
+  /// it is set, as all faders move together there.
   List<(String, String)> get values => [
-    ('Level', mixDb(level)),
     if (pan.abs() >= .01) ('Pan', mixPan(pan)),
     if (gate case final gate?) ('Gate', checkDb(gate.threshold)),
     if (comp case final comp?) ('Comp', '${checkNumber(comp.ratio)}:1'),

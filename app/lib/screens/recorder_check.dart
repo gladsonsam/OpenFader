@@ -215,6 +215,7 @@ class _RecorderCheckState extends State<_RecorderCheck> {
     final view = strip == null
         ? FixBlocked(_tracks.noStrip(place.$1))
         : fixes.fixView(strip, finding.filters);
+    final light = ConsolePalette.of(context).isLight;
     return ConsoleKey(
       label: 'Apply',
       width: _applyWidth,
@@ -227,7 +228,11 @@ class _RecorderCheckState extends State<_RecorderCheck> {
               color: ConsolePalette.of(context).success,
             )
           : null,
-      foreground: view is FixReady ? ConsolePalette.of(context).accent : null,
+      foreground: view is FixReady && !light
+          ? ConsolePalette.of(context).accent
+          : null,
+      // Its ink alone does not stand out there.
+      on: view is FixReady && light,
       section: true,
       onPressed: _busy || view is! FixReady
           ? null
@@ -263,7 +268,8 @@ class _RecorderCheckState extends State<_RecorderCheck> {
         onTap: () =>
             setState(() => open ? _open.remove(place) : _open.add(place)),
         pictures: [
-          if (filters) TrackEqPicture(checkEqResponse(finding.filters), look),
+          if (filters && !open)
+            TrackEqPicture(checkEqResponse(finding.filters), look),
           if (finding.gain case final db?) _GainPicture(db),
         ],
         keys: [
@@ -314,19 +320,18 @@ class _RecorderCheckState extends State<_RecorderCheck> {
                 look,
                 large: true,
               ),
-            ConsoleText(finding.advice),
-          ],
-        ),
-        ConsoleSectionRow(
-          children: [
-            Expanded(
-              child: ConsoleKey(
-                label: 'Always skip',
-                semanticLabel: 'Always skip $name',
-                icon: Icons.block,
-                section: true,
-                onPressed: () => _leave(track, true),
-              ),
+            Row(
+              spacing: AppDesign.spaceMd,
+              children: [
+                Expanded(child: ConsoleText(finding.advice)),
+                ConsoleKey(
+                  label: 'Always skip',
+                  semanticLabel: 'Always skip $name',
+                  icon: Icons.block,
+                  size: ConsoleKeySize.compact,
+                  onPressed: () => _leave(track, true),
+                ),
+              ],
             ),
           ],
         ),

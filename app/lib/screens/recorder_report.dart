@@ -260,7 +260,8 @@ class _RecorderReportState extends State<_RecorderReport> {
     );
   }
 
-  List<Widget> _note(ReportNote note) {
+  /// In a [group] the title and the curve are told once for all.
+  List<Widget> _note(ReportNote note, {bool group = false}) {
     final name = _nameOf(note.track), look = TrackLook.named(name);
     final open = _open.contains((note.track, note.title));
     final filters = note.finding?.filters ?? const [];
@@ -270,7 +271,7 @@ class _RecorderReportState extends State<_RecorderReport> {
       TrackRow(
         look: look,
         title: name,
-        detail: note.title,
+        detail: group ? null : note.title,
         detailTone: note.urgent
             ? ConsoleTextTone.warning
             : ConsoleTextTone.muted,
@@ -281,7 +282,8 @@ class _RecorderReportState extends State<_RecorderReport> {
           open ? _open.remove(key) : _open.add(key);
         }),
         pictures: [
-          if (filters.isNotEmpty)
+          if (note.urgent && note.places.isNotEmpty) _pins(note.places.length),
+          if (filters.isNotEmpty && !open && !group)
             TrackEqPicture(checkEqResponse(filters), look),
         ],
         keys: [
@@ -317,6 +319,22 @@ class _RecorderReportState extends State<_RecorderReport> {
     ];
   }
 
+  /// How many pins of the timeline belong to it.
+  Widget _pins(int count) => Row(
+    mainAxisSize: MainAxisSize.min,
+    spacing: AppDesign.spaceXs,
+    children: [
+      DecoratedBox(
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: ConsolePalette.of(context).warningInk,
+        ),
+        child: const SizedBox.square(dimension: AppDesign.spaceMd),
+      ),
+      ConsoleText('$count', role: ConsoleTextRole.compactParameterValue),
+    ],
+  );
+
   /// A small thing that several tracks have, in one row that opens.
   List<Widget> _same(String title, List<ReportNote> notes) {
     final key = (-1, title), open = _open.contains((-1, title));
@@ -326,7 +344,10 @@ class _RecorderReportState extends State<_RecorderReport> {
       TrackRow(
         look: look,
         title: title,
-        detail: notes.map((note) => _nameOf(note.track)).join(', '),
+        detail: open
+            ? null
+            : notes.map((note) => _nameOf(note.track)).join(', '),
+        icon: Icons.graphic_eq,
         open: open,
         onTap: () =>
             setState(() => open ? _open.remove(key) : _open.add(key)),
@@ -341,7 +362,7 @@ class _RecorderReportState extends State<_RecorderReport> {
         ],
       ),
       if (open)
-        for (final note in notes) ..._note(note),
+        for (final note in notes) ..._note(note, group: true),
     ];
   }
 
@@ -508,7 +529,7 @@ class _RecorderReportState extends State<_RecorderReport> {
                     Padding(
                       padding: const EdgeInsets.only(top: AppDesign.spaceMd),
                       child: ConsoleSwitchRow(
-                        label: 'Prepare after recording',
+                        label: 'Report after each recording',
                         value: _prepare,
                         onChanged: _busy ? null : _setPrepare,
                       ),
