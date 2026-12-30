@@ -16,9 +16,9 @@ const SIDES: [(f64, f64); 3] = [(160.0, 800.0), (800.0, 3_200.0), (3_200.0, 13_0
 /// and the low end, which is in the middle.
 fn out_of(role: Role) -> Option<f64> {
     match role {
-        Role::BackingVocal => Some(0.4),
-        Role::AcousticGuitar | Role::ElectricGuitar => Some(0.7),
-        Role::Keys | Role::Cymbals | Role::Other => Some(0.5),
+        Role::BackingVocal => Some(0.55),
+        Role::AcousticGuitar | Role::ElectricGuitar => Some(0.85),
+        Role::Keys | Role::Cymbals | Role::Other => Some(0.65),
         _ => None,
     }
 }
@@ -60,7 +60,7 @@ pub(super) fn place_in_room(tracks: &mut [TrackMix], parts: &[Vec<Part>], names:
     for n in &order {
         let count = same.entry(role(*n) as u8).or_default();
         let more = 0.15 * (*count / 2) as f64;
-        out[*n] = (out_of(role(*n)).unwrap_or(0.0) + more).min(0.8);
+        out[*n] = (out_of(role(*n)).unwrap_or(0.0) + more).min(0.9);
         *count += 1;
     }
     let weights = |pan: &[f64]| -> [[f64; 3]; 2] {
@@ -129,7 +129,7 @@ pub(super) fn place_in_room(tracks: &mut [TrackMix], parts: &[Vec<Part>], names:
             if more.abs() < 0.5 {
                 break;
             }
-            let on = |n: &usize| pan[*n] * more < 0.0 && pan[*n].abs() > 0.25;
+            let on = |n: &usize| pan[*n] * more < 0.0 && pan[*n].abs() > 0.35;
             let most = (0..who.len()).filter(on).max_by(|a, b| loud(*a).total_cmp(&loud(*b)));
             let Some(n) = most else { break };
             pan[n] -= 0.05 * pan[n].signum();
