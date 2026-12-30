@@ -12,6 +12,7 @@ pub const QUSB: u8 = 16;
 pub const ALL_MODELS: u8 = QU16 | QU24 | QU32 | QUPAC | QUSB;
 /// Models with groups, matrices and four effect sends.
 pub const LARGE: u8 = QU24 | QU32 | QUPAC | QUSB;
+pub const FOUR_GROUPS: u8 = QU32 | QUPAC | QUSB;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]

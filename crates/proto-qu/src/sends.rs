@@ -1,6 +1,6 @@
 //! Sends to the mixes, the effects and the matrices.
 
-use crate::models::{ModelFacts, ALL_MODELS, LARGE, QU32, QUPAC, QUSB};
+use crate::models::{ModelFacts, ALL_MODELS, FOUR_GROUPS, LARGE};
 use crate::params::{row, Codec, Key, Row, State, Vx, Wire};
 use crate::strips::{self, Family};
 use crate::QuDriver;
@@ -11,7 +11,6 @@ use openfader_core::strip_key;
 
 const TO_SEND: &[Family] = &[Family::Ch, Family::St, Family::FxRet, Family::Grp];
 const TO_PAN: &[Family] = &[Family::Ch, Family::St, Family::FxRet];
-const FOUR_GROUPS: u8 = QU32 | QUPAC | QUSB;
 /// The matrices take the outputs, not the inputs.
 const TO_MATRIX: &[Family] = &[Family::Grp, Family::Bus, Family::Main];
 const PRE: f32 = 3.0;
