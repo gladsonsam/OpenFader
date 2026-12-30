@@ -72,6 +72,8 @@ class _LookDetailState extends State<_LookDetail> {
               prefs.holdClips,
               prefs.setHoldClips,
             ),
+            if (store.liveHelpOffered)
+              _switch('Live help', prefs.liveHelp, prefs.setLiveHelp),
           ],
         ]),
         ConsoleFormSection('Faders and selecting', [

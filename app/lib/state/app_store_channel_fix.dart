@@ -6,11 +6,15 @@ typedef _FixBand = ({int band, double gain, double hz, EqFilterShape? shape});
 /// goes the way of a shared setting, so the mixer confirms one after the other.
 mixin _AppStoreChannelFix on _AppStoreContext, _AppStoreSharedSettings
     implements ChannelFixStore {
-  static void _ignore(SettledSetting _) {}
+  @override
+  List<int> _fixChannels = const [];
 
   @override
-  void readForFixes(List<int> channels) =>
-      shareSettings(channels, channels.isEmpty ? null : _ignore);
+  void readForFixes(List<int> channels) {
+    if (listEquals(channels, _fixChannels)) return;
+    _fixChannels = List.of(channels);
+    if (engine.connected) cmdFocus();
+  }
 
   double? _fixNumber(int ch, String field) => switch (settingOf(ch, field)) {
     final num value => value.toDouble(),
@@ -226,6 +230,73 @@ mixin _AppStoreChannelFix on _AppStoreContext, _AppStoreSharedSettings
       await Future<void>.delayed(const Duration(milliseconds: 100));
     }
     return engine.session == session ? settingOf(ch, field) : null;
+  }
+
+  @override
+  FixView? gainFix(int channel, double lowerBy) {
+    final state = _activePreampStateFor(channel);
+    if (!_stripParamApplies(channel, 'gain') ||
+        state?['gain_available'] == false ||
+        _settingPresentation(channel, 'gain')?['hidden'] == true ||
+        engine.parameterMetadata['gain']?['unit'] != 'dB') {
+      return null;
+    }
+    if (_fixRefused(channel, 'gain') case final reason?) {
+      return FixBlocked(reason);
+    }
+    const shared = FixBlocked(
+      'Another channel uses this gain. Open the channel to decide.',
+    );
+    final now = _fixNumber(channel, 'gain');
+    if (mixerProviderPolicy(engine.driver).preampStateLeaf != null) {
+      final head = preampScopeFor(channel);
+      if (head == null || !head.editable || head.gain == null) {
+        return const FixWaits();
+      }
+      if (!head.gainIndependent) return shared;
+    } else if (_gainShared(channel)) {
+      return shared;
+    }
+    if (now == null) return const FixWaits();
+    final range = preampGainRangeFor(channel);
+    final wanted = range == null
+        ? now - lowerBy
+        : (now - lowerBy).clamp(range.first, range.last);
+    final value = _fixStep(channel, 'gain', wanted);
+    return now - value < math.min(1, lowerBy)
+        ? const FixBlocked('The gain is at its lowest. Turn the source down.')
+        : FixReady([(field: 'gain', value: value)]);
+  }
+
+  /// Whether a second channel has the same input.
+  bool _gainShared(int ch) {
+    for (final field in const ['source', 'source_a']) {
+      if (!engine.supportedParams.contains(field)) continue;
+      final own = _maps.confirmed[ch]?[field];
+      if (own == null) continue;
+      if (engine.strips.any(
+        (strip) =>
+            strip.ch != ch && _maps.confirmed[strip.ch]?[field] == own,
+      )) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  @override
+  FixView unmuteFix(int channel) {
+    if (_fixRefused(channel, 'mute') case final reason?) {
+      return FixBlocked(reason);
+    }
+    if (controlGroupNoteOf(channel).value.mutedBy case final by?) {
+      return FixBlocked(by);
+    }
+    return switch (settingOf(channel, 'mute')) {
+      true => const FixReady([(field: 'mute', value: false)]),
+      false => const FixIsSet(),
+      _ => const FixWaits(),
+    };
   }
 
   @override

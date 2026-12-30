@@ -876,6 +876,9 @@ class PrefsService extends ChangeNotifier {
   // --- mixes ------------------------------------------------------------------
   bool get autoBackup => _read<bool>('openfader.autoBackup') ?? true;
 
+  bool get liveHelp => _read<bool>('openfader.liveHelp') ?? false;
+  Future<void> setLiveHelp(bool v) => _set('openfader.liveHelp', v);
+
   bool get autoUpdate => _read<bool>('openfader.autoUpdate') ?? true;
   Future<void> setAutoUpdate(bool v) => _set('openfader.autoUpdate', v);
 
@@ -1105,6 +1108,7 @@ class PrefsService extends ChangeNotifier {
       'openfader.peakHold',
       'openfader.spectrumPeakHold',
       'openfader.holdClips',
+      'openfader.liveHelp',
       'openfader.largeTargets',
       'openfader.selectOnFaderTouch',
       'openfader.followLastSolo',

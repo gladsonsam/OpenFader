@@ -131,12 +131,15 @@ mixin _AppStorePoll on _AppStoreContext {
   bool inSight = true;
 
   /// A spectrum is most of what a host sends, and it comes for every device as
-  /// soon as one of them looks at it. Only an open equalizer page needs it.
+  /// soon as one of them looks at it. Only an open equalizer page needs it,
+  /// and live help.
   void _tellSpectrum() {
     if (!engine.connected || _api is LastKnownEngine) return;
     if (_spectrumSource != _behindSource) _spectrumTold = null;
     final source = _spectrumSource = _behindSource;
-    final shown = inSight && (_audioSpectrum.shown || _spectrum.shown);
+    final shown =
+        inSight &&
+        (_liveListens || _audioSpectrum.shown || _spectrum.shown);
     if (_spectrumTold == shown) return;
     _spectrumTold = shown;
     unawaited(

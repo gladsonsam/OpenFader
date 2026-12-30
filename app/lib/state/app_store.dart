@@ -67,6 +67,7 @@ import '../settings/processor_presets.dart';
 import '../core/fader_law.dart' show lawForDriver;
 import '../core/take_check.dart';
 import '../core/take_mix.dart';
+import '../core/live_help.dart';
 import '../core/store.dart' as ps;
 import '../engine.dart';
 import '../palette.dart';
@@ -135,6 +136,7 @@ part 'app_store_linked_edits.dart';
 part 'app_store_eq_motion.dart';
 part 'app_store_channel_fix.dart';
 part 'app_store_channel_mix.dart';
+part 'app_store_live_help.dart';
 part 'app_store_destinations.dart';
 part 'app_store_outputs.dart';
 part 'app_store_output_relationships.dart';
@@ -186,6 +188,7 @@ abstract class _AppStoreContext extends ChangeNotifier
         _AppStoreAppearanceContract,
         _AppStoreAssignmentsContract,
         _AppStoreSharedSettingsContract,
+        _AppStoreLiveHelpContract,
         _AppStoreUndoContract,
         _AppStorePresetsContract,
         _AppStoreSessionContract,
@@ -258,6 +261,7 @@ class AppStore extends _AppStoreContext
         _AppStoreSharedSettings,
         _AppStoreChannelFix,
         _AppStoreChannelMix,
+        _AppStoreLiveHelp,
         _AppStoreUndo,
         _AppStorePresets,
         _AppStoreChannelPresets,

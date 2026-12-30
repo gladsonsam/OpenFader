@@ -155,6 +155,9 @@ abstract class SettingsStore extends ChangeNotifier {
   /// is no mixer, or its host has not said it yet.
   bool? get mixerSetupOpen;
   String? get exclusiveSoloScope;
+
+  /// Whether the open mixer tells the levels it needs.
+  bool get liveHelpOffered;
   StoredLanStore get storedLan;
   SetupActionStore get setup;
   MixerNameStore get mixerName;

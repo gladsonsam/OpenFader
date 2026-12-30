@@ -1,7 +1,3 @@
-import 'dart:convert';
-
-import 'package:shared_preferences/shared_preferences.dart';
-
 import 'recorder.dart';
 
 /// The tracks of a take and the mixer channels that carry their inputs now.
@@ -63,23 +59,4 @@ class RecorderTracks {
     null => 'Track ${track + 1}',
     final name => '${track + 1}, $name',
   };
-}
-
-const _leftKey = 'openfader.recorder.checkLeft.v1';
-
-/// Inputs that nobody wants to hear about, such as a mic known to be broken.
-Future<Set<String>> readTracksLeft() async {
-  final prefs = await SharedPreferences.getInstance();
-  final saved = jsonDecode(prefs.getString(_leftKey) ?? '[]');
-  return saved is List ? saved.whereType<String>().toSet() : {};
-}
-
-/// False where this device did not keep it.
-Future<bool> keepTracksLeft(Set<String> left) async {
-  try {
-    final prefs = await SharedPreferences.getInstance();
-    return await prefs.setString(_leftKey, jsonEncode([...left]));
-  } catch (_) {
-    return false;
-  }
 }

@@ -10,6 +10,7 @@ import '../core/recorder_error.dart';
 import '../boot/host_transport.dart';
 import '../core/app_window.dart';
 import '../core/client_policy.dart';
+import '../core/live_help.dart';
 import '../core/held_pointers.dart';
 import '../core/in_sight.dart';
 import '../core/screen_awake.dart';
@@ -50,6 +51,7 @@ import '../mixer/components/channel_choice.dart' show SharedSettingsBar;
 import '../mixer/components/toolbar.dart';
 import '../mixer/surface_layout.dart' show BarItem;
 import '../widgets/feedback_eq.dart';
+import '../widgets/live_help.dart';
 import '../widgets/native_library.dart' show snapshotStepShortcut;
 import '../core/selected_control_readout.dart';
 import '../core/timings.dart';
@@ -109,6 +111,7 @@ import 'scenes_store.dart';
 import 'layout_file_store.dart';
 import 'settings_store.dart';
 import 'monitor_store.dart';
+import 'live_help_store.dart';
 import 'button_targets.dart';
 import 'closed_keys.dart';
 import 'fx_store.dart';
@@ -273,6 +276,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   late final PreparedTransfer _prepared;
   late final ShellSettingsStore _settings;
   late final ShellMonitorStore _monitor;
+  late final ShellLiveHelpStore _liveHelp;
 
   /// One widget for all, so that only its store builds the page again.
   late final _monitorPage = MonitorPage(store: _monitor);
@@ -441,6 +445,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       )?..addListener(_onUpdates),
     );
     _monitor = ShellMonitorStore(widget.store, _settings);
+    _liveHelp = ShellLiveHelpStore(
+      widget.store,
+      recorder: () => _recorder.state,
+      onOpen: _openHint,
+    );
     _fx = ShellFxStore(widget.store);
     _mixer = MixerController(
       widget.store,
@@ -1926,6 +1935,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       }
       _joinHost?.tick();
       _tellWaiting();
+      _liveHelp.tick(
+        inUse: !_showStart && !_personalMix.active && !_resting,
+      );
       if (mounted && _tab == AppTab.debug) _debug.captureFrame();
       if (mounted && _tab == AppTab.consoleControls) _consoleControls.poll();
     } catch (_) {
@@ -1989,6 +2001,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _routing.dispose();
     _prepared.dispose();
     _scenes.dispose();
+    _liveHelp.dispose();
     _monitor.dispose();
     _settings.dispose();
     _fx.dispose();
@@ -3497,6 +3510,31 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _go(place);
   }
 
+  /// Where the problem of [hint] is seen and changed.
+  void _openHint(LiveHint hint) {
+    if (!mounted || _personalMix.active) return;
+    final store = widget.store;
+    final tab = switch (hint.problem) {
+      LiveProblem.feedback => ChannelTab.eq,
+      LiveProblem.clipping || LiveProblem.hot => ChannelTab.input,
+      _ => null,
+    };
+    if (hint.ch case final ch?) {
+      if (!store.engine.strips.any((strip) => strip.ch == ch)) return;
+      _mixer.goTo(ch);
+      final shown = _mixer.meterLanes.any((lane) => lane.channel == ch);
+      if (tab == null && shown) return _go(AppTab.mixer);
+      store.openChannel(ch);
+    } else {
+      if (tab == null) return _go(AppTab.mixer);
+      final main = store.liveMainTarget;
+      store.openOutputProcessing(main);
+      if (store.outputProcessingTarget != main) return _go(AppTab.mixer);
+    }
+    if (tab != null) store.setTab(tab);
+    _go(AppTab.channel);
+  }
+
   VoidCallback? get _openSceneFile => widget.api is LocalSceneFileEngine
       ? () => unawaited(openSceneFileEditor(context, widget.store))
       : null;
@@ -3708,6 +3746,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             PendingFeedbackEqButton(store: store.feedbackEq, margin: margin),
             MidiStatusButton(_mixer, margin: margin),
             if (_monitor.offered) OscillatorStopKey(_monitor, margin: margin),
+            LiveHelpButton(_liveHelp, margin: margin),
           ],
         ),
         alert: _toolbarHasStop(context) && _insertStop?.shown == true

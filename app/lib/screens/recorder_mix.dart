@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart' show setEquals;
 import 'package:material_ui/material_ui.dart';
 
+import '../core/left_alone.dart';
 import '../core/plain_error.dart';
 import '../core/recorder_error.dart';
 import '../core/take_mix.dart';
@@ -79,7 +80,7 @@ class _RecorderMixState extends State<_RecorderMix> {
   Map<int, MixRole> get _roles => widget.mixes.roles[_id] ??= {};
   bool _building = true, _busy = false;
   String? _problem;
-  Set<String> _left = {};
+  Set<String> get _left => LeftAlone.instance.keys;
   final _open = <int>{};
 
   /// Whether this mix is played, and whether with its changes.
@@ -101,9 +102,7 @@ class _RecorderMixState extends State<_RecorderMix> {
   );
 
   Future<void> _start() async {
-    try {
-      _left = await readTracksLeft();
-    } catch (_) {
+    if (!await LeftAlone.instance.load()) {
       // Without the list a broken mic would be in the mix.
       if (!mounted) return;
       setState(() {
@@ -187,8 +186,9 @@ class _RecorderMixState extends State<_RecorderMix> {
     final kept = _left.contains(key) == leaves;
     var problem = '';
     if (!kept) {
-      _left = leaves ? {..._left, key} : ({..._left}..remove(key));
-      if (!await keepTracksLeft(_left)) problem = 'Not saved on this device';
+      if (!await LeftAlone.instance.set([key], leaves)) {
+        problem = 'Not saved on this device';
+      }
     }
     if (role != null) _roles[track] = role;
     if (!mounted) return;

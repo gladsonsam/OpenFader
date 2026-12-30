@@ -5,6 +5,10 @@ part of 'app_store.dart';
 // Private access stays inside the AppStore library; screens use store contracts.
 abstract interface class _AppStoreChannelContract {
   int get _channel;
+  Map<String, Object> _preampExpect(int channel);
+  ChannelPreampScopeVm? preampScopeFor(int channel);
+  Map<String, dynamic>? _activePreampStateFor(int channel);
+  List<double>? preampGainRangeFor(int channel);
   void _selectProcessorStrip(int ch);
   set _focusCh(int? value);
   bool get locked;
@@ -496,6 +500,7 @@ mixin _AppStoreChannel on _AppStoreContext {
             (engine.connected && engine.valueKnown(_channel, desk)));
   }
 
+  @override
   Map<String, Object> _preampExpect(int channel) => {
         for (final field in [
           'source_a',
@@ -753,7 +758,7 @@ mixin _AppStoreChannel on _AppStoreContext {
     _send(Cmds.focus([
       _channel,
       if (pair != null) ...pair.where((ch) => ch != _channel),
-      for (final ch in _settingChannels)
+      for (final ch in {..._settingChannels, ..._fixChannels})
         if (ch != _channel && pair?.contains(ch) != true) ch,
     ], fx: fx));
   }
