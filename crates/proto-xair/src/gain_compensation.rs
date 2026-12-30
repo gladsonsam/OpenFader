@@ -70,25 +70,6 @@ impl XAirDriver {
         Ok(())
     }
 
-    pub async fn review_gain_compensation(
-        self: Arc<Self>,
-        strip: StripId,
-        check: Check<'_>,
-    ) -> Result<Review> {
-        self.review_gain_compensation_scope(strip, false, check)
-            .await
-    }
-
-    pub async fn review_gain_compensation_scope(
-        self: Arc<Self>,
-        strip: StripId,
-        all_monitors: bool,
-        check: Check<'_>,
-    ) -> Result<Review> {
-        self.review_gain_compensation_field(strip, None, all_monitors, check)
-            .await
-    }
-
     pub async fn review_gain_compensation_field(
         self: Arc<Self>,
         strip: StripId,

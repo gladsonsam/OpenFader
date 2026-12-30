@@ -3,7 +3,7 @@
 //! sends and group membership. Unsupported family/leaf combinations never enter
 //! the map, so an external edit cannot make an unavailable control appear valid.
 use crate::{
-    addrs, codec,
+    addrs,
     mapping::{mapping, Mapping, WireKind},
     presentation,
 };
@@ -140,10 +140,4 @@ fn solo_index_to_strip(index: u8) -> Option<StripId> {
         _ => return None,
     };
     Some(StripId(strip as u16))
-}
-
-/// fader-law decode shared with the driver (kept here so the push
-/// plane and the query plane cannot drift apart).
-pub fn _decode_level(wire: f32) -> anyhow::Result<f32> {
-    codec::fader_db(wire)
 }

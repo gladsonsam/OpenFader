@@ -31,17 +31,6 @@ impl XAirDriver {
             .await
     }
 
-    pub async fn set_send_checked(
-        &self,
-        strip: StripId,
-        param: &str,
-        value: ParamValue,
-        check: &(dyn Fn(&[StripId]) -> anyhow::Result<()> + Send + Sync),
-    ) -> anyhow::Result<()> {
-        self.set_send_checked_at(strip, param, value, None, check)
-            .await
-    }
-
     pub async fn set_send_checked_at(
         &self,
         strip: StripId,

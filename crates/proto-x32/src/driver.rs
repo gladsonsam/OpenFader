@@ -299,6 +299,8 @@ impl MixerDriver for X32Driver {
         } else if matches!(param, "name" | "color" | "icon") {
             // No document names these for a linked pair, and nobody hears them.
             Ok(vec![strip])
+        } else if matches!(param, "fader" | "mute") {
+            self.mute_members(strip).await
         } else {
             self.linked_members(strip).await
         }

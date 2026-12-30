@@ -3,6 +3,25 @@
 use super::*;
 use std::collections::HashMap;
 
+/// Socket connected only to this mixer, for raw node traffic.
+pub(super) async fn node_socket(
+    session: &Arc<OscSession>,
+) -> anyhow::Result<tokio::net::UdpSocket> {
+    let peer = session
+        .socket()
+        .peer_addr()
+        .map_err(|e| anyhow::anyhow!("x32 native: no desk peer ({e:#})"))?;
+    let socket = tokio::net::UdpSocket::bind("0.0.0.0:0")
+        .await
+        .map_err(|e| anyhow::anyhow!("x32 native: node socket ({e:#})"))?;
+    // Only this mixer can answer.
+    socket
+        .connect(peer)
+        .await
+        .map_err(|e| anyhow::anyhow!("x32 native: node socket ({e:#})"))?;
+    Ok(socket)
+}
+
 /// `/node` read: request path without leading slash. The desk answers
 /// addressed `node` (no slash), which the shared session decoder drops
 /// (only slashless `meters/N` has a repair fallback), so node traffic
@@ -11,21 +30,10 @@ use std::collections::HashMap;
 /// so a foreign `/node` reply cannot be mistaken for ours; replies are
 /// attributed by `"<path> "` / `"<path>\n"` prefix, never by timing.
 async fn read_node_text(session: &Arc<OscSession>, path: &str) -> anyhow::Result<String> {
-    let peer = session
-        .socket()
-        .peer_addr()
-        .map_err(|e| anyhow::anyhow!("x32 native: no desk peer ({e:#})"))?;
     let bare = path.strip_prefix('/').unwrap_or(path);
-    let socket = tokio::net::UdpSocket::bind("0.0.0.0:0")
-        .await
-        .map_err(|e| anyhow::anyhow!("x32 native: node socket ({e:#})"))?;
+    let socket = node_socket(session).await?;
     let out =
         openfader_transport::osc::encode_message("/node", vec![OscType::String(bare.into())])?;
-    // Only this mixer can answer.
-    socket
-        .connect(peer)
-        .await
-        .map_err(|e| anyhow::anyhow!("x32 native: node socket ({e:#})"))?;
     socket
         .send(&out)
         .await
@@ -108,10 +116,16 @@ fn node_values<'a>(path: &str, text: &'a str) -> &'a str {
 }
 
 /// The nodes that every mixer has, and those that only later firmware has.
-fn kind_nodes(kind: &str) -> anyhow::Result<(&'static [&'static str], &'static [&'static str])> {
+fn kind_nodes(kind: &str) -> anyhow::Result<(&'static [String], &'static [&'static str])> {
     match kind {
-        "scene" => Ok((tables::SCENE_NODES, tables::SCENE_NODES_LATER)),
-        "routing" => Ok((tables::ROUTE_NODES, tables::ROUTE_NODES_LATER)),
+        "scene" => Ok((
+            tables::SCENE_NODES.as_slice(),
+            tables::SCENE_NODES_LATER,
+        )),
+        "routing" => Ok((
+            tables::ROUTE_NODES.as_slice(),
+            tables::ROUTE_NODES_LATER,
+        )),
         _ => anyhow::bail!("x32 native: unknown archive kind {kind:?} (scene|routing)"),
     }
 }
@@ -132,9 +146,9 @@ fn node_allowlisted(path: &str) -> bool {
     if path.starts_with("/-show/showfile/") || path.starts_with("/config/") {
         return true;
     }
-    if tables::SCENE_NODES.contains(&path)
+    if tables::SCENE_NODES.iter().any(|p| p.as_str() == path)
         || tables::SCENE_NODES_LATER.contains(&path)
-        || tables::ROUTE_NODES.contains(&path)
+        || tables::ROUTE_NODES.iter().any(|p| p.as_str() == path)
     {
         return true;
     }
@@ -174,7 +188,7 @@ pub fn validate_archive(archive: &Value) -> anyhow::Result<Value> {
             .as_str()
             .ok_or_else(|| anyhow::anyhow!("x32 native: archive node without text"))?;
         anyhow::ensure!(
-            (always.contains(&path) || later.contains(&path)) && node_allowlisted(path),
+            (always.iter().any(|p| p.as_str() == path) || later.contains(&path)) && node_allowlisted(path),
             "x32 native: archive path {path:?} outside the {kind} allowlist"
         );
         anyhow::ensure!(
@@ -213,8 +227,8 @@ impl X32Driver {
         anyhow::ensure!(check(), "x32 native: session changed before scene capture");
         let paths: Vec<&'static str> = tables::SCENE_NODES
             .iter()
-            .chain(tables::SCENE_NODES_LATER.iter())
-            .copied()
+            .map(String::as_str)
+            .chain(tables::SCENE_NODES_LATER.iter().copied())
             .collect();
         let read = fan_out_simple(paths.clone(), |path: &'static str| {
             let session = session.clone();
@@ -235,7 +249,7 @@ impl X32Driver {
                     );
                     lines.insert(path, line.to_string());
                 }
-                Err(error) if tables::SCENE_NODES.contains(&path) => {
+                Err(error) if tables::SCENE_NODES.iter().any(|p| p.as_str() == path) => {
                     anyhow::bail!("x32 native: scene node {path} unreadable: {error:#}");
                 }
                 Err(_) => {}
@@ -271,7 +285,8 @@ impl X32Driver {
             kind != "scene" || action.get("slot").is_none(),
             "x32 native: stored-scene export is unavailable; reopen Export current mix"
         );
-        let paths = [later, always].concat();
+        let mut paths: Vec<&'static str> = later.to_vec();
+        paths.extend(always.iter().map(String::as_str));
         anyhow::ensure!(
             valid_export_expectation(expected),
             "x32 native: refresh first"
@@ -511,7 +526,7 @@ impl X32Driver {
         for node in nodes {
             let path = node["path"].as_str().unwrap_or("");
             let text = node["text"].as_str().unwrap_or("");
-            if !sent.iter().any(|p| p == path) {
+            if !sent.iter().any(|p| p.as_str() == path) {
                 continue;
             }
             let now = read.get(path).cloned();

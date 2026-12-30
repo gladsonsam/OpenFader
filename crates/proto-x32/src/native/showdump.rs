@@ -1,6 +1,6 @@
 //! Native showdump parsing and bounded collection.
 
-use super::archive::decode_node_text;
+use super::archive::{decode_node_text, node_socket};
 use super::*;
 
 /// Split off one leading `"quoted"` token; returns (token, rest).
@@ -172,17 +172,13 @@ pub(super) fn parse_showdump_line(dump: &mut ShowDump, line: &str) {
 /// Collect `/showdump` node lines within a bounded window. Same
 /// slashless-`node` decode reason as `read_node_text`: a raw socket.
 pub(super) async fn collect_showdump(session: &Arc<OscSession>) -> Vec<String> {
-    let Ok(peer) = session.socket().peer_addr() else {
-        return Vec::new();
-    };
-    let Ok(socket) = tokio::net::UdpSocket::bind("0.0.0.0:0").await else {
+    let Ok(socket) = node_socket(session).await else {
         return Vec::new();
     };
     let Ok(out) = openfader_transport::osc::encode_message("/showdump", vec![]) else {
         return Vec::new();
     };
-    // Only this mixer can answer.
-    if socket.connect(peer).await.is_err() || socket.send(&out).await.is_err() {
+    if socket.send(&out).await.is_err() {
         return Vec::new();
     }
     let mut lines = Vec::new();

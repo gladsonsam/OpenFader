@@ -3,7 +3,6 @@
 //! Enums use integer indices; continuous parameters use normalized floats.
 //! Unknown or padding parameters stay unavailable; inferred labels are marked.
 
-use openfader_core::fx::{FX_PARAM_COUNT, FX_SLOT_MAX, FX_SLOT_MIN};
 use rosc::OscType;
 
 mod catalogue;

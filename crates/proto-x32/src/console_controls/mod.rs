@@ -11,12 +11,14 @@ mod recorder;
 pub(crate) mod shared;
 pub use shared::monitor_page;
 mod specs;
+mod usb;
 mod user_assign;
 mod words;
 use crate::{X32Driver, QUERY_TIMEOUT};
 use codecs::{agrees, encode, mapping, parse_observed_value, parse_value};
 use presentation::{descriptor, receipt};
 use specs::control;
+const AUTHORITY_EXPIRED: &str = "Console control authority expired before write";
 async fn observed_model(
     session: &std::sync::Arc<openfader_transport::OscSession>,
     row: &specs::ConsoleControl,
@@ -64,6 +66,22 @@ impl X32Driver {
             .map_err(|_| anyhow::anyhow!("x32: solo maintenance unavailable"))?;
         Ok(())
     }
+    fn guard(
+        &self,
+        session: &std::sync::Arc<openfader_transport::OscSession>,
+        check: openfader_core::native_library::Check<'_>,
+        message: &str,
+    ) -> anyhow::Result<Option<openfader_core::console_controls::ConsoleControlResult>> {
+        self.ensure_current(session)?;
+        if check() {
+            return Ok(None);
+        }
+        Ok(Some(receipt(
+            openfader_core::console_controls::ConsoleControlStatus::Rejected,
+            None,
+            Some(message.into()),
+        )))
+    }
     pub async fn console_write(
         &self,
         request: &openfader_core::console_controls::ConsoleControlWrite,
@@ -72,6 +90,9 @@ impl X32Driver {
         use openfader_core::console_controls::ConsoleControlStatus as Status;
         if request.path.starts_with("/recorder") {
             return recorder::write(self, request, check).await;
+        }
+        if request.path.starts_with("/usb/") {
+            return usb::write(self, request, check).await;
         }
         if request.path == "/dp48.broadcast" {
             return actions::broadcast(self, request, check).await;
@@ -173,13 +194,10 @@ impl X32Driver {
         let browser_epoch = self
             .console_epoch
             .load(std::sync::atomic::Ordering::Acquire);
-        self.ensure_current(&session)?;
-        if !check() {
-            return Ok(receipt(
-                Status::Rejected,
-                None,
-                Some("Console control authority expired".into()),
-            ));
+        if let Some(r) = self
+            .guard(&session, check, "Console control authority expired")?
+        {
+            return Ok(r);
         }
         if let Some(path) = &eq_path {
             if iq::resolve_eq_path(&session, row).await.ok().map(|v| v.0) != Some(path.clone()) {
@@ -189,13 +207,8 @@ impl X32Driver {
                     Some("Observed iQ EQ path changed or became ambiguous".into()),
                 ));
             }
-            self.ensure_current(&session)?;
-            if !check() {
-                return Ok(receipt(
-                    Status::Rejected,
-                    None,
-                    Some("Console control authority expired before write".into()),
-                ));
+            if let Some(r) = self.guard(&session, check, AUTHORITY_EXPIRED)? {
+                return Ok(r);
             }
         }
         if let Some(expected_model) = expected_model {
@@ -206,13 +219,8 @@ impl X32Driver {
                     Some("Control model changed or is unavailable".into()),
                 ));
             }
-            self.ensure_current(&session)?;
-            if !check() {
-                return Ok(receipt(
-                    Status::Rejected,
-                    None,
-                    Some("Console control authority expired before write".into()),
-                ));
+            if let Some(r) = self.guard(&session, check, AUTHORITY_EXPIRED)? {
+                return Ok(r);
             }
         }
         let actual = match session
@@ -229,13 +237,8 @@ impl X32Driver {
                 ))
             }
         };
-        self.ensure_current(&session)?;
-        if !check() {
-            return Ok(receipt(
-                Status::Rejected,
-                None,
-                Some("Console control authority expired before write".into()),
-            ));
+        if let Some(r) = self.guard(&session, check, AUTHORITY_EXPIRED)? {
+            return Ok(r);
         }
         if actual != expected {
             let item = descriptor(row, generation, browser_epoch, Some(actual), None);
@@ -262,13 +265,8 @@ impl X32Driver {
                     Some("Control model changed before write".into()),
                 ));
             }
-            self.ensure_current(&session)?;
-            if !check() {
-                return Ok(receipt(
-                    Status::Rejected,
-                    None,
-                    Some("Console control authority expired before write".into()),
-                ));
+            if let Some(r) = self.guard(&session, check, AUTHORITY_EXPIRED)? {
+                return Ok(r);
             }
         }
         if let Some(path) = &eq_path {
@@ -279,13 +277,8 @@ impl X32Driver {
                     Some("Observed iQ EQ path changed before write".into()),
                 ));
             }
-            self.ensure_current(&session)?;
-            if !check() {
-                return Ok(receipt(
-                    Status::Rejected,
-                    None,
-                    Some("Console control authority expired before write".into()),
-                ));
+            if let Some(r) = self.guard(&session, check, AUTHORITY_EXPIRED)? {
+                return Ok(r);
             }
         }
         // Nobody expects the sound to jump to another output.
@@ -297,13 +290,8 @@ impl X32Driver {
         if refused.is_some() {
             return Ok(receipt(Status::Rejected, None, refused));
         }
-        self.ensure_current(&session)?;
-        if !check() {
-            return Ok(receipt(
-                Status::Rejected,
-                None,
-                Some("Console control authority expired before write".into()),
-            ));
+        if let Some(r) = self.guard(&session, check, AUTHORITY_EXPIRED)? {
+            return Ok(r);
         }
         // Console writes share `writes`, so this checked increment has one writer.
         let next_epoch = browser_epoch

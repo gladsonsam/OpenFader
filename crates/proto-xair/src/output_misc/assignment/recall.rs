@@ -5,18 +5,6 @@ use super::*;
 use openfader_core::link_settings::StereoLinkSettings;
 
 impl XAirDriver {
-    pub async fn review_strip_inserts(
-        &self,
-        requested: &BTreeMap<(u16, String), ParamValue>,
-        settings: Option<StereoLinkSettings>,
-        inputs: &[([u16; 2], bool)],
-    ) -> Result<Vec<(DestinationControl, f32)>> {
-        Ok(self
-            .review_scene_insert_block(requested, settings, inputs, &BTreeMap::new())
-            .await?
-            .0)
-    }
-
     pub async fn review_scene_insert_block(
         &self,
         requested: &BTreeMap<(u16, String), ParamValue>,

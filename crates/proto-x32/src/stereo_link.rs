@@ -261,8 +261,8 @@ impl X32Driver {
         self.members_of_pair(strip, false).await
     }
 
-    /// The strips whose mute moves with this one, read now. A linked pair
-    /// shares its fader and mute when the desk preference says so; the
+    /// The strips whose fader or mute moves with this one, read now. A linked
+    /// pair shares its fader and mute when the desk preference says so; the
     /// preference counts for channels, aux inputs, effect returns, buses
     /// and matrices.
     pub async fn mute_members(&self, strip: StripId) -> anyhow::Result<Vec<StripId>> {

@@ -46,8 +46,8 @@ const LIVE_CARD: i32 = 10;
 const MAX_ITEMS: i32 = 100;
 const MAX_MS: i32 = 86_399_999;
 const MAX_TEXT: usize = 512;
-const POLL: Duration = Duration::from_millis(120);
-const SETTLE: Duration = Duration::from_secs(3);
+pub(super) const POLL: Duration = Duration::from_millis(120);
+pub(super) const SETTLE: Duration = Duration::from_secs(3);
 const STATES: [&str; 4] = ["Stopped", "Paused", "Playing", "Recording"];
 const CARD_STATES: [&str; 4] = ["None", "Ready", "Protected", "Error"];
 
@@ -66,7 +66,7 @@ fn decode_text(msg: &OscMessage) -> anyhow::Result<String> {
     }
 }
 
-async fn read_int(session: &Arc<OscSession>, path: &str, range: std::ops::RangeInclusive<i32>) -> anyhow::Result<i32> {
+pub(super) async fn read_int(session: &Arc<OscSession>, path: &str, range: std::ops::RangeInclusive<i32>) -> anyhow::Result<i32> {
     let reply = session.query_timeout(path, QUERY_TIMEOUT).await?;
     decode_int(&reply, range)
 }
@@ -75,17 +75,19 @@ async fn read_int_field(session: &Arc<OscSession>, path: &str, range: std::ops::
     read_int(session, path, range).await.map_err(|error| format!("{error:#}"))
 }
 
+pub(super) async fn read_text(session: &Arc<OscSession>, path: &str) -> anyhow::Result<String> {
+    session.query_timeout(path, QUERY_TIMEOUT).await.and_then(|reply| decode_text(&reply))
+}
+
 async fn read_text_field(session: &Arc<OscSession>, path: &str) -> Field<String> {
-    session.query_timeout(path, QUERY_TIMEOUT).await
-        .and_then(|reply| decode_text(&reply))
-        .map_err(|error| format!("{error:#}"))
+    read_text(session, path).await.map_err(|error| format!("{error:#}"))
 }
 
 fn int_field(reply: anyhow::Result<OscMessage>, range: std::ops::RangeInclusive<i32>) -> Field<i32> {
     reply.and_then(|reply| decode_int(&reply, range)).map_err(|error| format!("{error:#}"))
 }
 
-fn text_field(reply: anyhow::Result<OscMessage>) -> Field<String> {
+pub(super) fn text_field(reply: anyhow::Result<OscMessage>) -> Field<String> {
     reply.and_then(|reply| decode_text(&reply)).map_err(|error| format!("{error:#}"))
 }
 
@@ -107,7 +109,7 @@ fn choice(label: &str, value: &str) -> ConsoleControlChoice {
     ConsoleControlChoice { label: label.into(), value: json!(value) }
 }
 
-fn action(path: &str, label: &str, choices: Vec<ConsoleControlChoice>, revision: Value, unavailable: Option<String>) -> ConsoleControl {
+pub(super) fn action(path: &str, label: &str, choices: Vec<ConsoleControlChoice>, revision: Value, unavailable: Option<String>) -> ConsoleControl {
     let blocked = unavailable.is_some() || choices.is_empty();
     ConsoleControl {
         path: path.into(), label: label.into(), kind: ConsoleControlKind::Action,
@@ -420,11 +422,11 @@ fn parse_action(request: &ConsoleControlWrite) -> anyhow::Result<Action> {
     }
 }
 
-fn reject(message: impl Into<String>) -> ConsoleControlResult {
+pub(super) fn reject(message: impl Into<String>) -> ConsoleControlResult {
     receipt(Status::Rejected, None, Some(message.into()))
 }
 
-fn uncertain(message: impl Into<String>) -> ConsoleControlResult {
+pub(super) fn uncertain(message: impl Into<String>) -> ConsoleControlResult {
     receipt(Status::Uncertain, None, Some(message.into()))
 }
 
@@ -510,9 +512,7 @@ async fn prepare(
             let expected_name = revision_text(revision, "name")?;
             let expected_index = revision_i32(revision, "index")?;
             ensure!(expected_index == *index && *index <= max, "Session list changed; refresh first.");
-            let live_name = session.query_timeout(&session_name_path(*index), QUERY_TIMEOUT).await
-                .and_then(|reply| decode_text(&reply))
-                .context("Session name unavailable")?;
+            let live_name = read_text(session, &session_name_path(*index)).await.context("Session name unavailable")?;
             ensure!(live_name == expected_name, "Session list changed; refresh first.");
             Ok((SELECT_SESSION, OscType::Int(*index), Verification::Session(*index)))
         }
@@ -568,6 +568,36 @@ async fn wait_int(
     ).await
 }
 
+/// Sends one action once and never repeats it. `Some` says why it may not have
+/// arrived.
+pub(super) async fn attempt(
+    driver: &X32Driver,
+    session: &Arc<OscSession>,
+    generation: u64,
+    epoch: u64,
+    check: Check<'_>,
+    address: &str,
+    argument: OscType,
+) -> anyhow::Result<Option<ConsoleControlResult>> {
+    driver.ensure_current(session)?;
+    if !check() {
+        return Ok(Some(reject("Console control authority expired.")));
+    }
+    let next = epoch.checked_add(1).ok_or_else(|| anyhow::anyhow!("x32: console revision exhausted"))?;
+    driver.console_epoch.store(next, Ordering::Release);
+    if let Err(error) = driver.retire_console_attempt(session, generation) {
+        return Ok(Some(uncertain(format!("Action not attempted; proof retirement failed: {error}"))));
+    }
+    if !check() {
+        return Ok(Some(reject("Console control authority expired before the action.")));
+    }
+    let sent = session.send(address, vec![argument]).await;
+    if let Err(error) = driver.retire_console_attempt(session, generation) {
+        return Ok(Some(uncertain(format!("Action attempted but proof retirement failed: {error}"))));
+    }
+    Ok(sent.err().map(|error| uncertain(format!("Action not confirmed: {error}"))))
+}
+
 pub(super) async fn write(driver: &X32Driver, request: &ConsoleControlWrite, check: Check<'_>) -> anyhow::Result<ConsoleControlResult> {
     let action = match parse_action(request) {
         Ok(action) => action,
@@ -582,26 +612,9 @@ pub(super) async fn write(driver: &X32Driver, request: &ConsoleControlWrite, che
         Ok(value) => value,
         Err(error) => return Ok(reject(error.to_string())),
     };
-    driver.ensure_current(&session)?;
-    if !check() {
-        return Ok(reject("Console control authority expired."));
-    }
-    let next = epoch.checked_add(1).ok_or_else(|| anyhow::anyhow!("x32: console revision exhausted"))?;
-    driver.console_epoch.store(next, Ordering::Release);
-    if let Err(error) = driver.retire_console_attempt(&session, generation) {
-        return Ok(uncertain(format!("Recorder action not attempted; proof retirement failed: {error}")));
-    }
-    if !check() {
-        return Ok(reject("Console control authority expired before recorder action."));
-    }
     let sent_at = Instant::now();
-    let sent = session.send(address, vec![argument]).await;
-    let retired = driver.retire_console_attempt(&session, generation);
-    if let Err(error) = retired {
-        return Ok(uncertain(format!("Recorder action attempted but proof retirement failed: {error}")));
-    }
-    if let Err(error) = sent {
-        return Ok(uncertain(format!("Recorder action not confirmed: {error}")));
+    if let Some(failed) = attempt(driver, &session, generation, epoch, check, address, argument).await? {
+        return Ok(failed);
     }
     let result = match verification {
         Verification::State(target) => {

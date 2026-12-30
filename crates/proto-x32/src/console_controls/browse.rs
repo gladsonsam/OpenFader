@@ -6,7 +6,7 @@ use super::{
     presentation::descriptor,
     recorder,
     specs::{self, CONTROLS},
-    user_assign,
+    usb, user_assign,
 };
 use crate::{X32Driver, QUERY_TIMEOUT};
 impl X32Driver {
@@ -27,6 +27,7 @@ impl X32Driver {
             ("dp48", "DP48"),
             ("settings", "Console settings"),
             ("tape", "USB recorder"),
+            ("usb", "USB files"),
             ("automix", "Automix"),
             ("mono", "Main output"),
             ("link", "Stereo linking"),
@@ -68,6 +69,9 @@ impl X32Driver {
         let branch = path.strip_prefix('/').unwrap_or(path);
         if branch == "recorder" || branch.starts_with("recorder/") {
             return recorder::node(self, &session, path, generation).await;
+        }
+        if branch == "usb" {
+            return usb::node(self, &session, generation).await;
         }
         let assign_group = branch
             .strip_prefix("assign/")

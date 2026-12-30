@@ -112,9 +112,3 @@ pub fn tap_ms_to_normalized(ms: f64, min_ms: f64, max_ms: f64) -> f32 {
     }
     ((ms - min_ms).round() / (max_ms - min_ms)).clamp(0.0, 1.0) as f32
 }
-
-/// Assert the module stays in lockstep with the core shape (4 slots × 64).
-pub(crate) fn _shape_check() {
-    const _: () = assert!(FX_SLOT_MIN == 1 && FX_SLOT_MAX == 4);
-    const _: () = assert!(FX_PARAM_COUNT == 64);
-}

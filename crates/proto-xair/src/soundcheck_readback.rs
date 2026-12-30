@@ -34,11 +34,6 @@ impl XAirDriver {
         self.capture_routes(true).await
     }
 
-    /// Unrelated playback destinations must not prevent capture labels.
-    pub async fn recorder_readback(&self) -> anyhow::Result<serde_json::Value> {
-        self.capture_routes(false).await
-    }
-
     async fn capture_routes(&self, playback: bool) -> anyhow::Result<serde_json::Value> {
         let generation = self.connection_generation.load(Ordering::Acquire);
         let session = self.session().await?.as_ref().unwrap().clone();

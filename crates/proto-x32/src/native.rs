@@ -484,6 +484,31 @@ fn check_status(reply: &rosc::OscMessage, op: &str, dataset: &str) -> anyhow::Re
     }
 }
 
+async fn rename_and_read(
+    session: &Arc<OscSession>,
+    dataset: &str,
+    index: i32,
+    new_name: &str,
+    leaf: &str,
+    check: Check<'_>,
+    dispatched: &mut bool,
+) -> anyhow::Result<String> {
+    *dispatched = true;
+    let args = vec![
+        OscType::String(dataset.into()),
+        OscType::Int(index),
+        OscType::String(new_name.into()),
+    ];
+    let reply = session
+        .query_with_args_timeout("/rename", args, QUERY_TIMEOUT, |_| true)
+        .await?;
+    anyhow::ensure!(check(), "x32 native: session changed during dispatch");
+    check_status(&reply, "rename", dataset)?;
+    read_string(session, leaf)
+        .await
+        .map_err(|error| anyhow::anyhow!("x32 native: rename sent but unreadable: {error:#}"))
+}
+
 async fn dataset_op(
     session: &Arc<OscSession>,
     op: &str,
@@ -574,6 +599,12 @@ fn dataset_of(bank: &str) -> &'static str {
         "mon" => "libmon",
         _ => "libchan",
     }
+}
+
+fn lib_target(action: &Value) -> anyhow::Result<(&'static str, u8, &'static str)> {
+    let bank = lib_bank(action_str(action, "bank")?)?;
+    let slot = lib_slot(action_i64(action, "slot")?)?;
+    Ok((bank, slot, dataset_of(bank)))
 }
 
 /// What a preset of this bank can be saved from and loaded to, in the order of
@@ -1048,31 +1079,18 @@ impl X32Driver {
         let what = if dataset == "scene" { "Scene" } else { "Snippet" };
         validate_name(new_name, what)?;
         let leaf = Self::ensure_live_name(session, dataset, key, slot, expected, check).await?;
-        *dispatched = true;
-        let reply = session
-            .query_with_args_timeout(
-                "/rename",
-                vec![
-                    OscType::String(dataset.into()),
-                    OscType::Int(slot as i32),
-                    OscType::String(new_name.into()),
-                ],
-                QUERY_TIMEOUT,
-                |_| true,
-            )
-            .await?;
-        anyhow::ensure!(check(), "x32 native: session changed during dispatch");
-        check_status(&reply, "rename", dataset)?;
-        match read_string(session, &leaf).await {
-            Ok(actual) if actual == new_name => Ok((
+        let actual =
+            rename_and_read(session, dataset, slot as i32, new_name, &leaf, check, dispatched)
+                .await?;
+        if actual == new_name {
+            return Ok((
                 "confirmed",
                 format!("{dataset} {slot} rename read back from the mixer."),
-            )),
-            Ok(actual) => anyhow::bail!(
-                "x32 native: {dataset} {slot} name reads back {actual:?}, rename unverified"
-            ),
-            Err(error) => anyhow::bail!("x32 native: rename sent but unreadable: {error:#}"),
+            ));
         }
+        anyhow::bail!(
+            "x32 native: {dataset} {slot} name reads back {actual:?}, rename unverified"
+        )
     }
 
     async fn op_delete(
@@ -1267,9 +1285,7 @@ impl X32Driver {
         check: Check<'_>,
         dispatched: &mut bool,
     ) -> anyhow::Result<(&'static str, String)> {
-        let bank = lib_bank(action_str(action, "bank")?)?;
-        let slot = lib_slot(action_i64(action, "slot")?)?;
-        let dataset = dataset_of(bank);
+        let (bank, slot, dataset) = lib_target(action)?;
         let name = action_str(action, "name")?;
         validate_name(name, "Preset")?;
         // Saving to an unlisted (empty) library slot is the normal case:
@@ -1318,9 +1334,7 @@ impl X32Driver {
         check: Check<'_>,
         dispatched: &mut bool,
     ) -> anyhow::Result<(&'static str, String)> {
-        let bank = lib_bank(action_str(action, "bank")?)?;
-        let slot = lib_slot(action_i64(action, "slot")?)?;
-        let dataset = dataset_of(bank);
+        let (bank, slot, dataset) = lib_target(action)?;
         self.ensure_live_lib_name(session, expected, bank, slot, check)
             .await?;
         let idx = i32::from(slot - 1);
@@ -1380,39 +1394,25 @@ impl X32Driver {
         check: Check<'_>,
         dispatched: &mut bool,
     ) -> anyhow::Result<(&'static str, String)> {
-        let bank = lib_bank(action_str(action, "bank")?)?;
-        let slot = lib_slot(action_i64(action, "slot")?)?;
-        let dataset = dataset_of(bank);
+        let (bank, slot, dataset) = lib_target(action)?;
         let new_name = action_str(action, "name")?;
         validate_name(new_name, "Preset")?;
         let leaf = self
             .ensure_live_lib_name(session, expected, bank, slot, check)
             .await?;
-        *dispatched = true;
-        let reply = session
-            .query_with_args_timeout(
-                "/rename",
-                vec![
-                    OscType::String(dataset.into()),
-                    OscType::Int(i32::from(slot - 1)),
-                    OscType::String(new_name.into()),
-                ],
-                QUERY_TIMEOUT,
-                |_| true,
-            )
-            .await?;
-        anyhow::ensure!(check(), "x32 native: session changed during dispatch");
-        check_status(&reply, "rename", dataset)?;
-        match read_string(session, &leaf).await {
-            Ok(actual) if actual == new_name => Ok((
+        let actual = rename_and_read(
+            session, dataset, i32::from(slot - 1), new_name, &leaf, check, dispatched,
+        )
+        .await?;
+        if actual == new_name {
+            return Ok((
                 "confirmed",
                 format!("Library {bank} {slot:03} rename read back from the mixer."),
-            )),
-            Ok(actual) => anyhow::bail!(
-                "x32 native: library {bank} {slot:03} reads back {actual:?}, rename unverified"
-            ),
-            Err(error) => anyhow::bail!("x32 native: rename sent but unreadable: {error:#}"),
+            ));
         }
+        anyhow::bail!(
+            "x32 native: library {bank} {slot:03} reads back {actual:?}, rename unverified"
+        )
     }
 
     async fn op_lib_delete(
@@ -1423,9 +1423,7 @@ impl X32Driver {
         check: Check<'_>,
         dispatched: &mut bool,
     ) -> anyhow::Result<(&'static str, String)> {
-        let bank = lib_bank(action_str(action, "bank")?)?;
-        let slot = lib_slot(action_i64(action, "slot")?)?;
-        let dataset = dataset_of(bank);
+        let (bank, slot, dataset) = lib_target(action)?;
         let leaf = self
             .ensure_live_lib_name(session, expected, bank, slot, check)
             .await?;

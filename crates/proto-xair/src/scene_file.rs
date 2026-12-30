@@ -863,10 +863,6 @@ impl<'a> SceneFile<'a> {
         Ok(())
     }
 
-    pub fn original_text(&self) -> &str {
-        self.text
-    }
-
     fn replacements(&self, edits: &Value) -> Result<BTreeMap<usize, String>> {
         let edits = edits.as_array().context("scene edits must be a list")?;
         ensure!(
