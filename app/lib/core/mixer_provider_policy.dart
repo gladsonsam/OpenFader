@@ -741,6 +741,9 @@ class DliveProviderPolicy extends MixerProviderPolicy {
   bool get directMuteGroupSwitches => true;
   @override
   bool get shelfUsesQ => false;
+  // The two middle bands are always bells and report no type.
+  @override
+  int? eqPresentationType(int? native) => native ?? EqFilterShape.bell.value;
 }
 
 class YamahaProviderPolicy extends MixerProviderPolicy {
