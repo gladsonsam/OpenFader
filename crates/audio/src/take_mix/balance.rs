@@ -13,9 +13,9 @@ use std::collections::BTreeMap;
 /// The lead against everything else together while it sings, in LU. In mixes of
 /// engineers a voice is about as loud as the rest (De Man 2017), and listeners
 /// like it a little louder (Knoll and Siedenburg 2022).
-const LEAD_OVER_REST: f64 = 2.0;
+const LEAD_OVER_REST: f64 = 1.5;
 /// The same where the words are.
-const WORDS_OVER_REST: f64 = 4.0;
+const WORDS_OVER_REST: f64 = 3.5;
 const WORDS: std::ops::Range<f64> = 500.0..5_500.0;
 /// What it costs that a kind of track leaves its place, against a lead that is
 /// covered by as much.
@@ -56,7 +56,8 @@ impl Kind {
     fn under_lead(self) -> f64 {
         match self {
             Self::Lead => 0.0,
-            Self::Backing => -10.0,
+            // Close enough to blend, so that the lead is the first of them.
+            Self::Backing => -5.0,
             Self::Drums => -5.0,
             Self::Bass => -5.5,
             Self::Harmony => -4.0,
@@ -181,8 +182,8 @@ impl Heard {
                 };
                 let of_set = |set: &Vec<usize>| {
                     let all = set.iter().filter(|n| **n != lead).map(|n| {
-                        // Two leads at once sing the same words.
-                        let covers = if leads.contains(n) { 0.5 } else { 1.0 };
+                        // Who sings along has the same words.
+                        let covers = if is_vocal(tracks[*n].role) { 0.5 } else { 1.0 };
                         sum(*n).map(|v| v * covers)
                     });
                     all.fold([0.0; 2], |a, b| [a[0] + b[0], a[1] + b[1]])
@@ -198,6 +199,10 @@ impl Heard {
             return;
         }
         let wanted = [LEAD_OVER_REST, WORDS_OVER_REST];
+        // Other singers keep their distance rather than the band.
+        let sings = |set: &Vec<usize>| tracks[set[0]].role == Role::BackingVocal;
+        let stays: Vec<f64> =
+            sets.iter().map(|s| if sings(s) { 5.0 * MOVE } else { MOVE }).collect();
         let cost = |moves: &[f64]| -> f64 {
             let of_song = |song: &Song| -> f64 {
                 let lead = moves.get(song.lead).copied().unwrap_or(0.0);
@@ -214,7 +219,7 @@ impl Heard {
                 });
                 of.sum::<f64>() / 2.0
             };
-            mean(songs.iter().map(of_song)) + moves.iter().map(|m| m * m * MOVE).sum::<f64>()
+            mean(songs.iter().map(of_song)) + stays.iter().zip(moves).map(|(s, m)| s * m * m).sum::<f64>()
         };
         let mut moves = vec![0.0; sets.len()];
         for step in [2.0, 1.0, 0.5, 0.25] {
@@ -301,7 +306,7 @@ pub(super) fn balance(
             let faint = lead.is_some_and(|l| recorded(*n) < recorded(l) - 15.0);
             let room = match tracks[*n].role {
                 _ if tracks[*n].low == Some(Low::Noise) => -26.0,
-                _ if tracks[*n].low == Some(Low::LeftOut) => -30.0,
+                _ if tracks[*n].low == Some(Low::LeftOut) => -38.0,
                 _ if tracks[*n].low.is_some() => -12.0,
                 role if is_vocal(role) && faint => -6.0,
                 role if is_low(role) => 14.0,
