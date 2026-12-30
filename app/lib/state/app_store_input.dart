@@ -350,6 +350,7 @@ mixin _AppStoreInput on _AppStoreContext {
     }));
   }
 
+  @override
   Map<String, dynamic>? _activePreampStateFor(int channel) =>
       _readPreamp(channel)?.state;
 
@@ -418,6 +419,7 @@ mixin _AppStoreInput on _AppStoreContext {
   @override
   ChannelPreampScopeVm? get preampScope => preampScopeFor(_channel);
 
+  @override
   ChannelPreampScopeVm? preampScopeFor(int channel) {
     final read = _readPreamp(channel);
     if (read == null || read.state['guard_value'] != true) return null;
@@ -493,6 +495,7 @@ mixin _AppStoreInput on _AppStoreContext {
   bool? preampPhantomAvailableFor(int channel) =>
       _activePreampStateFor(channel)?['phantom_available'] as bool?;
 
+  @override
   List<double>? preampGainRangeFor(int channel) {
     final state = _activePreampStateFor(channel);
     if (state == null || state['gain_available'] != true) return null;

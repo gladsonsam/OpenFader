@@ -76,6 +76,10 @@ const _settingsRows = <(SettingsSection, List<(String, String)>)>[
       ('Interface size', 'text zoom scale larger smaller'),
       ('Keep screen awake', 'sleep display'),
       ('Hold clip indicators', 'meter red'),
+      (
+        'Live help',
+        'hints assistant feedback clipping muted microphone service warning',
+      ),
       ('Refresh rate', 'meter speed battery'),
       ('Peak hold', 'meter'),
       ('Larger fader touch targets', 'big buttons size'),
@@ -212,6 +216,7 @@ List<_Found> _findSettings(
             (row != 'Network settings' || store.storedLan.lanOffered) &&
             (row != 'Forget saved mixers' ||
                 store.recents.items.isNotEmpty) &&
+            (row != 'Live help' || store.liveHelpOffered) &&
             (row != 'Exclusive solo' || store.exclusiveSoloScope != null))
           own(
             section,

@@ -140,6 +140,8 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
   @override
   String? get exclusiveSoloScope => app.exclusiveSoloScope;
   @override
+  bool get liveHelpOffered => !mixerChosen || app.liveHelpOffered;
+  @override
   StoredLanStore get storedLan => app;
   @override
   SetupActionStore get setup => app;
@@ -498,6 +500,7 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
         'peakHold': prefs.peakHold,
         'spectrumPeakHold': prefs.spectrumPeakHold,
         'holdClips': prefs.holdClips,
+        'liveHelp': prefs.liveHelp,
         'largeTargets': prefs.largeTargets,
         'autoBackup': prefs.autoBackup,
       },

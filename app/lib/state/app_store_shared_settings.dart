@@ -17,6 +17,7 @@ bool sameSetting(Object? a, Object? b) =>
 
 abstract interface class _AppStoreSharedSettingsContract {
   List<int> get _settingChannels;
+  List<int> get _fixChannels;
   _SettingEdit? get _settingEdit;
   Object? settingOf(int channel, String field);
   Future<({String? error, Object? before})> applySetting(
@@ -254,6 +255,16 @@ mixin _AppStoreSharedSettings on _AppStoreContext {
       final scope = _inputStage(ch, field, stage);
       if (scope == null) return _finishSetting('Changed since');
       expected = {stage: scope.guard, field: scope.observed};
+    } else if (field == 'gain') {
+      // Its preamp, as far as the mixer tells which one that is.
+      expected = _preampExpect(ch);
+      if (mixerProviderPolicy(engine.driver).preampStateLeaf != null) {
+        final head = preampScopeFor(ch);
+        if (head == null || !head.gainIndependent || !head.editable) {
+          return _finishSetting('Changed since');
+        }
+        expected[field] = head.gain!;
+      }
     } else if (linked != null) {
       final guard = _linkedEdit(ch, field, linked);
       if (guard == null) return _finishSetting('Changed since');

@@ -1,8 +1,6 @@
-import 'dart:convert';
-
 import 'package:material_ui/material_ui.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/left_alone.dart';
 import '../core/plain_error.dart';
 import '../core/recorder_error.dart';
 import '../core/take_check.dart';
@@ -62,19 +60,21 @@ class _RecorderCheck extends StatefulWidget {
 }
 
 class _RecorderCheckState extends State<_RecorderCheck> {
-  static const _leftKey = 'openfader.recorder.checkLeft.v1';
-
   RecorderStore get _store => widget.store;
   String get _id => widget.take['id'] as String;
   late final _names = recorderChannelNames(widget.take);
-  late final _changes = Listenable.merge([_store, _store.live, ?widget.fixes]);
+  late final _changes = Listenable.merge([
+    _store,
+    _store.live,
+    LeftAlone.instance,
+    ?widget.fixes,
+  ]);
 
   TakeCheck? get _check => widget.checks.found[_id];
   bool _checking = false, _busy = false;
   String? _problem;
 
-  /// Inputs that nobody wants to hear about, such as a mic known to be broken.
-  Set<String> _left = {};
+  Set<String> get _left => LeftAlone.instance.keys;
 
   /// What is played, and whether with the suggested filters.
   (int, int)? _heard;
@@ -152,32 +152,17 @@ class _RecorderCheckState extends State<_RecorderCheck> {
   };
 
   Future<void> _readLeft() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final saved = jsonDecode(prefs.getString(_leftKey) ?? '[]');
-      if (mounted && saved is List) {
-        setState(() => _left = saved.whereType<String>().toSet());
-      }
-    } catch (_) {
-      if (mounted) {
-        setState(() => _problem = 'Could not read what is left alone');
-      }
+    if (!await LeftAlone.instance.load() && mounted) {
+      setState(() => _problem = 'Could not read what is left alone');
     }
   }
 
   Future<void> _leave(int track, bool leave) async {
-    final key = _keptAs(track);
-    setState(() {
-      _left = leave ? {..._left, key} : ({..._left}..remove(key));
-    });
+    final saved = LeftAlone.instance.set([_keptAs(track)], leave);
     if (leave && _heard?.$1 == track) await _stop();
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      if (await prefs.setString(_leftKey, jsonEncode([..._left]))) return;
-    } catch (_) {
-      // Told below.
+    if (!await saved && mounted) {
+      setState(() => _problem = 'Not saved on this device');
     }
-    if (mounted) setState(() => _problem = 'Not saved on this device');
   }
 
   /// One thing after the other, and [_problem] tells what went wrong.

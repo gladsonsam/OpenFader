@@ -190,6 +190,10 @@ abstract interface class ChannelFixStore implements Listenable {
   void readForFixes(List<int> channels);
   FixView fixView(int channel, List<CheckFilter> filters);
 
+  /// Null for a channel without a gain in dB.
+  FixView? gainFix(int channel, double lowerBy);
+  FixView unmuteFix(int channel);
+
   /// Sets all of it, or puts back what was set and tells why not.
   Future<({FixReceipt? receipt, String? error})> applyFix(
     int channel,
