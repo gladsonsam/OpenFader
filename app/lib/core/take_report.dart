@@ -289,7 +289,7 @@ List<({int track, String text})>? reportChanges(
     if (by.abs() < 4) continue;
     changes.add((
       track: track.track,
-      text: '${by.abs()} dB ${by < 0 ? 'lower' : 'louder'} than last time',
+      text: '${by.abs()} dB ${by < 0 ? 'lower' : 'louder'}',
     ));
   }
   final inputs = now.tracks.where((t) => !now.mixes.contains(t.track)).length;
@@ -318,7 +318,7 @@ String reportText({
   }
 
   part('Most important', [
-    if (notes.isEmpty) 'Nothing to fix',
+    if (reportFirst(notes).isEmpty) reportNothing(notes),
     for (final (:title, :tracks) in reportFirst(notes))
       '$title: ${tracks.map(nameOf).join(', ')}',
   ]);
@@ -348,10 +348,18 @@ String reportText({
   return out.toString();
 }
 
+/// Below this weight it is no more than a detail of one track.
+const _urgent = 30;
+
+/// Instead of [reportFirst] where that has nothing.
+String reportNothing(List<ReportNote> notes) =>
+    notes.isEmpty ? 'Nothing to fix' : 'Only small things';
+
 /// The three things that matter most, each with the tracks that have it.
 List<({String title, List<int> tracks})> reportFirst(List<ReportNote> notes) {
   final first = <String, List<int>>{};
   for (final note in notes) {
+    if (note.weight < _urgent) continue;
     if (first.length == 3 && !first.containsKey(note.title)) continue;
     (first[note.title] ??= []).add(note.track);
   }

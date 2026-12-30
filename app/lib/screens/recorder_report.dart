@@ -262,7 +262,8 @@ class _RecorderReportState extends State<_RecorderReport> {
 
   Widget _first(List<ReportNote> notes) => ConsoleSections(
     children: [
-      if (notes.isEmpty) _text(const [ConsoleText('Nothing to fix.')]),
+      if (reportFirst(notes).isEmpty)
+        _text([ConsoleText(reportNothing(notes))]),
       for (final (:title, :tracks) in reportFirst(notes))
         _text([
           ConsoleText(title, tone: ConsoleTextTone.warning),
