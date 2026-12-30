@@ -562,27 +562,11 @@ pub fn make_mix(
     };
     let mut tracks = studio.name_tracks(request)?;
     let lead = studio.find_places(&tracks);
+    let (reverb, delay) = studio.effects(&tracks)?;
     let mut plan = MixPlan {
         version: 1,
-        reverb: Reverb {
-            // Less of it where drums keep the time.
-            seconds: if tracks.iter().any(|t| {
-                t.skipped.is_none() && matches!(t.role, Role::Drums | Role::Kick | Role::Snare)
-            }) {
-                2.8
-            } else {
-                3.4
-            },
-            predelay_ms: 40.0,
-            low_cut_hz: 250.0,
-            high_cut_hz: 7_000.0,
-        },
-        delay: Delay {
-            ms: 420.0,
-            feedback_db: -11.0,
-            low_cut_hz: 300.0,
-            high_cut_hz: 4_000.0,
-        },
+        reverb,
+        delay,
         lift_db: 0.0,
         before_db: 0.0,
         place_frame: take.starts[lead],
@@ -592,7 +576,6 @@ pub fn make_mix(
         plan.tracks = tracks;
         return Ok(plan);
     }
-    place_in_room(&mut tracks, &take.manifest.channel_names);
     let raw = studio.clean(&mut tracks)?;
     studio.close(&mut tracks, &raw);
     let mut bias = vec![[0.0; BANDS]; channels];
@@ -603,6 +586,7 @@ pub fn make_mix(
         studio.press(&mut plan.tracks)?;
         let parts = studio.parts(&plan.tracks, COMP_MS)?;
         balance(&mut plan.tracks, &parts);
+        place_in_room(&mut plan.tracks, &parts, &take.manifest.channel_names);
         let whole = studio.whole(&plan)?;
         settle_sends(&mut plan, &studio, &whole)?;
         if round < 2 {
