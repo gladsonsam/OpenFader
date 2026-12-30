@@ -6,7 +6,7 @@
 
 <p align="center">Control your mixer from any device</p>
 
-OpenFader is a free, open-source app for controlling digital mixers. Behringer X Air and Mackie DL32S are supported. Behringer X32 and WING, Soundcraft Ui, Allen & Heath Qu and SQ, PreSonus StudioLive Series III and Yamaha TF, DM3, CL, QL and DM7 need testing on real mixers. The status of each mixer is on the [compatibility page](https://openfader.app/compatibility).
+OpenFader is a free, open-source app for controlling digital mixers. Behringer X Air and Mackie DL32S are supported. Behringer X32 and WING, Soundcraft Ui, Allen & Heath Qu, SQ and CQ, PreSonus StudioLive Series III and Yamaha TF, DM3, CL, QL and DM7 need testing on real mixers. The status of each mixer is on the [compatibility page](https://openfader.app/compatibility).
 
 ## Download
 

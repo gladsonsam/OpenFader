@@ -563,9 +563,6 @@ fn apply_blob(shared: &Shared, facts: &ModelFacts, payload: &[u8]) -> anyhow::Re
             if let Some(raw) = u16_at(payload, block + 324) {
                 updates.push((strip, "trim", db_value(raw)));
             }
-            if let Some(flags) = byte_at(payload, block + 332) {
-                updates.push((strip, "mute", Value::Switch(flags & 0x02 != 0)));
-            }
             let section = SECTION_BASE + b3 * SECTION_STRIDE;
             if let Some(raw) = u16_at(payload, section + 96) {
                 updates.push((strip, "fader", level_value(raw)));
@@ -605,7 +602,6 @@ fn apply_dsp(shared: &Shared, facts: &ModelFacts, raw: &[u8; 8]) {
         return;
     };
     let update = match (category, register, modifier) {
-        (0x07, 0x0C, _) => Some(("mute", Value::Switch(value != 0))),
         (0x07, 0x0E, 0x20) => Some(("fader", level_value(value))),
         (0x0C, 0x0C, _) => Some(("gain", db_value(value))),
         (0x0C, 0x0D, _) => Some(("phantom", Value::Switch(value != 0))),
@@ -675,12 +671,6 @@ pub(crate) fn set_frame(id: &str, b3: u8, value: &Value) -> anyhow::Result<Vec<u
             };
             let wire = level_to_wire(*db)?;
             Ok(dsp_frame(0x07, 0x07, 0x0E, b3, 0x20, wire))
-        }
-        "mute" => {
-            let Value::Switch(on) = value else {
-                bail!("sq: mute requires a switch");
-            };
-            Ok(dsp_frame(0x07, 0x07, 0x0C, b3, 0x00, u16::from(*on)))
         }
         "gain" => {
             let Value::Db(db) = value else {

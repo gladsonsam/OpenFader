@@ -1,4 +1,4 @@
-//! NRPN numbers of the SQ and Qu-5/6/7 MIDI protocols, from their base tables. Pure.
+//! NRPN numbers of the SQ, CQ and Qu-5/6/7 MIDI protocols, from their base tables. Pure.
 
 use crate::models::ModelFamily;
 

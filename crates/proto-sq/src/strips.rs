@@ -102,7 +102,7 @@ impl Family {
     pub fn count(self, facts: &ModelFacts) -> usize {
         usize::from(match self {
             Family::Ch => facts.inputs,
-            Family::St => facts.stereo,
+            Family::St => return facts.stereo.len(),
             Family::FxRet => facts.fx_returns,
             Family::Grp => facts.groups,
             Family::Bus => facts.mixes,
@@ -168,13 +168,8 @@ pub fn strip_of(family: Family, index: usize, facts: &ModelFacts) -> Option<Stri
 /// What the desk calls the strip at this offset, where the family prefix
 /// and number would say something else.
 pub fn place(family: &str, offset: usize, facts: &ModelFacts) -> Option<String> {
-    if family == Family::St.key() && offset < usize::from(facts.stereo) {
-        return Some(match offset {
-            0 => "ST1".to_string(),
-            1 => "ST2".to_string(),
-            2 => "USB".to_string(),
-            _ => return None,
-        });
-    }
-    None
+    (family == Family::St.key())
+        .then(|| facts.stereo.get(offset))
+        .flatten()
+        .map(|(name, _)| name.to_string())
 }

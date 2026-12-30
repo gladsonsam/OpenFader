@@ -66,7 +66,7 @@ If your mixer does not show up, add it by its address. The mixer shows its IP ad
 
 > A Mackie DL32S can take up to 90 seconds to load. **Discover** can also miss a DL32S the first time, so adding it by IP address is the reliable way in.
 
-The **Type** list has **Behringer X-Air**, **Behringer X32**, **Mackie DL32S**, **Behringer WING**, **Allen & Heath Qu**, **Allen & Heath SQ / Qu-5/6/7**, **Yamaha**, **PreSonus StudioLive**, **Soundcraft Ui** and **OpenFader computer**. Only X Air and DL32S are tested on real mixers. See [Supported mixers](/docs/mixers).
+The **Type** list has **Behringer X-Air**, **Behringer X32**, **Mackie DL32S**, **Behringer WING**, **Allen & Heath Qu**, **Allen & Heath SQ, CQ, Qu-5/6/7**, **Yamaha**, **PreSonus StudioLive**, **Soundcraft Ui** and **OpenFader computer**. Only X Air and DL32S are tested on real mixers. See [Supported mixers](/docs/mixers).
 
 ## Connect through a computer
 

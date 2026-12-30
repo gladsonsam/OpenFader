@@ -17,7 +17,7 @@ const fn subgroup(
     id: &'static str,
     group: u8,
     families: &'static [Family],
-    models: u8,
+    made_for: u8,
 ) -> Row {
     row(
         id,
@@ -25,35 +25,35 @@ const fn subgroup(
         Codec::Switch,
         families,
     )
-    .models(models)
+    .made_for(made_for)
     .internal()
 }
 
 pub static ROWS: &[Row] = &[
-    subgroup("_sg1", 0, ASSIGN_SOURCES, models::SQ_MODELS),
-    subgroup("_sg2", 1, ASSIGN_SOURCES, models::SQ_MODELS),
-    subgroup("_sg3", 2, ASSIGN_SOURCES, models::SQ_MODELS),
-    subgroup("_sg4", 3, ASSIGN_SOURCES, models::SQ_MODELS),
-    subgroup("_sg5", 4, ASSIGN_SOURCES, models::SQ_MODELS),
-    subgroup("_sg6", 5, ASSIGN_SOURCES, models::SQ_MODELS),
-    subgroup("_sg7", 6, ASSIGN_SOURCES, models::SQ_MODELS),
-    subgroup("_sg8", 7, ASSIGN_SOURCES, models::SQ_MODELS),
-    subgroup("_sg9", 8, ASSIGN_SOURCES, models::SQ_MODELS),
-    subgroup("_sg10", 9, ASSIGN_SOURCES, models::SQ_MODELS),
-    subgroup("_sg11", 10, ASSIGN_SOURCES, models::SQ_MODELS),
-    subgroup("_sg12", 11, ASSIGN_SOURCES, models::SQ_MODELS),
-    subgroup("_sg1", 0, RETURN_SOURCES, models::QU_MODELS),
-    subgroup("_sg2", 1, RETURN_SOURCES, models::QU_MODELS),
-    subgroup("_sg3", 2, RETURN_SOURCES, models::QU_MODELS),
-    subgroup("_sg4", 3, RETURN_SOURCES, models::QU_MODELS),
-    subgroup("_sg5", 4, RETURN_SOURCES, models::QU_MODELS),
-    subgroup("_sg6", 5, RETURN_SOURCES, models::QU_MODELS),
-    subgroup("_sg7", 6, RETURN_SOURCES, models::QU_MODELS),
-    subgroup("_sg8", 7, RETURN_SOURCES, models::QU_MODELS),
-    subgroup("_sg9", 8, RETURN_SOURCES, models::QU_MODELS),
-    subgroup("_sg10", 9, RETURN_SOURCES, models::QU_MODELS),
-    subgroup("_sg11", 10, RETURN_SOURCES, models::QU_MODELS),
-    subgroup("_sg12", 11, RETURN_SOURCES, models::QU_MODELS),
+    subgroup("_sg1", 0, ASSIGN_SOURCES, models::SQ),
+    subgroup("_sg2", 1, ASSIGN_SOURCES, models::SQ),
+    subgroup("_sg3", 2, ASSIGN_SOURCES, models::SQ),
+    subgroup("_sg4", 3, ASSIGN_SOURCES, models::SQ),
+    subgroup("_sg5", 4, ASSIGN_SOURCES, models::SQ),
+    subgroup("_sg6", 5, ASSIGN_SOURCES, models::SQ),
+    subgroup("_sg7", 6, ASSIGN_SOURCES, models::SQ),
+    subgroup("_sg8", 7, ASSIGN_SOURCES, models::SQ),
+    subgroup("_sg9", 8, ASSIGN_SOURCES, models::SQ),
+    subgroup("_sg10", 9, ASSIGN_SOURCES, models::SQ),
+    subgroup("_sg11", 10, ASSIGN_SOURCES, models::SQ),
+    subgroup("_sg12", 11, ASSIGN_SOURCES, models::SQ),
+    subgroup("_sg1", 0, RETURN_SOURCES, models::QU),
+    subgroup("_sg2", 1, RETURN_SOURCES, models::QU),
+    subgroup("_sg3", 2, RETURN_SOURCES, models::QU),
+    subgroup("_sg4", 3, RETURN_SOURCES, models::QU),
+    subgroup("_sg5", 4, RETURN_SOURCES, models::QU),
+    subgroup("_sg6", 5, RETURN_SOURCES, models::QU),
+    subgroup("_sg7", 6, RETURN_SOURCES, models::QU),
+    subgroup("_sg8", 7, RETURN_SOURCES, models::QU),
+    subgroup("_sg9", 8, RETURN_SOURCES, models::QU),
+    subgroup("_sg10", 9, RETURN_SOURCES, models::QU),
+    subgroup("_sg11", 10, RETURN_SOURCES, models::QU),
+    subgroup("_sg12", 11, RETURN_SOURCES, models::QU),
 ];
 
 const SUBGROUP_IDS: [&str; 12] = [

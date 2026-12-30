@@ -1,4 +1,4 @@
-//! Allen & Heath SQ capability projection into the shared engine contracts.
+//! Allen & Heath SQ, CQ and Qu-5/6/7 capability projection into the shared engine contracts.
 use super::*;
 
 impl_dyn_driver!(openfader_proto_sq::SqDriver {
@@ -83,7 +83,7 @@ impl_dyn_driver!(openfader_proto_sq::SqDriver {
             key: to.key,
             master_key: to.master_key,
             label: to.label,
-            stereo: to.stereo,
+            stereo: false,
             allow_self: false,
         })
     }
@@ -93,19 +93,7 @@ impl_dyn_driver!(openfader_proto_sq::SqDriver {
         }
         let (head, _) = param.split_once('_')?;
         let slot = head.strip_prefix("send")?.parse::<u16>().ok()?;
-        let facts = self.model_facts();
-        if (1..=facts.mixes).contains(&slot) {
-            Some("sends_bus")
-        } else if (facts.mixes + 1..=facts.mixes + facts.fx_sends).contains(&slot) {
-            Some("sends_fx")
-        } else if (facts.mixes + facts.fx_sends + 1
-            ..=facts.mixes + facts.fx_sends + facts.matrices)
-            .contains(&slot)
-        {
-            Some("sends_matrix")
-        } else {
-            None
-        }
+        self.destination(slot).map(|to| to.recall)
     }
 
     // ---- Groups ----

@@ -33,6 +33,8 @@ const ROOM: f32 = 1e-3;
 pub enum Way {
     Midi,
     App,
+    /// The app connection while it works: it tells dB, while the meaning of a
+    /// MIDI level hangs on a setting that the mixer does not tell.
     Both,
 }
 
@@ -107,7 +109,8 @@ pub struct Row {
     pub way: Way,
     pub codec: Codec,
     pub families: &'static [Family],
-    pub models: u8,
+    /// Mixer families that have this row.
+    pub made_for: u8,
     pub public: bool,
 }
 
@@ -123,7 +126,7 @@ pub const fn row(
         way: Way::Midi,
         codec,
         families,
-        models: models::ALL_MODELS,
+        made_for: models::ALL_FAMILIES,
         public: true,
     }
 }
@@ -139,20 +142,34 @@ impl Row {
         self
     }
 
-    pub const fn models(mut self, models: u8) -> Self {
-        self.models = models;
+    pub const fn made_for(mut self, families: u8) -> Self {
+        self.made_for = families;
         self
     }
 
+    /// Whether this model has the row on any strip.
+    pub(crate) fn exists(&self, facts: &ModelFacts) -> bool {
+        let there = match self.wire {
+            Wire::Midi(MidiField::SendLevel(slot) | MidiField::SendOn(slot)) => {
+                send_sink(slot, facts).is_some()
+            }
+            Wire::Midi(MidiField::SendPan(slot)) => match send_sink(slot, facts) {
+                Some(Sink::Mix(mix)) => mix % 2 == 0 || !facts.pans_in_pairs,
+                sink => matches!(sink, Some(Sink::Matrix(_))),
+            },
+            _ => true,
+        };
+        there && self.made_for & facts.family as u8 != 0
+    }
+
     pub(crate) fn applies(&self, family: Family, facts: &ModelFacts) -> bool {
-        self.families.contains(&family) && self.models & facts.model.bit() != 0
+        self.families.contains(&family) && self.exists(facts)
     }
 }
 
 const MUTE_FAMILIES: &[Family] = &[
     Family::Ch,
     Family::St,
-    Family::FxRet,
     Family::Bus,
     Family::FxSnd,
     Family::Mtx,
@@ -160,6 +177,7 @@ const MUTE_FAMILIES: &[Family] = &[
     Family::Main,
 ];
 const GROUP_FAMILIES: &[Family] = &[Family::Grp];
+const RETURN_FAMILIES: &[Family] = &[Family::FxRet];
 const SOURCE_FAMILIES: &[Family] =
     &[Family::Ch, Family::St, Family::FxRet, Family::Grp];
 const OUTPUT_FAMILIES: &[Family] =
@@ -186,16 +204,21 @@ static BASICS: &[Row] = &[
         Wire::Midi(MidiField::Mute),
         Codec::Switch,
         MUTE_FAMILIES,
+    ),
+    row(
+        "mute",
+        Wire::Midi(MidiField::Mute),
+        Codec::Switch,
+        RETURN_FAMILIES,
     )
-    .way(Way::Both),
+    .made_for(models::SQ | models::QU),
     row(
         "mute",
         Wire::Midi(MidiField::Mute),
         Codec::Switch,
         GROUP_FAMILIES,
     )
-    .way(Way::Both)
-    .models(models::SQ_MODELS),
+    .made_for(models::SQ),
     row(
         "pan",
         Wire::Midi(MidiField::PanToLr),
@@ -208,13 +231,14 @@ static BASICS: &[Row] = &[
         Codec::Pan,
         BALANCE_FAMILIES,
     )
-    .models(models::SQ_MODELS),
+    .made_for(models::SQ),
     row(
         "lr_assign",
         Wire::Midi(MidiField::LrAssign),
         Codec::Switch,
         SOURCE_FAMILIES,
-    ),
+    )
+    .made_for(models::SQ | models::QU),
 ];
 
 const APP_FAMILIES: &[Family] = &[Family::Ch, Family::FxRet, Family::Bus, Family::Main];
@@ -228,10 +252,10 @@ static APP_ROWS: &[Row] = &[
         APP_FAMILIES,
     )
     .way(Way::App)
-    .models(models::SQ_MODELS),
+    .made_for(models::SQ),
     row("gain", Wire::App(AppField::Gain), Codec::Db, CH_FAMILIES)
         .way(Way::App)
-        .models(models::SQ_MODELS),
+        .made_for(models::SQ),
     row(
         "phantom",
         Wire::App(AppField::Phantom),
@@ -239,10 +263,10 @@ static APP_ROWS: &[Row] = &[
         CH_FAMILIES,
     )
     .way(Way::App)
-    .models(models::SQ_MODELS),
+    .made_for(models::SQ),
     row("trim", Wire::App(AppField::Trim), Codec::Db, CH_FAMILIES)
         .way(Way::App)
-        .models(models::SQ_MODELS),
+        .made_for(models::SQ),
     row(
         "hpf_on",
         Wire::App(AppField::HpfOn),
@@ -250,7 +274,7 @@ static APP_ROWS: &[Row] = &[
         CH_FAMILIES,
     )
     .way(Way::App)
-    .models(models::SQ_MODELS),
+    .made_for(models::SQ),
     row(
         "hpf_freq",
         Wire::App(AppField::HpfFreq),
@@ -258,7 +282,7 @@ static APP_ROWS: &[Row] = &[
         CH_FAMILIES,
     )
     .way(Way::App)
-    .models(models::SQ_MODELS),
+    .made_for(models::SQ),
     row(
         "gate_on",
         Wire::App(AppField::GateOn),
@@ -266,7 +290,7 @@ static APP_ROWS: &[Row] = &[
         CH_FAMILIES,
     )
     .way(Way::App)
-    .models(models::SQ_MODELS),
+    .made_for(models::SQ),
     row(
         "gate_thr",
         Wire::App(AppField::GateThr),
@@ -274,7 +298,7 @@ static APP_ROWS: &[Row] = &[
         CH_FAMILIES,
     )
     .way(Way::App)
-    .models(models::SQ_MODELS),
+    .made_for(models::SQ),
     row(
         "comp_on",
         Wire::App(AppField::CompOn),
@@ -282,7 +306,7 @@ static APP_ROWS: &[Row] = &[
         APP_FAMILIES,
     )
     .way(Way::App)
-    .models(models::SQ_MODELS),
+    .made_for(models::SQ),
     row(
         "comp_ratio",
         Wire::App(AppField::CompRatio),
@@ -290,7 +314,7 @@ static APP_ROWS: &[Row] = &[
         APP_FAMILIES,
     )
     .way(Way::App)
-    .models(models::SQ_MODELS),
+    .made_for(models::SQ),
     row(
         "eq_on",
         Wire::App(AppField::EqOn),
@@ -298,7 +322,7 @@ static APP_ROWS: &[Row] = &[
         APP_FAMILIES,
     )
     .way(Way::App)
-    .models(models::SQ_MODELS),
+    .made_for(models::SQ),
     row(
         "eq1_gain",
         Wire::App(AppField::Eq1Gain),
@@ -306,7 +330,7 @@ static APP_ROWS: &[Row] = &[
         APP_FAMILIES,
     )
     .way(Way::App)
-    .models(models::SQ_MODELS),
+    .made_for(models::SQ),
     row(
         "eq1_freq",
         Wire::App(AppField::Eq1Freq),
@@ -314,7 +338,7 @@ static APP_ROWS: &[Row] = &[
         APP_FAMILIES,
     )
     .way(Way::App)
-    .models(models::SQ_MODELS),
+    .made_for(models::SQ),
     row(
         "eq2_gain",
         Wire::App(AppField::Eq2Gain),
@@ -322,7 +346,7 @@ static APP_ROWS: &[Row] = &[
         APP_FAMILIES,
     )
     .way(Way::App)
-    .models(models::SQ_MODELS),
+    .made_for(models::SQ),
     row(
         "eq2_freq",
         Wire::App(AppField::Eq2Freq),
@@ -330,7 +354,7 @@ static APP_ROWS: &[Row] = &[
         APP_FAMILIES,
     )
     .way(Way::App)
-    .models(models::SQ_MODELS),
+    .made_for(models::SQ),
     row(
         "eq3_gain",
         Wire::App(AppField::Eq3Gain),
@@ -338,7 +362,7 @@ static APP_ROWS: &[Row] = &[
         APP_FAMILIES,
     )
     .way(Way::App)
-    .models(models::SQ_MODELS),
+    .made_for(models::SQ),
     row(
         "eq3_freq",
         Wire::App(AppField::Eq3Freq),
@@ -346,7 +370,7 @@ static APP_ROWS: &[Row] = &[
         APP_FAMILIES,
     )
     .way(Way::App)
-    .models(models::SQ_MODELS),
+    .made_for(models::SQ),
     row(
         "eq4_gain",
         Wire::App(AppField::Eq4Gain),
@@ -354,7 +378,7 @@ static APP_ROWS: &[Row] = &[
         APP_FAMILIES,
     )
     .way(Way::App)
-    .models(models::SQ_MODELS),
+    .made_for(models::SQ),
     row(
         "eq4_freq",
         Wire::App(AppField::Eq4Freq),
@@ -362,7 +386,7 @@ static APP_ROWS: &[Row] = &[
         APP_FAMILIES,
     )
     .way(Way::App)
-    .models(models::SQ_MODELS),
+    .made_for(models::SQ),
     row(
         "delay_on",
         Wire::App(AppField::DelayOn),
@@ -370,7 +394,7 @@ static APP_ROWS: &[Row] = &[
         CH_FAMILIES,
     )
     .way(Way::App)
-    .models(models::SQ_MODELS),
+    .made_for(models::SQ),
     row(
         "delay_ms",
         Wire::App(AppField::DelayMs),
@@ -378,7 +402,7 @@ static APP_ROWS: &[Row] = &[
         CH_FAMILIES,
     )
     .way(Way::App)
-    .models(models::SQ_MODELS),
+    .made_for(models::SQ),
 ];
 
 static PARTS: &[&[Row]] = &[
@@ -387,7 +411,6 @@ static PARTS: &[&[Row]] = &[
     crate::groups::ROWS,
     crate::sends::ROWS,
     crate::sends::PAN_ROWS,
-    crate::solo::ROWS,
 ];
 
 /// All rows of this piece.
@@ -455,10 +478,10 @@ struct Table {
     by_number: HashMap<Number, Binding>,
 }
 
-static TABLES: [OnceLock<Table>; 6] = [const { OnceLock::new() }; 6];
+static TABLES: [OnceLock<Table>; models::ALL.len()] = [const { OnceLock::new() }; models::ALL.len()];
 
 fn table(facts: &ModelFacts) -> &'static Table {
-    TABLES[facts.model.index()].get_or_init(|| build_table(facts))
+    TABLES[facts.index()].get_or_init(|| build_table(facts))
 }
 
 fn build_table(facts: &ModelFacts) -> Table {
@@ -501,10 +524,15 @@ fn build_table(facts: &ModelFacts) -> Table {
     Table { by_key, by_number }
 }
 
-fn source_of(family: Family, index: usize) -> Option<Source> {
+/// Input number of a stereo input.
+fn stereo_input(index: usize, facts: &ModelFacts) -> Option<usize> {
+    facts.stereo.get(index).map(|(_, input)| usize::from(*input))
+}
+
+fn source_of(family: Family, index: usize, facts: &ModelFacts) -> Option<Source> {
     match family {
         Family::Ch => Some(Source::Input(index)),
-        Family::St if index < 3 => Some(Source::Input(0x20 + 2 * index)),
+        Family::St => stereo_input(index, facts).map(Source::Input),
         Family::FxRet => Some(Source::FxReturn(index)),
         Family::Grp => Some(Source::Group(index)),
         Family::Bus => Some(Source::Bus(index)),
@@ -513,10 +541,10 @@ fn source_of(family: Family, index: usize) -> Option<Source> {
     }
 }
 
-fn mute_of(family: Family, index: usize) -> Option<NumberMute> {
+fn mute_of(family: Family, index: usize, facts: &ModelFacts) -> Option<NumberMute> {
     match family {
         Family::Ch => Some(NumberMute::Input(index)),
-        Family::St if index < 3 => Some(NumberMute::Input(0x20 + 2 * index)),
+        Family::St => stereo_input(index, facts).map(NumberMute::Input),
         Family::FxRet => Some(NumberMute::FxReturn(index)),
         Family::Grp => Some(NumberMute::Group(index)),
         Family::Bus => Some(NumberMute::Mix(index)),
@@ -548,12 +576,17 @@ fn balance_of(family: Family, index: usize) -> Option<NumberOutput> {
     }
 }
 
-fn send_sink(slot: u8) -> Option<Sink> {
-    match slot {
-        1..=12 => Some(Sink::Mix(usize::from(slot - 1))),
-        13..=16 => Some(Sink::FxSend(usize::from(slot - 13))),
-        17..=19 => Some(Sink::Matrix(usize::from(slot - 17))),
-        _ => None,
+/// Where a send goes: the auxes first, then the FX sends, then the matrices.
+pub(crate) fn send_sink(slot: u8, facts: &ModelFacts) -> Option<Sink> {
+    let index = usize::from(slot).checked_sub(1)?;
+    let fx = usize::from(facts.mixes);
+    let matrix = fx + usize::from(facts.fx_sends);
+    if index < fx {
+        Some(Sink::Mix(index))
+    } else if index < matrix {
+        Some(Sink::FxSend(index - fx))
+    } else {
+        (index < matrix + usize::from(facts.matrices)).then(|| Sink::Matrix(index - matrix))
     }
 }
 
@@ -567,18 +600,18 @@ fn row_target(
         return None;
     };
     let target = match field {
-        MidiField::Mute => mute_of(family, index).map(Target::Mute),
-        MidiField::LevelToLr => source_of(family, index).map(|source| Target::Relation {
+        MidiField::Mute => mute_of(family, index, facts).map(Target::Mute),
+        MidiField::LevelToLr => source_of(family, index, facts).map(|source| Target::Relation {
             source,
             sink: Sink::Main,
             field: NumberField::Level,
         }),
-        MidiField::PanToLr => source_of(family, index).map(|source| Target::Relation {
+        MidiField::PanToLr => source_of(family, index, facts).map(|source| Target::Relation {
             source,
             sink: Sink::Main,
             field: NumberField::Pan,
         }),
-        MidiField::LrAssign => source_of(family, index).map(|source| Target::Relation {
+        MidiField::LrAssign => source_of(family, index, facts).map(|source| Target::Relation {
             source,
             sink: Sink::Main,
             field: NumberField::Assign,
@@ -586,8 +619,8 @@ fn row_target(
         MidiField::OutputLevel => output_of(family, index).map(Target::OutputLevel),
         MidiField::OutputBalance => balance_of(family, index).map(Target::OutputBalance),
         MidiField::SendLevel(slot) => {
-            let source = source_of(family, index)?;
-            let sink = send_sink(slot)?;
+            let source = source_of(family, index, facts)?;
+            let sink = send_sink(slot, facts)?;
             Some(Target::Relation {
                 source,
                 sink,
@@ -595,8 +628,8 @@ fn row_target(
             })
         }
         MidiField::SendOn(slot) => {
-            let source = source_of(family, index)?;
-            let sink = send_sink(slot)?;
+            let source = source_of(family, index, facts)?;
+            let sink = send_sink(slot, facts)?;
             Some(Target::Relation {
                 source,
                 sink,
@@ -604,8 +637,8 @@ fn row_target(
             })
         }
         MidiField::SendPan(slot) => {
-            let source = source_of(family, index)?;
-            let sink = send_sink(slot)?;
+            let source = source_of(family, index, facts)?;
+            let sink = send_sink(slot, facts)?;
             Some(Target::Relation {
                 source,
                 sink,
@@ -613,7 +646,7 @@ fn row_target(
             })
         }
         MidiField::GroupAssign(group) => {
-            let source = source_of(family, index)?;
+            let source = source_of(family, index, facts)?;
             Some(Target::Relation {
                 source,
                 sink: Sink::Group(usize::from(group)),
@@ -621,13 +654,13 @@ fn row_target(
             })
         }
     }?;
-    if let Target::Relation {
-        source: Source::Group(group),
-        sink: Sink::Mix(mix),
-        ..
-    } = target
-    {
-        if group == mix && !facts.group_to_own_mix {
+    if let Target::Relation { source, sink, .. } = target {
+        let own = match (source, sink) {
+            (Source::Group(from), Sink::Mix(to)) => from == to && !facts.group_to_own_mix,
+            (Source::FxReturn(from), Sink::FxSend(to)) => from == to && !facts.fx_to_own_send,
+            _ => false,
+        };
+        if own {
             return None;
         }
     }
@@ -638,13 +671,17 @@ fn row_target(
 pub(crate) fn ready_questions(facts: &ModelFacts) -> Vec<Number> {
     let mut out = Vec::new();
     for family in strips::ALL_FAMILIES {
+        if family == Family::Dca && !facts.tells_group_mutes {
+            continue;
+        }
         for index in 0..family.count(facts) {
             if let Some(row) = row_for("mute", family, facts) {
                 add_number(facts, &mut out, row_target(facts, row, family, index));
             }
         }
     }
-    for group in 0..usize::from(facts.mute_groups) {
+    let told = if facts.tells_group_mutes { facts.mute_groups } else { 0 };
+    for group in 0..usize::from(told) {
         if let Some(number) =
             numbers::target_number_for(facts.family, Target::Mute(NumberMute::MuteGroup(group)))
         {
@@ -690,7 +727,7 @@ pub(crate) fn background_questions(facts: &ModelFacts) -> Vec<Number> {
         .chain(crate::sends::PAN_ROWS.iter())
     {
         if !row.public
-            || row.models & facts.model.bit() == 0
+            || !row.exists(facts)
             || !matches!(row.wire, Wire::Midi(_))
         {
             continue;
@@ -702,7 +739,7 @@ pub(crate) fn background_questions(facts: &ModelFacts) -> Vec<Number> {
         }
     }
     for row in crate::groups::ROWS {
-        if row.models & facts.model.bit() == 0
+        if !row.exists(facts)
             || !matches!(row.wire, Wire::Midi(_))
         {
             continue;
@@ -1135,7 +1172,7 @@ fn push_new<T: PartialEq>(items: &mut Vec<T>, item: T) {
 
 fn derive(facts: &ModelFacts) -> Derived {
     let own: Vec<&'static Row> = rows()
-        .filter(|row| row.public && row.models & facts.model.bit() != 0)
+        .filter(|row| row.public && row.exists(facts))
         .collect();
     let mut ids_all: Vec<&'static str> = Vec::new();
     for row in &own {
@@ -1186,10 +1223,11 @@ fn derive(facts: &ModelFacts) -> Derived {
     }
 }
 
-static DERIVED: [OnceLock<Derived>; 6] = [const { OnceLock::new() }; 6];
+static DERIVED: [OnceLock<Derived>; models::ALL.len()] =
+    [const { OnceLock::new() }; models::ALL.len()];
 
 fn derived(facts: &ModelFacts) -> &'static Derived {
-    DERIVED[facts.model.index()].get_or_init(|| derive(facts))
+    DERIVED[facts.index()].get_or_init(|| derive(facts))
 }
 
 pub fn capabilities(facts: &ModelFacts, app_healthy: bool) -> &'static [&'static str] {

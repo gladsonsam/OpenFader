@@ -1,4 +1,4 @@
-//! The 300 scenes, recalled by number over MIDI.
+//! The scenes, recalled by number over MIDI.
 
 use crate::link::Live;
 use crate::SqDriver;
@@ -9,7 +9,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use tokio::time::{sleep, Instant};
 
-pub const SCENES: u32 = 300;
 const ANSWER_LIMIT: Duration = Duration::from_secs(3);
 static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
 
@@ -75,15 +74,15 @@ impl View {
             revision: library.revision,
             current: library.current,
             loaded: library.loaded,
-            capacity: SCENES,
-            names: (app_healthy && library.names.len() == SCENES as usize)
+            capacity: live.facts.scenes,
+            names: (app_healthy && library.names.len() == live.facts.scenes as usize)
                 .then(|| library.names.clone()),
         }
     }
 
     fn json(&self) -> Value {
         let slots: Vec<_> = if self.connected {
-            (1..=SCENES)
+            (1..=self.capacity)
                 .map(|slot| {
                     let name = self
                         .names
@@ -125,7 +124,7 @@ impl SqDriver {
         let guard = self.link.read().unwrap();
         let live = guard.as_ref().filter(|live| !live.ended());
         live.map(View::of).unwrap_or_else(|| View {
-            capacity: SCENES,
+            capacity: guard.as_ref().map_or(self.planned, |live| live.facts).scenes,
             ..View::default()
         })
     }
@@ -179,7 +178,7 @@ impl SqDriver {
         let slot = action["slot"]
             .as_u64()
             .and_then(|slot| u32::try_from(slot).ok())
-            .filter(|slot| (1..=SCENES).contains(slot))
+            .filter(|slot| (1..=self.library_view().capacity).contains(slot))
             .ok_or_else(|| anyhow!("That scene is not in the list"))?;
         let before = {
             let guard = self.link.read().unwrap();

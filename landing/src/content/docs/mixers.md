@@ -16,6 +16,7 @@ description: Which mixers work and what each one supports.
 | Allen & Heath Qu-16, Qu-24, Qu-32, Qu-Pac, Qu-SB | Testing needed. Not yet tried on a real desk. |
 | Allen & Heath SQ-5, SQ-6, SQ-7 | Testing needed. Not yet tried on a real desk. |
 | Allen & Heath Qu-5, Qu-6, Qu-7 | Testing needed. Levels, mutes, pan, sends and scene recall only. |
+| Allen & Heath CQ-12T, CQ-18T, CQ-20B | Testing needed. Levels, mutes, pan, sends and scene recall only. |
 | PreSonus StudioLive Series III | Testing needed. Not yet tried on a real desk. |
 | Yamaha TF1, TF3, TF5, TF-RACK, DM3 | Testing needed. Not yet tried on a real desk. |
 | Yamaha CL1, CL3, CL5, QL1, QL5, DM7, DM7 Compact | Testing needed. Not yet tried on a real desk. |
@@ -68,7 +69,7 @@ Your device and the mixer need to be on the same network and subnet. If your net
 | DL32S | TCP 50001 |
 | Soundcraft Ui | TCP 80 |
 | Allen & Heath Qu | TCP 51325. Qu-SB also TCP and UDP 51326 |
-| Allen & Heath SQ, Qu-5/6/7 | TCP 51325, UDP 51320 to find it. SQ-5 and SQ-6 also TCP and UDP 51326 |
+| Allen & Heath SQ, CQ, Qu-5/6/7 | TCP 51325, UDP 51320 to find an SQ or Qu. SQ-5 and SQ-6 also TCP and UDP 51326 |
 | PreSonus StudioLive | TCP 53000, UDP 47809 to find it, and a UDP port the app picks for meters |
 | Yamaha | TCP 49280. DM7 also TCP 50368 |
 
@@ -87,6 +88,8 @@ Your device and the mixer need to be on the same network and subnet. If your net
 **Allen & Heath Qu.** Scene names and effect settings are there on a Qu-SB with firmware 1.97 only.
 
 **Allen & Heath SQ.** The mixer offers no meters and no solo over the network. Of the EQ, gate and compressor, only part can be controlled.
+
+**Allen & Heath CQ.** The mixer accepts one MIDI connection over the network at a time. It does not tell whether a DCA or mute group is muted. To pan sends, turn **Follow Main LR Pan** off on the mixer.
 
 **PreSonus StudioLive.** Effect settings are not there yet. The effect returns are strips.
 

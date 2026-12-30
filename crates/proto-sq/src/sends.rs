@@ -1,7 +1,7 @@
 //! Sends to the auxes, the FX sends and the matrices.
 
-use crate::models::ModelFacts;
-use crate::params::{row, Codec, MidiField, Row, Wire};
+use crate::numbers::Sink;
+use crate::params::{row, send_sink, Codec, MidiField, Row, Wire};
 use crate::strips::Family;
 use crate::SqDriver;
 use openfader_core::params::{ParamDefault, ParamDef, ParamKind, ParamScope};
@@ -138,39 +138,26 @@ pub struct Destination {
     pub key: String,
     pub label: String,
     pub master_key: Option<String>,
-    pub stereo: bool,
+    /// The part of a scene recall that these sends belong to.
+    pub recall: &'static str,
 }
 
 impl SqDriver {
     /// Where the send with this number, from 1, goes.
     pub fn destination(&self, send: u16) -> Option<Destination> {
-        let facts: &ModelFacts = self.model_facts();
-        if send == 0 {
-            return None;
-        }
-        if send <= facts.mixes {
-            return Some(Destination {
-                key: strip_key("bus", send),
-                label: format!("Aux {send}"),
-                master_key: None,
-                stereo: false,
-            });
-        }
-        let after_mixes = send - facts.mixes;
-        if after_mixes <= facts.fx_sends {
-            return Some(Destination {
-                key: strip_key("fx", after_mixes),
-                label: format!("FX {after_mixes}"),
-                master_key: Some(strip_key("fxsnd", after_mixes)),
-                stereo: false,
-            });
-        }
-        let matrix = after_mixes - facts.fx_sends;
-        (matrix <= facts.matrices).then(|| Destination {
-            key: strip_key("mtx", matrix),
-            label: format!("Mtx {matrix}"),
-            master_key: None,
-            stereo: false,
+        let sink = send_sink(u8::try_from(send).ok()?, self.model_facts())?;
+        let (family, label, recall, index) = match sink {
+            Sink::Mix(index) => ("bus", "Aux", "sends_bus", index),
+            Sink::FxSend(index) => ("fx", "FX", "sends_fx", index),
+            Sink::Matrix(index) => ("mtx", "Mtx", "sends_matrix", index),
+            Sink::Main | Sink::Group(_) => return None,
+        };
+        let number = index as u16 + 1;
+        Some(Destination {
+            key: strip_key(family, number),
+            label: format!("{label} {number}"),
+            master_key: (family == "fx").then(|| strip_key("fxsnd", number)),
+            recall,
         })
     }
 }
