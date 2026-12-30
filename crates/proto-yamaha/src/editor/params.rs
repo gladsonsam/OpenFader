@@ -31,17 +31,17 @@ const COMP_IDS: &[&str] = &[
 
 /// Range of every dynamics parameter on the DM7, in the units of the app.
 pub(crate) const RANGES: &[(&str, f32, f32)] = &[
-    ("gate_thr", -72.0, 0.0),
-    ("gate_range", 0.0, CLOSED),
-    ("gate_att", 0.0, 120.0),
-    ("gate_hold", 0.02, 1960.0),
-    ("gate_rel", 3.34, 42700.0),
-    ("comp_thr", -60.0, 0.0),
-    ("comp_ratio", 1.0, 101.0),
-    ("comp_att", 0.0, 120.0),
-    ("comp_rel", 3.34, 42700.0),
-    ("comp_knee", 0.0, 5.0),
-    ("comp_makeup", -20.0, 40.0),
+    ("gate_thr", GATE_THR_RANGE.0, GATE_THR_RANGE.1),
+    ("gate_range", GATE_RANGE_RANGE.0, GATE_RANGE_RANGE.1),
+    ("gate_att", GATE_ATT_RANGE.0, GATE_ATT_RANGE.1),
+    ("gate_hold", GATE_HOLD_RANGE.0, GATE_HOLD_RANGE.1),
+    ("gate_rel", GATE_REL_RANGE.0, GATE_REL_RANGE.1),
+    ("comp_thr", COMP_THR_RANGE.0, COMP_THR_RANGE.1),
+    ("comp_ratio", COMP_RATIO_RANGE.0, COMP_RATIO_RANGE.1),
+    ("comp_att", COMP_ATT_LEGACY_RANGE.0, COMP_ATT_LEGACY_RANGE.1),
+    ("comp_rel", COMP_REL_LEGACY_RANGE.0, COMP_REL_LEGACY_RANGE.1),
+    ("comp_knee", COMP_KNEE_RANGE.0, COMP_KNEE_RANGE.1),
+    ("comp_makeup", COMP_MAKEUP_RANGE.0, COMP_MAKEUP_RANGE.1),
 ];
 
 const RATIO_INFINITY: f32 = 101.0;
@@ -55,6 +55,7 @@ const GATE_ATT_RANGE: (f32, f32) = (0.0, 120.0);
 const GATE_HOLD_RANGE: (f32, f32) = (0.02, 1960.0);
 const GATE_REL_RANGE: (f32, f32) = (3.34, 42700.0);
 const COMP_THR_RANGE: (f32, f32) = (-60.0, 0.0);
+const COMP_RATIO_RANGE: (f32, f32) = (1.0, RATIO_INFINITY);
 const COMP_ATT_LEGACY_RANGE: (f32, f32) = (0.0, 120.0);
 const COMP_ATT_CLASSIC_RANGE: (f32, f32) = (0.01, 80.0);
 const COMP_REL_LEGACY_RANGE: (f32, f32) = (3.34, 42700.0);

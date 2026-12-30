@@ -32,68 +32,37 @@ const DM7_MIX_SOURCES: &[Family] = &[Family::Ch];
 const DM7_MTRX_SOURCES: &[Family] = &[Family::Ch, Family::Bus, Family::Sub, Family::Main];
 const PAN_TF_FAMILY: &[Family] = &[Family::Ch];
 
-macro_rules! level_on_tap {
-    ($tail:literal, $families:expr, $models:expr, $($send:literal => $y:expr),+ $(,)?) => {
-        &[
-            $(
-                row(
-                    concat!("send", $send, "_level"),
-                    Address::Tail(concat!($tail, "/Level")),
-                    Codec::Level,
-                    $families,
-                )
-                .models($models)
-                .range(LEVEL_OFF_DB, crate::law::MAX_LEVEL_DB)
-                .y($y)
-                .later(),
-                row(
-                    concat!("send", $send, "_on"),
-                    Address::Tail(concat!($tail, "/On")),
-                    Codec::Switch,
-                    $families,
-                )
-                .models($models)
-                .y($y)
-                .later(),
-                row(
-                    concat!("send", $send, "_tap"),
-                    Address::Tail(concat!($tail, "/PrePost")),
-                    Codec::Tap,
-                    $families,
-                )
-                .models($models)
-                .y($y)
-                .later(),
-            )+
-        ]
+macro_rules! send_row {
+    ($id:literal, $path:literal, $codec:ident, $tail:literal, $families:expr, $models:expr, $send:literal, $y:expr) => {
+        row(
+            concat!("send", $send, $id),
+            Address::Tail(concat!($tail, $path)),
+            Codec::$codec,
+            $families,
+        )
+        .models($models)
+        .y($y)
+        .later()
+    };
+    (level, $tail:literal, $families:expr, $models:expr, $send:literal, $y:expr) => {
+        send_row!("_level", "/Level", Level, $tail, $families, $models, $send, $y)
+            .range(LEVEL_OFF_DB, crate::law::MAX_LEVEL_DB)
     };
 }
 
 macro_rules! level_on {
     ($tail:literal, $families:expr, $models:expr, $($send:literal => $y:expr),+ $(,)?) => {
-        &[
-            $(
-                row(
-                    concat!("send", $send, "_level"),
-                    Address::Tail(concat!($tail, "/Level")),
-                    Codec::Level,
-                    $families,
-                )
-                .models($models)
-                .range(LEVEL_OFF_DB, crate::law::MAX_LEVEL_DB)
-                .y($y)
-                .later(),
-                row(
-                    concat!("send", $send, "_on"),
-                    Address::Tail(concat!($tail, "/On")),
-                    Codec::Switch,
-                    $families,
-                )
-                .models($models)
-                .y($y)
-                .later(),
-            )+
-        ]
+        &[$(
+            send_row!(level, $tail, $families, $models, $send, $y),
+            send_row!("_on", "/On", Switch, $tail, $families, $models, $send, $y),
+        )+]
+    };
+    (tap, $tail:literal, $families:expr, $models:expr, $($send:literal => $y:expr),+ $(,)?) => {
+        &[$(
+            send_row!(level, $tail, $families, $models, $send, $y),
+            send_row!("_on", "/On", Switch, $tail, $families, $models, $send, $y),
+            send_row!("_tap", "/PrePost", Tap, $tail, $families, $models, $send, $y),
+        )+]
     };
 }
 
@@ -116,7 +85,7 @@ macro_rules! pan {
 }
 
 /// TF sends 1-14 to the 8 mono and 6 stereo mixes.
-pub static TF_MIX: &[Row] = level_on_tap!(
+pub static TF_MIX: &[Row] = level_on!(tap,
     "ToMix",
     SEND_SOURCES,
     models::TF_MODELS,
@@ -147,7 +116,7 @@ pub static TF_MIX_PAN: &[Row] = pan! {
 };
 
 /// TF sends 15-16 to the effects.
-pub static TF_FX: &[Row] = level_on_tap!(
+pub static TF_FX: &[Row] = level_on!(tap,
     "ToFx",
     FX_TF_SOURCES,
     models::TF_MODELS,
@@ -175,7 +144,7 @@ pub static TF_MTRX: &[Row] = level_on!(
 );
 
 /// DM3 sends 1-6 to the mixes.
-pub static DM3_MIX: &[Row] = level_on_tap!(
+pub static DM3_MIX: &[Row] = level_on!(tap,
     "ToMix",
     SEND_SOURCES,
     models::DM3,
@@ -188,7 +157,7 @@ pub static DM3_MIX: &[Row] = level_on_tap!(
 );
 
 /// DM3 sends 7-8 to the effects.
-pub static DM3_FX: &[Row] = level_on_tap!(
+pub static DM3_FX: &[Row] = level_on!(tap,
     "ToFx",
     SEND_SOURCES,
     models::DM3,
@@ -197,7 +166,7 @@ pub static DM3_FX: &[Row] = level_on_tap!(
 );
 
 /// DM3 sends 9-10 from the inputs, returns and mixes to the matrices.
-pub static DM3_MTRX: &[Row] = level_on_tap!(
+pub static DM3_MTRX: &[Row] = level_on!(tap,
     "ToMtrx",
     MTRX_DM3_SOURCES,
     models::DM3,
@@ -206,7 +175,7 @@ pub static DM3_MTRX: &[Row] = level_on_tap!(
 );
 
 /// DM7 sends 1-48 to the mixes.
-pub static DM7_MIX: &[Row] = level_on_tap!(
+pub static DM7_MIX: &[Row] = level_on!(tap,
     "ToMix",
     DM7_MIX_SOURCES,
     models::DM7_MODELS,
@@ -261,7 +230,7 @@ pub static DM7_MIX: &[Row] = level_on_tap!(
 );
 
 /// DM7 sends 49-60 from the inputs, mixes and Stereo B to the matrices.
-pub static DM7_MTRX: &[Row] = level_on_tap!(
+pub static DM7_MTRX: &[Row] = level_on!(tap,
     "ToMtrx",
     DM7_MTRX_SOURCES,
     models::DM7_MODELS,
@@ -280,7 +249,7 @@ pub static DM7_MTRX: &[Row] = level_on_tap!(
 );
 
 /// CL and QL sends 1-16 to the mixes.
-pub static CLQL_MIX: &[Row] = level_on_tap!(
+pub static CLQL_MIX: &[Row] = level_on!(tap,
     "ToMix",
     CL_SEND_SOURCES,
     models::CLQL_MODELS,
@@ -303,7 +272,7 @@ pub static CLQL_MIX: &[Row] = level_on_tap!(
 );
 
 /// CL sends 17-24 to the mixes.
-pub static CL_MIX: &[Row] = level_on_tap!(
+pub static CL_MIX: &[Row] = level_on!(tap,
     "ToMix",
     CL_SEND_SOURCES,
     models::CL_MODELS,
@@ -319,7 +288,7 @@ pub static CL_MIX: &[Row] = level_on_tap!(
 
 /// CL sends 25-32 and QL sends 17-24 from the inputs, mixes and Mono to the
 /// matrices.
-pub static CL_MTRX: &[Row] = level_on_tap!(
+pub static CL_MTRX: &[Row] = level_on!(tap,
     "ToMtrx",
     CLQL_MTRX_SOURCES,
     models::CL_MODELS,
@@ -333,7 +302,7 @@ pub static CL_MTRX: &[Row] = level_on_tap!(
     32 => YPositions::One(7),
 );
 
-pub static QL_MTRX: &[Row] = level_on_tap!(
+pub static QL_MTRX: &[Row] = level_on!(tap,
     "ToMtrx",
     CLQL_MTRX_SOURCES,
     models::QL_MODELS,

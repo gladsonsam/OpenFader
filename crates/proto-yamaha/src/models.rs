@@ -167,53 +167,38 @@ pub struct ModelFacts {
     pub sysex_connection: bool,
 }
 
-static TF_COLORS: [ColorSwatch; 9] = [
-    color("Blue", "Blue", 0x0000ff),
-    color("Orange", "Orange", 0xffa000),
-    color("Yellow", "Yellow", 0xffff00),
-    color("Purple", "Purple", 0x800080),
-    color("SkyBlue", "SkyBlue", 0x40b0ff),
-    color("Pink", "Pink", 0xff70b0),
-    color("Red", "Red", 0xff0000),
-    color("Green", "Green", 0x00e000),
-    COLOR_OFF,
+const BLUE: ColorSwatch = color("Blue", "Blue", 0x0000ff);
+const ORANGE: ColorSwatch = color("Orange", "Orange", 0xffa000);
+const YELLOW: ColorSwatch = color("Yellow", "Yellow", 0xffff00);
+const PURPLE: ColorSwatch = color("Purple", "Purple", 0x800080);
+const SKY_BLUE: ColorSwatch = color("SkyBlue", "SkyBlue", 0x40b0ff);
+const PINK: ColorSwatch = color("Pink", "Pink", 0xff70b0);
+const RED: ColorSwatch = color("Red", "Red", 0xff0000);
+const GREEN: ColorSwatch = color("Green", "Green", 0x00e000);
+const CYAN: ColorSwatch = color("Cyan", "Cyan", 0x00ffff);
+const MAGENTA: ColorSwatch = color("Magenta", "Magenta", 0xff00ff);
+
+const TF_COLORS: [ColorSwatch; 9] = [
+    BLUE, ORANGE, YELLOW, PURPLE, SKY_BLUE, PINK, RED, GREEN, COLOR_OFF,
 ];
 
-static DM3_COLORS: [ColorSwatch; 11] = [
-    color("Blue", "Blue", 0x0000ff),
-    color("Green", "Green", 0x00e000),
-    color("Orange", "Orange", 0xffa000),
-    color("Pink", "Pink", 0xff70b0),
-    color("Purple", "Purple", 0x800080),
-    color("Red", "Red", 0xff0000),
-    color("SkyBlue", "SkyBlue", 0x40b0ff),
-    color("Yellow", "Yellow", 0xffff00),
-    color("Cyan", "Cyan", 0x00ffff),
-    color("Magenta", "Magenta", 0xff00ff),
-    COLOR_OFF,
+const DM3_COLORS: [ColorSwatch; 11] = [
+    BLUE, GREEN, ORANGE, PINK, PURPLE, RED, SKY_BLUE, YELLOW, CYAN, MAGENTA, COLOR_OFF,
 ];
 
-static CLQL_COLORS: [ColorSwatch; 9] = [
-    color("Blue", "Blue", 0x0000ff),
-    color("Orange", "Orange", 0xffa000),
-    color("Yellow", "Yellow", 0xffff00),
-    color("Purple", "Purple", 0x800080),
-    color("Cyan", "Cyan", 0x00ffff),
-    color("Magenta", "Magenta", 0xff00ff),
-    color("Red", "Red", 0xff0000),
-    color("Green", "Green", 0x00e000),
-    COLOR_OFF,
+const CLQL_COLORS: [ColorSwatch; 9] = [
+    BLUE, ORANGE, YELLOW, PURPLE, CYAN, MAGENTA, RED, GREEN, COLOR_OFF,
 ];
 
-static DM7_COLORS: [ColorSwatch; 11] = [
-    color("Blue", "Blue", 0x0000ff),
-    color("Orange", "Orange", 0xffa000),
-    color("Yellow", "Yellow", 0xffff00),
-    color("Purple", "Purple", 0x800080),
+const DM7_COLORS: [ColorSwatch; 11] = [
+    BLUE,
+    ORANGE,
+    YELLOW,
+    PURPLE,
     color("SkyBlue", "Cyan", 0x00ffff),
     color("Pink", "Magenta", 0xff00ff),
-    color("Red", "Red", 0xff0000),
-    color("Green", "Green", 0x00e000),
+    RED,
+    GREEN,
     color("LightGreen", "Lt Green", 0x80ff80),
     color("White", "White", 0xffffff),
     COLOR_OFF,
@@ -222,89 +207,7 @@ static DM7_COLORS: [ColorSwatch; 11] = [
 static BANKED_SCENES: [&str; 2] = ["scene_a", "scene_b"];
 static SINGLE_SCENE: [&str; 1] = ["MIXER:Lib/Scene"];
 
-static TF1_FACTS: ModelFacts = ModelFacts {
-    model: Model::Tf1,
-    name: "tf1",
-    label: "TF1",
-    brand: "Yamaha",
-    inputs: 32,
-    stereo_positions: 4,
-    fx_returns: 4,
-    mono_mixes: 8,
-    stereo_mixes: 6,
-    fx_sends: 0,
-    matrices: 4,
-    mono: 1,
-    main_positions: 2,
-    dcas: 8,
-    mute_groups: 6,
-    colors: &TF_COLORS,
-    mix_prefix: "Aux",
-    mono_path: "Mono",
-    mono_x: 0,
-    mono_positions: 1,
-    mono_label: "Sub",
-    mono_send: true,
-    mute_group_path: "MuteMaster",
-    scene_names: &BANKED_SCENES,
-    scenes_per_bank: 100,
-    scene_start: 0,
-    scene_text: false,
-    scene_current: "sscurrent_ex",
-    scene_info: "ssinfo_ex",
-    scene_recall: "ssrecall_ex",
-    scene_store: "ssupdate_ex",
-    scene_index_notice: None,
-    scene_store_notice: false,
-    name_chars: 8,
-    gain_whole_db: false,
-    meter_scale: MeterScale::Standard,
-    editor_connection: false,
-    sysex_connection: false,
-};
-
-static TF3_FACTS: ModelFacts = ModelFacts {
-    model: Model::Tf3,
-    name: "tf3",
-    label: "TF3",
-    brand: "Yamaha",
-    inputs: 40,
-    stereo_positions: 4,
-    fx_returns: 4,
-    mono_mixes: 8,
-    stereo_mixes: 6,
-    fx_sends: 0,
-    matrices: 4,
-    mono: 1,
-    main_positions: 2,
-    dcas: 8,
-    mute_groups: 6,
-    colors: &TF_COLORS,
-    mix_prefix: "Aux",
-    mono_path: "Mono",
-    mono_x: 0,
-    mono_positions: 1,
-    mono_label: "Sub",
-    mono_send: true,
-    mute_group_path: "MuteMaster",
-    scene_names: &BANKED_SCENES,
-    scenes_per_bank: 100,
-    scene_start: 0,
-    scene_text: false,
-    scene_current: "sscurrent_ex",
-    scene_info: "ssinfo_ex",
-    scene_recall: "ssrecall_ex",
-    scene_store: "ssupdate_ex",
-    scene_index_notice: None,
-    scene_store_notice: false,
-    name_chars: 8,
-    gain_whole_db: false,
-    meter_scale: MeterScale::Standard,
-    editor_connection: false,
-    sysex_connection: false,
-};
-
-static TF5_FACTS: ModelFacts = ModelFacts {
+const TF_BASE: ModelFacts = ModelFacts {
     model: Model::Tf5,
     name: "tf5",
     label: "TF5",
@@ -345,45 +248,34 @@ static TF5_FACTS: ModelFacts = ModelFacts {
     sysex_connection: false,
 };
 
+static TF1_FACTS: ModelFacts = ModelFacts {
+    model: Model::Tf1,
+    name: "tf1",
+    label: "TF1",
+    inputs: 32,
+    ..TF_BASE
+};
+
+static TF3_FACTS: ModelFacts = ModelFacts {
+    model: Model::Tf3,
+    name: "tf3",
+    label: "TF3",
+    ..TF_BASE
+};
+
+static TF5_FACTS: ModelFacts = ModelFacts {
+    model: Model::Tf5,
+    name: "tf5",
+    label: "TF5",
+    ..TF_BASE
+};
+
 static TFRACK_FACTS: ModelFacts = ModelFacts {
     model: Model::TfRack,
     name: "tfrack",
     label: "TF-RACK",
-    brand: "Yamaha",
     inputs: 32,
-    stereo_positions: 4,
-    fx_returns: 4,
-    mono_mixes: 8,
-    stereo_mixes: 6,
-    fx_sends: 0,
-    matrices: 4,
-    mono: 1,
-    main_positions: 2,
-    dcas: 8,
-    mute_groups: 6,
-    colors: &TF_COLORS,
-    mix_prefix: "Aux",
-    mono_path: "Mono",
-    mono_x: 0,
-    mono_positions: 1,
-    mono_label: "Sub",
-    mono_send: true,
-    mute_group_path: "MuteMaster",
-    scene_names: &BANKED_SCENES,
-    scenes_per_bank: 100,
-    scene_start: 0,
-    scene_text: false,
-    scene_current: "sscurrent_ex",
-    scene_info: "ssinfo_ex",
-    scene_recall: "ssrecall_ex",
-    scene_store: "ssupdate_ex",
-    scene_index_notice: None,
-    scene_store_notice: false,
-    name_chars: 8,
-    gain_whole_db: false,
-    meter_scale: MeterScale::Standard,
-    editor_connection: false,
-    sysex_connection: false,
+    ..TF_BASE
 };
 
 static DM3_FACTS: ModelFacts = ModelFacts {
@@ -427,7 +319,7 @@ static DM3_FACTS: ModelFacts = ModelFacts {
     sysex_connection: false,
 };
 
-static CL1_FACTS: ModelFacts = ModelFacts {
+const CLQL_BASE: ModelFacts = ModelFacts {
     model: Model::Cl1,
     name: "cl1",
     label: "CL1",
@@ -468,171 +360,48 @@ static CL1_FACTS: ModelFacts = ModelFacts {
     sysex_connection: true,
 };
 
+static CL1_FACTS: ModelFacts = ModelFacts {
+    model: Model::Cl1,
+    name: "cl1",
+    label: "CL1",
+    ..CLQL_BASE
+};
+
 static CL3_FACTS: ModelFacts = ModelFacts {
     model: Model::Cl3,
     name: "cl3",
     label: "CL3",
-    brand: "Yamaha",
     inputs: 64,
-    stereo_positions: 16,
-    fx_returns: 0,
-    mono_mixes: 24,
-    stereo_mixes: 0,
-    fx_sends: 0,
-    matrices: 8,
-    mono: 1,
-    main_positions: 2,
-    dcas: 16,
-    mute_groups: 8,
-    colors: &CLQL_COLORS,
-    mix_prefix: "Mix",
-    mono_path: "St",
-    mono_x: 2,
-    mono_positions: 1,
-    mono_label: "Mono",
-    mono_send: false,
-    mute_group_path: "MuteMaster",
-    scene_names: &SINGLE_SCENE,
-    scenes_per_bank: 301,
-    scene_start: 0,
-    scene_text: false,
-    scene_current: "sscurrent_ex",
-    scene_info: "ssinfo_ex",
-    scene_recall: "ssrecall_ex",
-    scene_store: "ssupdate_ex",
-    scene_index_notice: None,
-    scene_store_notice: false,
-    name_chars: 8,
-    gain_whole_db: false,
-    meter_scale: MeterScale::Standard,
-    editor_connection: false,
-    sysex_connection: true,
+    ..CLQL_BASE
 };
 
 static CL5_FACTS: ModelFacts = ModelFacts {
     model: Model::Cl5,
     name: "cl5",
     label: "CL5",
-    brand: "Yamaha",
     inputs: 72,
-    stereo_positions: 16,
-    fx_returns: 0,
-    mono_mixes: 24,
-    stereo_mixes: 0,
-    fx_sends: 0,
-    matrices: 8,
-    mono: 1,
-    main_positions: 2,
-    dcas: 16,
-    mute_groups: 8,
-    colors: &CLQL_COLORS,
-    mix_prefix: "Mix",
-    mono_path: "St",
-    mono_x: 2,
-    mono_positions: 1,
-    mono_label: "Mono",
-    mono_send: false,
-    mute_group_path: "MuteMaster",
-    scene_names: &SINGLE_SCENE,
-    scenes_per_bank: 301,
-    scene_start: 0,
-    scene_text: false,
-    scene_current: "sscurrent_ex",
-    scene_info: "ssinfo_ex",
-    scene_recall: "ssrecall_ex",
-    scene_store: "ssupdate_ex",
-    scene_index_notice: None,
-    scene_store_notice: false,
-    name_chars: 8,
-    gain_whole_db: false,
-    meter_scale: MeterScale::Standard,
-    editor_connection: false,
-    sysex_connection: true,
+    ..CLQL_BASE
 };
 
 static QL1_FACTS: ModelFacts = ModelFacts {
     model: Model::Ql1,
     name: "ql1",
     label: "QL1",
-    brand: "Yamaha",
     inputs: 32,
-    stereo_positions: 16,
-    fx_returns: 0,
     mono_mixes: 16,
-    stereo_mixes: 0,
-    fx_sends: 0,
-    matrices: 8,
-    mono: 1,
-    main_positions: 2,
-    dcas: 16,
-    mute_groups: 8,
-    colors: &CLQL_COLORS,
-    mix_prefix: "Mix",
-    mono_path: "St",
-    mono_x: 2,
-    mono_positions: 1,
-    mono_label: "Mono",
-    mono_send: false,
-    mute_group_path: "MuteMaster",
-    scene_names: &SINGLE_SCENE,
-    scenes_per_bank: 301,
-    scene_start: 0,
-    scene_text: false,
-    scene_current: "sscurrent_ex",
-    scene_info: "ssinfo_ex",
-    scene_recall: "ssrecall_ex",
-    scene_store: "ssupdate_ex",
-    scene_index_notice: None,
-    scene_store_notice: false,
-    name_chars: 8,
-    gain_whole_db: false,
-    meter_scale: MeterScale::Standard,
-    editor_connection: false,
-    sysex_connection: true,
+    ..CLQL_BASE
 };
 
 static QL5_FACTS: ModelFacts = ModelFacts {
     model: Model::Ql5,
     name: "ql5",
     label: "QL5",
-    brand: "Yamaha",
     inputs: 64,
-    stereo_positions: 16,
-    fx_returns: 0,
     mono_mixes: 16,
-    stereo_mixes: 0,
-    fx_sends: 0,
-    matrices: 8,
-    mono: 1,
-    main_positions: 2,
-    dcas: 16,
-    mute_groups: 8,
-    colors: &CLQL_COLORS,
-    mix_prefix: "Mix",
-    mono_path: "St",
-    mono_x: 2,
-    mono_positions: 1,
-    mono_label: "Mono",
-    mono_send: false,
-    mute_group_path: "MuteMaster",
-    scene_names: &SINGLE_SCENE,
-    scenes_per_bank: 301,
-    scene_start: 0,
-    scene_text: false,
-    scene_current: "sscurrent_ex",
-    scene_info: "ssinfo_ex",
-    scene_recall: "ssrecall_ex",
-    scene_store: "ssupdate_ex",
-    scene_index_notice: None,
-    scene_store_notice: false,
-    name_chars: 8,
-    gain_whole_db: false,
-    meter_scale: MeterScale::Standard,
-    editor_connection: false,
-    sysex_connection: true,
+    ..CLQL_BASE
 };
 
-static DM7_FACTS: ModelFacts = ModelFacts {
+const DM7_BASE: ModelFacts = ModelFacts {
     model: Model::Dm7,
     name: "dm7",
     label: "DM7",
@@ -673,45 +442,19 @@ static DM7_FACTS: ModelFacts = ModelFacts {
     sysex_connection: false,
 };
 
+static DM7_FACTS: ModelFacts = ModelFacts {
+    model: Model::Dm7,
+    name: "dm7",
+    label: "DM7",
+    ..DM7_BASE
+};
+
 static DM7COMPACT_FACTS: ModelFacts = ModelFacts {
     model: Model::Dm7Compact,
     name: "dm7compact",
     label: "DM7 Compact",
-    brand: "Yamaha",
     inputs: 72,
-    stereo_positions: 0,
-    fx_returns: 0,
-    mono_mixes: 48,
-    stereo_mixes: 0,
-    fx_sends: 0,
-    matrices: 12,
-    mono: 1,
-    main_positions: 2,
-    dcas: 24,
-    mute_groups: 12,
-    colors: &DM7_COLORS,
-    mix_prefix: "Mix",
-    mono_path: "St",
-    mono_x: 2,
-    mono_positions: 2,
-    mono_label: "Stereo B",
-    mono_send: false,
-    mute_group_path: "MuteGrpCtrl",
-    scene_names: &BANKED_SCENES,
-    scenes_per_bank: 499,
-    scene_start: 1,
-    scene_text: true,
-    scene_current: "sscurrentt_ex",
-    scene_info: "ssinfot_ex",
-    scene_recall: "ssrecallt_ex",
-    scene_store: "ssupdatet_ex",
-    scene_index_notice: Some("sscurrent_ex"),
-    scene_store_notice: false,
-    name_chars: 8,
-    gain_whole_db: true,
-    meter_scale: MeterScale::Wide,
-    editor_connection: true,
-    sysex_connection: false,
+    ..DM7_BASE
 };
 
 /// Every model, in the order people choose from.

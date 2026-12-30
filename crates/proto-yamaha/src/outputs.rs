@@ -16,253 +16,53 @@ const BANDS: YPositions = YPositions::Range(0, 3);
 const DM7_BANDS: YPositions = YPositions::Range(0, 7);
 const PEQ_SURFACE: &str = "output_peq";
 
-pub static ROWS: &[Row] = &[
-    row(
-        "_mix_eq_on",
-        Address::Fixed("MIXER:Current/Mix/PEQ/On"),
-        Codec::Switch,
-        &[],
-    )
-    .models(models::DM3)
-    .internal()
-    .later(),
-    row(
-        "_mix_hpf_on",
-        Address::Fixed("MIXER:Current/Mix/HPF/On"),
-        Codec::Switch,
-        &[],
-    )
-    .models(models::DM3)
-    .internal()
-    .later(),
-    row(
-        "_mix_lpf_on",
-        Address::Fixed("MIXER:Current/Mix/LPF/On"),
-        Codec::Switch,
-        &[],
-    )
-    .models(models::DM3)
-    .internal()
-    .later(),
-    row(
-        "_mix_eq_freq",
-        Address::Fixed("MIXER:Current/Mix/PEQ/Band/Freq"),
-        Codec::Freq,
-        &[],
-    )
-    .models(models::DM3)
-    .internal()
-    .y(BANDS)
-    .later(),
-    row(
-        "_mix_eq_gain",
-        Address::Fixed("MIXER:Current/Mix/PEQ/Band/Gain"),
-        Codec::EqGain,
-        &[],
-    )
-    .models(models::DM3)
-    .internal()
-    .y(BANDS)
-    .later(),
-    row(
-        "_mix_eq_q",
-        Address::Fixed("MIXER:Current/Mix/PEQ/Band/Q"),
-        Codec::EqQ,
-        &[],
-    )
-    .models(models::DM3)
-    .internal()
-    .y(BANDS)
-    .later(),
-    row(
-        "_mix_eq_type",
-        Address::Fixed("MIXER:Current/Mix/PEQ/Band/Type"),
-        Codec::EqType,
-        &[],
-    )
-    .models(models::DM3)
-    .internal()
-    .y(BANDS)
-    .later(),
-    row(
-        "_mtx_eq_on",
-        Address::Fixed("MIXER:Current/Mtrx/PEQ/On"),
-        Codec::Switch,
-        &[],
-    )
-    .models(models::DM3)
-    .internal()
-    .later(),
-    row(
-        "_mtx_hpf_on",
-        Address::Fixed("MIXER:Current/Mtrx/HPF/On"),
-        Codec::Switch,
-        &[],
-    )
-    .models(models::DM3)
-    .internal()
-    .later(),
-    row(
-        "_mtx_lpf_on",
-        Address::Fixed("MIXER:Current/Mtrx/LPF/On"),
-        Codec::Switch,
-        &[],
-    )
-    .models(models::DM3)
-    .internal()
-    .later(),
-    row(
-        "_mtx_eq_freq",
-        Address::Fixed("MIXER:Current/Mtrx/PEQ/Band/Freq"),
-        Codec::Freq,
-        &[],
-    )
-    .models(models::DM3)
-    .internal()
-    .y(BANDS)
-    .later(),
-    row(
-        "_mtx_eq_gain",
-        Address::Fixed("MIXER:Current/Mtrx/PEQ/Band/Gain"),
-        Codec::EqGain,
-        &[],
-    )
-    .models(models::DM3)
-    .internal()
-    .y(BANDS)
-    .later(),
-    row(
-        "_mtx_eq_q",
-        Address::Fixed("MIXER:Current/Mtrx/PEQ/Band/Q"),
-        Codec::EqQ,
-        &[],
-    )
-    .models(models::DM3)
-    .internal()
-    .y(BANDS)
-    .later(),
-    row(
-        "_mtx_eq_type",
-        Address::Fixed("MIXER:Current/Mtrx/PEQ/Band/Type"),
-        Codec::EqType,
-        &[],
-    )
-    .models(models::DM3)
-    .internal()
-    .y(BANDS)
-    .later(),
-    row(
-        "_mix_eq_on",
-        Address::Fixed("MIXER:Current/Mix/PEQ/On"),
-        Codec::Switch,
-        &[],
-    )
-    .models(models::DM7_MODELS)
-    .internal()
-    .later(),
-    row(
-        "_mix_hpf_on",
-        Address::Fixed("MIXER:Current/Mix/HPF/On"),
-        Codec::Switch,
-        &[],
-    )
-    .models(models::DM7_MODELS)
-    .internal()
-    .later(),
-    row(
-        "_mix_lpf_on",
-        Address::Fixed("MIXER:Current/Mix/LPF/On"),
-        Codec::Switch,
-        &[],
-    )
-    .models(models::DM7_MODELS)
-    .internal()
-    .later(),
-    row(
-        "_mix_hpf_freq",
-        Address::Fixed("MIXER:Current/Mix/HPF/Freq"),
-        Codec::HpfFreq,
-        &[],
-    )
-    .models(models::DM7_MODELS)
-    .internal()
-    .later(),
-    row(
-        "_mix_lpf_freq",
-        Address::Fixed("MIXER:Current/Mix/LPF/Freq"),
-        Codec::Freq,
-        &[],
-    )
-    .models(models::DM7_MODELS)
-    .internal()
-    .later(),
-    row(
-        "_mix_eq_freq",
-        Address::Fixed("MIXER:Current/Mix/PEQ/Band/Freq"),
-        Codec::Freq,
-        &[],
-    )
-    .models(models::DM7_MODELS)
-    .internal()
-    .y(DM7_BANDS)
-    .later(),
-    row(
-        "_mix_eq_gain",
-        Address::Fixed("MIXER:Current/Mix/PEQ/Band/Gain"),
-        Codec::EqGain,
-        &[],
-    )
-    .models(models::DM7_MODELS)
-    .internal()
-    .y(DM7_BANDS)
-    .later(),
-    row(
-        "_mix_eq_q",
-        Address::Fixed("MIXER:Current/Mix/PEQ/Band/Q"),
-        Codec::EqQ,
-        &[],
-    )
-    .models(models::DM7_MODELS)
-    .internal()
-    .y(DM7_BANDS)
-    .later(),
-    row(
-        "_mtx_hpf_on",
-        Address::Fixed("MIXER:Current/Mtrx/HPF/On"),
-        Codec::Switch,
-        &[],
-    )
-    .models(models::DM7_MODELS)
-    .internal()
-    .later(),
-    row(
-        "_mtx_lpf_on",
-        Address::Fixed("MIXER:Current/Mtrx/LPF/On"),
-        Codec::Switch,
-        &[],
-    )
-    .models(models::DM7_MODELS)
-    .internal()
-    .later(),
-    row(
-        "_mtx_hpf_freq",
-        Address::Fixed("MIXER:Current/Mtrx/HPF/Freq"),
-        Codec::HpfFreq,
-        &[],
-    )
-    .models(models::DM7_MODELS)
-    .internal()
-    .later(),
-    row(
-        "_mtx_lpf_freq",
-        Address::Fixed("MIXER:Current/Mtrx/LPF/Freq"),
-        Codec::Freq,
-        &[],
-    )
-    .models(models::DM7_MODELS)
-    .internal()
-    .later(),
-];
+const NO_BAND: YPositions = YPositions::One(0);
+
+macro_rules! proc_rows {
+    ($($models:expr, $kind:literal, $family:literal, $y:expr, $name:literal, $path:literal, $codec:ident);* $(;)?) => {
+        &[$(
+            row(
+                concat!("_", $kind, "_", $name),
+                Address::Fixed(concat!("MIXER:Current/", $family, "/", $path)),
+                Codec::$codec,
+                &[],
+            )
+            .models($models)
+            .internal()
+            .y($y)
+            .later(),
+        )*]
+    };
+}
+
+pub static ROWS: &[Row] = proc_rows!(
+    models::DM3, "mix", "Mix", NO_BAND, "eq_on", "PEQ/On", Switch;
+    models::DM3, "mix", "Mix", NO_BAND, "hpf_on", "HPF/On", Switch;
+    models::DM3, "mix", "Mix", NO_BAND, "lpf_on", "LPF/On", Switch;
+    models::DM3, "mix", "Mix", BANDS, "eq_freq", "PEQ/Band/Freq", Freq;
+    models::DM3, "mix", "Mix", BANDS, "eq_gain", "PEQ/Band/Gain", EqGain;
+    models::DM3, "mix", "Mix", BANDS, "eq_q", "PEQ/Band/Q", EqQ;
+    models::DM3, "mix", "Mix", BANDS, "eq_type", "PEQ/Band/Type", EqType;
+    models::DM3, "mtx", "Mtrx", NO_BAND, "eq_on", "PEQ/On", Switch;
+    models::DM3, "mtx", "Mtrx", NO_BAND, "hpf_on", "HPF/On", Switch;
+    models::DM3, "mtx", "Mtrx", NO_BAND, "lpf_on", "LPF/On", Switch;
+    models::DM3, "mtx", "Mtrx", BANDS, "eq_freq", "PEQ/Band/Freq", Freq;
+    models::DM3, "mtx", "Mtrx", BANDS, "eq_gain", "PEQ/Band/Gain", EqGain;
+    models::DM3, "mtx", "Mtrx", BANDS, "eq_q", "PEQ/Band/Q", EqQ;
+    models::DM3, "mtx", "Mtrx", BANDS, "eq_type", "PEQ/Band/Type", EqType;
+    models::DM7_MODELS, "mix", "Mix", NO_BAND, "eq_on", "PEQ/On", Switch;
+    models::DM7_MODELS, "mix", "Mix", NO_BAND, "hpf_on", "HPF/On", Switch;
+    models::DM7_MODELS, "mix", "Mix", NO_BAND, "lpf_on", "LPF/On", Switch;
+    models::DM7_MODELS, "mix", "Mix", NO_BAND, "hpf_freq", "HPF/Freq", HpfFreq;
+    models::DM7_MODELS, "mix", "Mix", NO_BAND, "lpf_freq", "LPF/Freq", Freq;
+    models::DM7_MODELS, "mix", "Mix", DM7_BANDS, "eq_freq", "PEQ/Band/Freq", Freq;
+    models::DM7_MODELS, "mix", "Mix", DM7_BANDS, "eq_gain", "PEQ/Band/Gain", EqGain;
+    models::DM7_MODELS, "mix", "Mix", DM7_BANDS, "eq_q", "PEQ/Band/Q", EqQ;
+    models::DM7_MODELS, "mtx", "Mtrx", NO_BAND, "hpf_on", "HPF/On", Switch;
+    models::DM7_MODELS, "mtx", "Mtrx", NO_BAND, "lpf_on", "LPF/On", Switch;
+    models::DM7_MODELS, "mtx", "Mtrx", NO_BAND, "hpf_freq", "HPF/Freq", HpfFreq;
+    models::DM7_MODELS, "mtx", "Mtrx", NO_BAND, "lpf_freq", "LPF/Freq", Freq;
+);
 
 fn x_count(facts: &ModelFacts, row: &Row) -> Option<u16> {
     let Address::Fixed(address) = row.address else {
