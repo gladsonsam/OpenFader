@@ -861,3 +861,47 @@ pub(super) fn lean(tracks: &[TrackMix], parts: &[Vec<Part>], tone: &Bands, bias:
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const RATE: u32 = 48_000;
+
+    fn left(wish: &Wish, filters: &[Filter]) -> f64 {
+        let done = change(filters, RATE);
+        let left = wish.centred(&std::array::from_fn(|n| wish.error[n] - done[n]));
+        let sum: f64 = left.iter().zip(&wish.weight).map(|(e, w)| e * e * w).sum();
+        (sum / wish.total()).sqrt()
+    }
+
+    #[test]
+    fn a_few_filters_undo_a_known_fault_within_their_limits() {
+        // Boomy, honky and dull, as a close microphone in a bad room.
+        let bell = |hz, db, q| Filter::Bell { hz, db, q };
+        let fault = [bell(250.0, 6.0, 1.0), bell(1_600.0, 5.0, 1.4)];
+        let dull = Filter::HighShelf { hz: 5_000.0, db: -4.0 };
+        let done = change(&[&fault[..], &[dull]].concat(), RATE);
+        let limits = Limits { cut: 8.0, boost: 4.0, shelf: 6.0, low: 0.0 };
+        let mut wish = Wish {
+            error: done.map(|v| -v),
+            weight: [1.0; BANDS],
+            limits: &limits,
+            highs: f64::INFINITY,
+            rate: RATE,
+        };
+        let filters = fit(&wish, 4);
+        assert!(filters.len() <= 4);
+        assert!(left(&wish, &filters) < 0.45 * left(&wish, &[]), "{filters:?}");
+        // A mic whose highs must stay down gets them by no other way either.
+        wish.highs = 1.0;
+        let done = change(&fit(&wish, 4), RATE);
+        let mean = |b: std::ops::Range<usize>| {
+            let count = b.len() as f64;
+            done[b].iter().sum::<f64>() / count
+        };
+        assert!(mean(HIGHS) - mean(MIDDLE) < 1.6);
+        // Nobody touches a sound that is right.
+        wish.error = [0.8; BANDS];
+        assert!(fit(&wish, 4).is_empty());
+    }
+}
