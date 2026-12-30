@@ -6,6 +6,7 @@ import 'dart:io';
 import '../core/plain_error.dart';
 import '../core/recorder_error.dart';
 import '../core/steady_clock.dart';
+import '../core/take_check.dart';
 import '../boot/desktop_host.dart';
 import 'dart:math';
 import 'dart:typed_data';
@@ -971,6 +972,14 @@ class ShellRecorderStore extends RecorderStore {
         args: {'take_id': takeId, 'id': id, ...args},
         name: done['label'] is String ? '${done['label']}'.trim() : null,
         frame: done['frame'] is int ? done['frame'] as int : null));
+  }
+
+  @override
+  Future<TakeCheck> checkTake(String takeId) async {
+    final result = await _request('check',
+        body: {'take_id': takeId}, timeout: const Duration(minutes: 3));
+    if (result['error'] != null) throw StateError('${result['error']}');
+    return TakeCheck.read(result);
   }
 
   /// Enough for two views of the widest window.

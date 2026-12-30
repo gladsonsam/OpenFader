@@ -4093,6 +4093,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         nativeStore: _scenes,
         plugins: _plugins,
         insertStop: _insertStop,
+        fixes: store,
         onMixer: () => _go(AppTab.mixer),
         mixerName: _mixer.noMixer ? '' : _mixer.connectionDisplayName,
         mixerTrouble: _linkTrouble,

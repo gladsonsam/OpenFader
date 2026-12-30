@@ -1072,4 +1072,6 @@ mod waveform_tests {
     }
 }
 
+pub mod take_check;
+pub mod take_eq;
 pub mod take_gain;

@@ -14,6 +14,7 @@ enum RecorderTakeAction {
   linkSnapshot,
   recover,
   rename,
+  check,
 }
 
 typedef RecorderTakeChoice = ({RecorderTakeAction action, String? id});
@@ -27,8 +28,9 @@ class RecorderTakeReasons {
     this.linkSnapshot,
     this.recover,
     this.rename,
+    this.check,
   });
-  final String? open, importTake, export, linkSnapshot, recover, rename;
+  final String? open, importTake, export, linkSnapshot, recover, rename, check;
 }
 
 /// Saved takes in a modal. Rows come from the host, so the list reflects what
@@ -44,6 +46,7 @@ Future<RecorderTakeChoice?> showRecorderTakes(
   required bool transfers,
   required bool snapshots,
   required bool recovers,
+  required bool checks,
 }) => showConsoleDialog<RecorderTakeChoice>(
   context,
   builder: (_) => _RecorderTakes(
@@ -56,6 +59,7 @@ Future<RecorderTakeChoice?> showRecorderTakes(
     transfers: transfers,
     snapshots: snapshots,
     recovers: recovers,
+    checks: checks,
   ),
 );
 
@@ -70,6 +74,7 @@ class _RecorderTakes extends StatefulWidget {
     required this.transfers,
     required this.snapshots,
     required this.recovers,
+    required this.checks,
   });
   final RecorderStore store;
   final String? currentId;
@@ -78,6 +83,9 @@ class _RecorderTakes extends StatefulWidget {
 
   /// Whether audio files, mixer snapshots and recovery exist on this device.
   final bool transfers, snapshots, recovers;
+
+  /// Whether the recorder can listen for problems.
+  final bool checks;
 
   @override
   State<_RecorderTakes> createState() => _RecorderTakesState();
@@ -127,6 +135,13 @@ class _RecorderTakesState extends State<_RecorderTakes> {
     );
     showConsoleMore(row, [
       action('Open', Icons.folder_open, RecorderTakeAction.open, reasons.open),
+      if (widget.checks)
+        action(
+          'Check channels',
+          Icons.troubleshoot,
+          RecorderTakeAction.check,
+          reasons.check,
+        ),
       if (widget.store.canOperate)
         action(
           'Rename',
@@ -274,9 +289,27 @@ class _RecorderTakesState extends State<_RecorderTakes> {
                   ),
           ),
           if (selected != null &&
-              (widget.store.canOperate || widget.snapshots || widget.transfers))
+              (widget.store.canOperate ||
+                  widget.checks ||
+                  widget.snapshots ||
+                  widget.transfers))
             ConsoleSectionRow(
               children: [
+                if (widget.checks)
+                  Expanded(
+                    child: ConsoleKey(
+                      label: 'Check',
+                      semanticLabel: 'Check channels',
+                      section: true,
+                      onPressed: reasons.check == null
+                          ? () => _pop(
+                              RecorderTakeAction.check,
+                              selected['id'] as String,
+                            )
+                          : null,
+                      unavailableReason: reasons.check,
+                    ),
+                  ),
                 if (widget.store.canOperate)
                   Expanded(
                     child: ConsoleKey(

@@ -1326,6 +1326,56 @@ async fn recorder_inspect(
         Err(reply) => reply,
     }
 }
+/// Listens to a take and says what is wrong with its channels.
+async fn recorder_check(
+    AxumState(app): AxumState<AppState>,
+    headers: axum::http::HeaderMap,
+    Json(request): Json<serde_json::Value>,
+) -> (StatusCode, Json<serde_json::Value>) {
+    if !recorder_authorized(&app, &headers) {
+        return error_reply(StatusCode::UNAUTHORIZED, "unauthorized");
+    }
+    if sees_part(&app, &headers) {
+        return part_reply();
+    }
+    let (Some(root), Some(id), Some(recorder)) = (
+        recorder::data_dir(),
+        request["take_id"].as_str(),
+        app.recorder.clone(),
+    ) else {
+        return error_reply(StatusCode::BAD_REQUEST, "invalid check request");
+    };
+    static LIMIT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    let id = id.to_owned();
+    let disk_free = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    // A recording has the disk for itself, also one that begins meanwhile.
+    let watch = {
+        let disk_free = disk_free.clone();
+        async move {
+            loop {
+                let state = recorder.request(serde_json::json!({"op":"state"})).await;
+                if state["transport"] == "recording" {
+                    disk_free.store(false, std::sync::atomic::Ordering::Release);
+                }
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+        }
+    };
+    let work = take_worker(&LIMIT, "check", move || {
+        let folders = take_folders::TakeFolders::read(&root);
+        openfader_audio::take_check::check_take(folders.of(&id), &id, || {
+            disk_free.load(std::sync::atomic::Ordering::Acquire)
+        })
+    });
+    let result = tokio::select! {
+        result = work => result,
+        () = watch => unreachable!("the watch never ends"),
+    };
+    match result {
+        Ok(check) => (StatusCode::OK, Json(serde_json::json!(check))),
+        Err(reply) => reply,
+    }
+}
 async fn recorder_takes(
     AxumState(app): AxumState<AppState>,
     headers: axum::http::HeaderMap,
@@ -1876,6 +1926,10 @@ fn client_routes() -> Router<AppState> {
         .route(
             "/api/recorder/v1/inspect",
             axum::routing::post(recorder_inspect),
+        )
+        .route(
+            "/api/recorder/v1/check",
+            axum::routing::post(recorder_check),
         )
         .route(
             "/api/recorder/v1/waveform",

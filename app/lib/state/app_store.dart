@@ -65,6 +65,7 @@ import '../core/coalescer.dart';
 import '../core/processor_presets.dart';
 import '../settings/processor_presets.dart';
 import '../core/fader_law.dart' show lawForDriver;
+import '../core/take_check.dart';
 import '../core/store.dart' as ps;
 import '../engine.dart';
 import '../palette.dart';
@@ -131,6 +132,7 @@ part 'app_store_channel.dart';
 part 'app_store_input.dart';
 part 'app_store_linked_edits.dart';
 part 'app_store_eq_motion.dart';
+part 'app_store_channel_fix.dart';
 part 'app_store_destinations.dart';
 part 'app_store_outputs.dart';
 part 'app_store_output_relationships.dart';
@@ -252,6 +254,7 @@ class AppStore extends _AppStoreContext
         _AppStoreAppearance,
         _AppStoreAssignments,
         _AppStoreSharedSettings,
+        _AppStoreChannelFix,
         _AppStoreUndo,
         _AppStorePresets,
         _AppStoreChannelPresets,

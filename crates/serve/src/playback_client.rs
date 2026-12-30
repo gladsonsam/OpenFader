@@ -99,7 +99,9 @@ impl PlaybackClient {
         Self::spawn(helper, prepare, generation, deadline, cancellation)
     }
     /// All tracks as one sound on the first two outputs. The mixer has no part
-    /// in this, so there is no mapping and nothing to restore.
+    /// in this, so there is no mapping and nothing to restore. `track_eq` is a
+    /// suggestion to try on one track, or null.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn prepare_listen(
         helper: PathBuf,
         device: DeviceInfo,
@@ -108,9 +110,10 @@ impl PlaybackClient {
         generation: u64,
         deadline: Instant,
         cancellation: CancellationHandle,
+        track_eq: Value,
     ) -> PlaybackPreparation {
         let folder = TakeFolders::read(&root).of(&take_id).to_owned();
-        let prepare = json!({"op":"prepare_playback", "device":device, "root":root, "take_folder":folder, "take_id":take_id, "generation":generation, "listen":true});
+        let prepare = json!({"op":"prepare_playback", "device":device, "root":root, "take_folder":folder, "take_id":take_id, "generation":generation, "listen":true, "track_eq":track_eq});
         Self::spawn(helper, prepare, generation, deadline, cancellation)
     }
     fn spawn(
@@ -237,6 +240,15 @@ impl PlaybackClient {
         }
         self.request(value, state, Instant::now() + OP_TIMEOUT)
             .await
+    }
+    /// Whether the filters that were given to `prepare_listen` are heard.
+    pub(crate) async fn set_track_eq_on(&self, generation: u64, on: bool) -> Result<Value, String> {
+        self.command(
+            generation,
+            json!({"op":"set_track_eq_on", "generation":generation, "on":on}),
+            "TRACK_EQ_SET",
+        )
+        .await
     }
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::Release);

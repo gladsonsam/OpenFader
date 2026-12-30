@@ -21,10 +21,12 @@ import '../core/native_library_policy.dart';
 import '../core/native_library_store.dart';
 import '../core/plugin_access.dart';
 import '../core/plugin_rack.dart';
+import '../core/take_check.dart';
 
 import '../ui/console.dart';
 import '../mixer/components/stop_inserts.dart' show insertsStopped;
 import 'recorder_arrangement.dart';
+import 'recorder_check.dart';
 import 'recorder_header.dart';
 import 'recorder_keys.dart';
 import 'recorder_monitor.dart';
@@ -223,6 +225,15 @@ abstract class RecorderStore extends ChangeNotifier {
   void setInputMeter(bool wanted);
   Future<bool> quitHost();
   Future<bool> refreshDevices();
+
+  /// Whether the recorder can listen for problems in a take.
+  bool get checksTakes {
+    final caps = state['capabilities'];
+    return caps is Map && caps['check_take'] == true;
+  }
+
+  /// Listens to each channel of a take, which takes some seconds.
+  Future<TakeCheck> checkTake(String takeId);
 
   /// Reads how the recorder is now.
   Future<bool> refresh();
@@ -913,6 +924,9 @@ class RecorderPlace extends ChangeNotifier {
   bool pluginsShown = false;
   final pluginPlace = PluginPlace();
 
+  /// What was found in the takes and set on the mixer since.
+  final checks = RecorderChecks();
+
   /// One step back inside the recorder. False where only leaving it is left.
   bool back() {
     if (!pluginsShown) return false;
@@ -938,6 +952,7 @@ class RecorderPage extends StatefulWidget {
     this.mixerTrouble,
     this.plugins,
     this.insertStop,
+    this.fixes,
   });
   final RecorderPlace place;
   /// Whether the way to stop live inserts has a place beside the other keys.
@@ -952,6 +967,9 @@ class RecorderPage extends StatefulWidget {
   /// Null where this device has no plugin screens.
   final PluginAccess? plugins;
   final InsertStop? insertStop;
+
+  /// Sets suggestions on the mixer.
+  final ChannelFixStore? fixes;
   final VoidCallback onMixer;
   final String mixerName;
 
@@ -2035,6 +2053,90 @@ class _RecorderPageState extends State<RecorderPage> {
     }
   }
 
+  /// Says what is wrong with the channels of a take, and helps.
+  Future<void> _checkTake(String id) async {
+    final take = store.takes.where((take) => take['id'] == id).firstOrNull;
+    if (take == null) return;
+    final played = await showRecorderCheck(
+      context,
+      store: store,
+      fixes: widget.fixes,
+      checks: widget.place.checks,
+      take: take,
+      name: _takeName(take),
+      hear: (track, finding) => _hearFinding(take, track, finding),
+    );
+    if (played && mounted && _listening && await _whenFree()) {
+      await _returnLive();
+    }
+  }
+
+  /// Plays one track where [finding] is heard, over and over, with the
+  /// suggested filters. Null when it plays, and why not otherwise.
+  Future<String?> _hearFinding(
+    Map<String, dynamic> take,
+    int track,
+    CheckFinding finding,
+  ) async {
+    if (!await insertsStopped(context, widget.insertStop) || !mounted) {
+      return '';
+    }
+    if (_listening) await store.command('return_live');
+    if (!mounted) return '';
+    if (!_canPrepare) return _liveFirst;
+    if (_playbackUnavailableReason case final reason?) return reason;
+    final monitor = store.state['monitor'];
+    if (monitor is! Map || monitor['active'] != true) {
+      await store.refreshDevices();
+    }
+    if (!mounted) return '';
+    final devices = store.devices.where((d) {
+      final outputs = d['output_channels'] as num? ?? 0;
+      return outputs > 0 && outputs <= 64;
+    }).toList();
+    if (devices.isEmpty) return 'No outputs found. Connect an interface.';
+    var device = store.state['selected_device_id'] as String?;
+    if (!devices.any((d) => d['id'] == device)) {
+      device = devices.length == 1
+          ? '${devices.single['id']}'
+          : await showConsoleSelection<String>(
+              context,
+              title: 'Choose an audio interface',
+              options: [
+                for (final d in devices)
+                  ConsoleSelectionOption(
+                    label: '${d['name']}',
+                    value: '${d['id']}',
+                  ),
+              ],
+            );
+      if (device == null || !mounted) return '';
+      if (!_canPrepare) return _liveFirst;
+      await store.command('select_device', {'device_id': device});
+      if (store.error case final error?) return error;
+    }
+    final id = take['id'] as String;
+    final frames = (take['duration_frames'] as num? ?? 0).toInt();
+    final rate = (take['sample_rate'] as num? ?? 0).toInt();
+    await store.command('listen_take', {
+      'take_id': id,
+      'expected_device_id': device,
+      'start_frame': finding.frame,
+      'track_eq': {
+        'track': track,
+        'filters': [for (final filter in finding.filters) filter.toJson()],
+        'gain_db': finding.gainDb,
+      },
+    });
+    if (store.error case final error?) return error;
+    if (!mounted || !_loaded(id)) return '';
+    final end = min(frames, finding.frame + rate * _hearSeconds);
+    if (end > finding.frame) await _repeat((finding.frame, end), end);
+    return store.error;
+  }
+
+  static const _hearSeconds = 8;
+
   /// False once the recorder computer says that it cannot play takes.
   bool get _playbackOffered {
     final caps = store.state['capabilities'];
@@ -2866,6 +2968,13 @@ class _RecorderPageState extends State<RecorderPage> {
     );
   }
 
+  /// Why no take can be checked now, or null.
+  String? get _checkWaits => store.state['transport'] == 'recording'
+      ? 'Stop recording first.'
+      : _transferBusy
+      ? _transferRuns
+      : null;
+
   Future<void> _openTakes(String? currentId) async {
     final s = store.state;
     final live = s['input_mode'] == 'live' && s['transport'] == 'stopped';
@@ -2879,7 +2988,9 @@ class _RecorderPageState extends State<RecorderPage> {
       transfers: _localTransferAvailable,
       snapshots: _linksSnapshots,
       recovers: store.canAdminRemote,
+      checks: store.checksTakes,
       reasons: RecorderTakeReasons(
+        check: _checkWaits,
         open: store.pending
             ? recorderWaits
             : s['transport'] == 'recording'
@@ -2933,6 +3044,8 @@ class _RecorderPageState extends State<RecorderPage> {
         if (id != null) await _editSnapshot(id);
       case RecorderTakeAction.recover:
         if (id != null) await _recoverTake(id);
+      case RecorderTakeAction.check:
+        if (id != null) await _checkTake(id);
       case RecorderTakeAction.rename:
         if (id != null) await _renameTake(id);
     }
@@ -3006,6 +3119,14 @@ class _RecorderPageState extends State<RecorderPage> {
             enabled: enabled,
           ),
         if (complete) ...[
+          if (store.checksTakes)
+            _menuItem(
+              'check',
+              'Check channels',
+              icon: Icons.troubleshoot,
+              enabled: _checkWaits == null,
+              reason: _checkWaits,
+            ),
           if (_localTransferAvailable)
             _menuItem(
               'export',
@@ -3157,6 +3278,8 @@ class _RecorderPageState extends State<RecorderPage> {
         _switchWaveforms();
       case 'follow':
         setState(() => _followTimelineRequest++);
+      case 'check':
+        if (take != null) await _checkTake(take['id'] as String);
       case 'rename':
         if (take != null) await _renameTake(take['id'] as String);
       case 'goto':

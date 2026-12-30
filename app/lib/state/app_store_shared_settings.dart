@@ -197,8 +197,15 @@ mixin _AppStoreSharedSettings on _AppStoreContext {
         _presetEditingBlocked(ch, field) ||
         _settingPresentation(ch, field)?['available'] == false ||
         linked != null && _linkedEdit(ch, field, linked) == null ||
+        _stageMissing(ch, field) ||
         field.startsWith('send') && _inputScope(ch, field) == null ||
         _ownWay(ch, field) && _nativeInputReady(ch, field) == false;
+  }
+
+  /// Some mixers want to know what a preamp or low cut was for this write.
+  bool _stageMissing(int ch, String field) {
+    final stage = _inputStageLeaf(field);
+    return stage != null && _inputStage(ch, field, stage) == null;
   }
 
   void _advanceSetting(double now) {
@@ -238,8 +245,13 @@ mixin _AppStoreSharedSettings on _AppStoreContext {
       return;
     }
     final linked = _linkedEditFields(field);
+    final stage = _inputStageLeaf(field);
     final Map<String, Object> expected;
-    if (linked != null) {
+    if (stage != null) {
+      final scope = _inputStage(ch, field, stage);
+      if (scope == null) return _finishSetting('Changed since');
+      expected = {stage: scope.guard, field: scope.observed};
+    } else if (linked != null) {
       final guard = _linkedEdit(ch, field, linked);
       if (guard == null) return _finishSetting('Changed since');
       expected = guard.expected;

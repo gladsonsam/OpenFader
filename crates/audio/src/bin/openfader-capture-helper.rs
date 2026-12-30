@@ -146,6 +146,8 @@ fn main() {
             let listening = request["listen"] == true;
             if listening {
                 service.listen()?;
+                service.set_track_eq(serde_json::from_value(request["track_eq"].clone())?)?;
+                service.set_track_eq_on(true);
             }
             if let Some(mapping) = request
                 .get("output_mapping")
@@ -308,6 +310,13 @@ fn main() {
                     service.set_audible_tracks(&tracks)?;
                     send(with_seq(
                         json!({"state":"AUDIBLE_SET","generation":generation,"status":service.status()}),
+                        seq,
+                    ))?;
+                }
+                Some("set_track_eq_on") if playback => {
+                    service.set_track_eq_on(request["on"] == true);
+                    send(with_seq(
+                        json!({"state":"TRACK_EQ_SET","generation":generation,"status":service.status()}),
                         seq,
                     ))?;
                 }

@@ -9,7 +9,9 @@ use crate::{
     monitor::{MonitorConfig, MonitorRuntime, MonitorStatus},
     plugin_links::PLUGIN_LINKS,
     plugin_playback::PluginPlayback,
-    read_manifest, recover, ChannelLayout, DeviceInfo, TakeManifest, TakeWriter, MAX_CHANNELS,
+    read_manifest, recover,
+    take_eq::TrackEq,
+    ChannelLayout, DeviceInfo, TakeManifest, TakeWriter, MAX_CHANNELS,
 };
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use serde::{Deserialize, Serialize};
@@ -505,6 +507,9 @@ struct PlaybackOutput {
     audible: Arc<AtomicU64>,
     /// Follows `audible` over a few milliseconds, so that nothing clicks.
     levels: [f32; MAX_CHANNELS],
+    /// A suggestion that is tried on one track, and whether it is heard.
+    eq: Option<crate::take_eq::Player>,
+    eq_on: Arc<AtomicBool>,
     underrun: bool,
 }
 /// Fills an output stream.
@@ -572,8 +577,14 @@ impl PlaybackOutput {
         match self.pending.take().map(|(_, frame)| frame) {
             None => Mixed::Empty,
             Some(None) => Mixed::End,
-            Some(Some((frame, samples))) => {
+            Some(Some((frame, mut samples))) => {
                 self.position.store(frame + 1, Ordering::Release);
+                if let Some(eq) = &mut self.eq {
+                    let on = self.eq_on.load(Ordering::Acquire);
+                    if let Some(sample) = samples.get_mut(eq.track) {
+                        *sample = eq.next(*sample, on);
+                    }
+                }
                 let tracks = self.levels.iter_mut().zip(samples).take(self.take_channels);
                 Mixed::Frame(
                     tracks
@@ -600,6 +611,9 @@ impl PlaybackOutput {
             self.ramp = 0.0;
             self.underrun = false;
             mix.reset();
+            if let Some(eq) = &mut self.eq {
+                eq.reset();
+            }
         }
         let audible = self.audible.load(Ordering::Acquire);
         let mut budget = 2048;
@@ -919,6 +933,8 @@ pub struct RecorderService {
     playback_mapping: Option<Vec<Option<usize>>>,
     /// All tracks are heard as one sound, at the rate of the interface.
     listening: bool,
+    track_eq: Option<TrackEq>,
+    track_eq_on: Arc<AtomicBool>,
     take_rate: Option<u32>,
     audible: Arc<AtomicU64>,
     selected_info: Option<DeviceInfo>,
@@ -955,6 +971,8 @@ impl RecorderService {
             playback_mask: None,
             playback_mapping: None,
             listening: false,
+            track_eq: None,
+            track_eq_on: Arc::default(),
             take_rate: None,
             audible: Arc::new(AtomicU64::new(u64::MAX)),
             selected_info: None,
@@ -2101,6 +2119,18 @@ impl RecorderService {
         self.playback_mapping = Some(mapping);
         Ok(())
     }
+    /// Filters to try on one track while a take is listened to.
+    pub fn set_track_eq(&mut self, eq: Option<TrackEq>) -> io::Result<()> {
+        if self.playback.is_some() {
+            return Err(error("transport active"));
+        }
+        self.track_eq = eq;
+        Ok(())
+    }
+    /// Whether these filters are heard, also while playing.
+    pub fn set_track_eq_on(&self, on: bool) {
+        self.track_eq_on.store(on, Ordering::Release);
+    }
     /// Play all tracks as one sound on the first two outputs, whatever the rate
     /// of the interface, instead of each track on an output of its own.
     pub fn listen(&mut self) -> io::Result<()> {
@@ -2326,6 +2356,8 @@ impl RecorderService {
             ramp: 0.0,
             audible: Arc::new(AtomicU64::new(0)),
             levels: [0.0; MAX_CHANNELS],
+            eq: None,
+            eq_on: Arc::default(),
             underrun: false,
         };
         let channels = info.output_channels;
@@ -2395,6 +2427,10 @@ impl RecorderService {
         } else {
             (manifest.sample_rate, None)
         };
+        let eq = match self.track_eq.as_ref().filter(|_| self.listening) {
+            Some(eq) => Some(crate::take_eq::Player::new(eq, manifest.sample_rate)?),
+            None => None,
+        };
         let (producer, consumer) =
             rtrb::RingBuffer::<PlaybackPacket>::new((manifest.sample_rate as usize / 4).max(2048));
         let done = Arc::new(AtomicBool::new(false));
@@ -2432,6 +2468,8 @@ impl RecorderService {
             ramp: 0.0,
             audible: self.audible.clone(),
             levels: [0.0; MAX_CHANNELS],
+            eq,
+            eq_on: self.track_eq_on.clone(),
             underrun: false,
         };
         let output = (output, mix);
@@ -2696,6 +2734,8 @@ mod tests {
             ramp: 1.0,
             audible: Arc::new(AtomicU64::new(u64::MAX)),
             levels: [1.0; MAX_CHANNELS],
+            eq: None,
+            eq_on: Arc::default(),
             underrun: false,
         }
     }

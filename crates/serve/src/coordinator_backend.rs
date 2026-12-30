@@ -346,6 +346,16 @@ impl CoordinatorBackend {
         };
         validate_take(&folder, take, &at_take_rate, manifest.channels)?;
         let start = start_frame(args, manifest.frames)?;
+        // A suggestion is tried on its own track, whatever the mix of the take.
+        let track_eq = args["track_eq"].clone();
+        let audible = if track_eq.is_null() {
+            audible
+        } else {
+            let eq: openfader_audio::take_eq::TrackEq = serde_json::from_value(track_eq.clone())?;
+            let tracks = usize::from(manifest.channels);
+            anyhow::ensure!(eq.track < tracks, "This take has no such track");
+            Some((0..tracks).map(|track| track == eq.track).collect())
+        };
         let (cancellation, started) = operation.expect("listening has an operation");
         anyhow::ensure!(!cancellation.cancellation_requested(), "playback cancelled");
         self.generation = self.generation.wrapping_add(1);
@@ -359,6 +369,7 @@ impl CoordinatorBackend {
             generation,
             Instant::now() + Duration::from_secs(10),
             cancellation,
+            track_eq,
         )
         .ready()
         .await
@@ -404,6 +415,20 @@ impl CoordinatorBackend {
             } else if let Some(c) = self.coordinator.as_mut().filter(|c| c.has_playback()) {
                 c.set_audible(&tracks).await?;
             }
+            return Ok(());
+        }
+        if action == "set_track_eq" {
+            let on = args["on"]
+                .as_bool()
+                .ok_or_else(|| anyhow::anyhow!("on required"))?;
+            let c = self
+                .manual
+                .as_ref()
+                .filter(|_| self.listening)
+                .ok_or_else(|| anyhow::anyhow!("nothing is played"))?;
+            c.set_track_eq_on(self.generation, on)
+                .await
+                .map_err(anyhow::Error::msg)?;
             return Ok(());
         }
         if action == "prepare_soundcheck" {
