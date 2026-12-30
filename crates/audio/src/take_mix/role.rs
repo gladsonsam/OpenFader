@@ -74,10 +74,10 @@ pub(super) fn from_name(name: &str) -> Named {
         || begins(&["guit", "gtr"]);
     let sings = any(&[
         "vox", "vocal", "vocals", "voc", "vocs", "voice", "voices", "sing", "singer", "singers",
-        "bgv", "bgvs", "bv", "bvs", "choir", "soprano", "alto", "tenor", "harmony", "lv", "vx", "bk",
-        "back",
-    ]) || begins(&["vocal", "voc", "vox", "singer", "backing"]);
-    let lead = any(&["lead", "ld", "leader", "wl", "lv", "main"]);
+        "bg", "bgs", "bgd", "bgv", "bgvs", "bv", "bvs", "choir", "gang", "soprano", "alto", "tenor",
+        "harmony", "lv", "vx", "bk", "back",
+    ]) || begins(&["vocal", "voc", "vox", "singer", "backing", "ld"]);
+    let lead = any(&["lead", "leader", "wl", "lv", "main"]) || begins(&["ld"]);
     if any(&[
         "click", "metronome", "timecode", "smpte", "ltc", "talkback", "tb", "cue", "cues", "guide",
     ]) {
@@ -87,7 +87,8 @@ pub(super) fn from_name(name: &str) -> Named {
         return if lead {
             Named::Role(Role::LeadVocal)
         } else if any(&[
-            "bgv", "bgvs", "bv", "bvs", "choir", "back", "backing", "bk", "harmony", "harm", "alto", "tenor", "soprano",
+            "bg", "bgs", "bgd", "bgv", "bgvs", "bv", "bvs", "choir", "gang", "back", "backing", "bk",
+            "harmony", "harm", "alto", "tenor", "soprano",
         ]) {
             Named::Role(Role::BackingVocal)
         } else {
@@ -101,7 +102,7 @@ pub(super) fn from_name(name: &str) -> Named {
     ]) {
         return Named::Role(Role::Speech);
     }
-    let drum = any(&["drum", "drums"]);
+    let drum = any(&["drum", "drums", "dr", "drs"]);
     if begins(&["kick"]) || any(&["kik", "kck", "bd", "kin"]) || any(&["k"]) && any(&["in", "out"]) || drum && any(&["bass"]) {
         return Named::Role(Role::Kick);
     }
@@ -119,7 +120,7 @@ pub(super) fn from_name(name: &str) -> Named {
         || any(&[
             "kit", "tom", "toms", "perc", "percussion", "cajon", "bongo", "bongos", "conga",
             "congas", "djembe", "tabla", "loop", "loops", "floor", "rack", "shaker", "tamb", "claps",
-            "clap", "cowbell", "beat", "beats",
+            "clap", "snaps", "cowbell", "beat", "beats",
         ])
         || begins(&["drum", "tambour", "percu"])
     {
@@ -135,10 +136,12 @@ pub(super) fn from_name(name: &str) -> Named {
     {
         return Named::Role(Role::AcousticGuitar);
     }
-    if guitar && any(&["a"]) {
+    // "A.GTR", but not the first of two takes in "EGtr1a".
+    let kind = words.windows(2).find(|w| w[1].starts_with('g')).map(|w| w[0].as_str());
+    if guitar && kind == Some("a") {
         return Named::Role(Role::AcousticGuitar);
     }
-    if guitar && any(&["e"]) || any(&["elec", "el", "eg", "egt", "egtr", "elgtr", "amp"]) || begins(&["electr"]) {
+    if guitar && kind == Some("e") || any(&["elec", "el", "eg", "egt", "egtr", "elgtr", "amp"]) || begins(&["electr"]) {
         return Named::Role(Role::ElectricGuitar);
     }
     if guitar {
@@ -147,8 +150,8 @@ pub(super) fn from_name(name: &str) -> Named {
     if any(&[
         "keys", "key", "keyboard", "keyboards", "keyb", "piano", "pno", "pian", "organ", "rhodes",
         "synth", "synths", "syn", "pad", "pads", "nord", "accordion", "harmonium", "keyz", "wurli",
-        "wurlitzer", "moog", "hammond", "leslie",
-    ]) || begins(&["keyb", "piano", "synth", "organ"])
+        "wurlitzer", "moog", "hammond", "leslie", "org",
+    ]) || begins(&["keyb", "piano", "synth", "organ", "accord"])
     {
         return Named::Role(Role::Keys);
     }
@@ -445,6 +448,11 @@ impl Studio<'_> {
         }
         name_leads(&mut tracks, &able, &voices);
         for track in &mut tracks {
+            if track.role == Role::LeadVocal && track.low == Some(Low::HardlyUsed) {
+                track.low = None;
+            }
+        }
+        for track in &mut tracks {
             let usual = habit(track.role);
             track.reverb_db = usual.reverb;
             track.delay_db = usual.delay;
@@ -676,6 +684,10 @@ mod tests {
             ("iPad", Named::Role(Role::Other)),
             ("Main Vox", Named::Role(Role::LeadVocal)),
             ("BassDI", Named::Role(Role::Bass)),
+            ("LDC2", Named::Role(Role::LeadVocal)),
+            ("BGD1", Named::Role(Role::BackingVocal)),
+            ("EGtr1a", Named::Role(Role::ElectricGuitar)),
+            ("A gtr", Named::Role(Role::AcousticGuitar)),
         ] {
             assert_eq!(from_name(name), named, "{name}");
         }
