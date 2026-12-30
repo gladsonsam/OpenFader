@@ -117,6 +117,10 @@ class _LiveHelpListState extends State<_LiveHelpList> {
   bool _busy = false;
   String? _problem;
 
+  /// A new one comes below the others while the list is open, so that no key
+  /// moves under a finger.
+  late final _shown = [..._store.last];
+
   @override
   void initState() {
     super.initState();
@@ -277,8 +281,12 @@ class _LiveHelpListState extends State<_LiveHelpList> {
     listenable: _store,
     builder: (context, _) {
       final left = _store.leftAlone;
+      if (_store.last.isEmpty) _shown.clear();
+      _shown.addAll(
+        _store.last.reversed.where((hint) => !_shown.contains(hint)).toList(),
+      );
       final rows = [
-        for (final hint in _store.last)
+        for (final hint in _shown)
           if (!left.contains(hint.ch)) _hint(hint),
         if (left.isNotEmpty)
           ConsoleSections(
