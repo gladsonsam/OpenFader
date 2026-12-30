@@ -735,6 +735,14 @@ class SqProviderPolicy extends MixerProviderPolicy {
   bool get directMuteGroupSwitches => true;
 }
 
+class DliveProviderPolicy extends MixerProviderPolicy {
+  const DliveProviderPolicy();
+  @override
+  bool get directMuteGroupSwitches => true;
+  @override
+  bool get shelfUsesQ => false;
+}
+
 class YamahaProviderPolicy extends MixerProviderPolicy {
   const YamahaProviderPolicy();
   @override
@@ -801,6 +809,7 @@ MixerProviderPolicy mixerProviderPolicy(String driver) => switch (driver) {
       'yamaha' => const YamahaProviderPolicy(),
       'studiolive' => const StudioLiveProviderPolicy(),
       'sq' => const SqProviderPolicy(),
+      'dlive' => const DliveProviderPolicy(),
       'sim' => const SimProviderPolicy(),
       _ => const UnsupportedProviderPolicy(),
     };

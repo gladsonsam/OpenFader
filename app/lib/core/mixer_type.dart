@@ -7,6 +7,7 @@ enum MixerType {
   wing('Behringer WING', 'wing'),
   qu('Allen & Heath Qu', 'qu'),
   sq('Allen & Heath SQ, CQ, Qu-5/6/7', 'sq'),
+  dlive('Allen & Heath dLive', 'dlive'),
   yamaha('Yamaha', 'yamaha'),
   studiolive('PreSonus StudioLive', 'studiolive'),
   soundcraftUi('Soundcraft Ui', 'soundcraft-ui'),

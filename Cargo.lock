@@ -1668,9 +1668,10 @@ dependencies = [
  "midir",
  "openfader-core",
  "openfader-proto-dl32s",
+ "openfader-proto-dlive",
  "openfader-proto-qu",
- "openfader-proto-sq",
  "openfader-proto-soundcraft-ui",
+ "openfader-proto-sq",
  "openfader-proto-studiolive",
  "openfader-proto-wing",
  "openfader-proto-x32",
@@ -1714,6 +1715,17 @@ dependencies = [
 
 [[package]]
 name = "openfader-proto-dl32s"
+version = "0.1.7"
+dependencies = [
+ "anyhow",
+ "openfader-core",
+ "openfader-transport",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "openfader-proto-dlive"
 version = "0.1.7"
 dependencies = [
  "anyhow",

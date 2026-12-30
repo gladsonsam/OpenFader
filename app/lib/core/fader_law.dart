@@ -388,6 +388,26 @@ const FaderLaw sqLaw = FaderLaw(
   topDb: topDb,
 );
 
+// Allen & Heath dLive: linear in dB, off at the bottom.
+double _dliveToDb(double f) {
+  if (!f.isFinite || f <= 0) return double.negativeInfinity;
+  return f.clamp(0.0, 1.0) * 64.0 - 54.0;
+}
+
+double _dliveFromDb(double db) {
+  if (!db.isFinite) return db > 0 ? 1 : 0;
+  return ((db + 54.0) / 64.0).clamp(0.0, 1.0);
+}
+
+const FaderLaw dliveLaw = FaderLaw(
+  id: 'dlive',
+  label: 'Allen & Heath dLive',
+  toDb: _dliveToDb,
+  fromDb: _dliveFromDb,
+  floorDb: -54,
+  topDb: topDb,
+);
+
 const Map<String, FaderLaw> _laws = {
   'wing': wingLaw,
   'design': designLaw,
@@ -399,6 +419,7 @@ const Map<String, FaderLaw> _laws = {
   'yamaha': yamahaLaw,
   'studiolive': studioliveLaw,
   'sq': sqLaw,
+  'dlive': dliveLaw,
 };
 
 /// Registered provider law, or null when no conversion is known.

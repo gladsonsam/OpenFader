@@ -718,6 +718,7 @@ async fn reader_task(
                                         }
                                     }
                                 }
+                                _ => {}
                             }
                         }
                     }

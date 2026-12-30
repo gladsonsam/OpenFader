@@ -25,7 +25,7 @@ Options:
                    Whoever reaches it needs no password: 0.0.0.0 opens it to
                    the whole network
   --driver <name>  sim (default), xair, x32, dl32s, wing, soundcraft-ui,
-                   qu, sq, yamaha, studiolive
+                   qu, sq, dlive, yamaha, studiolive
   --preset <name>  sim desk preset: generic (default), demo, xr18, dl32s, studio
                    (hardware drivers ignore it)
   --addr <ip>      hardware mixer address (sim ignores it)

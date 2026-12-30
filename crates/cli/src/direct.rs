@@ -23,7 +23,7 @@ Commands:
 
 Options:
   --driver <name>   sim (default), xair, x32, dl32s, wing, soundcraft-ui,
-                    qu, sq, yamaha, studiolive
+                    qu, sq, dlive, yamaha, studiolive
   --addr <ip>       mixer address (xair/dl32s/wing/x32 connect; sim ignores)
   --preset <name>   sim scribbles: generic (default), xr18, dl32s, studio (owner rig)
   -h, --help        print this help

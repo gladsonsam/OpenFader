@@ -18,6 +18,7 @@
 
 mod descriptors;
 mod dl32s;
+mod dlive;
 mod dyn_driver;
 mod input_groups;
 mod offline;
