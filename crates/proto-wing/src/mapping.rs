@@ -274,11 +274,13 @@ impl Mapping {
     }
 }
 
-/// Where an input strip tells the name and color that it shows. They are those
-/// of its source while it follows the source, and else its own.
+/// Where an input strip tells the name, icon and color that it shows. They are
+/// those of its source while it follows the source, and else its own.
 pub fn shown(strip: StripId, param: &str) -> Option<Mapping> {
     let (_, kind) = root(strip).ok()?;
-    if !matches!(param, "name" | "color") || !matches!(kind, StripKind::In | StripKind::Ret) {
+    if !matches!(param, "name" | "color" | "icon")
+        || !matches!(kind, StripKind::In | StripKind::Ret)
+    {
         return None;
     }
     let mut shown = mapping(strip, param).ok()?;
@@ -308,6 +310,7 @@ pub fn mapping(strip: StripId, param: &str) -> anyhow::Result<Mapping> {
         "mute" => ("mute".into(), WireKind::Bool),
         "name" => ("name".into(), WireKind::Text(16)),
         "color" => ("col".into(), WireKind::Color),
+        "icon" => ("icon".into(), WireKind::Int(0, 999)),
         "solo" => ("$solo".into(), WireKind::Bool),
         "pan" if dsp => ("pan".into(), WireKind::Float(-100., 100.)),
         "trim" if dsp => ("in/set/trim".into(), WireKind::Float(-18., 18.)),

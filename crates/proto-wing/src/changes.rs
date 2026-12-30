@@ -35,6 +35,7 @@ const SOCKET: &[&str] = &[
     // Of the strips that follow their source.
     "name",
     "color",
+    "icon",
 ];
 
 /// A setting to read again, or everything of the strip.
@@ -229,7 +230,8 @@ impl WingDriver {
             let shown: &[&'static str] = match path.as_str() {
                 "name" | "$name" => &["name"],
                 "col" | "$col" => &["color"],
-                "clink" => &[source::LINK, "name", "color"],
+                "icon" | "$icon" => &["icon"],
+                "clink" => &[source::LINK, "name", "color", "icon"],
                 _ => &[],
             };
             if !shown.is_empty() {

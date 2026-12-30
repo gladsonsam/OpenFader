@@ -1,6 +1,6 @@
 //! Static capabilities, engineering ranges and native color identities.
 use crate::{filters, inserts, sends, sidechain, source, WingDriver};
-use openfader_core::{StripId, StripKind};
+use openfader_core::{params::ParamSymbol, StripId, StripKind};
 
 macro_rules! numbered_ids {
     ($prefix:literal, $suffix:literal; $($n:literal),+ $(,)?) => {
@@ -40,6 +40,7 @@ pub(crate) fn ranges() -> &'static [(&'static str, f32, f32)] {
             ("gate_filter_type", 0., 4.),
             ("comp_filter_type", 0., 4.),
             ("color", 1.0, 18.0),
+            ("icon", 0.0, 999.0),
             ("hpf_freq", 20.0, 2000.0),
             ("hpf_slope", 0., 3.),
             ("gain", -3., 45.5),
@@ -121,6 +122,42 @@ pub(crate) const SWATCHES_18: [openfader_core::params::ParamSwatch; 18] = [
     swatch(18., "Light grey", 0xc7ccd1),
 ];
 
+const fn icon(value: f32, label: &'static str, symbol: &'static str) -> ParamSymbol {
+    ParamSymbol {
+        value,
+        label,
+        symbol,
+    }
+}
+
+// Names from the WING icon list (0..999 ranges), checked against the
+// WING_Remote-Protocols-3.1-03.pdf icon appendix; only ids with an
+// OpenFader symbol are offered.
+pub(crate) const ICON_SYMBOLS: &[ParamSymbol] = &[
+    icon(0., "Empty", "none"), icon(5., "Faders", "mixer"), icon(6., "FX", "fx"),
+    icon(100., "Handheld mic", "vocal1"), icon(102., "Wireless mic", "wireless"),
+    icon(107., "Headset mic", "headset"), icon(112., "Choir", "group"),
+    icon(114., "Male vocal", "vocal2"),
+    icon(200., "Kick in", "kick"), icon(202., "Snare top", "snare"),
+    icon(205., "Hi-hat", "hihat"), icon(206., "High tom", "tom"),
+    icon(209., "Floor tom", "floor-tom"), icon(210., "Drum kit", "drumkit"),
+    icon(211., "Crash cymbal", "crash"), icon(212., "Ride cymbal", "ride"),
+    icon(213., "Cowbell", "cowbell"), icon(215., "Congas", "percussion"),
+    icon(300., "Electric guitar", "guitar1"), icon(301., "Hollow-body guitar", "guitar2"),
+    icon(304., "Acoustic guitar", "acoustic1"), icon(307., "Flying V guitar", "guitar3"),
+    icon(308., "Violin", "strings1"), icon(310., "Cello", "cello"),
+    icon(312., "Saxophone", "sax"), icon(314., "Trumpet", "trumpet"),
+    icon(318., "Flute", "flute"),
+    icon(400., "Grand piano", "piano"), icon(402., "Synthesizer", "synth"),
+    icon(404., "Keyboard workstation", "keyboards"),
+    icon(500., "Guitar amp", "amp"), icon(503., "PA speaker", "pa"),
+    icon(506., "Subwoofer", "sub"), icon(507., "Full-range speaker", "speaker"),
+    icon(520., "Stage wedge left", "wedge"), icon(521., "Stage wedge right", "wedges"),
+    icon(602., "Headphones", "phones"), icon(603., "Talkback", "talkback"),
+    icon(605., "Laptop", "laptop"), icon(606., "Media player", "playback"),
+    icon(607., "Smartphone", "phone"),
+];
+
 pub(crate) async fn color_count(session: &std::sync::Arc<openfader_transport::OscSession>) -> u8 {
     let Ok(defs) = crate::native::read_definitions(session, "/ch/1").await else {
         return 12;
@@ -148,6 +185,7 @@ pub(crate) fn capabilities() -> &'static [&'static str] {
             "mute",
             "name",
             "color",
+            "icon",
             "solo",
             "pan",
             "trim",

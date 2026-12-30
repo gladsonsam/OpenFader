@@ -67,8 +67,8 @@ impl SceneWrites {
         value: &ParamValue,
         taken: Option<ParamValue>,
     ) {
-        // The mixer may show another name or color than the stored one.
-        if matches!(param, "name" | "color" | source::LINK) {
+        // The mixer may show another name, icon or color than the stored one.
+        if matches!(param, "name" | "color" | "icon" | source::LINK) {
             return;
         }
         let written = Written {

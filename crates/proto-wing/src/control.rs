@@ -193,7 +193,7 @@ impl WingDriver {
             .filter(|(_, reply)| mapping.decode(reply).ok() == Some(ParamValue::Text(model.into())))
             .map(|(age, _)| age))
     }
-    /// Whether an input strip shows the name and color of its source.
+    /// Whether an input strip shows the name, icon and color of its source.
     pub(crate) async fn follows_source(&self, strip: StripId) -> anyhow::Result<bool> {
         let Ok(link) = mapping(strip, source::LINK) else {
             return Ok(false);
@@ -266,8 +266,8 @@ impl WingDriver {
         if matches!(m.kind, WireKind::Fixed(_)) {
             return Ok(false);
         }
-        // A color that comes from the source is not one of the strip.
-        if param == "color" && self.follows_source(strip).await? {
+        // A color or icon that comes from the source is not one of the strip.
+        if matches!(param, "color" | "icon") && self.follows_source(strip).await? {
             return Ok(false);
         }
         if let Some(block) = crate::sidechain::filter_block(param) {
@@ -453,7 +453,7 @@ impl WingDriver {
             !self_send(strip, param)?,
             "WING: a bus cannot send to itself"
         );
-        if matches!(param, "name" | "color") && self.follows_source(strip).await? {
+        if matches!(param, "name" | "color" | "icon") && self.follows_source(strip).await? {
             // A recall restores the source and the link, which decide this.
             if self.write_rounds(&session) > 1 {
                 return Ok(());
@@ -537,8 +537,8 @@ impl WingDriver {
         }
         anyhow::bail!("the mixer did not take this setting")
     }
-    /// Give a strip that follows its source a name or color of its own. It
-    /// keeps the rest of what it shows, and the source stays as it is. The
+    /// Give a strip that follows its source a name, icon or color of its own.
+    /// It keeps the rest of what it shows, and the source stays as it is. The
     /// link goes off last, so nothing changes until all of it has arrived.
     async fn stop_following(
         &self,
@@ -548,27 +548,25 @@ impl WingDriver {
         value: &ParamValue,
     ) -> anyhow::Result<()> {
         const ROUNDS: usize = 3;
-        let other = if param == "name" { "color" } else { "name" };
-        let shown = mapping::shown(strip, other).context("WING: no shown name")?;
-        let icon = |leaf: &str| -> anyhow::Result<Mapping> {
-            Ok(Mapping {
-                path: format!("{}/{leaf}", root(strip)?.0),
-                kind: WireKind::Int(0, 999),
-                model: None,
-            })
-        };
-        let shown_icon = icon("$icon")?;
-        let (look, picture) = futures::join!(self.read(&shown), self.read(&shown_icon));
-        self.write_confirmed(session, &mapping(strip, param)?, value, ROUNDS)
+        let own = |id: &str| mapping(strip, id);
+        let shown_name = mapping::shown(strip, "name").context("WING: no shown name")?;
+        let shown_color = mapping::shown(strip, "color").context("WING: no shown color")?;
+        let shown_icon = mapping::shown(strip, "icon").context("WING: no shown icon")?;
+        let (name, color, icon) = futures::join!(
+            self.read(&shown_name),
+            self.read(&shown_color),
+            self.read(&shown_icon)
+        );
+        self.write_confirmed(session, &own(param)?, value, ROUNDS)
             .await?;
-        // What cannot be read must not keep the strip from getting its name.
-        if let Ok(look) = look {
-            self.write_confirmed(session, &mapping(strip, other)?, &look, ROUNDS)
-                .await?;
-        }
-        if let Ok(picture) = picture {
-            self.write_confirmed(session, &icon("icon")?, &picture, ROUNDS)
-                .await?;
+        // What cannot be read must not keep the strip from getting its own.
+        for (id, look) in [("name", name), ("color", color), ("icon", icon)] {
+            if id != param {
+                if let Ok(look) = look {
+                    self.write_confirmed(session, &own(id)?, &look, ROUNDS)
+                        .await?;
+                }
+            }
         }
         let link = mapping(strip, source::LINK)?;
         self.write_confirmed(session, &link, &ParamValue::Bool(false), ROUNDS)

@@ -283,6 +283,16 @@ impl MixerDriver for WingDriver {
             &[]
         }
     }
+    fn param_symbols(
+        &self,
+        param: &str,
+    ) -> &'static [openfader_core::params::ParamSymbol] {
+        if param == "icon" {
+            crate::catalogue::ICON_SYMBOLS
+        } else {
+            &[]
+        }
+    }
     fn param_text_rules(&self, param: &str) -> Option<ParamTextRules> {
         (param == "name").then_some(ParamTextRules {
             max_utf8_bytes: Some(16),

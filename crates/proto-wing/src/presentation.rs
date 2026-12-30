@@ -15,6 +15,14 @@ pub const DSP: &[StripKind] = &[
     StripKind::Main,
     StripKind::Mtx,
 ];
+const ICON: &[StripKind] = &[
+    StripKind::In,
+    StripKind::Ret,
+    StripKind::Bus,
+    StripKind::Main,
+    StripKind::Mtx,
+    StripKind::Dca,
+];
 pub const COMP: &[StripKind] = &[
     StripKind::In,
     StripKind::Bus,
@@ -586,6 +594,8 @@ pub fn scopes() -> Vec<(&'static str, &'static [StripKind])> {
                 || id.starts_with("wing:delay_")
             {
                 DSP
+            } else if id == "icon" {
+                ICON
             } else if id.starts_with("eq7") || id.starts_with("eq8") {
                 crate::mapping::OUTPUTS
             } else if id.starts_with("eq") || matches!(id, "comp_on" | "pan" | "trim" | "polarity")
