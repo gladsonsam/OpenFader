@@ -55,7 +55,7 @@ class CheckFinding {
     this.frame,
   );
 
-  static CheckFinding? _read(Object? value) {
+  static CheckFinding? read(Object? value) {
     if (value is! Map) return null;
     final told = value['problem'];
     if (told is! Map || told.length != 1) return null;
@@ -131,7 +131,7 @@ class TakeCheck {
               channel['silent'] == true,
               [
                 if (channel['findings'] case final List findings)
-                  for (final finding in findings) ?CheckFinding._read(finding),
+                  for (final finding in findings) ?CheckFinding.read(finding),
               ],
             ),
       ],

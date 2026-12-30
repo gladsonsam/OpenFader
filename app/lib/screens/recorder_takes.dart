@@ -7,6 +7,13 @@ import 'recorder_mouse.dart';
 
 /// What the person chose in the Takes modal. The caller performs it after the
 /// modal closes so progress and errors show on the recorder page.
+/// When a take was begun, to put them in order. 0 where its name does not tell.
+int recorderTakeTime(Map<String, dynamic> take) =>
+    int.tryParse(
+      RegExp(r'^take-(\d+)').firstMatch('${take['id']}')?.group(1) ?? '',
+    ) ??
+    0;
+
 enum RecorderTakeAction {
   open,
   importTake,
@@ -16,6 +23,7 @@ enum RecorderTakeAction {
   rename,
   check,
   mix,
+  report,
 }
 
 typedef RecorderTakeChoice = ({RecorderTakeAction action, String? id});
@@ -49,6 +57,7 @@ Future<RecorderTakeChoice?> showRecorderTakes(
   required bool recovers,
   required bool checks,
   required bool mixes,
+  required bool reports,
 }) => showConsoleDialog<RecorderTakeChoice>(
   context,
   builder: (_) => _RecorderTakes(
@@ -63,6 +72,7 @@ Future<RecorderTakeChoice?> showRecorderTakes(
     recovers: recovers,
     checks: checks,
     mixes: mixes,
+    reports: reports,
   ),
 );
 
@@ -79,6 +89,7 @@ class _RecorderTakes extends StatefulWidget {
     required this.recovers,
     required this.checks,
     required this.mixes,
+    required this.reports,
   });
   final RecorderStore store;
   final String? currentId;
@@ -88,8 +99,8 @@ class _RecorderTakes extends StatefulWidget {
   /// Whether audio files, mixer snapshots and recovery exist on this device.
   final bool transfers, snapshots, recovers;
 
-  /// Whether the recorder can listen for problems.
-  final bool checks;
+  /// Whether the recorder can listen for problems, and tell how a take went.
+  final bool checks, reports;
 
   /// Whether it can work out a mix.
   final bool mixes;
@@ -100,12 +111,6 @@ class _RecorderTakes extends StatefulWidget {
 
 class _RecorderTakesState extends State<_RecorderTakes> {
   late String? _selected = widget.currentId;
-
-  static int _timestamp(Map<String, dynamic> t) =>
-      int.tryParse(
-        RegExp(r'^take-(\d+)').firstMatch('${t['id']}')?.group(1) ?? '',
-      ) ??
-      0;
 
   void _pop(RecorderTakeAction action, [String? id]) =>
       Navigator.pop(context, (action: action, id: id));
@@ -156,6 +161,13 @@ class _RecorderTakesState extends State<_RecorderTakes> {
           RecorderTakeAction.mix,
           reasons.check,
         ),
+      if (widget.reports)
+        action(
+          'Report',
+          Icons.assignment_outlined,
+          RecorderTakeAction.report,
+          reasons.check,
+        ),
       if (widget.store.canOperate)
         action(
           'Rename',
@@ -188,7 +200,7 @@ class _RecorderTakesState extends State<_RecorderTakes> {
       final reasons = widget.reasons;
       final away = widget.store.takesAway;
       final takes = [...widget.store.takes, ...away]
-        ..sort((a, b) => _timestamp(b).compareTo(_timestamp(a)));
+        ..sort((a, b) => recorderTakeTime(b).compareTo(recorderTakeTime(a)));
       final selected = widget.store.takes
           .where((t) => t['id'] == _selected && t['complete'] == true)
           .firstOrNull;
@@ -306,6 +318,7 @@ class _RecorderTakesState extends State<_RecorderTakes> {
               (widget.store.canOperate ||
                   widget.checks ||
                   widget.mixes ||
+                  widget.reports ||
                   widget.snapshots ||
                   widget.transfers))
             ConsoleSectionRow(
@@ -334,6 +347,20 @@ class _RecorderTakesState extends State<_RecorderTakes> {
                       onPressed: reasons.check == null
                           ? () => _pop(
                               RecorderTakeAction.mix,
+                              selected['id'] as String,
+                            )
+                          : null,
+                      unavailableReason: reasons.check,
+                    ),
+                  ),
+                if (widget.reports)
+                  Expanded(
+                    child: ConsoleKey(
+                      label: 'Report',
+                      section: true,
+                      onPressed: reasons.check == null
+                          ? () => _pop(
+                              RecorderTakeAction.report,
                               selected['id'] as String,
                             )
                           : null,

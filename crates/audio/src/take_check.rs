@@ -90,21 +90,21 @@ pub struct TakeCheck {
     pub take_seconds: f64,
 }
 
-fn db(power: f64) -> f64 {
+pub(crate) fn db(power: f64) -> f64 {
     10.0 * power.max(1e-20).log10()
 }
-fn tenth(value: f64) -> f64 {
+pub(crate) fn tenth(value: f64) -> f64 {
     (value * 10.0).round() / 10.0
 }
 
 /// A radix-2 transform with its tables.
-struct Fft {
-    size: usize,
+pub(crate) struct Fft {
+    pub(crate) size: usize,
     window: Vec<f64>,
     turns: Vec<(f64, f64)>,
 }
 impl Fft {
-    fn new(size: usize) -> Self {
+    pub(crate) fn new(size: usize) -> Self {
         let at = |i: usize| TAU * i as f64 / size as f64;
         Self {
             size,
@@ -112,8 +112,8 @@ impl Fft {
             turns: (0..size / 2).map(|i| (at(i).cos(), -at(i).sin())).collect(),
         }
     }
-    /// The power in each bin. Their sum is the mean square of `samples`.
-    fn power(&self, samples: &[f32], work: &mut Vec<(f64, f64)>) -> Vec<f64> {
+    /// Leaves the windowed transform of `samples` in `work`.
+    pub(crate) fn transform(&self, samples: &[f32], work: &mut Vec<(f64, f64)>) {
         let n = self.size;
         let shift = usize::BITS - n.trailing_zeros();
         work.clear();
@@ -136,6 +136,11 @@ impl Fft {
             }
             half *= 2;
         }
+    }
+    /// The power in each bin. Their sum is the mean square of `samples`.
+    fn power(&self, samples: &[f32], work: &mut Vec<(f64, f64)>) -> Vec<f64> {
+        let n = self.size;
+        self.transform(samples, work);
         // Two sides, and three eighths of the power behind the window.
         let scale = 2.0 / (n as f64 * n as f64 * 0.375);
         work[..n / 2]
@@ -214,7 +219,7 @@ impl Bins {
 }
 
 /// About how loud a tone of equal power is to the ear.
-fn ear(hz: f64) -> f64 {
+pub(crate) fn ear(hz: f64) -> f64 {
     let f = hz * hz;
     let a = 148_693_636.0 * f * f
         / ((f + 424.36) * ((f + 11_599.29) * (f + 544_496.41)).sqrt() * (f + 148_693_636.0));
@@ -426,7 +431,7 @@ fn judge(channel: usize, heard: &Heard, starts: &[u64], bins: &Bins) -> ChannelC
     check
 }
 
-fn read_place(
+pub(crate) fn read_place(
     dir: &Path,
     manifest: &TakeManifest,
     (start, frames): (u64, u64),

@@ -1,4 +1,5 @@
 import 'recorder.dart';
+import 'recorder_track_source.dart';
 
 /// The tracks of a take and the mixer channels that carry their inputs now.
 class RecorderTracks {
@@ -7,23 +8,9 @@ class RecorderTracks {
   final Map<String, dynamic> _take;
   late final _names = recorderChannelNames(_take);
 
-  Object? _ofTake(String field) {
-    final manifest = _take['manifest'];
-    return _take[field] ?? (manifest is Map ? manifest[field] : null);
-  }
-
-  /// The input of the mixer that a track was recorded from.
-  String? _sourceOf(int track) {
-    final sources = _ofTake('playback_sources') ?? _ofTake('capture_sources');
-    final source = sources is List && track < sources.length
-        ? sources[track]
-        : null;
-    return source is String && source.isNotEmpty ? source : null;
-  }
-
   /// What the mixer sends to the recorder on the lane of this track's input.
   Object? _laneOf(int track, String field) {
-    final source = _sourceOf(track);
+    final source = recorderTrackSource(_take, track);
     final sources = _store.state['capture_sources'];
     final values = _store.state[field];
     if (source == null || sources is! List || values is! List) return null;
@@ -53,7 +40,7 @@ class RecorderTracks {
   };
 
   /// How the choice to leave a track alone is kept.
-  String keptAs(int track) => _sourceOf(track) ?? 'track:${track + 1}';
+  String keptAs(int track) => leftAloneKey(_take, track);
 
   String nameOf(int track) => switch (_names[track]) {
     null => 'Track ${track + 1}',
