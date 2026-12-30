@@ -321,9 +321,9 @@ class _RecorderCheckState extends State<_RecorderCheck> {
           children: [
             Expanded(
               child: ConsoleKey(
-                label: 'Leave alone',
-                semanticLabel: 'Leave $name alone',
-                icon: Icons.notifications_off_outlined,
+                label: 'Always skip',
+                semanticLabel: 'Always skip $name',
+                icon: Icons.block,
                 section: true,
                 onPressed: () => _leave(track, true),
               ),
@@ -414,7 +414,7 @@ class _RecorderCheckState extends State<_RecorderCheck> {
                           TrackRow(
                             look: TrackLook.named(name),
                             title: name,
-                            detail: 'Left alone',
+                            detail: 'Skipped',
                             dim: true,
                             keys: [
                               ConsoleKey(

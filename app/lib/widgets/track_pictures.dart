@@ -201,7 +201,7 @@ class TrackEqPicture extends StatelessWidget {
     final p = ConsolePalette.of(context).display;
     return SizedBox(
       width: large ? null : AppDesign.touchTarget * (wide ? 4 : 2),
-      height: large ? AppDesign.touchTarget * 3 : AppDesign.actionLargeHeight,
+      height: large ? AppDesign.touchTarget * 2 : AppDesign.actionLargeHeight,
       child: CustomPaint(
         painter: _EqPicture(
           p,
@@ -581,11 +581,12 @@ class TrackValues extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              ConsoleText(
-                name,
-                role: ConsoleTextRole.caption,
-                tone: ConsoleTextTone.muted,
-              ),
+              if (name.isNotEmpty)
+                ConsoleText(
+                  name,
+                  role: ConsoleTextRole.caption,
+                  tone: ConsoleTextTone.muted,
+                ),
               ConsoleText(value, role: ConsoleTextRole.compactParameterValue),
             ],
           ),
@@ -716,6 +717,73 @@ class BeforeAfterKeys extends StatelessWidget {
             onPressed: onHear == null ? null : () => onHear!(value),
             unavailableReason: reason,
           ),
+        ),
+    ],
+  );
+}
+
+/// The title of a panel, with what its marks stand for at the other end.
+class MarkedTitle extends StatelessWidget {
+  const MarkedTitle({
+    super.key,
+    required this.title,
+    this.detail,
+    required this.marks,
+  });
+  final String title;
+  final String? detail;
+
+  /// A ring or a filled dot, its color and its name.
+  final List<({bool ring, Color color, String name})> marks;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    spacing: AppDesign.spaceMd,
+    children: [
+      Expanded(
+        child: Semantics(
+          header: true,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ConsoleText(
+                title,
+                role: ConsoleTextRole.sectionTitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              if (detail != null)
+                ConsoleText(
+                  detail!,
+                  role: ConsoleTextRole.caption,
+                  tone: ConsoleTextTone.muted,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+            ],
+          ),
+        ),
+      ),
+      for (final (:ring, :color, :name) in marks)
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: AppDesign.spaceSm,
+          children: [
+            DecoratedBox(
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: ring ? null : color,
+                border: ring ? Border.all(color: color, width: 2) : null,
+              ),
+              child: const SizedBox.square(dimension: AppDesign.spaceMd),
+            ),
+            ConsoleText(
+              name,
+              role: ConsoleTextRole.smallLabel,
+              tone: ConsoleTextTone.muted,
+            ),
+          ],
         ),
     ],
   );

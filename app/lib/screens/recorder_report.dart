@@ -9,7 +9,6 @@ import '../ui/console.dart';
 import '../widgets/report_timeline.dart';
 import '../widgets/track_pictures.dart';
 import 'recorder.dart';
-import 'recorder_header.dart';
 import 'recorder_track_source.dart';
 
 /// How a take went, for the time after a service. The caller ends what [hear]
@@ -318,6 +317,34 @@ class _RecorderReportState extends State<_RecorderReport> {
     ];
   }
 
+  /// A small thing that several tracks have, in one row that opens.
+  List<Widget> _same(String title, List<ReportNote> notes) {
+    final key = (-1, title), open = _open.contains((-1, title));
+    final look = TrackLook.named(_nameOf(notes.first.track));
+    final filters = notes.first.finding?.filters ?? const [];
+    return [
+      TrackRow(
+        look: look,
+        title: title,
+        detail: notes.map((note) => _nameOf(note.track)).join(', '),
+        open: open,
+        onTap: () =>
+            setState(() => open ? _open.remove(key) : _open.add(key)),
+        pictures: [
+          if (filters.isNotEmpty && !open)
+            TrackEqPicture(checkEqResponse(filters), look),
+          Icon(
+            open ? Icons.expand_less : Icons.expand_more,
+            size: AppDesign.iconSize,
+            color: ConsolePalette.of(context).mutedText,
+          ),
+        ],
+      ),
+      if (open)
+        for (final note in notes) ..._note(note),
+    ];
+  }
+
   Widget _group(
     String title,
     IconData icon,
@@ -361,6 +388,11 @@ class _RecorderReportState extends State<_RecorderReport> {
     final notes = report.notes(left);
     final (:fine, :silent) = report.others(notes, left);
     final alone = [...left]..sort();
+    final same = <String, List<ReportNote>>{};
+    for (final note in notes) {
+      if (!note.urgent) (same[note.title] ??= []).add(note);
+    }
+    same.removeWhere((_, all) => all.length < 2);
     final changes = [
       for (final change in _compared?.changes ?? const <ReportChange>[])
         if (!left.contains(change.track)) change,
@@ -382,40 +414,34 @@ class _RecorderReportState extends State<_RecorderReport> {
               const [],
               good: true,
             ),
-          for (final note in notes) ..._note(note),
-        ],
-      ),
-      if (_comparing != null || _compared != null)
-        ConsoleSections(
-          children: [
+          for (final note in notes)
+            if (!same.containsKey(note.title)) ..._note(note),
+          for (final MapEntry(key: title, value: all) in same.entries)
+            ..._same(title, all),
+          if (fine.isNotEmpty)
+            _group('Good', Icons.check_circle_outline, [
+              for (final track in fine) (track, null),
+            ], good: true),
+          if (_comparing != null || _compared != null)
             _group(
               _comparing != null
                   ? 'Comparing…'
                   : changes.isEmpty
                   ? 'As loud as last time'
-                  : 'Since last time',
+                  : 'Loudness since last time',
               Icons.history,
               [for (final change in changes) (change.track, _change(change.by))],
             ),
-          ],
-        ),
-      if (fine.isNotEmpty || silent.isNotEmpty || alone.isNotEmpty)
-        ConsoleSections(
-          children: [
-            if (fine.isNotEmpty)
-              _group('Good', Icons.check_circle_outline, [
-                for (final track in fine) (track, null),
-              ], good: true),
-            if (silent.isNotEmpty)
-              _group('No sound', Icons.volume_off_outlined, [
-                for (final track in silent) (track, null),
-              ]),
-            if (alone.isNotEmpty)
-              _group('Left alone', Icons.notifications_off_outlined, [
-                for (final track in alone) (track, null),
-              ]),
-          ],
-        ),
+          if (silent.isNotEmpty)
+            _group('No sound', Icons.volume_off_outlined, [
+              for (final track in silent) (track, null),
+            ]),
+          if (alone.isNotEmpty)
+            _group('Skipped', Icons.block, [
+              for (final track in alone) (track, null),
+            ]),
+        ],
+      ),
     ];
   }
 
@@ -424,12 +450,26 @@ class _RecorderReportState extends State<_RecorderReport> {
     listenable: _changes,
     builder: (context, _) {
       final report = _report;
+      final pins = report == null
+          ? 0
+          : report
+                .notes(_leftTracks)
+                .where((note) => note.urgent)
+                .fold(0, (sum, note) => sum + note.places.length);
       return ConsoleToolPanel(
         title: 'Report',
         maxWidth: AppDesign.widePanelMaxWidth,
-        header: Semantics(
-          header: true,
-          child: RecorderTitle(title: 'Report', detail: widget.name),
+        header: MarkedTitle(
+          title: 'Report',
+          detail: widget.name,
+          marks: [
+            if (pins > 0)
+              (
+                ring: false,
+                color: ConsolePalette.of(context).warningInk,
+                name: 'Problem',
+              ),
+          ],
         ),
         busy: _progress != null || _busy,
         keys: [

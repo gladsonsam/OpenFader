@@ -188,9 +188,9 @@ class TakeMix {
     final ms = delay is Map ? _number(delay['ms']) : null;
     return [
       if (seconds != null && tracks.any((t) => t.reverb != null))
-        'Reverb of ${checkNumber(seconds)} s',
+        'reverb ${checkNumber(seconds)} s',
       if (ms != null && tracks.any((t) => t.delay != null))
-        'Delay of ${checkNumber(ms)} ms',
+        'delay ${checkNumber(ms)} ms',
     ];
   }
 }

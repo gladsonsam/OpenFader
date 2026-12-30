@@ -235,7 +235,7 @@ class _RecorderMixState extends State<_RecorderMix> {
           on: track.skipped != 'left' && track.role == role ? true : null,
         ),
       ConsoleMoreAction(
-        'Leave alone',
+        'Always skip',
         Icons.block,
         (_) => _choose(track.track, null),
         on: track.skipped == 'left' ? true : null,
@@ -250,7 +250,7 @@ class _RecorderMixState extends State<_RecorderMix> {
     final skipped = switch (track.skipped) {
       null => null,
       'silent' => 'No sound',
-      'left' => 'Left alone',
+      'left' => 'Skipped',
       'main_mix' => 'Not mixed',
       _ => 'Not in the mix',
     };
