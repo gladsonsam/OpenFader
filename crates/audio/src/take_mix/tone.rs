@@ -7,6 +7,7 @@ use crate::{
     take_check::without_ring,
     take_eq::{Filter, Section},
 };
+use std::io;
 
 pub(super) const BANDS: usize = 27;
 pub(super) type Bands = [f64; BANDS];
@@ -365,6 +366,31 @@ pub(super) fn fit(
 }
 
 impl Studio<'_> {
+    /// Low cuts, from the recorded sound. Returns that sound behind them.
+    pub(super) fn clean(&self, tracks: &mut [TrackMix]) -> io::Result<Vec<Vec<Part>>> {
+        for track in tracks.iter_mut().filter(|t| t.skipped.is_none()) {
+            let (from, to) = habit(track.role).low_cut;
+            let heard = &self.take.heard[track.track];
+            let top = heard.moments.iter().map(|m| m.level).fold(-120.0, f64::max);
+            let mut low: Vec<f64> = heard
+                .moments
+                .iter()
+                .filter(|m| m.level > top - 20.0)
+                .filter_map(|m| m.lowest)
+                .collect();
+            low.sort_by(f64::total_cmp);
+            // Under the lowest notes. Without a tone, in the middle.
+            let hz = match low.get(low.len() / 10) {
+                Some(hz) if to > 65.0 => (hz * 0.75).clamp(from, to),
+                _ => (from + to) / 2.0,
+            };
+            track.filters = vec![Filter::LowCut {
+                hz: (hz / 5.0).round() * 5.0,
+            }];
+        }
+        self.parts(tracks, 5.0)
+    }
+
     /// Four bands at most, from what is missing or too much.
     pub(super) fn equalise(&self, tracks: &mut [TrackMix], raw: &[Vec<Part>], bias: &[Bands]) {
         for track in tracks.iter_mut().filter(|t| t.skipped.is_none()) {

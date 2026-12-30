@@ -130,11 +130,6 @@ struct Habit {
     /// Where the low cut can be.
     low_cut: (f64, f64),
     limits: Limits,
-    /// How far a gate closes at most, its attack, hold and release.
-    gate: Option<(f64, f64, f64, f64)>,
-    /// How much a loud moment is pressed, the least and the most ratio, attack
-    /// and release.
-    comp: Option<(f64, f64, f64, f64, f64)>,
     reverb: Option<f64>,
     delay: Option<f64>,
 }
@@ -149,8 +144,6 @@ fn habit(role: Role) -> Habit {
         level: 0.0,
         low_cut: (90.0, 150.0),
         limits: limits(7.0, 4.0, 6.0),
-        gate: Some((12.0, 4.0, 300.0, 350.0)),
-        comp: Some((7.0, 2.5, 4.0, 12.0, 200.0)),
         reverb: Some(-8.0),
         delay: Some(-14.0),
     };
@@ -165,7 +158,6 @@ fn habit(role: Role) -> Habit {
         },
         Role::Speech => Habit {
             level: 0.0,
-            comp: Some((8.0, 2.5, 4.0, 10.0, 200.0)),
             reverb: None,
             delay: None,
             ..voice
@@ -174,8 +166,6 @@ fn habit(role: Role) -> Habit {
             level: -4.0,
             low_cut: (28.0, 40.0),
             limits: limits(7.0, 4.0, 5.0),
-            gate: None,
-            comp: Some((4.0, 2.0, 3.0, 25.0, 140.0)),
             reverb: Some(-14.0),
             delay: None,
         },
@@ -183,8 +173,6 @@ fn habit(role: Role) -> Habit {
             level: -6.0,
             low_cut: (25.0, 35.0),
             limits: limits(8.0, 4.0, 5.0),
-            gate: Some((18.0, 1.0, 100.0, 150.0)),
-            comp: Some((4.0, 2.5, 4.0, 25.0, 120.0)),
             reverb: None,
             delay: None,
         },
@@ -192,8 +180,6 @@ fn habit(role: Role) -> Habit {
             level: -6.0,
             low_cut: (80.0, 130.0),
             limits: limits(7.0, 4.0, 5.0),
-            gate: Some((12.0, 1.0, 120.0, 180.0)),
-            comp: Some((5.0, 2.5, 4.0, 15.0, 120.0)),
             reverb: Some(-10.0),
             delay: None,
         },
@@ -201,8 +187,6 @@ fn habit(role: Role) -> Habit {
             level: -14.0,
             low_cut: (200.0, 350.0),
             limits: limits(6.0, 3.0, 3.0),
-            gate: None,
-            comp: None,
             reverb: Some(-14.0),
             delay: None,
         },
@@ -210,8 +194,6 @@ fn habit(role: Role) -> Habit {
             level: -5.0,
             low_cut: (28.0, 38.0),
             limits: limits(6.0, 7.0, 4.0),
-            gate: None,
-            comp: Some((7.0, 3.0, 4.0, 25.0, 250.0)),
             reverb: None,
             delay: None,
         },
@@ -219,8 +201,6 @@ fn habit(role: Role) -> Habit {
             level: -9.0,
             low_cut: (80.0, 130.0),
             limits: limits(7.0, 4.0, 6.0),
-            gate: None,
-            comp: Some((5.0, 2.0, 3.0, 20.0, 200.0)),
             reverb: Some(-10.0),
             delay: None,
         },
@@ -228,8 +208,6 @@ fn habit(role: Role) -> Habit {
             level: -6.0,
             low_cut: (80.0, 120.0),
             limits: limits(6.0, 4.0, 4.0),
-            gate: None,
-            comp: Some((4.0, 2.0, 2.5, 25.0, 250.0)),
             reverb: Some(-7.0),
             delay: Some(-14.0),
         },
@@ -237,8 +215,6 @@ fn habit(role: Role) -> Habit {
             level: -5.5,
             low_cut: (30.0, 60.0),
             limits: limits(6.0, 4.0, 6.0),
-            gate: None,
-            comp: Some((4.0, 2.0, 2.5, 30.0, 300.0)),
             reverb: Some(-10.0),
             delay: None,
         },
@@ -246,8 +222,6 @@ fn habit(role: Role) -> Habit {
             level: -9.0,
             low_cut: (30.0, 80.0),
             limits: limits(5.0, 3.0, 4.0),
-            gate: None,
-            comp: Some((3.0, 1.5, 2.5, 25.0, 250.0)),
             reverb: Some(-12.0),
             delay: None,
         },
@@ -329,6 +303,8 @@ struct Part {
     moments: Vec<(f64, Bands)>,
     /// Power as the ear hears it, per block.
     blocks: Vec<f64>,
+    /// The level, [`dynamics::STEPS`] times a second.
+    trace: Vec<f32>,
 }
 
 struct Studio<'a> {
@@ -394,7 +370,9 @@ impl Studio<'_> {
                 levels: Levels::new(),
                 moments: Vec::new(),
                 loudness: Loudness::new(rate),
+                trace: Vec::new(),
             };
+            let step = (f64::from(rate) / dynamics::STEPS).round() as usize;
             let mut ears: Vec<Ears> = tracks.iter().map(|_| new()).collect();
             let mut work = Vec::new();
             while let Some(mut audio) = place.next()? {
@@ -406,8 +384,10 @@ impl Studio<'_> {
                         *sample = y as f32;
                         ears.meter.hear(y);
                         ears.loudness.hear([y; 2], settled);
-                        if settled && n % 48 == 0 {
-                            ears.levels.add(ears.meter.db());
+                        if settled && n % step == 0 {
+                            let level = ears.meter.db();
+                            ears.levels.add(level);
+                            ears.trace.push(level as f32);
                         }
                     }
                     if settled {
@@ -421,6 +401,7 @@ impl Studio<'_> {
                     levels: e.levels,
                     moments: e.moments,
                     blocks: e.loudness.blocks,
+                    trace: e.trace,
                 })
                 .collect::<Vec<Part>>())
         })?;
@@ -460,6 +441,7 @@ struct Ears {
     levels: Levels,
     moments: Vec<(f64, Bands)>,
     loudness: Loudness,
+    trace: Vec<f32>,
 }
 fn moment(samples: &[f32], fft: &Fft, bins: &Bins, work: &mut Vec<(f64, f64)>) -> (f64, Bands) {
     let power = fft.power(samples, work);
@@ -594,6 +576,7 @@ pub fn make_mix(
     }
     place_in_room(&mut tracks, &take.manifest.channel_names);
     let raw = studio.clean(&mut tracks)?;
+    studio.close(&mut tracks, &raw);
     let mut bias = vec![[0.0; BANDS]; channels];
     plan.tracks = tracks;
     for round in 0..3 {
