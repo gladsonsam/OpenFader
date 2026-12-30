@@ -13,13 +13,13 @@ use std::collections::BTreeMap;
 /// The lead against everything else together while it sings, in LU. In mixes of
 /// engineers a voice is about as loud as the rest (De Man 2017), and listeners
 /// like it a little louder (Knoll and Siedenburg 2022).
-const LEAD_OVER_REST: f64 = 1.5;
+const LEAD_OVER_REST: f64 = 2.5;
 /// The same where the words are.
-const WORDS_OVER_REST: f64 = 3.0;
+const WORDS_OVER_REST: f64 = 5.0;
 const WORDS: std::ops::Range<f64> = 500.0..5_500.0;
 /// What it costs that a kind of track leaves its place, against a lead that is
 /// covered by as much.
-const MOVE: f64 = 0.05;
+const MOVE: f64 = 0.03;
 /// How far bass and drums leave their place for the low end of the whole mix.
 const LOW_ROOM: f64 = 5.0;
 /// How much of the distance to the other singers a faint one keeps.
@@ -47,7 +47,7 @@ impl Kind {
             Role::Cymbals => (Self::Drums, -8.0),
             Role::Bass => (Self::Bass, 0.0),
             Role::Keys | Role::ElectricGuitar => (Self::Harmony, 0.0),
-            Role::AcousticGuitar => (Self::Harmony, -6.0),
+            Role::AcousticGuitar => (Self::Harmony, -10.0),
             Role::Other | Role::MainMix => (Self::Harmony, -4.0),
         }
     }
@@ -56,7 +56,7 @@ impl Kind {
     fn under_lead(self) -> f64 {
         match self {
             Self::Lead => 0.0,
-            Self::Backing => -8.0,
+            Self::Backing => -10.0,
             Self::Drums => -5.0,
             Self::Bass => -5.5,
             Self::Harmony => -4.0,
@@ -295,20 +295,24 @@ pub(super) fn balance(
     let made_up = |n: usize| tracks[n].comp.map_or(0.0, |c| c.makeup_db);
     let most = anchor + lead.map_or(3.0, made_up);
     let recorded = |n: usize| own[&n] - made_up(n);
-    for (n, gain) in &mut gains {
-        // A mic that nobody used has only the sound of the others.
-        let faint = lead.is_some_and(|l| recorded(*n) < recorded(l) - 15.0);
-        let unused = is_vocal(tracks[*n].role) && faint || tracks[*n].low.is_some();
-        let room = match tracks[*n].role {
-            _ if tracks[*n].low == Some(Low::Noise) => -20.0,
-            _ if tracks[*n].low == Some(Low::LeftOut) => -12.0,
-            _ if unused => -6.0,
-            role if is_low(role) => 14.0,
-            _ => 6.0,
-        };
-        *gain = gain.min(most + room - made_up(*n));
-    }
+    let bounded = |gains: &mut BTreeMap<usize, f64>| {
+        for (n, gain) in gains {
+            // A mic that nobody used has only the sound of the others.
+            let faint = lead.is_some_and(|l| recorded(*n) < recorded(l) - 15.0);
+            let room = match tracks[*n].role {
+                _ if tracks[*n].low == Some(Low::Noise) => -26.0,
+                _ if tracks[*n].low == Some(Low::LeftOut) => -30.0,
+                _ if tracks[*n].low.is_some() => -12.0,
+                role if is_vocal(role) && faint => -6.0,
+                role if is_low(role) => 14.0,
+                _ => 6.0,
+            };
+            *gain = gain.min(most + room - made_up(*n));
+        }
+    };
+    bounded(&mut gains);
     heard.settle(tracks, &mut gains);
+    bounded(&mut gains);
     low_end(tracks, parts, &heard, &mut gains);
     // The lead stays about where it is, and no fader leaves its range.
     let top = gains.values().copied().fold(f64::MIN, f64::max);
@@ -330,7 +334,7 @@ fn low_end(
     let sum = |at: usize| gains.iter().map(|(n, gain)| heard.blocks[n][at] * power(*gain)).sum();
     let whole: Vec<f64> = (0..heard.leads.len()).map(sum).collect();
     // Two sides count twice in the loudness of the finished one, and in ours.
-    let want = power(db(low(&WHOLE.map(power))) - 1.0 + db(loudness(&whole)) + LUFS);
+    let want = power(db(low(&WHOLE.map(power))) + 1.5 + db(loudness(&whole)) + LUFS);
     let (mut own, mut others) = (0.0, 0.0);
     for (n, gain) in gains.iter() {
         let sum = of(*n) * power(*gain);
