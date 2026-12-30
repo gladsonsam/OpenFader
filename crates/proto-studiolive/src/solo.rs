@@ -74,7 +74,8 @@ impl StudioLiveDriver {
             let (row, _) = params::lookup("solo", strip, &facts)?;
             let (key, value) =
                 params::encode_write(row, strip, &facts, &state.values, &ParamValue::Bool(on))?;
-            (key, value, row.pv_flags)
+            let flags = params::write_flags(row, &key);
+            (key, value, flags)
         };
         live.write_value_with(&key, &value, flags)
     }

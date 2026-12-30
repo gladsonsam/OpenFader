@@ -1,6 +1,6 @@
 //! Processing of the aux, subgroup, FX and main outputs.
 use crate::models::Facts;
-use crate::params::{Codec, State};
+use crate::params::{self, Codec, Model, State};
 use crate::strips::{self, Family};
 use crate::wire::Value;
 use crate::StudioLiveDriver;
@@ -8,6 +8,7 @@ use anyhow::{anyhow, ensure};
 use openfader_core::destinations::{
     DestinationChoice, DestinationControl, DestinationRange, DestinationSwitch, DestinationValue,
 };
+use openfader_core::params::ParamChoice;
 use openfader_core::{strip_key, ParamValue, StripId};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -15,11 +16,30 @@ const PEQ: &str = "output_peq";
 const COMP: &str = "output_comp";
 const DELAY: &str = "output_delay";
 
-const OFF_ON: &[(f32, &str)] = &[(0.0, "Off"), (1.0, "On")];
-const HARD_SOFT: &[(f32, &str)] = &[(0.0, "Hard"), (1.0, "Soft")];
-const LOW_SHELF_BELL: &[(f32, &str)] = &[(1.0, "Low shelf"), (2.0, "Bell")];
-const BELL_ONLY: &[(f32, &str)] = &[(2.0, "Bell")];
-const BELL_HIGH_SHELF: &[(f32, &str)] = &[(2.0, "Bell"), (4.0, "High shelf")];
+const OFF_ON: &[ParamChoice] = &[
+    ParamChoice {
+        value: 0.0,
+        label: "Off",
+    },
+    ParamChoice {
+        value: 1.0,
+        label: "On",
+    },
+];
+const BELL_ONLY: &[ParamChoice] = &[ParamChoice {
+    value: 2.0,
+    label: "Bell",
+}];
+const HARD_SOFT: &[ParamChoice] = &[
+    ParamChoice {
+        value: 0.0,
+        label: "Hard",
+    },
+    ParamChoice {
+        value: 1.0,
+        label: "Soft",
+    },
+];
 
 #[derive(Clone, Copy)]
 enum Shape {
@@ -29,7 +49,7 @@ enum Shape {
         unit: &'static str,
         decimals: u8,
     },
-    Choices(&'static [(f32, &'static str)]),
+    Choices(&'static [ParamChoice]),
 }
 
 const fn range(min: f32, max: f32, unit: &'static str, decimals: u8) -> Shape {
@@ -70,7 +90,7 @@ impl Control {
             Shape::Choices(choices) => {
                 if choices
                     .iter()
-                    .any(|(choice, _)| (*choice - value).abs() < 0.01)
+                    .any(|choice| (choice.value - value).abs() < 0.01)
                 {
                     Some(value)
                 } else {
@@ -93,7 +113,7 @@ impl Control {
                 ensure!(
                     choices
                         .iter()
-                        .any(|(choice, _)| (*choice - value).abs() < 0.01),
+                        .any(|choice| (choice.value - value).abs() < 0.01),
                     "studiolive: {value} is not a choice for {}",
                     self.id
                 );
@@ -153,9 +173,9 @@ impl Control {
                 None,
                 choices
                     .iter()
-                    .map(|(value, label)| DestinationChoice {
-                        value: *value,
-                        label: (*label).to_string(),
+                    .map(|choice| DestinationChoice {
+                        value: choice.value,
+                        label: choice.label.to_string(),
                     })
                     .collect(),
             ),
@@ -165,7 +185,7 @@ impl Control {
             read_only: false,
             revision: Some(self.revision(state)),
             generation: Some(generation),
-            preset: !self.id.ends_with("_on"),
+            preset: self.switch.is_none(),
             members: Vec::new(),
             target: output.target.clone(),
             target_label: output.label.clone(),
@@ -196,9 +216,12 @@ fn model_is_standard(
     state: &State,
     strip: StripId,
     facts: &Facts,
-    suffix: &str,
-    scale: f64,
+    model: Model,
 ) -> bool {
+    let (suffix, scale) = match model {
+        Model::Eq => ("opt/eqmodel", 9.0),
+        Model::Comp => ("opt/compmodel", 10.0),
+    };
     let Some(key) = key(strip, suffix, facts) else {
         return false;
     };
@@ -210,6 +233,63 @@ fn model_is_standard(
     }
     let index = raw * scale;
     (index - index.round()).abs() <= 0.25 && index.round() == 0.0
+}
+
+fn presentation_choices(id: &str) -> Option<&'static [ParamChoice]> {
+    params::presentations()
+        .iter()
+        .find(|presentation| presentation.id == id)
+        .map(|presentation| presentation.choices)
+        .filter(|choices| !choices.is_empty())
+}
+
+fn control_label(id: &str) -> String {
+    if let Some((band, what)) = id.strip_prefix("eq").and_then(|rest| rest.split_once('_')) {
+        if !band.is_empty() {
+            return format!("Band {band} {}", if what == "q" { "Q" } else { what });
+        }
+    }
+    let label = match id {
+        "eq_on" => "Equalizer",
+        "comp_on" => "Compressor",
+        "comp_thr" => "Threshold",
+        "comp_makeup" => "Makeup",
+        "comp_ratio" => "Ratio",
+        "comp_att" => "Attack",
+        "comp_rel" => "Release",
+        "comp_knee" => "Knee",
+        "comp_auto" => "Auto mode",
+        "comp_filter_freq" => "Key filter",
+        crate::dynamics::LIMITER_ON => "Limiter",
+        crate::dynamics::LIMITER_THR => "Limiter threshold",
+        _ => id,
+    };
+    label.into()
+}
+
+fn shape_for(row: &params::Row, family: Family) -> Option<(Shape, Option<DestinationSwitch>)> {
+    let (unit, decimals) = match row.codec {
+        Codec::Switch => return Some((Shape::Choices(OFF_ON), Some(DestinationSwitch::On))),
+        Codec::EqType | Codec::EqTypeBell => {
+            // Only an input can turn its fourth band into a shelf.
+            let input = matches!(family, Family::Ch | Family::Ret | Family::FxRet);
+            let choices = presentation_choices(row.id).filter(|_| input || row.id != "eq4_type");
+            return Some((Shape::Choices(choices.unwrap_or(BELL_ONLY)), None));
+        }
+        Codec::SoftKnee => {
+            let choices = presentation_choices(row.id).unwrap_or(HARD_SOFT);
+            return Some((Shape::Choices(choices), None));
+        }
+        Codec::EqGain | Codec::CompThreshold | Codec::CompMakeup | Codec::LimiterThreshold => ("dB", 1),
+        Codec::EqFreq | Codec::KeyFilter => ("Hz", 0),
+        Codec::EqQ => ("", 2),
+        Codec::CompRatio => (":1", 2),
+        Codec::CompAttack => ("ms", 1),
+        Codec::CompRelease => ("ms", 0),
+        _ => return None,
+    };
+    let (min, max) = row.range?;
+    Some((range(min, max, unit, decimals), None))
 }
 
 fn push_control(controls: &mut Vec<Control>, state: &State, control: Control) {
@@ -260,208 +340,45 @@ fn output_controls_for(
         name: key_name,
     };
     let mut controls = Vec::new();
-    let eq_standard = model_is_standard(state, strip, facts, "opt/eqmodel", 9.0);
-    let comp_standard = model_is_standard(state, strip, facts, "opt/compmodel", 10.0);
-
-    push_control(
-        &mut controls,
-        state,
-        Control {
-            id: "eq_on".to_string(),
-            label: "Equalizer".to_string(),
-            surface: PEQ,
-            codec: Codec::Switch,
-            shape: Shape::Choices(OFF_ON),
-            key: root("eq/eqallon").unwrap_or_default(),
-            switch: Some(DestinationSwitch::On),
-        },
-    );
-    if eq_standard {
-        for band in 1..=6_usize {
-            if root(&format!("eq/eqgain{band}")).is_none()
-                && root(&format!("eq/eqfreq{band}")).is_none()
-            {
-                continue;
-            }
-            push_control(
-                &mut controls,
-                state,
-                Control {
-                    id: format!("eq{band}_gain"),
-                    label: format!("Band {band} gain"),
-                    surface: PEQ,
-                    codec: Codec::EqGain,
-                    shape: range(-15.0, 15.0, "dB", 1),
-                    key: root(&format!("eq/eqgain{band}")).unwrap_or_default(),
-                    switch: None,
-                },
-            );
-            push_control(
-                &mut controls,
-                state,
-                Control {
-                    id: format!("eq{band}_freq"),
-                    label: format!("Band {band} freq"),
-                    surface: PEQ,
-                    codec: Codec::EqFreq,
-                    shape: range(36.0, 18_000.0, "Hz", 0),
-                    key: root(&format!("eq/eqfreq{band}")).unwrap_or_default(),
-                    switch: None,
-                },
-            );
-            push_control(
-                &mut controls,
-                state,
-                Control {
-                    id: format!("eq{band}_q"),
-                    label: format!("Band {band} Q"),
-                    surface: PEQ,
-                    codec: Codec::EqQ,
-                    shape: range(0.10, 10.0, "", 2),
-                    key: root(&format!("eq/eqq{band}")).unwrap_or_default(),
-                    switch: None,
-                },
-            );
-            let shapes = match band {
-                1 => LOW_SHELF_BELL,
-                6 => BELL_HIGH_SHELF,
-                _ => BELL_ONLY,
-            };
-            push_control(
-                &mut controls,
-                state,
-                Control {
-                    id: format!("eq{band}_type"),
-                    label: format!("Band {band} type"),
-                    surface: PEQ,
-                    codec: Codec::EqType,
-                    shape: Shape::Choices(shapes),
-                    key: root(&format!("eq/eqtype{band}")).unwrap_or_default(),
-                    switch: None,
-                },
-            );
+    for row in params::rows() {
+        if !row.applies(family) {
+            continue;
         }
-    }
-
-    push_control(
-        &mut controls,
-        state,
-        Control {
-            id: "comp_on".to_string(),
-            label: "Compressor".to_string(),
-            surface: COMP,
-            codec: Codec::Switch,
-            shape: Shape::Choices(OFF_ON),
-            key: root("comp/on").unwrap_or_default(),
-            switch: Some(DestinationSwitch::On),
-        },
-    );
-    if comp_standard {
+        let params::Tail::Strip(suffix) = row.tail else {
+            continue;
+        };
+        if !suffix.starts_with("eq/") && !suffix.starts_with("comp/") && !suffix.starts_with("limit/")
+        {
+            continue;
+        }
+        if row
+            .model
+            .is_some_and(|model| !model_is_standard(state, strip, facts, model))
+        {
+            continue;
+        }
+        let Some((shape, switch)) = shape_for(row, family) else {
+            continue;
+        };
+        let surface = if suffix.starts_with("eq/") {
+            PEQ
+        } else {
+            COMP
+        };
         push_control(
             &mut controls,
             state,
             Control {
-                id: "comp_thr".to_string(),
-                label: "Threshold".to_string(),
-                surface: COMP,
-                codec: Codec::CompThreshold,
-                shape: range(-56.0, 0.0, "dB", 1),
-                key: root("comp/threshold").unwrap_or_default(),
-                switch: None,
-            },
-        );
-        push_control(
-            &mut controls,
-            state,
-            Control {
-                id: "comp_makeup".to_string(),
-                label: "Makeup".to_string(),
-                surface: COMP,
-                codec: Codec::CompMakeup,
-                shape: range(0.0, 28.0, "dB", 1),
-                key: root("comp/gain").unwrap_or_default(),
-                switch: None,
-            },
-        );
-        push_control(
-            &mut controls,
-            state,
-            Control {
-                id: "comp_ratio".to_string(),
-                label: "Ratio".to_string(),
-                surface: COMP,
-                codec: Codec::CompRatio,
-                shape: range(1.0, crate::law::LIMIT_RATIO, ":1", 2),
-                key: root("comp/ratio").unwrap_or_default(),
-                switch: None,
-            },
-        );
-        push_control(
-            &mut controls,
-            state,
-            Control {
-                id: "comp_att".to_string(),
-                label: "Attack".to_string(),
-                surface: COMP,
-                codec: Codec::CompAttack,
-                shape: range(0.2, 150.0, "ms", 1),
-                key: root("comp/attack").unwrap_or_default(),
-                switch: None,
-            },
-        );
-        push_control(
-            &mut controls,
-            state,
-            Control {
-                id: "comp_rel".to_string(),
-                label: "Release".to_string(),
-                surface: COMP,
-                codec: Codec::CompRelease,
-                shape: range(2.5, 900.0, "ms", 0),
-                key: root("comp/release").unwrap_or_default(),
-                switch: None,
-            },
-        );
-        push_control(
-            &mut controls,
-            state,
-            Control {
-                id: "comp_knee".to_string(),
-                label: "Knee".to_string(),
-                surface: COMP,
-                codec: Codec::SoftKnee,
-                shape: Shape::Choices(HARD_SOFT),
-                key: root("comp/softknee").unwrap_or_default(),
-                switch: None,
+                id: row.id.to_string(),
+                label: control_label(row.id),
+                surface,
+                codec: row.codec,
+                shape,
+                key: root(suffix).unwrap_or_default(),
+                switch,
             },
         );
     }
-    push_control(
-        &mut controls,
-        state,
-        Control {
-            id: crate::dynamics::LIMITER_ON.to_string(),
-            label: "Limiter".to_string(),
-            surface: COMP,
-            codec: Codec::Switch,
-            shape: Shape::Choices(OFF_ON),
-            key: root("limit/limiteron").unwrap_or_default(),
-            switch: Some(DestinationSwitch::On),
-        },
-    );
-    push_control(
-        &mut controls,
-        state,
-        Control {
-            id: crate::dynamics::LIMITER_THR.to_string(),
-            label: "Limiter threshold".to_string(),
-            surface: COMP,
-            codec: Codec::LimiterThreshold,
-            shape: range(-28.0, 0.0, "dB", 1),
-            key: root("limit/threshold").unwrap_or_default(),
-            switch: None,
-        },
-    );
     push_control(
         &mut controls,
         state,

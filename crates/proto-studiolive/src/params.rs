@@ -570,12 +570,14 @@ const LR_FAMILIES: &[Family] = &[
     Family::Bus,
     Family::FxSnd,
 ];
-const DELAY_FAMILIES: &[Family] = &[Family::Ch, Family::Ret, Family::FxRet];
+const INPUT_SIDE: &[Family] = &[Family::Ch, Family::Ret, Family::FxRet];
 
 /// All parameters of this driver, one part per area of the mixer.
 static PARTS: &[&[Row]] = &[
     BASICS,
     crate::groups::ROWS,
+    crate::groups::DCA_PLAIN,
+    crate::groups::DCA_DEFINED,
     crate::solo::ROWS,
     crate::sends::LEVEL_PLAIN,
     crate::sends::LEVEL_DEFINED,
@@ -635,7 +637,7 @@ static BASICS: &[Row] = &[
         "delay_ms",
         Tail::Strip("delay"),
         Codec::Delay,
-        DELAY_FAMILIES,
+        INPUT_SIDE,
     )
     .range(0.0, law::DELAY_MAX_MS),
     row(
@@ -644,6 +646,10 @@ static BASICS: &[Row] = &[
         Codec::Source,
         INPUT_FAMILIES,
     ),
+    row("_sg1", Tail::Strip("sub1"), Codec::Switch, INPUT_SIDE).internal(),
+    row("_sg2", Tail::Strip("sub2"), Codec::Switch, INPUT_SIDE).internal(),
+    row("_sg3", Tail::Strip("sub3"), Codec::Switch, INPUT_SIDE).internal(),
+    row("_sg4", Tail::Strip("sub4"), Codec::Switch, INPUT_SIDE).internal(),
 ];
 
 pub fn row_by_id(id: &str) -> Option<&'static Row> {
@@ -748,6 +754,15 @@ pub(crate) fn read(
             .get(&key)
             .ok_or_else(|| anyhow!("studiolive: {key} not reported"))?;
         row.codec.decode(value)
+    }
+}
+
+/// State bytes sent with a PV or PC write. Filter-group paths use `00 01`.
+pub(crate) fn write_flags(row: &Row, key: &str) -> [u8; 2] {
+    if key.starts_with("filtergroup/") {
+        [0, 1]
+    } else {
+        row.pv_flags
     }
 }
 

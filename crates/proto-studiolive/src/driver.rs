@@ -164,7 +164,8 @@ impl MixerDriver for StudioLiveDriver {
             let state = live.state();
             let (row, _) = params::lookup(param, strip, &facts)?;
             let (key, raw) = params::encode_write(row, strip, &facts, &state.values, &value)?;
-            (key, raw, row.pv_flags)
+            let flags = params::write_flags(row, &key);
+            (key, raw, flags)
         };
         live.write_value_with(&key, &raw, flags)
     }
@@ -266,6 +267,38 @@ impl MixerDriver for StudioLiveDriver {
 
     async fn get_mute_group_name(&self, group: u8) -> anyhow::Result<String> {
         self.mute_group_name(group)
+    }
+
+    async fn set_subgroup_assign(
+        &self,
+        ch: StripId,
+        group: u8,
+        member: bool,
+    ) -> anyhow::Result<()> {
+        let facts = self.model_facts();
+        anyhow::ensure!(
+            usize::from(group) < facts.counts.sub,
+            "studiolive: subgroup {} out of range",
+            u16::from(group) + 1
+        );
+        self.set_param(ch, &format!("_sg{}", u16::from(group) + 1), ParamValue::Bool(member))
+            .await
+    }
+
+    async fn get_subgroup_assign(&self, ch: StripId, group: u8) -> anyhow::Result<bool> {
+        let facts = self.model_facts();
+        anyhow::ensure!(
+            usize::from(group) < facts.counts.sub,
+            "studiolive: subgroup {} out of range",
+            u16::from(group) + 1
+        );
+        match self
+            .get_param(ch, &format!("_sg{}", u16::from(group) + 1))
+            .await?
+        {
+            ParamValue::Bool(member) => Ok(member),
+            _ => anyhow::bail!("studiolive: invalid subgroup assignment"),
+        }
     }
 
     async fn set_solo(&self, strip: StripId, soloed: bool) -> anyhow::Result<()> {

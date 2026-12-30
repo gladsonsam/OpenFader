@@ -88,6 +88,8 @@ pub(crate) struct Library {
     next_id: u16,
     stored: u64,
     last_stored: Option<String>,
+    renamed: u64,
+    deleted: u64,
     state_updates: u64,
     revision: u64,
     error: Option<String>,
@@ -108,6 +110,8 @@ impl Library {
             next_id: 1,
             stored: 0,
             last_stored: None,
+            renamed: 0,
+            deleted: 0,
             state_updates: 0,
             revision: 0,
             error: None,
@@ -165,6 +169,13 @@ impl Library {
                 self.revision = self.revision.saturating_add(1);
             }
             "DeletedPreset" => {
+                self.deleted = self.deleted.saturating_add(1);
+                let file = preset_file.as_deref().and_then(|file| file.strip_prefix("presets/proj/"));
+                if let Some((project, name)) = file.and_then(|file| file.split_once('/')) {
+                    if let Some(entries) = self.scenes.get_mut(project) {
+                        entries.retain(|entry| entry.name != name);
+                    }
+                }
                 self.revision = self.revision.saturating_add(1);
             }
             _ => {}
@@ -184,6 +195,9 @@ impl Library {
             self.pending.remove(&id);
             if resource.starts_with("List") {
                 self.error = Some("The mixer sent an empty list.".to_string());
+                self.revision = self.revision.saturating_add(1);
+            } else if resource.starts_with("Renapresets/") {
+                self.renamed = self.renamed.saturating_add(1);
                 self.revision = self.revision.saturating_add(1);
             }
             return;
@@ -242,6 +256,14 @@ impl Library {
                 self.revision = self.revision.saturating_add(1);
             }
         }
+    }
+
+    fn record_renamed(&mut self, project: &str, name: &str, title: &str) {
+        let entries = self.scenes.get_mut(project).into_iter().flatten();
+        for entry in entries.filter(|entry| entry.name == name) {
+            entry.title = title.to_string();
+        }
+        self.revision = self.revision.saturating_add(1);
     }
 
     fn record_stored(&mut self, project: &str, slot: u32, file: &str, title: &str) {
@@ -325,6 +347,8 @@ struct View {
     state_updates: u64,
     stored: u64,
     last_stored: Option<String>,
+    renamed: u64,
+    deleted: u64,
     error: Option<String>,
     received: bool,
 }
@@ -356,6 +380,8 @@ impl View {
             state_updates: 0,
             stored: 0,
             last_stored: None,
+            renamed: 0,
+            deleted: 0,
             error: None,
             received: false,
         };
@@ -384,6 +410,8 @@ impl View {
         view.state_updates = library.state_updates;
         view.stored = library.stored;
         view.last_stored = library.last_stored.clone();
+        view.renamed = library.renamed;
+        view.deleted = library.deleted;
         view.error = library.error.clone();
         let mut hasher = DefaultHasher::new();
         library.revision.hash(&mut hasher);
@@ -424,6 +452,12 @@ impl View {
                     "op": "recall",
                     "confirm_title": "Recall scene?",
                     "confirm_message": "Recall scene {slot} on the mixer. This changes live mixer settings."
+                },
+                "rename": {"op": "rename", "prompt_title": "Rename scene"},
+                "delete": {
+                    "op": "delete",
+                    "confirm_title": "Delete scene?",
+                    "confirm_message": "Delete scene {slot} on the mixer. This cannot be undone."
                 }
             })]
         } else {
@@ -437,7 +471,7 @@ impl View {
             "revision": self.revision,
             "complete": self.complete,
             "capacity": self.capacity.max(1),
-            "operations": ["inspect", "refresh", "replace", "recall"],
+            "operations": ["inspect", "refresh", "replace", "recall", "rename", "delete"],
             "read_only_refresh": true,
             "name_max_bytes": 63,
             "slots": slots,
@@ -515,6 +549,7 @@ impl StudioLiveDriver {
             Some("refresh") => self.refresh_library(expected, check).await,
             Some("recall") => self.recall_library(action, expected, check).await,
             Some("replace") => self.store_library(action, expected, check).await,
+            Some("rename" | "delete") => self.edit_library(action, expected, check).await,
             _ => bail!("studiolive: unsupported scene operation"),
         }
     }
@@ -841,6 +876,77 @@ impl StudioLiveDriver {
         Ok(receipt(
             "uncertain",
             "The mixer did not confirm the scene store in time.",
+            self.library_inventory(),
+        ))
+    }
+
+    /// Renames or deletes a stored scene. The file keeps its name when the
+    /// title changes.
+    async fn edit_library(
+        &self,
+        action: &Json,
+        expected: &Json,
+        check: Check<'_>,
+    ) -> anyhow::Result<Json> {
+        let new_title = action["name"].as_str().filter(|_| action["op"] == "rename");
+        let (before, project, name) = {
+            let guard = self.link.read().unwrap();
+            let live = guard
+                .as_ref()
+                .filter(|live| !live.ended())
+                .ok_or_else(|| anyhow!("studiolive: not connected"))?;
+            let before = View::of(live);
+            ensure!(
+                check() && before.json() == *expected,
+                "The scenes changed. Look at the list and try again."
+            );
+            let project = before
+                .project_dir
+                .clone()
+                .ok_or_else(|| anyhow!("No project is loaded on the mixer"))?;
+            let (name, _) = action["slot"]
+                .as_u64()
+                .and_then(|slot| find_scene(live, &project, u32::try_from(slot).ok()?))
+                .ok_or_else(|| anyhow!("That scene is not in the list. Refresh the list and try again."))?;
+            let file = format!("presets/proj/{project}/{name}");
+            ensure!(valid_preset_file(&file), "The scene path is not valid");
+            ensure!(
+                !live.writes_held(),
+                "studiolive: writes are held until the mixer is confirmed"
+            );
+            if action["op"] == "delete" {
+                live.send_fr(&format!("Dele{file}"), "")?;
+            } else {
+                let title = new_title.unwrap_or("");
+                validate_name(title)?;
+                live.send_fr(&format!("Rena{file}"), title)?;
+            }
+            (before, project, name)
+        };
+        let deadline = Instant::now() + ANSWER_LIMIT;
+        while Instant::now() < deadline && check() {
+            sleep(Duration::from_millis(20)).await;
+            let now = self.library_view();
+            if !now.connected || now.generation != before.generation {
+                break;
+            }
+            let message = match new_title {
+                None if now.deleted > before.deleted => "Scene deleted.",
+                Some(title) if now.renamed > before.renamed => {
+                    let guard = self.link.read().unwrap();
+                    let library = guard.as_ref().and_then(|live| live.library.lock().ok());
+                    if let Some(mut library) = library {
+                        library.record_renamed(&project, &name, title);
+                    }
+                    "Scene renamed."
+                }
+                _ => continue,
+            };
+            return Ok(receipt("confirmed", message, self.library_inventory()));
+        }
+        Ok(receipt(
+            "uncertain",
+            "The mixer did not confirm the change in time.",
             self.library_inventory(),
         ))
     }

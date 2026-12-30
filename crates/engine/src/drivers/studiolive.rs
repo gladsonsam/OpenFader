@@ -120,7 +120,10 @@ impl_dyn_driver!(openfader_proto_studiolive::StudioLiveDriver {
             .flat_map(|n| [(n, "_mute_group"), (n, "_mute_group_name")])
             .collect()
     }
-    fn group_assign_caps(&self) -> (bool, bool) { (false, false) }
+    fn group_assign_caps(&self) -> (bool, bool) { (false, true) }
+    fn sub_assign_bulk(&self) -> Option<std::collections::HashMap<(u16, u8), bool>> {
+        self.sub_assign_bulk()
+    }
     fn group_mute_policy(&self) -> GroupMutePolicy {
         GroupMutePolicy {
             mute_groups: true,

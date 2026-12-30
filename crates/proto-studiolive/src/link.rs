@@ -625,6 +625,12 @@ fn handle_frame(
             let tree = tree::parse_zlib(&blob)?;
             install_state(shared, tree)?;
         }
+    } else if frame.code == wire::MS && frame.payload.starts_with(b"fdrs") {
+        let faders = wire::parse_bulk(&frame.payload, b"fdrs", 2)?;
+        apply_bulk(shared, "volume", faders, |raw| f64::from(raw) / f64::from(u16::MAX));
+    } else if frame.code == wire::MB && frame.payload.starts_with(b"mt64") {
+        let mutes = wire::parse_bulk(&frame.payload, b"mt64", 1)?;
+        apply_bulk(shared, "mute", mutes, |raw| f64::from(u8::from(raw == 1)));
     } else if frame.code == wire::JM {
         if let Ok(value) = wire::parse_jm(&frame.payload) {
             if value.get("id").and_then(serde_json::Value::as_str) == Some("SubscriptionReply") {
@@ -688,6 +694,27 @@ fn install_state(shared: &Shared, tree: Tree) -> anyhow::Result<()> {
         publish(&shared.updates, found);
     }
     Ok(())
+}
+
+/// Families of strips by their number in a bulk message.
+const BULK_ROOTS: [Option<&str>; 9] = [
+    Some("line"), Some("return"), Some("fxreturn"), None, Some("aux"),
+    Some("fxbus"), Some("sub"), Some("main"), Some("mono"),
+];
+
+fn apply_bulk(shared: &Shared, field: &str, parts: Vec<(u8, Vec<u16>)>, value: impl Fn(u16) -> f64) {
+    for (family, values) in parts {
+        let Some(root) = BULK_ROOTS.get(usize::from(family)).copied().flatten() else {
+            continue;
+        };
+        for (number, raw) in (1..).zip(values) {
+            let key = format!("{root}/ch{number}/{field}");
+            let known = shared.store.lock().unwrap().values.contains_key(&key);
+            if known {
+                handle_value(shared, key, Value::Number(value(raw)));
+            }
+        }
+    }
 }
 
 fn handle_value(shared: &Shared, key: String, value: Value) {

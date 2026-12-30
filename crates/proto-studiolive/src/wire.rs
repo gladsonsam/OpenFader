@@ -24,7 +24,6 @@ pub const FR: [u8; 2] = *b"FR";
 pub const FD: [u8; 2] = *b"FD";
 pub const KA: [u8; 2] = *b"KA";
 pub const UM: [u8; 2] = *b"UM";
-pub const DA: [u8; 2] = *b"DA";
 pub const MS: [u8; 2] = *b"MS";
 pub const MB: [u8; 2] = *b"MB";
 
@@ -425,6 +424,31 @@ impl Chunks {
             Ok(None)
         }
     }
+}
+
+/// Values of many strips in one message: `MS fdrs` holds fader positions as
+/// 16 bits, `MB mt64` mutes as bytes. A table after the values says which
+/// family of strips (a number) has which part of them. In `mt64` the first
+/// part of a family holds the mutes, and later ones something else.
+pub fn parse_bulk(payload: &[u8], tag: &[u8; 4], width: usize) -> anyhow::Result<Vec<(u8, Vec<u16>)>> {
+    let word = |at: usize| Some(usize::from(u16::from_le_bytes([*payload.get(at)?, *payload.get(at + 1)?])));
+    let parse = || {
+        let rest = payload.strip_prefix(tag)?;
+        let values = rest.get(4..4 + word(6)? * width)?;
+        let table = 8 + values.len();
+        let mut parts: Vec<(u8, Vec<u16>)> = Vec::new();
+        for at in (0..usize::from(*payload.get(table)?)).map(|row| table + 1 + row * 6) {
+            let family = *payload.get(at)?;
+            let (first, count) = (word(at + 2)? * width, word(at + 4)? * width);
+            let own = values.get(first..first + count)?.chunks_exact(width);
+            if !parts.iter().any(|(known, _)| *known == family) {
+                let number = |bytes: &[u8]| bytes.iter().rev().fold(0, |sum, byte| sum << 8 | u16::from(*byte));
+                parts.push((family, own.map(number).collect()));
+            }
+        }
+        Some(parts)
+    };
+    parse().ok_or_else(|| anyhow!("studiolive: malformed bulk message"))
 }
 
 pub fn valid_name(name: &str) -> bool {

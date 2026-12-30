@@ -7,6 +7,7 @@ use crate::StudioLiveDriver;
 use anyhow::{anyhow, bail, ensure};
 use openfader_core::params::{ParamDefault, ParamKind, ParamScope};
 use openfader_core::{ParamValue, StripId, StripKind};
+use std::collections::HashMap;
 
 pub const MUTE_GROUPS: u8 = 8;
 pub const DCA_GROUPS: u8 = 24;
@@ -41,83 +42,46 @@ const fn dca_def(id: &'static str, label: &'static str) -> ParamDef {
     }
 }
 
-macro_rules! dca_row {
-    ($id:literal, $group:literal) => {
-        row(
-            $id,
-            Tail::DcaMember { group: $group },
-            Codec::Switch,
-            DCA_MEMBER_FAMILIES,
-        )
-        .flags([0, 1])
-    };
-    ($id:literal, $group:literal, $label:literal) => {
-        row(
-            $id,
-            Tail::DcaMember { group: $group },
-            Codec::Switch,
-            DCA_MEMBER_FAMILIES,
-        )
-        .flags([0, 1])
-        .def(dca_def($id, $label))
-    };
-}
-
 pub static ROWS: &[Row] = &[
     row("_mute_group", Tail::MuteGroup, Codec::Switch, &[]).internal(),
     row("_mute_group_name", Tail::MuteGroupName, Codec::Text, &[]).internal(),
-    dca_row!("dca1_assign", 1),
-    dca_row!("dca2_assign", 2),
-    dca_row!("dca3_assign", 3),
-    dca_row!("dca4_assign", 4),
-    dca_row!("dca5_assign", 5, "DCA 5"),
-    dca_row!("dca6_assign", 6, "DCA 6"),
-    dca_row!("dca7_assign", 7, "DCA 7"),
-    dca_row!("dca8_assign", 8, "DCA 8"),
-    dca_row!("dca9_assign", 9, "DCA 9"),
-    dca_row!("dca10_assign", 10, "DCA 10"),
-    dca_row!("dca11_assign", 11, "DCA 11"),
-    dca_row!("dca12_assign", 12, "DCA 12"),
-    dca_row!("dca13_assign", 13, "DCA 13"),
-    dca_row!("dca14_assign", 14, "DCA 14"),
-    dca_row!("dca15_assign", 15, "DCA 15"),
-    dca_row!("dca16_assign", 16, "DCA 16"),
-    dca_row!("dca17_assign", 17, "DCA 17"),
-    dca_row!("dca18_assign", 18, "DCA 18"),
-    dca_row!("dca19_assign", 19, "DCA 19"),
-    dca_row!("dca20_assign", 20, "DCA 20"),
-    dca_row!("dca21_assign", 21, "DCA 21"),
-    dca_row!("dca22_assign", 22, "DCA 22"),
-    dca_row!("dca23_assign", 23, "DCA 23"),
-    dca_row!("dca24_assign", 24, "DCA 24"),
 ];
 
-static DCA_IDS: [&str; 24] = [
-    "dca1_assign",
-    "dca2_assign",
-    "dca3_assign",
-    "dca4_assign",
-    "dca5_assign",
-    "dca6_assign",
-    "dca7_assign",
-    "dca8_assign",
-    "dca9_assign",
-    "dca10_assign",
-    "dca11_assign",
-    "dca12_assign",
-    "dca13_assign",
-    "dca14_assign",
-    "dca15_assign",
-    "dca16_assign",
-    "dca17_assign",
-    "dca18_assign",
-    "dca19_assign",
-    "dca20_assign",
-    "dca21_assign",
-    "dca22_assign",
-    "dca23_assign",
-    "dca24_assign",
-];
+macro_rules! dca_table {
+    ($($plain:literal),* ; $($defined:literal),*) => {
+        pub static DCA_PLAIN: &[Row] = &[$(
+            row(
+                concat!("dca", stringify!($plain), "_assign"),
+                Tail::DcaMember { group: $plain },
+                Codec::Switch,
+                DCA_MEMBER_FAMILIES,
+            )
+            .flags([0, 1]),
+        )*];
+        pub static DCA_DEFINED: &[Row] = &[$(
+            row(
+                concat!("dca", stringify!($defined), "_assign"),
+                Tail::DcaMember { group: $defined },
+                Codec::Switch,
+                DCA_MEMBER_FAMILIES,
+            )
+            .flags([0, 1])
+            .def(dca_def(
+                concat!("dca", stringify!($defined), "_assign"),
+                concat!("DCA ", stringify!($defined)),
+            )),
+        )*];
+        static DCA_IDS: [&str; 24] = [
+            $(concat!("dca", stringify!($plain), "_assign")),*,
+            $(concat!("dca", stringify!($defined), "_assign")),*
+        ];
+    };
+}
+
+dca_table!(
+    1, 2, 3, 4 ;
+    5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24
+);
 
 /// Zero-based mute group index to the master switch path.
 pub fn mute_group_path(group: u8) -> Option<String> {
@@ -190,6 +154,34 @@ pub fn dca_member_parse(key: &str, facts: &Facts) -> Option<(StripId, &'static s
 }
 
 impl StudioLiveDriver {
+    /// Subgroup membership for every routable strip and group.
+    pub fn sub_assign_bulk(&self) -> Option<HashMap<(u16, u8), bool>> {
+        let guard = self.link.read().ok()?;
+        let live = guard.as_ref()?;
+        let facts = live.facts();
+        let state = live.state();
+        let groups = u8::try_from(facts.counts.sub).ok()?;
+        let mut out = HashMap::new();
+        for index in 0..strips::strip_count(&facts) as u16 {
+            let strip = StripId(index);
+            let Some((family, _)) = strips::resolve(strip, &facts) else {
+                continue;
+            };
+            for group in 0..groups {
+                let id = format!("_sg{}", group + 1);
+                let Some(row) = params::row_for(&id, family) else {
+                    continue;
+                };
+                if let Ok(ParamValue::Bool(on)) =
+                    params::read(row, strip, &facts, &state.values)
+                {
+                    out.insert((index, group), on);
+                }
+            }
+        }
+        Some(out)
+    }
+
     pub(crate) fn mute_group(&self, group: u8) -> anyhow::Result<bool> {
         ensure!(
             group < MUTE_GROUPS,
@@ -250,7 +242,8 @@ impl StudioLiveDriver {
                 .ok_or_else(|| anyhow!("studiolive: mute group not available"))?;
             let (key, value) =
                 params::encode_write(row, strip, &facts, &state.values, &ParamValue::Bool(muted))?;
-            (key, value, row.pv_flags)
+            let flags = params::write_flags(row, &key);
+            (key, value, flags)
         };
         live.write_value_with(&key, &value, flags)
     }
