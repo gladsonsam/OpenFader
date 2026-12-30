@@ -6,11 +6,13 @@ use mixdown::{Mixdown, Mixed};
 
 use crate::{
     live_insert::{InsertRequest, InsertSetup, InsertStatus, InsertSwitch, LiveInserts},
+    mix_player::{Limited, MixLimited, MixPlayer},
     monitor::{MonitorConfig, MonitorRuntime, MonitorStatus},
     plugin_links::PLUGIN_LINKS,
     plugin_playback::PluginPlayback,
     read_manifest, recover,
     take_eq::TrackEq,
+    take_mix::MixPlan,
     ChannelLayout, DeviceInfo, TakeManifest, TakeWriter, MAX_CHANNELS,
 };
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -247,6 +249,9 @@ pub struct RecorderStatus {
     pub recording_clock: Option<crate::annotations::RecordingClock>,
     #[serde(default)]
     pub capture_warning: Option<CaptureWarning>,
+    /// How often the limiter behind a mix had to work so far.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mix_limited: Option<MixLimited>,
 }
 /// A recorder queue prepared against the live session but not yet committed.
 struct PreparedRecorder {
@@ -510,6 +515,9 @@ struct PlaybackOutput {
     /// A suggestion that is tried on one track, and whether it is heard.
     eq: Option<crate::take_eq::Player>,
     eq_on: Arc<AtomicBool>,
+    /// A mix of the whole take instead of the plain sum.
+    mix: Option<Box<MixPlayer>>,
+    mix_on: Arc<AtomicBool>,
     underrun: bool,
 }
 /// Fills an output stream.
@@ -585,15 +593,23 @@ impl PlaybackOutput {
                         *sample = eq.next(*sample, on);
                     }
                 }
+                if let Some(mix) = &mut self.mix {
+                    let levels = &mut self.levels[..self.take_channels];
+                    for (track, level) in levels.iter_mut().enumerate() {
+                        Self::follow(level, Self::is_audible(audible, track));
+                    }
+                    let whole = audible & mix.heard() == mix.heard();
+                    let on = self.mix_on.load(Ordering::Acquire);
+                    return Mixed::Frame(mix.next(&samples, &self.levels, whole, on));
+                }
                 let tracks = self.levels.iter_mut().zip(samples).take(self.take_channels);
-                Mixed::Frame(
-                    tracks
-                        .enumerate()
-                        .map(|(track, (level, sample))| {
-                            sample * Self::follow(level, Self::is_audible(audible, track))
-                        })
-                        .sum(),
-                )
+                let sum = tracks
+                    .enumerate()
+                    .map(|(track, (level, sample))| {
+                        sample * Self::follow(level, Self::is_audible(audible, track))
+                    })
+                    .sum();
+                Mixed::Frame([sum; 2])
             }
         }
     }
@@ -613,6 +629,9 @@ impl PlaybackOutput {
             mix.reset();
             if let Some(eq) = &mut self.eq {
                 eq.reset();
+            }
+            if let Some(mix) = &mut self.mix {
+                mix.reset();
             }
         }
         let audible = self.audible.load(Ordering::Acquire);
@@ -646,8 +665,13 @@ impl PlaybackOutput {
                     } else {
                         self.ramp = (self.ramp + 1.0 / 256.0).min(1.0);
                     }
-                    let value = (sample * self.ramp).clamp(-1.0, 1.0 - f32::EPSILON);
-                    for o in out.iter_mut().take(2) {
+                    if let [only] = out {
+                        let value = (sample[0] + sample[1]) * 0.5 * self.ramp;
+                        *only = T::from_sample(value.clamp(-1.0, 1.0 - f32::EPSILON));
+                        continue;
+                    }
+                    for (o, sample) in out.iter_mut().zip(sample) {
+                        let value = (sample * self.ramp).clamp(-1.0, 1.0 - f32::EPSILON);
                         *o = T::from_sample(value);
                     }
                 }
@@ -935,6 +959,9 @@ pub struct RecorderService {
     listening: bool,
     track_eq: Option<TrackEq>,
     track_eq_on: Arc<AtomicBool>,
+    mix: Option<MixPlan>,
+    mix_on: Arc<AtomicBool>,
+    mix_limited: Arc<Limited>,
     take_rate: Option<u32>,
     audible: Arc<AtomicU64>,
     selected_info: Option<DeviceInfo>,
@@ -973,6 +1000,9 @@ impl RecorderService {
             listening: false,
             track_eq: None,
             track_eq_on: Arc::default(),
+            mix: None,
+            mix_on: Arc::default(),
+            mix_limited: Arc::default(),
             take_rate: None,
             audible: Arc::new(AtomicU64::new(u64::MAX)),
             selected_info: None,
@@ -1182,6 +1212,11 @@ impl RecorderService {
                     )
                     .with_committed_frames(c.durable_frames.load(Ordering::Acquire))
             }),
+            mix_limited: self
+                .mix
+                .as_ref()
+                .filter(|_| self.playback.is_some() && self.listening)
+                .map(|_| self.mix_limited.read()),
             capture_warning,
             error: if self
                 .playback
@@ -2131,6 +2166,18 @@ impl RecorderService {
     pub fn set_track_eq_on(&self, on: bool) {
         self.track_eq_on.store(on, Ordering::Release);
     }
+    /// A mix to hear while a take is listened to.
+    pub fn set_mix(&mut self, mix: Option<MixPlan>) -> io::Result<()> {
+        if self.playback.is_some() {
+            return Err(error("transport active"));
+        }
+        self.mix = mix;
+        Ok(())
+    }
+    /// Whether it is heard, or the sound before it, also while playing.
+    pub fn set_mix_on(&self, on: bool) {
+        self.mix_on.store(on, Ordering::Release);
+    }
     /// Play all tracks as one sound on the first two outputs, whatever the rate
     /// of the interface, instead of each track on an output of its own.
     pub fn listen(&mut self) -> io::Result<()> {
@@ -2358,6 +2405,8 @@ impl RecorderService {
             levels: [0.0; MAX_CHANNELS],
             eq: None,
             eq_on: Arc::default(),
+            mix: None,
+            mix_on: Arc::default(),
             underrun: false,
         };
         let channels = info.output_channels;
@@ -2431,6 +2480,19 @@ impl RecorderService {
             Some(eq) => Some(crate::take_eq::Player::new(eq, manifest.sample_rate)?),
             None => None,
         };
+        let mix_player = match self.mix.as_ref().filter(|_| self.listening) {
+            Some(plan) => {
+                self.mix_limited = Arc::default();
+                Some(Box::new(MixPlayer::new(
+                    plan,
+                    usize::from(manifest.channels),
+                    manifest.sample_rate,
+                    crate::take_gain::linear(&manifest)?,
+                    self.mix_limited.clone(),
+                )?))
+            }
+            None => None,
+        };
         let (producer, consumer) =
             rtrb::RingBuffer::<PlaybackPacket>::new((manifest.sample_rate as usize / 4).max(2048));
         let done = Arc::new(AtomicBool::new(false));
@@ -2470,6 +2532,8 @@ impl RecorderService {
             levels: [0.0; MAX_CHANNELS],
             eq,
             eq_on: self.track_eq_on.clone(),
+            mix: mix_player,
+            mix_on: self.mix_on.clone(),
             underrun: false,
         };
         let output = (output, mix);
@@ -2736,6 +2800,8 @@ mod tests {
             levels: [1.0; MAX_CHANNELS],
             eq: None,
             eq_on: Arc::default(),
+            mix: None,
+            mix_on: Arc::default(),
             underrun: false,
         }
     }

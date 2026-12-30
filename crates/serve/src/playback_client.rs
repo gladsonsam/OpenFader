@@ -12,7 +12,8 @@ use std::{
 };
 use tokio::sync::oneshot;
 
-const MAX_MESSAGE: usize = 16 * 1024;
+/// A mix of 64 tracks is the longest message.
+const MAX_MESSAGE: usize = 128 * 1024;
 const OP_TIMEOUT: Duration = Duration::from_secs(2);
 type Reply = oneshot::Sender<Result<Value, String>>;
 struct Request {
@@ -100,7 +101,7 @@ impl PlaybackClient {
     }
     /// All tracks as one sound on the first two outputs. The mixer has no part
     /// in this, so there is no mapping and nothing to restore. `track_eq` is a
-    /// suggestion to try on one track, or null.
+    /// suggestion to try on one track, `mix` a mix of all of them, or null.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn prepare_listen(
         helper: PathBuf,
@@ -110,10 +111,10 @@ impl PlaybackClient {
         generation: u64,
         deadline: Instant,
         cancellation: CancellationHandle,
-        track_eq: Value,
+        (track_eq, mix): (Value, Value),
     ) -> PlaybackPreparation {
         let folder = TakeFolders::read(&root).of(&take_id).to_owned();
-        let prepare = json!({"op":"prepare_playback", "device":device, "root":root, "take_folder":folder, "take_id":take_id, "generation":generation, "listen":true, "track_eq":track_eq});
+        let prepare = json!({"op":"prepare_playback", "device":device, "root":root, "take_folder":folder, "take_id":take_id, "generation":generation, "listen":true, "track_eq":track_eq, "mix":mix});
         Self::spawn(helper, prepare, generation, deadline, cancellation)
     }
     fn spawn(
@@ -247,6 +248,15 @@ impl PlaybackClient {
             generation,
             json!({"op":"set_track_eq_on", "generation":generation, "on":on}),
             "TRACK_EQ_SET",
+        )
+        .await
+    }
+    /// Whether the mix that was given to `prepare_listen` is heard.
+    pub(crate) async fn set_mix_on(&self, generation: u64, on: bool) -> Result<Value, String> {
+        self.command(
+            generation,
+            json!({"op":"set_mix_on", "generation":generation, "on":on}),
+            "MIX_SET",
         )
         .await
     }

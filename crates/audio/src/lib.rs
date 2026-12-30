@@ -2,6 +2,7 @@
 
 pub mod annotations;
 pub mod capture_mapping;
+pub mod mix_player;
 pub use capture_mapping::{
     resolve_playback_mapping, save_playback_sources, take_capture_sources, take_playback_sources,
     validate_capture_sources,
@@ -1075,4 +1076,5 @@ mod waveform_tests {
 pub mod take_check;
 pub mod take_eq;
 pub mod take_gain;
+pub mod take_mix;
 pub mod take_report;

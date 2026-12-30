@@ -148,6 +148,8 @@ fn main() {
                 service.listen()?;
                 service.set_track_eq(serde_json::from_value(request["track_eq"].clone())?)?;
                 service.set_track_eq_on(true);
+                service.set_mix(serde_json::from_value(request["mix"].clone())?)?;
+                service.set_mix_on(true);
             }
             if let Some(mapping) = request
                 .get("output_mapping")
@@ -317,6 +319,13 @@ fn main() {
                     service.set_track_eq_on(request["on"] == true);
                     send(with_seq(
                         json!({"state":"TRACK_EQ_SET","generation":generation,"status":service.status()}),
+                        seq,
+                    ))?;
+                }
+                Some("set_mix_on") if playback => {
+                    service.set_mix_on(request["on"] == true);
+                    send(with_seq(
+                        json!({"state":"MIX_SET","generation":generation,"status":service.status()}),
                         seq,
                     ))?;
                 }

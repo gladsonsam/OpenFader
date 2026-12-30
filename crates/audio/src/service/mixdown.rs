@@ -13,7 +13,8 @@ const BLOCK: usize = 128;
 const SINC: usize = 128;
 
 pub(super) enum Mixed {
-    Frame(f32),
+    /// Left and right.
+    Frame([f32; 2]),
     /// Nothing is ready yet.
     Empty,
     End,
@@ -23,15 +24,15 @@ pub(super) enum Mixed {
 /// is lowered for the loudest place so far. It never goes up again, so that a
 /// track keeps its level in the mix.
 struct Level {
-    ahead: [f32; AHEAD],
+    ahead: [[f32; 2]; AHEAD],
     at: usize,
     peak: f32,
     gain: f32,
     step: f32,
 }
 impl Level {
-    fn next(&mut self, sum: f32) -> f32 {
-        let loud = sum.abs();
+    fn next(&mut self, sum: [f32; 2]) -> [f32; 2] {
+        let loud = sum[0].abs().max(sum[1].abs());
         if loud > self.peak {
             self.peak = loud;
             self.step = self.step.max((self.gain - 1.0 / loud) / AHEAD as f32);
@@ -44,7 +45,7 @@ impl Level {
         }
         let sample = std::mem::replace(&mut self.ahead[self.at], sum);
         self.at = (self.at + 1) % AHEAD;
-        sample * self.gain
+        sample.map(|v| v * self.gain)
     }
 }
 
@@ -61,14 +62,14 @@ impl Line {
             Some(0) => return Mixed::End,
             Some(left) => {
                 self.tail = Some(left - 1);
-                0.0
+                [0.0; 2]
             }
             None => match source() {
                 Mixed::Frame(sum) => sum,
                 Mixed::Empty => return Mixed::Empty,
                 Mixed::End => {
                     self.tail = Some(self.tail_frames - 1);
-                    0.0
+                    [0.0; 2]
                 }
             },
         };
@@ -79,9 +80,9 @@ impl Line {
 /// To the rate of the interface.
 struct Convert {
     resampler: Async<f32>,
-    input: [Vec<f32>; 1],
+    input: [Vec<f32>; 2],
     filled: usize,
-    output: [Vec<f32>; 1],
+    output: [Vec<f32>; 2],
     position: usize,
     available: usize,
 }
@@ -98,14 +99,14 @@ impl Convert {
                 window: WindowFunction::BlackmanHarris2,
             },
             BLOCK,
-            1,
+            2,
             FixedAsync::Input,
         )
         .map_err(error)?;
-        let output = [vec![0.0; resampler.output_frames_max()]];
+        let output = std::array::from_fn(|_| vec![0.0; resampler.output_frames_max()]);
         Ok(Self {
             resampler,
-            input: [vec![0.0; BLOCK]],
+            input: std::array::from_fn(|_| vec![0.0; BLOCK]),
             filled: 0,
             output,
             position: 0,
@@ -119,8 +120,8 @@ impl Convert {
         self.available = 0;
         let frames = self.output[0].len();
         let (Ok(input), Ok(mut output)) = (
-            SequentialSliceOfVecs::new(&self.input, 1, BLOCK),
-            SequentialSliceOfVecs::new_mut(&mut self.output, 1, frames),
+            SequentialSliceOfVecs::new(&self.input, 2, BLOCK),
+            SequentialSliceOfVecs::new_mut(&mut self.output, 2, frames),
         ) else {
             return;
         };
@@ -145,7 +146,7 @@ impl Mixdown {
         Ok(Self {
             line: Line {
                 level: Level {
-                    ahead: [0.0; AHEAD],
+                    ahead: [[0.0; 2]; AHEAD],
                     at: 0,
                     peak: 1.0,
                     gain: 1.0,
@@ -163,7 +164,7 @@ impl Mixdown {
     }
     /// Forgets what waits, for another place in the take. The level stays.
     pub(super) fn reset(&mut self) {
-        self.line.level.ahead = [0.0; AHEAD];
+        self.line.level.ahead = [[0.0; 2]; AHEAD];
         self.line.tail = None;
         if let Some(convert) = &mut self.convert {
             convert.resampler.reset();
@@ -181,13 +182,17 @@ impl Mixdown {
             while convert.filled < BLOCK {
                 match self.line.next(&mut source) {
                     Mixed::Frame(sample) => {
-                        convert.input[0][convert.filled] = sample;
+                        for (input, sample) in convert.input.iter_mut().zip(sample) {
+                            input[convert.filled] = sample;
+                        }
                         convert.filled += 1;
                     }
                     Mixed::Empty => return Mixed::Empty,
                     Mixed::End if convert.filled == 0 => return Mixed::End,
                     Mixed::End => {
-                        convert.input[0][convert.filled..].fill(0.0);
+                        for input in &mut convert.input {
+                            input[convert.filled..].fill(0.0);
+                        }
                         convert.filled = BLOCK;
                     }
                 }
@@ -197,7 +202,7 @@ impl Mixdown {
                 return Mixed::Empty;
             }
         }
-        let sample = convert.output[0][convert.position];
+        let sample = std::array::from_fn(|side| convert.output[side][convert.position]);
         convert.position += 1;
         Mixed::Frame(sample)
     }
