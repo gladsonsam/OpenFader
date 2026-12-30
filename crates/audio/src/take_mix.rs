@@ -29,8 +29,8 @@ use std::{
     },
 };
 use space::{place_in_room, settle_sends};
+use tone::{audible, bands, lean, make_room, power, Bands, Limits, BANDS};
 use voices::Voices;
-use tone::{bands, lean, power, Bands, Limits, BANDS};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -154,11 +154,6 @@ struct Habit {
     /// Where the low cut can be.
     low_cut: (f64, f64),
     limits: Limits,
-    /// How far a gate closes at most, its attack, hold and release.
-    gate: Option<(f64, f64, f64, f64)>,
-    /// How much a loud moment is pressed, the least and the most ratio, attack
-    /// and release.
-    comp: Option<(f64, f64, f64, f64, f64)>,
     reverb: Option<f64>,
     delay: Option<f64>,
 }
@@ -172,21 +167,18 @@ fn habit(role: Role) -> Habit {
     let voice = Habit {
         low_cut: (90.0, 150.0),
         limits: limits(7.0, 4.0, 6.0),
-        gate: Some((12.0, 4.0, 300.0, 350.0)),
-        comp: Some((7.0, 2.5, 4.0, 12.0, 200.0)),
-        reverb: Some(-8.0),
-        delay: Some(-14.0),
+        reverb: Some(-14.5),
+        delay: Some(-22.0),
     };
     match role {
         Role::LeadVocal => voice,
         Role::BackingVocal => Habit {
             low_cut: (110.0, 170.0),
-            reverb: Some(-6.0),
+            reverb: Some(-11.0),
             delay: None,
             ..voice
         },
         Role::Speech => Habit {
-            comp: Some((8.0, 2.5, 4.0, 10.0, 200.0)),
             reverb: None,
             delay: None,
             ..voice
@@ -194,73 +186,55 @@ fn habit(role: Role) -> Habit {
         Role::Drums => Habit {
             low_cut: (28.0, 40.0),
             limits: limits(7.0, 4.0, 5.0),
-            gate: None,
-            comp: Some((4.0, 2.0, 3.0, 25.0, 140.0)),
-            reverb: Some(-14.0),
+            reverb: Some(-20.0),
             delay: None,
         },
         Role::Kick => Habit {
             low_cut: (25.0, 35.0),
             limits: limits(8.0, 4.0, 5.0),
-            gate: Some((18.0, 1.0, 100.0, 150.0)),
-            comp: Some((4.0, 2.5, 4.0, 25.0, 120.0)),
             reverb: None,
             delay: None,
         },
         Role::Snare => Habit {
             low_cut: (80.0, 130.0),
             limits: limits(7.0, 4.0, 5.0),
-            gate: Some((12.0, 1.0, 120.0, 180.0)),
-            comp: Some((5.0, 2.5, 4.0, 15.0, 120.0)),
-            reverb: Some(-10.0),
+            reverb: Some(-17.0),
             delay: None,
         },
         Role::Cymbals => Habit {
             low_cut: (200.0, 350.0),
             limits: limits(6.0, 3.0, 3.0),
-            gate: None,
-            comp: None,
-            reverb: Some(-14.0),
+            reverb: Some(-20.0),
             delay: None,
         },
         Role::Bass => Habit {
             low_cut: (28.0, 38.0),
             limits: limits(6.0, 7.0, 4.0),
-            gate: None,
-            comp: Some((7.0, 3.0, 4.0, 25.0, 250.0)),
             reverb: None,
             delay: None,
         },
         Role::AcousticGuitar => Habit {
             low_cut: (80.0, 130.0),
-            limits: limits(7.0, 4.0, 6.0),
-            gate: None,
-            comp: Some((5.0, 2.0, 3.0, 20.0, 200.0)),
-            reverb: Some(-10.0),
+            limits: limits(7.0, 3.0, 3.0),
+            reverb: Some(-17.0),
             delay: None,
         },
         Role::ElectricGuitar => Habit {
             low_cut: (80.0, 120.0),
             limits: limits(6.0, 4.0, 4.0),
-            gate: None,
-            comp: Some((4.0, 2.0, 2.5, 25.0, 250.0)),
-            reverb: Some(-7.0),
-            delay: Some(-14.0),
+            reverb: Some(-13.0),
+            delay: Some(-22.0),
         },
         Role::Keys => Habit {
             low_cut: (30.0, 60.0),
             limits: limits(6.0, 4.0, 6.0),
-            gate: None,
-            comp: Some((4.0, 2.0, 2.5, 30.0, 300.0)),
-            reverb: Some(-10.0),
+            reverb: Some(-17.0),
             delay: None,
         },
         Role::Other | Role::MainMix => Habit {
             low_cut: (30.0, 80.0),
             limits: limits(5.0, 3.0, 4.0),
-            gate: None,
-            comp: Some((3.0, 1.5, 2.5, 25.0, 250.0)),
-            reverb: Some(-12.0),
+            reverb: Some(-18.0),
             delay: None,
         },
     }
@@ -339,6 +313,10 @@ struct Part {
     levels: Levels,
     /// Level and power per band of each moment.
     moments: Vec<(f64, Bands)>,
+    /// The level, [`dynamics::STEPS`] times a second.
+    trace: Vec<f32>,
+    /// The level of the sharp sounds of a voice, where that was asked for.
+    hiss: Option<Levels>,
 }
 
 struct Studio<'a> {
@@ -403,8 +381,18 @@ impl Studio<'_> {
                 meter: Meter::new(ms, f64::from(rate)),
                 levels: Levels::new(),
                 moments: Vec::new(),
+                trace: Vec::new(),
+                hiss: None,
             };
+            let step = (f64::from(rate) / dynamics::STEPS).round() as usize;
             let mut ears: Vec<Ears> = tracks.iter().map(|_| new()).collect();
+            for (ears, track) in ears.iter_mut().zip(&tracks) {
+                if ms < COMP_MS && (is_vocal(track.role) || track.role == Role::Speech) {
+                    let low = Section::new(Filter::LowCut { hz: 5_000.0 }, rate)?;
+                    let band = [low, Section::high_cut(10_000.0, rate)?];
+                    ears.hiss = Some((band, Meter::new(10.0, f64::from(rate)), Levels::new()));
+                }
+            }
             let mut work = Vec::new();
             while let Some(mut audio) = place.next()? {
                 let settled = place.settles == 0;
@@ -414,8 +402,16 @@ impl Studio<'_> {
                         let y = strip.next(f64::from(*sample));
                         *sample = y as f32;
                         ears.meter.hear(y);
-                        if settled && n % 48 == 0 {
-                            ears.levels.add(ears.meter.db());
+                        if let Some(([low, high], meter, _)) = &mut ears.hiss {
+                            meter.hear(high.next(low.next(y)));
+                        }
+                        if settled && n % step == 0 {
+                            let level = ears.meter.db();
+                            ears.levels.add(level);
+                            ears.trace.push(level as f32);
+                            if let Some((_, meter, levels)) = &mut ears.hiss {
+                                levels.add(meter.db());
+                            }
                         }
                     }
                     if settled {
@@ -428,6 +424,8 @@ impl Studio<'_> {
                 .map(|e| Part {
                     levels: e.levels,
                     moments: e.moments,
+                    trace: e.trace,
+                    hiss: e.hiss.map(|h| h.2),
                 })
                 .collect::<Vec<Part>>())
         })?;
@@ -466,6 +464,8 @@ struct Ears {
     meter: Meter,
     levels: Levels,
     moments: Vec<(f64, Bands)>,
+    trace: Vec<f32>,
+    hiss: Option<([Section; 2], Meter, Levels)>,
 }
 fn moment(samples: &[f32], fft: &Fft, bins: &Bins, work: &mut Vec<(f64, f64)>) -> (f64, Bands) {
     let power = fft.power(samples, work);
@@ -543,6 +543,8 @@ fn loud_level(moments: &[(f64, Bands)], part: f64) -> f64 {
 struct Whole {
     mix: Vec<f64>,
     before: Vec<f64>,
+    /// Reverb and delay alone.
+    effects: Vec<f64>,
     tone: Bands,
     peak: f64,
     before_peak: f64,
@@ -568,27 +570,11 @@ pub fn make_mix(
     };
     let (mut tracks, voices) = studio.name_tracks(request)?;
     let best = studio.find_places(&tracks, &voices);
+    let (reverb, delay) = studio.effects(&tracks)?;
     let mut plan = MixPlan {
         version: 1,
-        reverb: Reverb {
-            // Less of it where drums keep the time.
-            seconds: if tracks.iter().any(|t| {
-                t.skipped.is_none() && matches!(t.role, Role::Drums | Role::Kick | Role::Snare)
-            }) {
-                2.8
-            } else {
-                3.4
-            },
-            predelay_ms: 40.0,
-            low_cut_hz: 250.0,
-            high_cut_hz: 7_000.0,
-        },
-        delay: Delay {
-            ms: 420.0,
-            feedback_db: -11.0,
-            low_cut_hz: 300.0,
-            high_cut_hz: 4_000.0,
-        },
+        reverb,
+        delay,
         lift_db: 0.0,
         before_db: 0.0,
         place_frame: take.starts[best],
@@ -599,14 +585,16 @@ pub fn make_mix(
         plan.tracks = tracks;
         return Ok(plan);
     }
-    place_in_room(&mut tracks, &take.manifest.channel_names);
     let raw = studio.clean(&mut tracks)?;
+    studio.close(&mut tracks, &raw);
     let mut bias = vec![[0.0; BANDS]; channels];
+    let mut room = bias.clone();
+    let mut heard = vec![[1.0; BANDS]; channels];
     plan.tracks = tracks;
     let seconds = take.fft.size as f64 / f64::from(take.manifest.sample_rate);
     let measured = (&studio.places[..], seconds, take.manifest.sample_rate);
     for round in 0..3 {
-        studio.equalise(&mut plan.tracks, &raw, &bias);
+        studio.equalise(&mut plan.tracks, &raw, &room, &bias, &heard);
         studio.press(&mut plan.tracks)?;
         let parts = studio.parts(&plan.tracks, COMP_MS)?;
         balance(&mut plan.tracks, &parts, &voices, measured);
@@ -615,9 +603,12 @@ pub fn make_mix(
             plan.tracks[one].level_db = half(both);
             plan.tracks[other].level_db = half(both);
         }
+        place_in_room(&mut plan.tracks, &parts, &take.manifest.channel_names);
         let whole = studio.whole(&plan)?;
-        settle_sends(&mut plan, &studio, &whole)?;
+        settle_sends(&mut plan, &whole);
         if round < 2 {
+            audible(&plan.tracks, &parts, &mut heard);
+            make_room(&plan.tracks, &parts, &mut room);
             lean(&plan.tracks, &parts, &whole.tone, &mut bias);
         }
     }
@@ -695,6 +686,7 @@ impl Studio<'_> {
             let player = || MixPlayer::new(&plan, channels, rate, 1.0, limited.clone());
             let mut players = [player()?, player()?];
             let mut loudness = [Loudness::new(rate), Loudness::new(rate)];
+            let mut effects = Loudness::new(rate);
             let mut peaks = [0f64; 2];
             let mut tone = [0.0; BANDS];
             let mut work = Vec::new();
@@ -716,6 +708,7 @@ impl Studio<'_> {
                             peaks[which] = peaks[which].max(out[0].abs()).max(out[1].abs());
                         }
                         if on {
+                            effects.hear(player.effects().map(|v| f64::from(v) * back), settled);
                             sides[0].push(out[0] as f32);
                             sides[1].push(out[1] as f32);
                         }
@@ -731,17 +724,19 @@ impl Studio<'_> {
                 }
             }
             let [mix, before] = loudness.map(|l| l.blocks);
-            Ok((mix, before, tone, peaks[0], peaks[1]))
+            Ok((mix, before, effects.blocks, tone, peaks))
         })?;
         let mut whole = Whole {
             mix: Vec::new(),
             before: Vec::new(),
+            effects: Vec::new(),
             tone: [0.0; BANDS],
             peak: 0.0,
             before_peak: 0.0,
         };
-        for (mix, before, tone, peak, before_peak) in found {
+        for (mix, before, effects, tone, [peak, before_peak]) in found {
             whole.mix.extend(mix);
+            whole.effects.extend(effects);
             whole.before.extend(before);
             for (sum, v) in whole.tone.iter_mut().zip(tone) {
                 *sum += v;

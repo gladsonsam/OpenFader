@@ -534,6 +534,7 @@ pub struct MixPlayer {
     whole: f32,
     fade: f32,
     limited: Arc<Limited>,
+    effects: [f32; 2],
 }
 impl MixPlayer {
     /// `input` is the gain that the samples already have over the recording.
@@ -607,11 +608,16 @@ impl MixPlayer {
             whole: 1.0,
             fade: 50.0 / rate as f32,
             limited,
+            effects: [0.0; 2],
         })
     }
     /// The tracks that are part of the mix, one bit for each.
     pub fn heard(&self) -> u64 {
         self.tracks.iter().fold(0, |bits, t| bits | 1 << t.from)
+    }
+    /// The part of the last frame that is reverb and delay, before the limiter.
+    pub(crate) fn effects(&self) -> [f32; 2] {
+        self.effects
     }
     /// For another place in the take.
     pub fn reset(&mut self) {
@@ -649,7 +655,8 @@ impl MixPlayer {
         }
         let hall = self.hall.next(reverb);
         let echo = self.echo.next(delay) as f32;
-        let ready = std::array::from_fn(|n| (mix[n] + hall[n] + echo) * self.lift);
+        self.effects = hall.map(|v| (v + echo) * self.lift);
+        let ready = std::array::from_fn(|n| mix[n] * self.lift + self.effects[n]);
         let (mix, took) = self.limiter.next(ready);
         if on {
             self.limited.frames.fetch_add(1, Ordering::Relaxed);
