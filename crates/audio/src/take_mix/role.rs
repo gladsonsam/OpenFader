@@ -2,12 +2,10 @@
 use super::{
     habit, is_vocal,
     tone::{bands, power, Bands, CENTRES},
-    MixRequest, Skipped, Studio, TrackMix,
+    voices::{only_bleed, Powers, Voices, RANGES},
+    Low, MixRequest, Skipped, Studio, TrackMix,
 };
-use crate::{
-    take_check::{db, SILENT_DB},
-    take_eq::{Filter, Section},
-};
+use crate::take_check::{db, SILENT_DB};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -47,29 +45,49 @@ pub(super) enum Named {
     Nothing,
 }
 
+/// The words of a name in small letters: "LDVoc58" is "ld" and "voc".
+fn words_of(name: &str) -> Vec<String> {
+    let letters: Vec<char> = name.replace("iPad", "ipad").chars().collect();
+    let mut words = vec![String::new()];
+    for (n, letter) in letters.iter().enumerate() {
+        let before = n.checked_sub(1).map(|n| letters[n]);
+        let small = |c: Option<char>| c.is_some_and(char::is_lowercase);
+        let starts = letter.is_uppercase()
+            && (small(before) || small(letters.get(n + 1).copied()) && letters.len() > n + 2);
+        if starts || !letter.is_alphabetic() {
+            words.push(String::new());
+        }
+        if letter.is_alphabetic() {
+            words.last_mut().expect("there is one").extend(letter.to_lowercase());
+        }
+    }
+    words.retain(|w| !w.is_empty());
+    words
+}
+
 pub(super) fn from_name(name: &str) -> Named {
-    let lower = name.to_lowercase();
-    let words: Vec<&str> = lower
-        .split(|c: char| !c.is_alphabetic())
-        .filter(|w| !w.is_empty())
-        .collect();
-    let any = |list: &[&str]| words.iter().any(|w| list.contains(w));
-    let guitar = any(&["guitar", "guitars", "gtr", "gtrs", "gt", "git"]);
+    let words = words_of(name);
+    let any = |list: &[&str]| words.iter().any(|w| list.contains(&w.as_str()));
+    // Short forms are many, and nobody is called like these.
+    let begins = |list: &[&str]| words.iter().any(|w| list.iter().any(|l| w.starts_with(l)));
+    let guitar = any(&["guitar", "guitars", "gtr", "gtrs", "gt", "git"])
+        || begins(&["guit", "gtr"]);
     let sings = any(&[
         "vox", "vocal", "vocals", "voc", "vocs", "voice", "voices", "sing", "singer", "singers",
-        "bgv", "bgvs", "bv", "bvs", "choir", "soprano", "alto", "tenor", "harmony", "lv",
-    ]);
-    let lead = any(&["lead", "ld", "leader", "wl", "lv"]);
+        "bgv", "bgvs", "bv", "bvs", "choir", "soprano", "alto", "tenor", "harmony", "lv", "vx", "bk",
+        "back",
+    ]) || begins(&["vocal", "voc", "vox", "singer", "backing"]);
+    let lead = any(&["lead", "ld", "leader", "wl", "lv", "main"]);
     if any(&[
         "click", "metronome", "timecode", "smpte", "ltc", "talkback", "tb", "cue", "cues", "guide",
     ]) {
         return Named::Helper;
     }
-    if sings || lead && !guitar && !any(&["synth", "keys"]) {
+    if sings || any(&["lead", "leader", "wl"]) && !guitar && !begins(&["syn", "key"]) {
         return if lead {
             Named::Role(Role::LeadVocal)
         } else if any(&[
-            "bgv", "bgvs", "bv", "bvs", "choir", "backing", "harmony", "alto", "tenor", "soprano",
+            "bgv", "bgvs", "bv", "bvs", "choir", "back", "backing", "bk", "harmony", "harm", "alto", "tenor", "soprano",
         ]) {
             Named::Role(Role::BackingVocal)
         } else {
@@ -84,36 +102,43 @@ pub(super) fn from_name(name: &str) -> Named {
         return Named::Role(Role::Speech);
     }
     let drum = any(&["drum", "drums"]);
-    if any(&["kick", "kik", "kck", "bd"]) || drum && any(&["bass"]) {
+    if begins(&["kick"]) || any(&["kik", "kck", "bd", "kin"]) || any(&["k"]) && any(&["in", "out"]) || drum && any(&["bass"]) {
         return Named::Role(Role::Kick);
     }
-    if any(&["snare", "snr", "sn", "sd"]) {
+    if begins(&["snare", "snr"]) || any(&["sn", "sd"]) {
         return Named::Role(Role::Snare);
     }
     if any(&[
         "oh", "ohs", "overhead", "overheads", "hat", "hats", "hh", "hihat", "ride", "crash", "cym",
-        "cyms", "cymbal", "cymbals",
-    ]) {
+        "cyms", "crashes", "ohl", "ohr",
+    ]) || begins(&["cymb", "overh", "hihat"])
+    {
         return Named::Role(Role::Cymbals);
     }
     if drum
         || any(&[
             "kit", "tom", "toms", "perc", "percussion", "cajon", "bongo", "bongos", "conga",
-            "congas", "djembe", "tabla", "loop", "loops",
+            "congas", "djembe", "tabla", "loop", "loops", "floor", "rack", "shaker", "tamb", "claps",
+            "clap", "cowbell", "beat", "beats",
         ])
+        || begins(&["drum", "tambour", "percu"])
     {
         return Named::Role(Role::Drums);
     }
-    if any(&["bass", "bas", "bgtr"]) {
+    if any(&["bass", "bas", "bgtr", "sub"]) || begins(&["bass"]) {
         return Named::Role(Role::Bass);
     }
     if any(&[
         "acoustic", "acous", "acou", "ac", "aco", "acgt", "acg", "agtr", "ag", "ukulele", "uke",
-        "mandolin", "banjo",
-    ]) {
+        "mandolin", "banjo", "act",
+    ]) || begins(&["acoust"])
+    {
         return Named::Role(Role::AcousticGuitar);
     }
-    if any(&["electric", "elec", "el", "eg", "egt", "egtr", "elgtr"]) {
+    if guitar && any(&["a"]) {
+        return Named::Role(Role::AcousticGuitar);
+    }
+    if guitar && any(&["e"]) || any(&["elec", "el", "eg", "egt", "egtr", "elgtr", "amp"]) || begins(&["electr"]) {
         return Named::Role(Role::ElectricGuitar);
     }
     if guitar {
@@ -121,8 +146,10 @@ pub(super) fn from_name(name: &str) -> Named {
     }
     if any(&[
         "keys", "key", "keyboard", "keyboards", "keyb", "piano", "pno", "pian", "organ", "rhodes",
-        "synth", "synths", "syn", "pad", "pads", "nord", "accordion", "harmonium",
-    ]) {
+        "synth", "synths", "syn", "pad", "pads", "nord", "accordion", "harmonium", "keyz", "wurli",
+        "wurlitzer", "moog", "hammond", "leslie",
+    ]) || begins(&["keyb", "piano", "synth", "organ"])
+    {
         return Named::Role(Role::Keys);
     }
     if any(&[
@@ -142,7 +169,7 @@ pub(super) fn from_name(name: &str) -> Named {
         "ch", "chan", "channel", "input", "in", "track", "mic", "line", "usb", "card", "aux",
         "empty", "spare", "unused", "l", "r", "left", "right",
     ];
-    if words.iter().all(|w| plain.contains(w)) {
+    if words.iter().all(|w| plain.contains(&w.as_str())) {
         Named::Nothing
     } else {
         Named::Unknown
@@ -178,18 +205,44 @@ pub(super) struct Sound {
     pub(super) tones: f64,
 }
 
-pub(super) fn from_sound(sound: &Sound) -> Role {
-    let share = |from: f64, to: f64| -> f64 {
+/// Whether a track cannot be what its name says. Only a bass is that clear.
+fn contradicts(role: Role, sound: &Sound) -> bool {
+    let low = sound.share(0.0, 180.0);
+    match role {
+        Role::Bass => low < 0.15,
+        Role::MainMix | Role::Other | Role::Kick => false,
+        _ => {
+            sound.share(0.0, 130.0) > 0.6
+                && sound.share(900.0, 20_000.0) < 0.004
+                && sound.tones > 0.9
+                && sound.crest < 13.0
+        }
+    }
+}
+/// Whether a mic has more hiss than any voice.
+fn sounds_noisy(sound: &Sound) -> bool {
+    sound.share(2_000.0, 20_000.0) > 0.45
+}
+/// Whether there is hardly a doubt that somebody sings.
+fn sounds_sung(sound: &Sound) -> bool {
+    from_sound(sound) == Role::BackingVocal && sound.tones > 0.9 && sound.crest < 14.0
+}
+impl Sound {
+    /// The part of the power between two frequencies.
+    fn share(&self, from: f64, to: f64) -> f64 {
         let sum = |all: bool| -> f64 {
             CENTRES
                 .iter()
-                .zip(sound.bands)
+                .zip(self.bands)
                 .filter(|(hz, _)| all || (from..to).contains(*hz))
-                .map(|(_, db)| 10f64.powf(db / 10.0))
+                .map(|(_, db)| power(db))
                 .sum()
         };
         sum(false) / sum(true).max(1e-30)
-    };
+    }
+}
+pub(super) fn from_sound(sound: &Sound) -> Role {
+    let share = |from: f64, to: f64| sound.share(from, to);
     let low = share(0.0, 180.0);
     let high = share(2_400.0, 20_000.0);
     if low > 0.5 && share(900.0, 20_000.0) < 0.004 {
@@ -216,16 +269,6 @@ pub(super) fn from_sound(sound: &Sound) -> Role {
     }
     Role::Other
 }
-
-/// Ranges in which a mix is taken apart, and those where a voice is strongest.
-const RANGES: [(f64, f64); 5] = [
-    (80.0, 200.0),
-    (200.0, 500.0),
-    (500.0, 1_200.0),
-    (1_200.0, 3_000.0),
-    (3_000.0, 8_000.0),
-];
-const VOICE: std::ops::Range<usize> = 1..3;
 
 impl Studio<'_> {
     fn sound(&self, track: usize) -> Sound {
@@ -255,10 +298,14 @@ impl Studio<'_> {
         }
     }
     /// What each track is, and which are not part of the mix.
-    pub(super) fn name_tracks(&self, request: &MixRequest) -> io::Result<Vec<TrackMix>> {
+    pub(super) fn name_tracks(
+        &self,
+        request: &MixRequest,
+    ) -> io::Result<(Vec<TrackMix>, Voices)> {
         let names = &self.take.manifest.channel_names;
         let mut singers = Vec::new();
         let mut unnamed = Vec::new();
+        let mut persons = Vec::new();
         let mut tracks: Vec<TrackMix> = Vec::new();
         for (track, heard) in self.take.heard.iter().enumerate() {
             let named = from_name(names.get(track).map_or("", String::as_str));
@@ -278,7 +325,7 @@ impl Studio<'_> {
                     (Role::BackingVocal, true)
                 }
                 Named::Guitar => (
-                    match db(heard_high(&self.sound(track))) {
+                    match db(self.sound(track).share(2_000.0, 20_000.0)) {
                         high if high > -14.0 => Role::AcousticGuitar,
                         _ => Role::ElectricGuitar,
                     },
@@ -290,18 +337,36 @@ impl Studio<'_> {
                 }
                 // Most often the name or the colour of a microphone.
                 Named::Unknown => match guess() {
-                    role @ (Role::Bass | Role::Kick | Role::Drums | Role::Cymbals) => (role, false),
-                    _ => (Role::BackingVocal, false),
+                    Role::Other => (Role::BackingVocal, false),
+                    role => {
+                        if matches!(role, Role::Keys | Role::ElectricGuitar | Role::AcousticGuitar) {
+                            persons.push(track);
+                        }
+                        (role, false)
+                    }
                 },
                 Named::Nothing => {
                     unnamed.push(track);
                     (guess(), false)
                 }
             };
+            if let (Named::Role(_) | Named::Singer | Named::Guitar, false) = (named, silent) {
+                let sound = self.sound(track);
+                if contradicts(role, &sound) {
+                    singers.retain(|t| *t != track);
+                    // Nobody calls a voice a bass.
+                    role = match from_sound(&sound) {
+                        Role::BackingVocal => Role::Keys,
+                        role => role,
+                    };
+                    sure = false;
+                }
+            }
             if let Some(told) = request.roles.get(&track) {
                 (role, sure) = (*told, true);
                 singers.retain(|t| *t != track);
                 unnamed.retain(|t| *t != track);
+                persons.retain(|t| *t != track);
                 skipped = None;
             } else if role == Role::BackingVocal && !sure {
                 singers.push(track);
@@ -313,37 +378,78 @@ impl Studio<'_> {
             } else if silent {
                 skipped = skipped.or(Some(Skipped::Silent));
             }
-            let usual = habit(role);
             tracks.push(TrackMix {
                 track,
                 role,
                 sure,
+                low: None,
                 skipped,
                 filters: Vec::new(),
                 gate: None,
                 comp: None,
                 level_db: 0.0,
                 pan: 0.0,
-                reverb_db: usual.reverb,
-                delay_db: usual.delay,
+                reverb_db: None,
+                delay_db: None,
             });
         }
+        let sounds = |t: &&TrackMix| {
+            let peak = self.take.heard[t.track].peak;
+            db(peak * peak) >= SILENT_DB
+        };
+        let live: Vec<usize> = tracks.iter().filter(sounds).map(|t| t.track).collect();
+        let powers = self.powers(&live)?;
         // Without a name, a track that is nothing but the others is the mix.
-        let before = self.look_into_mix(&mut tracks, &unnamed, &singers)?;
-        let before = before.filter(|t| tracks[*t].skipped.is_none());
-        singers.retain(|t| tracks[*t].skipped.is_none());
-        let led = |t: &TrackMix| t.role == Role::LeadVocal && t.skipped.is_none();
-        if !tracks.iter().any(led) {
-            if let Some(track) = before.or_else(|| self.leader(&tracks, &singers)) {
-                let usual = habit(Role::LeadVocal);
-                let lead = &mut tracks[track];
-                lead.role = Role::LeadVocal;
-                lead.sure = false;
-                lead.reverb_db = usual.reverb;
-                lead.delay_db = usual.delay;
+        // A name of a person on something that sounds like keys can be a mic
+        // that nobody sang into, with the music of all others in it.
+        for track in persons {
+            if tracks[track].skipped.is_none() && only_bleed(&powers, track) {
+                tracks[track].role = Role::BackingVocal;
+                singers.push(track);
             }
         }
-        Ok(tracks)
+        let music = self.music(&tracks);
+        let main = self.find_mix(&mut tracks, &unnamed, (&powers, &music));
+        singers.retain(|t| tracks[*t].skipped.is_none());
+        let music = self.music(&tracks);
+        let sings = |t: &TrackMix| is_vocal(t.role) || t.role == Role::Speech;
+        let sounds: BTreeMap<usize, Sound> = tracks
+            .iter()
+            .filter(|t| t.skipped.is_none() && sings(t))
+            .map(|t| (t.track, self.sound(t.track)))
+            .collect();
+        let noisy = |track: &usize| sounds.get(track).is_some_and(sounds_noisy);
+        // Whoever has a name for it leads, else one of the singers does.
+        let mut able: Vec<usize> = tracks
+            .iter()
+            .filter(|t| t.role == Role::LeadVocal && t.skipped.is_none())
+            .map(|t| t.track)
+            .collect();
+        if able.is_empty() {
+            able = singers.iter().copied().filter(|t| !noisy(t)).collect();
+        }
+        for (track, sound) in &sounds {
+            // The name of a person and a sound like a voice.
+            if !tracks[*track].sure && !unnamed.contains(track) {
+                tracks[*track].sure = !noisy(track) && sounds_sung(sound);
+            }
+        }
+        // A pad can sound like a voice. It does not lead where somebody sings.
+        if able.iter().any(|t| tracks[*t].sure) {
+            able.retain(|t| tracks[*t].sure);
+        }
+        let voices = Voices::hear(&powers, &tracks, &able, &music, main);
+        for track in sounds.keys() {
+            let low = if noisy(track) { Some(Low::Noise) } else { voices.low(*track) };
+            tracks[*track].low = low;
+        }
+        name_leads(&mut tracks, &able, &voices);
+        for track in &mut tracks {
+            let usual = habit(track.role);
+            track.reverb_db = usual.reverb;
+            track.delay_db = usual.delay;
+        }
+        Ok((tracks, voices))
     }
     /// How loud a track is in a place, against its own loud moments.
     pub(super) fn active(&self, track: usize, place: usize) -> f64 {
@@ -374,178 +480,92 @@ impl Studio<'_> {
             })
             .collect()
     }
-    /// The singer who is heard most while there is music.
-    fn leader(&self, tracks: &[TrackMix], singers: &[usize]) -> Option<usize> {
-        let music = self.music(tracks);
-        let most = music.iter().copied().fold(0.0, f64::max);
-        let level = |track: usize| -> f64 {
-            let moments = &self.take.heard[track].moments;
-            let sung = moments.iter().filter(|m| music[m.place] >= most * 0.6);
-            // The mean of the levels, so that a few loud words do not win.
-            let (sum, count) = sung.fold((0.0, 0.0), |(sum, count), m| {
-                (sum + m.level.max(-70.0), count + 1.0)
-            });
-            sum / f64::max(count, 1.0)
-        };
-        singers
-            .iter()
-            .copied()
-            .max_by(|a, b| level(*a).total_cmp(&level(*b)))
-    }
-    /// The power of each of `live` in a few ranges, ten times a second. Unlike the waves themselves it can be compared after a
-    /// mixer has delayed and turned them.
-    fn powers(&self, live: &[usize], places: Vec<usize>) -> io::Result<Vec<Vec<Vec<f64>>>> {
-        let some = Studio {
-            take: self.take,
-            places,
-            keep_on: self.keep_on,
-        };
-        let rate = self.rate();
-        let every = rate as usize / 10;
-        let found = some.each(|place| {
-            let mut out = Vec::new();
-            for _ in live {
-                let mut ranges = Vec::new();
-                for (low, high) in RANGES {
-                    let cut = Section::new(Filter::LowCut { hz: low }, rate)?;
-                    ranges.push(([cut, Section::high_cut(high, rate)?], Vec::new()));
-                }
-                out.push(ranges);
-            }
-            let mut from = 0;
-            while let Some(audio) = place.next()? {
-                for (track, ranges) in live.iter().zip(&mut out) {
-                    for ([low, high], powers) in ranges {
-                        for (n, sample) in audio[*track].iter().enumerate() {
-                            if (from + n) % every == 0 {
-                                powers.push(0.0);
-                            }
-                            let y = low.next(f64::from(*sample));
-                            let y = high.next(y);
-                            if let Some(sum) = powers.last_mut() {
-                                *sum += y * y;
-                            }
-                        }
-                    }
-                }
-                from += self.take.fft.size;
-            }
-            Ok(out)
-        })?;
-        let mut all = vec![vec![Vec::new(); RANGES.len()]; live.len()];
-        for place in found {
-            for (all, ranges) in all.iter_mut().zip(place) {
-                for (all, (_, powers)) in all.iter_mut().zip(ranges) {
-                    all.extend(powers);
-                }
-            }
-        }
-        Ok(all)
-    }
-    /// Finds the unnamed tracks that are a sum of others, and the singer who is
-    /// loudest in the mix that was recorded with the take.
-    fn look_into_mix(
+    /// Finds the unnamed tracks that are a sum of the others, and gives a track
+    /// with the whole mix, if there is one.
+    fn find_mix(
         &self,
         tracks: &mut [TrackMix],
         unnamed: &[usize],
-        singers: &[usize],
-    ) -> io::Result<Option<usize>> {
-        let sounds = |t: &&TrackMix| {
-            let peak = self.take.heard[t.track].peak;
-            db(peak * peak) >= SILENT_DB
-        };
-        let live: Vec<usize> = tracks.iter().filter(sounds).map(|t| t.track).collect();
-        let named = tracks.iter().filter(sounds);
-        let mut mains: Vec<usize> = named
-            .filter(|t| t.role == Role::MainMix)
-            .map(|t| t.track)
-            .collect();
+        (powers, music): (&Powers, &[f64]),
+    ) -> Option<usize> {
+        let live = &powers.tracks;
+        let named = tracks.iter().filter(|t| t.role == Role::MainMix && live.contains(&t.track));
+        if let Some(main) = named.map(|t| t.track).next() {
+            return Some(main);
+        }
         let unnamed: Vec<usize> = unnamed.iter().copied().filter(|t| live.contains(t)).collect();
-        if live.len() < 4 || mains.is_empty() && unnamed.is_empty() {
-            return Ok(None);
+        if live.len() < 4 || unnamed.is_empty() {
+            return None;
         }
         // Where there is most music, not where somebody speaks.
-        let music = self.music(tracks);
         let most = music.iter().copied().fold(0.0, f64::max);
         let places: Vec<usize> = (0..music.len()).filter(|p| music[*p] >= most * 0.4).collect();
         let every = places.len().div_ceil(16).max(1);
-        let places = places.into_iter().step_by(every).collect();
-        let powers = self.powers(&live, places)?;
-        let at = |track: usize| live.iter().position(|t| *t == track);
-        // The other side of the same mix explains nothing.
-        let others = |n: usize| -> Vec<usize> {
-            let same = |m: usize| {
-                let ranges = powers[n].iter().zip(&powers[m]);
-                ranges.map(|(a, b)| alike(a, b)).sum::<f64>() > 0.985 * RANGES.len() as f64
-            };
-            (0..live.len()).filter(|m| *m != n && !same(*m)).collect()
-        };
-        if mains.is_empty() {
-            let sums = unnamed.iter().copied().filter(|track| {
-                let n = at(*track).expect("it is live");
-                let others = others(n);
-                let mut brings = BTreeSet::new();
-                let mut good = 0;
-                for (range, sum) in powers[n].iter().enumerate() {
-                    let parts: Vec<&[f64]> =
-                        others.iter().map(|m| &powers[*m][range][..]).collect();
-                    let (shares, fits) = explained(sum, &parts);
-                    if fits > 0.8 {
-                        good += 1;
-                        let some = others.iter().zip(shares).filter(|(_, s)| *s > 0.05);
-                        brings.extend(some.map(|(m, _)| *m));
-                    }
-                }
-                good >= 4 && brings.len() >= 3
-            });
-            mains = sums.collect();
-            let level = |track: &usize| {
-                let n = at(*track).expect("it is live");
-                db(powers[n].iter().flatten().sum())
-            };
-            // A mic that nobody used is a sum of the others too, but a faint one.
-            let most = mains.iter().map(level).fold(-300.0, f64::max);
-            mains.retain(|track| level(track) > most - 6.0);
-            mains.truncate(2);
-            for track in &mains {
-                tracks[*track].role = Role::MainMix;
-                tracks[*track].skipped = Some(Skipped::MainMix);
-            }
-        }
-        let (Some(main), true) = (mains.first().and_then(|t| at(*t)), singers.len() > 1) else {
-            return Ok(None);
-        };
-        let others = others(main);
-        let mut sung: BTreeMap<usize, f64> = BTreeMap::new();
-        for range in VOICE {
-            let parts: Vec<&[f64]> = others.iter().map(|m| &powers[*m][range][..]).collect();
-            let (shares, fits) = explained(&powers[main][range], &parts);
-            // Something else was played there.
-            if fits < 0.6 {
-                return Ok(None);
-            }
-            for (n, share) in others.iter().zip(shares) {
-                if singers.contains(&live[*n]) {
-                    *sung.entry(live[*n]).or_default() += share;
+        let places: Vec<usize> = places.into_iter().step_by(every).collect();
+        let cut = |n: usize, range: usize| powers.cut(n, range, &places);
+        let sums = unnamed.into_iter().filter(|track| {
+            let n = powers.at(*track).expect("it is live");
+            // The other side of the same mix explains nothing.
+            let others: Vec<usize> = (0..live.len())
+                .filter(|m| *m != n && !powers.same(*m, n, &places))
+                .collect();
+            let mut brings = BTreeSet::new();
+            let mut good = 0;
+            for range in 0..RANGES.len() {
+                let parts: Vec<Vec<f64>> = others.iter().map(|m| cut(*m, range)).collect();
+                let parts: Vec<&[f64]> = parts.iter().map(|p| &p[..]).collect();
+                let sum = cut(n, range);
+                let (gains, fits) = explained(&sum, &parts, None);
+                if fits > 0.8 {
+                    good += 1;
+                    let all: f64 = sum.iter().sum();
+                    let shares = parts.iter().zip(gains);
+                    let shares = shares.map(|(p, g)| p.iter().sum::<f64>() * g / all);
+                    let some = others.iter().zip(shares).filter(|(_, s)| *s > 0.05);
+                    brings.extend(some.map(|(m, _)| *m));
                 }
             }
+            good >= 4 && brings.len() >= 3
+        });
+        let mut mains: Vec<usize> = sums.collect();
+        let level = |track: &usize| {
+            let n = powers.at(*track).expect("it is live");
+            db((0..RANGES.len()).flat_map(|range| cut(n, range)).sum())
+        };
+        // A mic that nobody used is a sum of the others too, but a faint one.
+        let most = mains.iter().map(level).fold(-300.0, f64::max);
+        mains.retain(|track| level(track) > most - 6.0);
+        mains.truncate(2);
+        for track in &mains {
+            tracks[*track].role = Role::MainMix;
+            tracks[*track].skipped = Some(Skipped::MainMix);
         }
-        let most = sung.into_iter().max_by(|a, b| a.1.total_cmp(&b.1));
-        Ok(most.filter(|m| m.1 > 0.1).map(|m| m.0))
+        mains.first().copied()
     }
 }
 
-/// How bright it is: the part of the power over 2 kHz.
-fn heard_high(sound: &Sound) -> f64 {
-    let sum = |from: f64| -> f64 {
-        let bands = CENTRES.iter().zip(sound.bands).filter(|(hz, _)| **hz > from);
-        bands.map(|(_, db)| power(db)).sum()
-    };
-    sum(2_000.0) / sum(0.0).max(1e-30)
+/// Who leads for a good part of the songs is a lead, more than one if so.
+fn name_leads(tracks: &mut [TrackMix], singers: &[usize], voices: &Voices) {
+    let led = |t: &TrackMix| t.role == Role::LeadVocal && t.skipped.is_none();
+    if tracks.iter().any(led) {
+        return;
+    }
+    let count = |track: usize| voices.leads.iter().filter(|l| **l == Some(track)).count();
+    let all: usize = singers.iter().map(|t| count(*t)).sum();
+    let mut order: Vec<usize> = singers.to_vec();
+    order.sort_by_key(|t| std::cmp::Reverse(count(*t)));
+    for (n, track) in order.into_iter().enumerate() {
+        if n > 0 && (count(track) < 3 || count(track) * 4 < all) {
+            break;
+        }
+        let lead = &mut tracks[track];
+        lead.role = Role::LeadVocal;
+        lead.sure &= voices.told;
+    }
 }
 
 /// Correlation of two rows of levels.
-fn alike(a: &[f64], b: &[f64]) -> f64 {
+pub(super) fn alike(a: &[f64], b: &[f64]) -> f64 {
     let mean = |v: &[f64]| v.iter().map(|v| v.sqrt()).sum::<f64>() / v.len().max(1) as f64;
     let (ma, mb) = (mean(a), mean(b));
     let (mut both, mut one, mut other) = (0.0, 0.0, 0.0);
@@ -558,12 +578,21 @@ fn alike(a: &[f64], b: &[f64]) -> f64 {
     both / (one * other).sqrt().max(1e-30)
 }
 
-/// How much of the power of `sum` each of `parts` brings, none less than
-/// nothing, and how well all of them together follow it, 1 at best.
-fn explained(sum: &[f64], parts: &[&[f64]]) -> (Vec<f64>, f64) {
+/// With which gains `parts` make up the power of `sum`, none less than
+/// nothing, and how well all of them together follow it, 1 at best. `counts` is
+/// how much each moment does. Gives the gains of the parts.
+pub(super) fn explained(
+    sum: &[f64],
+    parts: &[&[f64]],
+    counts: Option<&[f64]>,
+) -> (Vec<f64>, f64) {
     let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len().max(1) as f64;
     let middle = mean(sum).max(1e-30);
-    let weight: Vec<f64> = sum.iter().map(|v| (v + middle * 0.05).powi(-2)).collect();
+    let count = |at: usize| counts.map_or(1.0, |c| c[at]);
+    let weight = sum.iter().enumerate();
+    let weight: Vec<f64> = weight
+        .map(|(at, v)| (v + middle * 0.05).powi(-2) * count(at))
+        .collect();
     let product = |a: &[f64], b: &[f64]| -> f64 {
         let pairs = a.iter().zip(b).zip(&weight);
         pairs.map(|((a, b), w)| a * b * w).sum()
@@ -574,7 +603,7 @@ fn explained(sum: &[f64], parts: &[&[f64]]) -> (Vec<f64>, f64) {
         .collect();
     let with: Vec<f64> = parts.iter().map(|a| product(a, sum)).collect();
     let mut gains = vec![0.0; parts.len()];
-    for _ in 0..300 {
+    for _ in 0..200 {
         for n in 0..gains.len() {
             if own[n][n] > 0.0 {
                 let known: f64 = own[n].iter().zip(&gains).map(|(a, b)| a * b).sum();
@@ -589,8 +618,7 @@ fn explained(sum: &[f64], parts: &[&[f64]]) -> (Vec<f64>, f64) {
         off += (found.sqrt() - v.sqrt()).powi(2);
         moves += (v.sqrt() - level).powi(2);
     }
-    let shares = parts.iter().zip(&gains).map(|(p, g)| g * mean(p) / middle);
-    (shares.collect(), 1.0 - off / f64::max(moves, 1e-30))
+    (gains, 1.0 - off / f64::max(moves, 1e-30))
 }
 
 /// The two sides of stereo sources, by their names.
@@ -628,13 +656,26 @@ mod tests {
             ("bass", Named::Role(Role::Bass)),
             ("P&D kit", Named::Role(Role::Drums)),
             ("OH L", Named::Role(Role::Cymbals)),
-            ("E.GTR", Named::Guitar),
+            ("E.GTR", Named::Role(Role::ElectricGuitar)),
             ("Keyboards", Named::Role(Role::Keys)),
             ("Main 1", Named::Role(Role::MainMix)),
             ("Click", Named::Helper),
             ("Channel 12", Named::Nothing),
             ("", Named::Nothing),
             ("Blue", Named::Unknown),
+            ("LDVoc58", Named::Role(Role::LeadVocal)),
+            ("Back1SM58", Named::Role(Role::BackingVocal)),
+            ("SnT1", Named::Role(Role::Snare)),
+            ("StOH L", Named::Role(Role::Cymbals)),
+            ("CymbalODB L", Named::Role(Role::Cymbals)),
+            ("Act Guit L", Named::Role(Role::AcousticGuitar)),
+            ("Keyz R", Named::Role(Role::Keys)),
+            ("GtrSolo201", Named::Guitar),
+            ("KOut", Named::Role(Role::Kick)),
+            ("eGtr DI", Named::Role(Role::ElectricGuitar)),
+            ("iPad", Named::Role(Role::Other)),
+            ("Main Vox", Named::Role(Role::LeadVocal)),
+            ("BassDI", Named::Role(Role::Bass)),
         ] {
             assert_eq!(from_name(name), named, "{name}");
         }

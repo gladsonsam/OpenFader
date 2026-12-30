@@ -698,6 +698,7 @@ mod tests {
             track,
             role: Role::Other,
             sure: true,
+            low: None,
             skipped: None,
             filters: Vec::new(),
             gate: None,
@@ -727,6 +728,7 @@ mod tests {
             lift_db: 0.0,
             before_db: 0.0,
             place_frame: 0,
+            leads: Vec::new(),
         }
     }
 

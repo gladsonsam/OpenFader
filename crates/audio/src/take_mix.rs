@@ -6,6 +6,7 @@ mod dynamics;
 mod role;
 mod space;
 mod tone;
+mod voices;
 
 use crate::{
     mix_player::{Limited, Meter, MixPlayer, Strip, COMP_MS},
@@ -28,6 +29,7 @@ use std::{
     },
 };
 use space::{place_in_room, settle_sends};
+use voices::Voices;
 use tone::{bands, lean, power, Bands, Limits, BANDS};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,6 +39,24 @@ pub enum Skipped {
     /// Left alone on request, or never part of a mix, such as a click.
     Left,
     MainMix,
+}
+/// A reason not to bring a mic up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Low {
+    /// Hardly anything but the others is heard in it.
+    HardlyUsed,
+    /// Somebody sang into it, but the recorded mix left it out.
+    LeftOut,
+    /// Static or another noise.
+    Noise,
+}
+/// Who leads in a part of the take.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Led {
+    pub track: usize,
+    pub start_frame: u64,
+    pub end_frame: u64,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Gate {
@@ -60,6 +80,9 @@ pub struct TrackMix {
     pub role: Role,
     /// False when the role is a guess.
     pub sure: bool,
+    /// Why it stays low in the mix.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub low: Option<Low>,
     pub skipped: Option<Skipped>,
     /// One low cut and four bands at most.
     pub filters: Vec<Filter>,
@@ -99,6 +122,9 @@ pub struct MixPlan {
     pub before_db: f64,
     /// A good place to hear it.
     pub place_frame: u64,
+    /// Who leads when, to within half a minute or so.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub leads: Vec<Led>,
 }
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct MixRequest {
@@ -125,8 +151,6 @@ const PEAK_DB: f64 = -3.0;
 
 /// What a track of a kind gets, before it was listened to.
 struct Habit {
-    /// Loudness against the lead.
-    level: f64,
     /// Where the low cut can be.
     low_cut: (f64, f64),
     limits: Limits,
@@ -146,7 +170,6 @@ fn habit(role: Role) -> Habit {
         low: if is_low(role) { 4.0 } else { 0.0 },
     };
     let voice = Habit {
-        level: 0.0,
         low_cut: (90.0, 150.0),
         limits: limits(7.0, 4.0, 6.0),
         gate: Some((12.0, 4.0, 300.0, 350.0)),
@@ -157,21 +180,18 @@ fn habit(role: Role) -> Habit {
     match role {
         Role::LeadVocal => voice,
         Role::BackingVocal => Habit {
-            level: -4.0,
             low_cut: (110.0, 170.0),
             reverb: Some(-6.0),
             delay: None,
             ..voice
         },
         Role::Speech => Habit {
-            level: 0.0,
             comp: Some((8.0, 2.5, 4.0, 10.0, 200.0)),
             reverb: None,
             delay: None,
             ..voice
         },
         Role::Drums => Habit {
-            level: -4.0,
             low_cut: (28.0, 40.0),
             limits: limits(7.0, 4.0, 5.0),
             gate: None,
@@ -180,7 +200,6 @@ fn habit(role: Role) -> Habit {
             delay: None,
         },
         Role::Kick => Habit {
-            level: -6.0,
             low_cut: (25.0, 35.0),
             limits: limits(8.0, 4.0, 5.0),
             gate: Some((18.0, 1.0, 100.0, 150.0)),
@@ -189,7 +208,6 @@ fn habit(role: Role) -> Habit {
             delay: None,
         },
         Role::Snare => Habit {
-            level: -6.0,
             low_cut: (80.0, 130.0),
             limits: limits(7.0, 4.0, 5.0),
             gate: Some((12.0, 1.0, 120.0, 180.0)),
@@ -198,7 +216,6 @@ fn habit(role: Role) -> Habit {
             delay: None,
         },
         Role::Cymbals => Habit {
-            level: -14.0,
             low_cut: (200.0, 350.0),
             limits: limits(6.0, 3.0, 3.0),
             gate: None,
@@ -207,7 +224,6 @@ fn habit(role: Role) -> Habit {
             delay: None,
         },
         Role::Bass => Habit {
-            level: -5.0,
             low_cut: (28.0, 38.0),
             limits: limits(6.0, 7.0, 4.0),
             gate: None,
@@ -216,7 +232,6 @@ fn habit(role: Role) -> Habit {
             delay: None,
         },
         Role::AcousticGuitar => Habit {
-            level: -9.0,
             low_cut: (80.0, 130.0),
             limits: limits(7.0, 4.0, 6.0),
             gate: None,
@@ -225,7 +240,6 @@ fn habit(role: Role) -> Habit {
             delay: None,
         },
         Role::ElectricGuitar => Habit {
-            level: -6.0,
             low_cut: (80.0, 120.0),
             limits: limits(6.0, 4.0, 4.0),
             gate: None,
@@ -234,7 +248,6 @@ fn habit(role: Role) -> Habit {
             delay: Some(-14.0),
         },
         Role::Keys => Habit {
-            level: -5.5,
             low_cut: (30.0, 60.0),
             limits: limits(6.0, 4.0, 6.0),
             gate: None,
@@ -243,7 +256,6 @@ fn habit(role: Role) -> Habit {
             delay: None,
         },
         Role::Other | Role::MainMix => Habit {
-            level: -9.0,
             low_cut: (30.0, 80.0),
             limits: limits(5.0, 3.0, 4.0),
             gate: None,
@@ -327,8 +339,6 @@ struct Part {
     levels: Levels,
     /// Level and power per band of each moment.
     moments: Vec<(f64, Bands)>,
-    /// Power as the ear hears it, per block.
-    blocks: Vec<f64>,
 }
 
 struct Studio<'a> {
@@ -393,7 +403,6 @@ impl Studio<'_> {
                 meter: Meter::new(ms, f64::from(rate)),
                 levels: Levels::new(),
                 moments: Vec::new(),
-                loudness: Loudness::new(rate),
             };
             let mut ears: Vec<Ears> = tracks.iter().map(|_| new()).collect();
             let mut work = Vec::new();
@@ -405,7 +414,6 @@ impl Studio<'_> {
                         let y = strip.next(f64::from(*sample));
                         *sample = y as f32;
                         ears.meter.hear(y);
-                        ears.loudness.hear([y; 2], settled);
                         if settled && n % 48 == 0 {
                             ears.levels.add(ears.meter.db());
                         }
@@ -420,7 +428,6 @@ impl Studio<'_> {
                 .map(|e| Part {
                     levels: e.levels,
                     moments: e.moments,
-                    blocks: e.loudness.blocks,
                 })
                 .collect::<Vec<Part>>())
         })?;
@@ -459,7 +466,6 @@ struct Ears {
     meter: Meter,
     levels: Levels,
     moments: Vec<(f64, Bands)>,
-    loudness: Loudness,
 }
 fn moment(samples: &[f32], fft: &Fft, bins: &Bins, work: &mut Vec<(f64, f64)>) -> (f64, Bands) {
     let power = fft.power(samples, work);
@@ -560,8 +566,8 @@ pub fn make_mix(
         places: Vec::new(),
         keep_on: &keep_on,
     };
-    let mut tracks = studio.name_tracks(request)?;
-    let lead = studio.find_places(&tracks);
+    let (mut tracks, voices) = studio.name_tracks(request)?;
+    let best = studio.find_places(&tracks, &voices);
     let mut plan = MixPlan {
         version: 1,
         reverb: Reverb {
@@ -585,8 +591,9 @@ pub fn make_mix(
         },
         lift_db: 0.0,
         before_db: 0.0,
-        place_frame: take.starts[lead],
+        place_frame: take.starts[best],
         tracks: Vec::new(),
+        leads: voices.led(&take.starts, take.manifest.frames),
     };
     if tracks.iter().all(|t| t.skipped.is_some()) {
         plan.tracks = tracks;
@@ -596,11 +603,18 @@ pub fn make_mix(
     let raw = studio.clean(&mut tracks)?;
     let mut bias = vec![[0.0; BANDS]; channels];
     plan.tracks = tracks;
+    let seconds = take.fft.size as f64 / f64::from(take.manifest.sample_rate);
+    let measured = (&studio.places[..], seconds, take.manifest.sample_rate);
     for round in 0..3 {
         studio.equalise(&mut plan.tracks, &raw, &bias);
         studio.press(&mut plan.tracks)?;
         let parts = studio.parts(&plan.tracks, COMP_MS)?;
-        balance(&mut plan.tracks, &parts);
+        balance(&mut plan.tracks, &parts, &voices, measured);
+        for (one, other) in pairs(&plan.tracks, &take.manifest.channel_names) {
+            let both = (plan.tracks[one].level_db + plan.tracks[other].level_db) / 2.0;
+            plan.tracks[one].level_db = half(both);
+            plan.tracks[other].level_db = half(both);
+        }
         let whole = studio.whole(&plan)?;
         settle_sends(&mut plan, &studio, &whole)?;
         if round < 2 {
@@ -619,21 +633,38 @@ pub fn make_mix(
 
 impl Studio<'_> {
     /// Chooses the places to listen to closely and returns the best of all.
-    fn find_places(&mut self, tracks: &[TrackMix]) -> usize {
+    fn find_places(&mut self, tracks: &[TrackMix], voices: &Voices) -> usize {
         let music = self.music(tracks);
         let lead = tracks
             .iter()
             .find(|t| t.role == Role::LeadVocal && t.skipped.is_none());
         let score = |place: usize| {
-            let sung = lead.map_or(0.0, |t| {
-                ((self.active(t.track, place) + 20.0) / 14.0).clamp(0.0, 1.0)
-            });
-            music[place] + 2.0 * sung
+            let lead = voices.leads[place].or(lead.map(|t| t.track));
+            music[place] + 2.0 * lead.map_or(0.0, |t| (voices.sings_in(t, place) * 2.0).min(1.0))
         };
         let mut order: Vec<usize> = (0..self.take.starts.len()).collect();
         order.sort_by(|a, b| score(*b).total_cmp(&score(*a)));
         let best = order[0];
-        order.truncate(PLACES);
+        // Each lead is heard for as long as it leads.
+        let led = |of: &[usize], lead: usize| {
+            of.iter().filter(|p| voices.leads[**p] == Some(lead)).count()
+        };
+        let mut chosen: Vec<usize> = Vec::new();
+        for place in &order {
+            let full = voices.leads[*place].is_some_and(|lead| {
+                let part = led(&order, lead) * PLACES;
+                led(&chosen, lead) >= part.div_ceil(order.len()).max(3)
+            });
+            if chosen.len() < PLACES && !full {
+                chosen.push(*place);
+            }
+        }
+        for place in order {
+            if chosen.len() < PLACES && !chosen.contains(&place) {
+                chosen.push(place);
+            }
+        }
+        let mut order = chosen;
         // Nobody is left out because of a song without them.
         for track in tracks.iter().filter(|t| t.skipped.is_none()) {
             if order.iter().any(|p| self.active(track.track, *p) > -10.0) {
@@ -797,7 +828,9 @@ mod tests {
         assert_eq!(roles[1], Role::BackingVocal);
         assert_eq!(roles[4], Role::MainMix);
         assert_eq!(plan.tracks[5].skipped, Some(Skipped::Silent));
-        assert!(!plan.tracks[0].sure && plan.tracks[2].sure);
+        // The mix that was recorded with them tells who leads.
+        assert!(plan.tracks[0].sure && plan.tracks[2].sure);
+        assert!(plan.leads.iter().all(|l| l.track == 0) && !plan.leads.is_empty());
         for track in plan.tracks.iter().filter(|t| t.skipped.is_none()) {
             assert!(matches!(track.filters[0], Filter::LowCut { .. }));
             assert!(track.filters.len() <= 5 && track.comp.is_some());

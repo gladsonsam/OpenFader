@@ -214,7 +214,7 @@ impl Bins {
     fn range(&self, from: f64, to: f64) -> std::ops::Range<usize> {
         self.at(from)..self.at(to)
     }
-    fn sum(&self, power: &[f64], from: f64, to: f64) -> f64 {
+    pub(crate) fn sum(&self, power: &[f64], from: f64, to: f64) -> f64 {
         power[self.range(from, to)].iter().sum()
     }
     /// How far `bin` stands over the middle of what is around it.
