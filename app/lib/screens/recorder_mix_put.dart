@@ -1,0 +1,447 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../core/take_mix.dart';
+import '../ui/console.dart';
+import 'recorder.dart';
+import 'recorder_tracks.dart';
+
+/// What a mix changes on the mixer, channel by channel. It is set and taken
+/// back from here. Closing it stops after the value that is being set.
+Future<void> showRecorderMixPut(
+  BuildContext context, {
+  required RecorderStore store,
+  required ChannelMixStore fixes,
+  required MixJob job,
+  required RecorderTracks tracks,
+  required TakeMix mix,
+  required Set<int> left,
+}) => showConsoleDialog<void>(
+  context,
+  builder: (_) => _MixPut(
+    store: store,
+    fixes: fixes,
+    job: job,
+    tracks: tracks,
+    mix: mix,
+    left: left,
+  ),
+);
+
+class _MixPut extends StatefulWidget {
+  const _MixPut({
+    required this.store,
+    required this.fixes,
+    required this.job,
+    required this.tracks,
+    required this.mix,
+    required this.left,
+  });
+  final RecorderStore store;
+  final ChannelMixStore fixes;
+  final MixJob job;
+  final RecorderTracks tracks;
+  final TakeMix mix;
+  final Set<int> left;
+
+  @override
+  State<_MixPut> createState() => _MixPutState();
+}
+
+typedef _Row = ({int track, String name, MixTarget target, String? note});
+typedef _Views = Map<MixPart, MixPartView>;
+
+class _MixPutState extends State<_MixPut> {
+  ChannelMixStore get _mixer => widget.fixes;
+  MixJob get _job => widget.job;
+  late final _changes = Listenable.merge([widget.store, _mixer, _job]);
+
+  /// Channels that are set, and why the others are not.
+  final _rows = <_Row>[];
+  final _none = <String>[];
+
+  /// The connection that the channels below belong to.
+  late final int? _session;
+  final _open = <int>{};
+  final _off = <(int, MixPart)>{};
+  bool _gone = false, _ran = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _session = _mixer.fixSession;
+    _list();
+    _follow();
+  }
+
+  @override
+  void dispose() {
+    _gone = true;
+    _job.running ? _job.cancel() : _mixer.readForFixes(const []);
+    super.dispose();
+  }
+
+  void _list() {
+    final tracks = widget.tracks;
+    final alone = {for (final track in widget.left) ?tracks.stripOf(track)};
+    for (final mix in widget.mix.tracks) {
+      final name = tracks.nameOf(mix.track);
+      if (mix.skipped case final skipped?) {
+        if (skipped == 'left') _none.add('$name: left alone.');
+        continue;
+      }
+      final strip = tracks.stripOf(mix.track);
+      if (strip == null) {
+        _none.add('$name: ${tracks.noStrip(mix.track)}');
+        continue;
+      }
+      final same = _rows.where((row) => row.target.channel == strip);
+      if (same.isNotEmpty) {
+        _none.add('$name: its channel is set for track ${same.first.track + 1}.');
+        continue;
+      }
+      final linked = _mixer.linkedChannels(strip);
+      if (alone.contains(strip) || linked.any(alone.contains)) {
+        _none.add('$name: its channel is linked with one that is left alone.');
+        continue;
+      }
+      // Both sides of a pair have the same settings.
+      final first = _rows
+          .where((row) => linked.contains(row.target.channel))
+          .firstOrNull;
+      final channel = _mixer.channelName(strip);
+      _rows.add((
+        track: mix.track,
+        name: '$name → $channel',
+        target: MixTarget(
+          mix.track,
+          strip,
+          first?.target.mix ?? mix,
+          tracks.gainsOf(mix.track),
+        ),
+        note: first != null
+            ? 'Linked, so it gets the same as track ${first.track + 1}.'
+            : linked.isEmpty
+            ? null
+            : 'Linked with ${linked.map(_mixer.channelName).join(', ')}.',
+      ));
+    }
+  }
+
+  /// Reads these channels first and shows them as soon as they are there.
+  Future<void> _follow() async {
+    _mixer.readForFixes([for (final row in _rows) row.target.channel]);
+    for (var tries = 0; tries < 60; tries++) {
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      if (_gone || _job.running) return;
+      setState(() {});
+      if (_rows.every((row) => _views(row).values.every((v) => !v.waits))) {
+        return;
+      }
+    }
+  }
+
+  _Views _views(_Row row) => {
+    for (final part in MixPart.values) part: _mixer.mixPart(row.target, part),
+  };
+
+  bool _on(_Row row, MixPart part) => !_off.contains((row.track, part));
+
+  /// Null where only some of them are on.
+  bool? _all(Iterable<(int, MixPart)> places) {
+    final off = places.where(_off.contains).length;
+    return off == 0
+        ? true
+        : off == places.length
+        ? false
+        : null;
+  }
+
+  void _switch(Iterable<(int, MixPart)> places) => setState(() {
+    final list = places.toList();
+    _all(list) == false ? _off.removeAll(list) : _off.addAll(list);
+  });
+
+  Future<void> _put(Map<_Row, _Views> views) async {
+    final session = _session;
+    if (session == null) return;
+    final steps = <MixStep>[
+      for (final MapEntry(key: row, value: parts) in views.entries)
+        if ({
+              for (final MapEntry(key: part, value: view) in parts.entries)
+                if (_on(row, part) && (view.waits || view.values.isNotEmpty))
+                  part,
+            }
+            case final chosen when chosen.isNotEmpty)
+          (target: row.target, name: row.name, parts: chosen),
+    ];
+    if (steps.isEmpty) return;
+    bool recording() => widget.store.state['transport'] == 'recording';
+    final records = recording();
+    final faders = steps
+        .where((step) => step.parts.contains(MixPart.level))
+        .length;
+    if (faders > 0 || records) {
+      final go = await showConsoleConfirmation(
+        context,
+        title: records ? 'Change the mixer now?' : 'Move the faders now?',
+        message: [
+          if (records) 'A recording is running.',
+          if (faders > 0)
+            '${faders == 1 ? 'One fader moves' : '$faders faders move'}. '
+                'Turn the speakers down first.',
+        ].join(' '),
+        confirmLabel: 'Put on mixer',
+        danger: records,
+      );
+      if (!go || _gone) return;
+    }
+    _ran = true;
+    await _job.put(
+      steps,
+      session,
+      (step) => !records && recording()
+          ? 'A recording started, so this stopped.'
+          : _moved(step)
+          ? 'The inputs of the mixer changed, so this stopped.'
+          : null,
+    );
+    if (!_gone) await _follow();
+  }
+
+  /// Whether the track belongs to another channel by now.
+  bool _moved(MixStep step) {
+    final strip = widget.tracks.stripOf(step.target.track);
+    return strip != null && strip != step.target.channel;
+  }
+
+  Future<void> _undo() async {
+    _ran = true;
+    await _job.undo();
+    if (!_gone) await _follow();
+  }
+
+  Widget _lines(MixPartView view, {String? note}) => ConsoleSectionBody(
+    children: [
+      if (view.waits)
+        const ConsoleText('Reading the channel…', tone: ConsoleTextTone.muted)
+      else if (view.words.isNotEmpty)
+        ConsoleText(
+          view.values.isEmpty
+              ? 'Already set: ${view.words.join('; ')}'
+              : view.words.join('; '),
+          tone: ConsoleTextTone.muted,
+        ),
+      if (note != null) ConsoleText(note, tone: ConsoleTextTone.muted),
+      for (final note in view.notes)
+        ConsoleText(note, tone: ConsoleTextTone.warning),
+    ],
+  );
+
+  Widget _channel(_Row row, _Views views) {
+    final open = _open.contains(row.track);
+    final can = [
+      for (final MapEntry(key: part, value: view) in views.entries)
+        if (view.waits || view.values.isNotEmpty) (row.track, part),
+    ];
+    final free = !_job.running;
+    return ConsoleSections(
+      children: [
+        ConsoleCheckRow(
+          label: row.name,
+          icon: can.isEmpty ? Icons.check : null,
+          checked: can.isEmpty ? false : _all(can),
+          onTap: can.isEmpty || !free ? null : () => _switch(can),
+          marks: [
+            ConsoleIconButton(
+              label: open ? 'Hide parts' : 'Choose parts',
+              onPressed: () => setState(
+                () => open ? _open.remove(row.track) : _open.add(row.track),
+              ),
+              child: Icon(open ? Icons.expand_less : Icons.expand_more),
+            ),
+          ],
+        ),
+        if (!open)
+          _lines(
+            MixPartView(
+              waits: views.values.any((view) => view.waits),
+              values: [
+                for (final MapEntry(key: part, value: view) in views.entries)
+                  if (_on(row, part)) ...view.values,
+              ],
+              words: [
+                for (final MapEntry(key: part, value: view) in views.entries)
+                  if (_on(row, part)) ...view.words,
+              ],
+              notes: [for (final view in views.values) ...view.notes],
+            ),
+            note: row.note,
+          )
+        else ...[
+          if (row.note case final note?)
+            ConsoleSectionBody(
+              children: [ConsoleText(note, tone: ConsoleTextTone.muted)],
+            ),
+          for (final MapEntry(key: part, value: view) in views.entries)
+            if (view.waits || view.words.isNotEmpty || view.notes.isNotEmpty) ...[
+              if (can.contains((row.track, part)))
+                ConsoleCheckRow(
+                  label: part.label,
+                  semanticLabel: '${part.label} of ${row.name}',
+                  checked: _on(row, part),
+                  onTap: free ? () => _switch([(row.track, part)]) : null,
+                )
+              else
+                ConsoleCheckRow(
+                  label: part.label,
+                  checked: false,
+                  icon: view.words.isEmpty ? Icons.block : Icons.check,
+                  onTap: null,
+                ),
+              _lines(view),
+            ],
+        ],
+      ],
+    );
+  }
+
+  /// Turns one part on or off for every channel.
+  Widget _groups(Map<_Row, _Views> views) => ConsoleSections(
+    children: [
+      ConsoleSectionRow(
+        children: [
+          for (final part in MixPart.values)
+            if ([
+                  for (final MapEntry(key: row, value: parts) in views.entries)
+                    if (parts[part]!.waits || parts[part]!.values.isNotEmpty)
+                      (row.track, part),
+                ]
+                case final places)
+              Expanded(
+                child: ConsoleKey(
+                  label: part.label,
+                  semanticLabel: '${part.label} of all channels',
+                  section: true,
+                  toggle: true,
+                  horizontalPadding: AppDesign.spaceXs,
+                  on: places.isNotEmpty && _all(places) != false,
+                  onPressed: places.isEmpty || _job.running
+                      ? null
+                      : () => _switch(places),
+                  unavailableReason: places.isEmpty ? 'Nothing to change.' : null,
+                ),
+              ),
+        ],
+      ),
+    ],
+  );
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: _changes,
+    builder: (context, _) {
+      final running = _job.running;
+      final views = {for (final row in _rows) row: _views(row)};
+      final changes = views.entries.any(
+        (entry) => entry.value.entries.any(
+          (part) => _on(entry.key, part.key) && part.value.values.isNotEmpty,
+        ),
+      );
+      final now = _mixer.fixSession;
+      final gone = now == null || now != _session;
+      final whole = widget.mix.whole;
+      return ConsoleToolPanel(
+        title: 'Put on mixer',
+        busy: running,
+        keys: [
+          if (running) ...[
+            if (!_job.undoing)
+              ConsoleButton(
+                label: _job.cancelled ? 'Stopping…' : 'Cancel',
+                onPressed: _job.cancelled ? null : _job.cancel,
+              ),
+          ] else ...[
+            if (_job.undoable)
+              ConsoleButton(
+                label: 'Undo all',
+                onPressed: now == null ? null : _undo,
+              ),
+            if (_rows.isNotEmpty)
+              ConsoleButton(
+                label: 'Put on mixer',
+                onPressed: gone || !changes ? null : () => _put(views),
+              ),
+          ],
+        ],
+        children: [
+          if (gone)
+            ConsoleText(
+              now == null
+                  ? 'Connect the mixer first.'
+                  : 'The mixer was connected again. Open this again.',
+              tone: ConsoleTextTone.warning,
+            ),
+          if (running) ...[
+            ConsoleText(
+              '${_job.undoing ? 'Putting back' : 'Setting'} ${_job.now ?? ''}',
+              tone: ConsoleTextTone.muted,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            ConsoleProgressBar(
+              value: _job.total == 0 ? null : _job.done / _job.total,
+              label: _job.undoing ? 'Putting back' : 'Setting channels',
+            ),
+          ] else if (_ran)
+            ConsoleText(
+              _job.undoing
+                  ? 'Put back${_job.problems.isEmpty ? '' : ', except:'}'
+                  : _job.cancelled
+                  ? 'Stopped. What was set stays until you undo it.'
+                  : _job.problems.isEmpty
+                  ? 'All of it is set.'
+                  : 'Set, except:',
+            ),
+          Flexible(
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                for (final problem in running ? const <String>[] : _job.problems)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: AppDesign.spaceSm),
+                    child: ConsoleText(problem, tone: ConsoleTextTone.danger),
+                  ),
+                if (_rows.isEmpty)
+                  const ConsoleText('No track has a channel on this mixer now.')
+                else
+                  _groups(views),
+                for (final MapEntry(key: row, value: parts) in views.entries)
+                  Padding(
+                    padding: const EdgeInsets.only(top: AppDesign.spaceMd),
+                    child: _channel(row, parts),
+                  ),
+                if (_none.isNotEmpty || whole.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: AppDesign.spaceMd),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      spacing: AppDesign.spaceSm,
+                      children: [
+                        for (final reason in _none)
+                          ConsoleText(reason, tone: ConsoleTextTone.muted),
+                        if (whole.isNotEmpty)
+                          ConsoleText(
+                            'Set by hand: ${whole.join(', ')}.',
+                            tone: ConsoleTextTone.warning,
+                          ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      );
+    },
+  );
+}

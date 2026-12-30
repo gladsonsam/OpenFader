@@ -31,8 +31,8 @@ class CheckFilter {
   String get words => switch (bell) {
     null => 'Low cut at ${checkHz(hz)}',
     (:final db, :final q) =>
-      '${db < 0 ? 'Cut' : 'Raise'} ${_db(db.abs())} at ${checkHz(hz)}, '
-          'Q ${_plain(q)}',
+      '${db < 0 ? 'Cut' : 'Raise'} ${checkDb(db.abs())} at ${checkHz(hz)}, '
+          'Q ${checkNumber(q)}',
   };
 }
 
@@ -92,11 +92,11 @@ class CheckFinding {
     TakeProblem.clipping =>
       'It hit full scale. Lower the preamp gain by 6 dB, then listen again.',
     TakeProblem.hot =>
-      'Peaks at ${_db(_value('peak_db'))}. '
-          'Lower the preamp gain by ${_db(_value('lower_db'))}.',
+      'Peaks at ${checkDb(_value('peak_db'))}. '
+          'Lower the preamp gain by ${checkDb(_value('lower_db'))}.',
     TakeProblem.weak =>
-      'Peaks at ${_db(_value('peak_db'))}. Move closer to the mic, '
-          'or raise the preamp gain by up to ${_db(_value('raise_db'))}.',
+      'Peaks at ${checkDb(_value('peak_db'))}. Move closer to the mic, '
+          'or raise the preamp gain by up to ${checkDb(_value('raise_db'))}.',
     TakeProblem.hum =>
       '${checkHz(_value('hz'))} from the power. Try another cable, '
           'a DI box with ground lift, or another power outlet.',
@@ -141,9 +141,9 @@ class TakeCheck {
   }
 }
 
-String _plain(double value) =>
+String checkNumber(double value) =>
     value.toStringAsFixed(value == value.roundToDouble() ? 0 : 1);
-String _db(double value) => '${_plain(value).replaceFirst('-', '−')} dB';
+String checkDb(double value) => '${checkNumber(value).replaceFirst('-', '−')} dB';
 String checkHz(double hz) => hz >= 1000
     ? '${(hz / 1000).toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '')} kHz'
     : '${hz.round()} Hz';
@@ -190,7 +190,8 @@ abstract interface class ChannelFixStore implements Listenable {
   void readForFixes(List<int> channels);
   FixView fixView(int channel, List<CheckFilter> filters);
 
-  /// Sets all of it, or puts back what was set and tells why not.
+  /// Sets all of it, or puts back what was set and tells why not. With an
+  /// error, the receipt has what could not be put back.
   Future<({FixReceipt? receipt, String? error})> applyFix(
     int channel,
     List<FixValue> values,

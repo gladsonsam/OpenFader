@@ -22,13 +22,14 @@ import '../core/native_library_store.dart';
 import '../core/plugin_access.dart';
 import '../core/plugin_rack.dart';
 import '../core/take_check.dart';
-
+import '../core/take_mix.dart';
 import '../ui/console.dart';
 import '../mixer/components/stop_inserts.dart' show insertsStopped;
 import 'recorder_arrangement.dart';
 import 'recorder_check.dart';
 import 'recorder_header.dart';
 import 'recorder_keys.dart';
+import 'recorder_mix.dart';
 import 'recorder_monitor.dart';
 import 'recorder_setup.dart';
 import 'recorder_takes.dart';
@@ -234,6 +235,16 @@ abstract class RecorderStore extends ChangeNotifier {
 
   /// Listens to each channel of a take, which takes some seconds.
   Future<TakeCheck> checkTake(String takeId);
+
+  /// Whether the recorder can work out a mix for a take and play it.
+  bool get buildsMixes {
+    final caps = state['capabilities'];
+    return caps is Map && caps['build_mix'] == true;
+  }
+
+  /// Works out a mix of a take without the tracks in [skip]. The [roles] were
+  /// chosen by a person, and the others are guessed.
+  Future<TakeMix> buildMix(String takeId, List<int> skip, Map<int, MixRole> roles);
 
   /// Reads how the recorder is now.
   Future<bool> refresh();
@@ -927,6 +938,9 @@ class RecorderPlace extends ChangeNotifier {
   /// What was found in the takes and set on the mixer since.
   final checks = RecorderChecks();
 
+  /// The mixes of the takes, and what of them is on the mixer.
+  final mixes = RecorderMixes();
+
   /// One step back inside the recorder. False where only leaving it is left.
   bool back() {
     if (!pluginsShown) return false;
@@ -969,7 +983,7 @@ class RecorderPage extends StatefulWidget {
   final InsertStop? insertStop;
 
   /// Sets suggestions on the mixer.
-  final ChannelFixStore? fixes;
+  final ChannelMixStore? fixes;
   final VoidCallback onMixer;
   final String mixerName;
 
@@ -2066,10 +2080,26 @@ class _RecorderPageState extends State<RecorderPage> {
       checks: widget.place.checks,
       take: take,
       name: _takeName(take),
-      hear: (track, finding) =>
-          hearing = _hearFinding(take, track, finding, () => open),
+      hear: (track, finding) => hearing = _hearTake(
+        take,
+        finding.frame,
+        {
+          'track_eq': {
+            'track': track,
+            'filters': [for (final filter in finding.filters) filter.toJson()],
+            'gain_db': finding.gainDb,
+          },
+        },
+        () => open,
+        seconds: _hearSeconds,
+      ),
     );
     open = false;
+    await _endHearing(hearing);
+  }
+
+  /// Ends what a panel played, once it is closed.
+  Future<void> _endHearing(Future<String?>? hearing) async {
     if (hearing == null) return;
     // It can still be loading, and would play on with nothing to stop it.
     try {
@@ -2082,14 +2112,36 @@ class _RecorderPageState extends State<RecorderPage> {
     }
   }
 
-  /// Plays one track where [finding] is heard, over and over, with the
-  /// suggested filters. Null when it plays, and why not otherwise.
-  Future<String?> _hearFinding(
+  /// Shows a mix of a take, plays it and puts it on the mixer.
+  Future<void> _mixTake(String id) async {
+    final take = store.takes.where((take) => take['id'] == id).firstOrNull;
+    if (take == null) return;
+    var open = true;
+    Future<String?>? hearing;
+    await showRecorderMix(
+      context,
+      store: store,
+      fixes: widget.fixes,
+      mixes: widget.place.mixes,
+      take: take,
+      name: _takeName(take),
+      hear: (mix) => hearing = _hearTake(
+        take, mix.frame, {'mix': mix.plan}, () => open, //
+      ),
+    );
+    open = false;
+    await _endHearing(hearing);
+  }
+
+  /// Plays a take from [frame] with the [changes] to its sound, and some
+  /// [seconds] of it over and over. Null when it plays, and why not otherwise.
+  Future<String?> _hearTake(
     Map<String, dynamic> take,
-    int track,
-    CheckFinding finding,
-    bool Function() wanted,
-  ) async {
+    int frame,
+    Map<String, Object?> changes,
+    bool Function() wanted, {
+    int? seconds,
+  }) async {
     if (!await insertsStopped(context, widget.insertStop) || !mounted) {
       return '';
     }
@@ -2134,17 +2186,14 @@ class _RecorderPageState extends State<RecorderPage> {
     await store.command('listen_take', {
       'take_id': id,
       'expected_device_id': device,
-      'start_frame': finding.frame,
-      'track_eq': {
-        'track': track,
-        'filters': [for (final filter in finding.filters) filter.toJson()],
-        'gain_db': finding.gainDb,
-      },
+      'start_frame': frame,
+      ...changes,
     });
     if (store.error case final error?) return error;
     if (!mounted || !wanted() || !_loaded(id)) return '';
-    final end = min(frames, finding.frame + rate * _hearSeconds);
-    if (end > finding.frame) await _repeat((finding.frame, end), end);
+    if (seconds == null) return null;
+    final end = min(frames, frame + rate * seconds);
+    if (end > frame) await _repeat((frame, end), end);
     return store.error;
   }
 
@@ -3002,6 +3051,7 @@ class _RecorderPageState extends State<RecorderPage> {
       snapshots: _linksSnapshots,
       recovers: store.canAdminRemote,
       checks: store.checksTakes,
+      mixes: store.buildsMixes,
       reasons: RecorderTakeReasons(
         check: _checkWaits,
         open: store.pending
@@ -3059,6 +3109,8 @@ class _RecorderPageState extends State<RecorderPage> {
         if (id != null) await _recoverTake(id);
       case RecorderTakeAction.check:
         if (id != null) await _checkTake(id);
+      case RecorderTakeAction.mix:
+        if (id != null) await _mixTake(id);
       case RecorderTakeAction.rename:
         if (id != null) await _renameTake(id);
     }
@@ -3137,6 +3189,14 @@ class _RecorderPageState extends State<RecorderPage> {
               'check',
               'Check channels',
               icon: Icons.troubleshoot,
+              enabled: _checkWaits == null,
+              reason: _checkWaits,
+            ),
+          if (store.buildsMixes)
+            _menuItem(
+              'mix',
+              'Build my mix',
+              icon: Icons.tune,
               enabled: _checkWaits == null,
               reason: _checkWaits,
             ),
@@ -3293,6 +3353,8 @@ class _RecorderPageState extends State<RecorderPage> {
         setState(() => _followTimelineRequest++);
       case 'check':
         if (take != null) await _checkTake(take['id'] as String);
+      case 'mix':
+        if (take != null) await _mixTake(take['id'] as String);
       case 'rename':
         if (take != null) await _renameTake(take['id'] as String);
       case 'goto':

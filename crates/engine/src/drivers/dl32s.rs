@@ -226,6 +226,7 @@ impl_dyn_driver!(openfader_proto_dl32s::Dl32sDriver {
             channel_names: mapping.source_labels,
             capture_sources: mapping.capture_sources,
             capture_strip_ids: mapping.strip_ids,
+            capture_gains: mapping.gains,
             input_channel_names: BTreeMap::new(),
         }))
     }

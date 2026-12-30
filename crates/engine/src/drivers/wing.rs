@@ -466,6 +466,8 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
             capture_sources: inventory.capture_sources,
             channel_names: inventory.channel_names,
             capture_strip_ids: inventory.capture_strip_ids,
+            // Sources go to USB before the trim of a channel.
+            capture_gains: vec![Some(vec!["trim"]); usize::from(inventory.channels)],
             input_channel_names: inventory.input_channel_names,
         }))
     }

@@ -29,6 +29,12 @@ typedef ProviderMonitorProcessor = ({
   double send,
   bool? Function(Map guard) local,
 });
+enum EffectSound { reverb, delay }
+
+typedef ProviderEffectSlot = ({int slot, String target, String type});
+
+/// An effect that a channel can be sent to, by the destination of that send.
+typedef ProviderEffect = ({String send, EffectSound sound});
 typedef ProviderMeterPort = ({String group, String label, bool? stereo});
 typedef ProviderDelay = ({
   int unit,
@@ -143,6 +149,35 @@ abstract class MixerProviderPolicy {
   /// standard one (0) has presets. A strip has one of them.
   List<String> presetModelFields(ProcessorPresetKind kind) => const [];
 
+  /// What makes a processor the plain one that works on its own signal, before
+  /// any of its other values. Null where that is not known of this mixer.
+  Map<String, Object>? plainProcessor(ProcessorPresetKind kind) => null;
+
+  /// What the type of an effect sounds like. Null for anything else, and for
+  /// two effects in one.
+  EffectSound? effectSound(String type) => null;
+
+  /// The reverbs and delays that are loaded and take sends.
+  List<ProviderEffect> effects(
+    List<ProviderEffectSlot> slots,
+    List<DestinationControlVm> controls,
+    List<Map<String, dynamic>> routing,
+  ) => [
+    for (final slot in slots)
+      if (effectSound(slot.type) case final sound?)
+        (send: slot.target, sound: sound),
+  ];
+
+  /// The send that holds the tap of this one, where two share it.
+  int sendTapSlot(int slot) => slot;
+
+  /// Whether a send leaves the channel behind its fader. Null while unknown.
+  bool? sendAfterFader(
+    double? tap,
+    String destination,
+    List<DestinationControlVm> controls,
+  ) => null;
+
   /// A setting that the mixer shows on this kind of strip but never changes.
   bool presetFieldFixed(String field, String? stripKind) => false;
   bool eqQEditable(EqFilterShape? shape) => true;
@@ -157,8 +192,44 @@ abstract class MixerProviderPolicy {
   Object? encodeDelay(ChannelDelayVm snapshot, double value) => null;
 }
 
+/// The gate and compressor of X Air and X32 have the same settings.
+Map<String, Object>? _xPlainProcessor(ProcessorPresetKind kind) =>
+    switch (kind) {
+      ProcessorPresetKind.gate => const {
+        'gate_mode': 3,
+        'gate_key_src': 0,
+        'gate_filter_on': false,
+      },
+      ProcessorPresetKind.compressor => const {
+        'comp_mode': 0,
+        'comp_key_src': 0,
+        'comp_filter_on': false,
+        'comp_auto': false,
+        'comp_mix': 100,
+      },
+      _ => null,
+    };
+
+EffectSound? _xEffectSound(String type) => switch (type) {
+  'HALL' || 'AMBI' || 'RPLT' || 'ROOM' || 'CHAM' || 'PLAT' || 'VREV' ||
+  'VRM' || 'GATE' || 'RVRS' => EffectSound.reverb,
+  'DLY' || '3TAP' || '4TAP' => EffectSound.delay,
+  _ => null,
+};
+
+bool? _xSendAfterFader(double? tap) => tap == null ? null : tap == 4;
+
 class XairProviderPolicy extends MixerProviderPolicy {
   const XairProviderPolicy();
+  @override
+  Map<String, Object>? plainProcessor(ProcessorPresetKind kind) =>
+      _xPlainProcessor(kind);
+  @override
+  EffectSound? effectSound(String type) => _xEffectSound(type);
+  @override
+  bool? sendAfterFader(double? tap, String destination,
+          List<DestinationControlVm> controls) =>
+      _xSendAfterFader(tap);
   @override
   bool get reviewMonitorTiles => true;
   @override
@@ -361,6 +432,39 @@ AutomixGroup? _automixGroup(double? group) => switch (group) {
 class X32ProviderPolicy extends MixerProviderPolicy {
   const X32ProviderPolicy();
   @override
+  Map<String, Object>? plainProcessor(ProcessorPresetKind kind) =>
+      _xPlainProcessor(kind);
+  @override
+  EffectSound? effectSound(String type) => _xEffectSound(type);
+  @override
+  bool? sendAfterFader(double? tap, String destination,
+          List<DestinationControlVm> controls) =>
+      _xSendAfterFader(tap);
+
+  @override
+  int sendTapSlot(int slot) => slot.isEven ? slot - 1 : slot;
+
+  /// An effect listens to a mix bus. Source 1 is an insert, 2 is the first bus.
+  @override
+  List<ProviderEffect> effects(
+    List<ProviderEffectSlot> slots,
+    List<DestinationControlVm> controls,
+    List<Map<String, dynamic>> routing,
+  ) => [
+    for (final slot in slots)
+      if (effectSound(slot.type) case final sound?)
+        for (final route in routing)
+          if (route['destination'] ==
+                  'fx/source/${'${slot.slot}'.padLeft(2, '0')}/l' &&
+              route['group'] == 'Source')
+            if (route['index'] case final num index
+                when index >= 2 && index <= 17)
+              (
+                send: 'bus/${'${index.toInt() - 1}'.padLeft(2, '0')}',
+                sound: sound,
+              ),
+  ];
+  @override
   bool channelSpectrumTarget(Iterable<DestinationControlVm> controls) => true;
   @override
   bool get directMuteGroupSwitches => true;
@@ -417,6 +521,42 @@ class X32ProviderPolicy extends MixerProviderPolicy {
 class Dl32sProviderPolicy extends MixerProviderPolicy {
   const Dl32sProviderPolicy();
   @override
+  Map<String, Object>? plainProcessor(ProcessorPresetKind kind) =>
+      switch (kind) {
+        ProcessorPresetKind.gate => const {'gate_mode': 0},
+        ProcessorPresetKind.compressor => const {'comp_mode': 0},
+        _ => null,
+      };
+
+  // Algorithm ids: 2 to 10 are reverbs and 11 to 15 are delays.
+  @override
+  List<ProviderEffect> effects(
+    List<ProviderEffectSlot> slots,
+    List<DestinationControlVm> controls,
+    List<Map<String, dynamic>> routing,
+  ) => [
+    for (final row in controls)
+      if (row.surface == 'fx' &&
+          row.id == 'algorithm' &&
+          row.authority == 'verified')
+        if (row.value case final value? when value >= 2 && value <= 15)
+          (
+            send: row.target,
+            sound: value <= 10 ? EffectSound.reverb : EffectSound.delay,
+          ),
+  ];
+  @override
+  bool? sendAfterFader(double? tap, String destination,
+      List<DestinationControlVm> controls) {
+    final row = controls
+        .where((c) => c.target == destination && c.id == 'send_source')
+        .firstOrNull;
+    return row == null || row.authority != 'verified' || row.value == null
+        ? null
+        : row.value == 0;
+  }
+
+  @override
   EqFilterShape? get fixedOutputEqShape => EqFilterShape.bell;
   @override
   bool channelSpectrumTarget(Iterable<DestinationControlVm> controls) => true;
@@ -460,6 +600,34 @@ class Dl32sProviderPolicy extends MixerProviderPolicy {
 
 class WingProviderPolicy extends MixerProviderPolicy {
   const WingProviderPolicy();
+  @override
+  Map<String, Object>? plainProcessor(ProcessorPresetKind kind) =>
+      switch (kind) {
+        ProcessorPresetKind.gate => const {
+          'gate_key_src': 0,
+          'gate_filter_type': 0,
+        },
+        ProcessorPresetKind.compressor => const {
+          'comp_key_src': 0,
+          'comp_filter_type': 0,
+          'comp_auto': false,
+          'comp_mix': 100,
+        },
+        _ => null,
+      };
+  @override
+  EffectSound? effectSound(String type) => switch (type) {
+        'HALL' || 'ROOM' || 'CHAMBER' || 'PLATE' || 'CONCERT' || 'AMBI' ||
+        'V-ROOM' || 'V-REV' || 'V-PLATE' || 'GATED' || 'REVERSE' ||
+        'SHIMMER' || 'SPRING' || 'VSS3' || 'BPLATE' => EffectSound.reverb,
+        'ST-DL' || 'TAP-DL' || 'TAPE-DL' || 'OILCAN' || 'BBD-DL' =>
+          EffectSound.delay,
+        _ => null,
+      };
+  @override
+  bool? sendAfterFader(double? tap, String destination,
+          List<DestinationControlVm> controls) =>
+      tap == null ? null : tap == 4;
   // A channel joins an automix group with its second insert.
   @override
   AutomixGroup? automixGroup(double? Function(String leaf) value) =>
@@ -776,6 +944,27 @@ class StudioLiveProviderPolicy extends MixerProviderPolicy {
 
 class SimProviderPolicy extends MixerProviderPolicy {
   const SimProviderPolicy();
+  @override
+  Map<String, Object>? plainProcessor(ProcessorPresetKind kind) =>
+      switch (kind) {
+        ProcessorPresetKind.gate => const {'gate_mode': 1},
+        ProcessorPresetKind.compressor => const {
+          'comp_mode': 0,
+          'comp_auto': false,
+          'comp_mix': 100,
+        },
+        _ => null,
+      };
+  @override
+  EffectSound? effectSound(String type) => switch (type) {
+        'hall' || 'plate' || 'room' => EffectSound.reverb,
+        'delay' => EffectSound.delay,
+        _ => null,
+      };
+  @override
+  bool? sendAfterFader(double? tap, String destination,
+          List<DestinationControlVm> controls) =>
+      tap == null ? null : tap == 4;
   @override
   bool get directMuteGroupSwitches => true;
   @override

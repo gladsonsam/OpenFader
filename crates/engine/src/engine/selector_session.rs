@@ -133,6 +133,11 @@ impl SelectorSession {
                 "capture source count mismatch"
             );
             anyhow::ensure!(
+                descriptor.capture_gains.is_empty()
+                    || descriptor.capture_gains.len() == usize::from(descriptor.capture_channels),
+                "capture gain count mismatch"
+            );
+            anyhow::ensure!(
                 descriptor
                     .capture_sources
                     .iter()

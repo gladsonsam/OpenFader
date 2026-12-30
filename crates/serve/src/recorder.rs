@@ -2221,6 +2221,13 @@ async fn worker_with_config(
                                     .unwrap_or_default()),
                             );
                             o.insert(
+                                "capture_gains".into(),
+                                json!(mapping_descriptor
+                                    .map(|descriptor| &descriptor.capture_gains)
+                                    .cloned()
+                                    .unwrap_or_default()),
+                            );
+                            o.insert(
                                 "capture_source_names".into(),
                                 json!(mapping_descriptor
                                     .map(|descriptor| &descriptor.channel_names)
@@ -4511,6 +4518,7 @@ mod tests {
             capture_sources: vec![],
             channel_names: vec![],
             capture_strip_ids: vec![],
+            capture_gains: vec![],
             input_channel_names: Default::default(),
         };
         let mut device = openfader_audio::DeviceInfo {

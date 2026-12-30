@@ -22,6 +22,8 @@ pub struct RecorderCaptureMapping {
     pub source_labels: Vec<String>,
     pub capture_sources: Vec<String>,
     pub strip_ids: Vec<Vec<u16>>,
+    /// Channel gains behind each source and before the dynamics, where known.
+    pub gains: Vec<Option<Vec<&'static str>>>,
 }
 
 pub fn planes() -> Vec<OutputPlane> {
@@ -171,6 +173,7 @@ impl Dl32sDriver {
         let mut source_labels = Vec::new();
         let mut capture_sources = Vec::new();
         let mut strip_ids = Vec::new();
+        let mut gains = Vec::new();
         for slot in 1..=u32::from(USB_SEND_COUNT) {
             let raw = values[&usb_send_address(slot)?];
             let source = label("output/usb", raw)
@@ -201,6 +204,8 @@ impl Dl32sDriver {
             capture_sources.push(format!("dl32s/usb-send/source/{raw}"));
             source_labels.push(source);
             strip_ids.push(ids);
+            // Only the mic preamps are known to be sent before the trim.
+            gains.push((1000..=1031).contains(&raw).then(|| vec!["trim"]));
         }
         anyhow::ensure!(
             self.generation.load(Ordering::Acquire) == snapshot.generation,
@@ -210,6 +215,7 @@ impl Dl32sDriver {
             source_labels,
             capture_sources,
             strip_ids,
+            gains,
         })
     }
 

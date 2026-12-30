@@ -1,7 +1,4 @@
-import 'dart:convert';
-
 import 'package:material_ui/material_ui.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/plain_error.dart';
 import '../core/recorder_error.dart';
@@ -9,6 +6,7 @@ import '../core/take_check.dart';
 import '../ui/console.dart';
 import 'recorder.dart';
 import 'recorder_header.dart';
+import 'recorder_tracks.dart';
 
 /// What was found in the takes and what was set on the mixer since. Kept until
 /// the app quits.
@@ -62,11 +60,9 @@ class _RecorderCheck extends StatefulWidget {
 }
 
 class _RecorderCheckState extends State<_RecorderCheck> {
-  static const _leftKey = 'openfader.recorder.checkLeft.v1';
-
   RecorderStore get _store => widget.store;
   String get _id => widget.take['id'] as String;
-  late final _names = recorderChannelNames(widget.take);
+  late final _tracks = RecorderTracks(_store, widget.take);
   late final _changes = Listenable.merge([_store, _store.live, ?widget.fixes]);
 
   TakeCheck? get _check => widget.checks.found[_id];
@@ -114,50 +110,13 @@ class _RecorderCheckState extends State<_RecorderCheck> {
   void _follow() => widget.fixes?.readForFixes([
     for (final channel in _check?.channels ?? const <CheckedChannel>[])
       if (channel.findings.any((finding) => finding.filters.isNotEmpty))
-        ?_stripOf(channel.track),
+        ?_tracks.stripOf(channel.track),
   ]);
-
-  Object? _ofTake(String field) {
-    final manifest = widget.take['manifest'];
-    return widget.take[field] ?? (manifest is Map ? manifest[field] : null);
-  }
-
-  /// The input of the mixer that a track was recorded from.
-  String? _sourceOf(int track) {
-    final sources = _ofTake('playback_sources') ?? _ofTake('capture_sources');
-    final source = sources is List && track < sources.length
-        ? sources[track]
-        : null;
-    return source is String && source.isNotEmpty ? source : null;
-  }
-
-  /// The mixer channel that carries this input now.
-  int? _stripOf(int track) {
-    final source = _sourceOf(track);
-    final sources = _store.state['capture_sources'];
-    final strips = _store.state['capture_strip_ids'];
-    if (source == null || sources is! List || strips is! List) return null;
-    final lane = sources.indexOf(source);
-    if (lane < 0 || lane >= strips.length) return null;
-    return switch (strips[lane]) {
-      [final int strip] => strip,
-      _ => null,
-    };
-  }
-
-  String _keptAs(int track) => _sourceOf(track) ?? 'track:${track + 1}';
-  String _nameOf(int track) => switch (_names[track]) {
-    null => 'Track ${track + 1}',
-    final name => '${track + 1}, $name',
-  };
 
   Future<void> _readLeft() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final saved = jsonDecode(prefs.getString(_leftKey) ?? '[]');
-      if (mounted && saved is List) {
-        setState(() => _left = saved.whereType<String>().toSet());
-      }
+      final left = await readTracksLeft();
+      if (mounted) setState(() => _left = left);
     } catch (_) {
       if (mounted) {
         setState(() => _problem = 'Could not read what is left alone');
@@ -166,17 +125,12 @@ class _RecorderCheckState extends State<_RecorderCheck> {
   }
 
   Future<void> _leave(int track, bool leave) async {
-    final key = _keptAs(track);
+    final key = _tracks.keptAs(track);
     setState(() {
       _left = leave ? {..._left, key} : ({..._left}..remove(key));
     });
     if (leave && _heard?.$1 == track) await _stop();
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      if (await prefs.setString(_leftKey, jsonEncode([..._left]))) return;
-    } catch (_) {
-      // Told below.
-    }
+    if (await keepTracksLeft(_left)) return;
     if (mounted) setState(() => _problem = 'Not saved on this device');
   }
 
@@ -251,9 +205,9 @@ class _RecorderCheckState extends State<_RecorderCheck> {
         onPressed: _busy ? null : () => _undo(place, receipt),
       );
     }
-    final strip = _stripOf(place.$1);
+    final strip = _tracks.stripOf(place.$1);
     final view = strip == null
-        ? const FixBlocked('This track has no channel on the mixer now.')
+        ? FixBlocked(_tracks.noStrip(place.$1))
         : fixes.fixView(strip, finding.filters);
     return ConsoleKey(
       label: view is FixIsSet ? 'Already set' : 'Apply',
@@ -295,7 +249,7 @@ class _RecorderCheckState extends State<_RecorderCheck> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 spacing: AppDesign.spaceXs,
                 children: [
-                  if (index == 0) RecorderTitle(title: _nameOf(track)),
+                  if (index == 0) RecorderTitle(title: _tracks.nameOf(track)),
                   ConsoleText(finding.title, tone: ConsoleTextTone.warning),
                   ConsoleText(finding.advice, tone: ConsoleTextTone.muted),
                 ],
@@ -304,7 +258,7 @@ class _RecorderCheckState extends State<_RecorderCheck> {
           ),
           if (index == 0)
             ConsoleMoreKey(
-              label: 'More for ${_nameOf(track)}',
+              label: 'More for ${_tracks.nameOf(track)}',
               actions: [
                 ConsoleMoreAction(
                   'Leave alone',
@@ -363,13 +317,13 @@ class _RecorderCheckState extends State<_RecorderCheck> {
       final check = _check;
       final channels = check?.channels ?? const <CheckedChannel>[];
       bool left(CheckedChannel channel) =>
-          _left.contains(_keptAs(channel.track));
+          _left.contains(_tracks.keptAs(channel.track));
       final found = channels
           .where((channel) => channel.findings.isNotEmpty && !left(channel))
           .toList();
       final silent = channels
           .where((channel) => channel.silent && !left(channel))
-          .map((channel) => _nameOf(channel.track));
+          .map((channel) => _tracks.nameOf(channel.track));
       final alone = channels.where(left).toList();
       return ConsoleToolPanel(
         title: 'Check channels',
@@ -427,7 +381,7 @@ class _RecorderCheckState extends State<_RecorderCheck> {
                                         horizontal: AppDesign.spaceMd,
                                       ),
                                       child: ConsoleText(
-                                        '${_nameOf(channel.track)}, left alone',
+                                        '${_tracks.nameOf(channel.track)}, left alone',
                                         tone: ConsoleTextTone.muted,
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
@@ -438,7 +392,7 @@ class _RecorderCheckState extends State<_RecorderCheck> {
                                 ConsoleKey(
                                   label: 'Include',
                                   semanticLabel:
-                                      'Include ${_nameOf(channel.track)}',
+                                      'Include ${_tracks.nameOf(channel.track)}',
                                   section: true,
                                   width: AppDesign.touchTarget * 2,
                                   onPressed: () => _leave(channel.track, false),

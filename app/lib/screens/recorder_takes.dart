@@ -15,6 +15,7 @@ enum RecorderTakeAction {
   recover,
   rename,
   check,
+  mix,
 }
 
 typedef RecorderTakeChoice = ({RecorderTakeAction action, String? id});
@@ -47,6 +48,7 @@ Future<RecorderTakeChoice?> showRecorderTakes(
   required bool snapshots,
   required bool recovers,
   required bool checks,
+  required bool mixes,
 }) => showConsoleDialog<RecorderTakeChoice>(
   context,
   builder: (_) => _RecorderTakes(
@@ -60,6 +62,7 @@ Future<RecorderTakeChoice?> showRecorderTakes(
     snapshots: snapshots,
     recovers: recovers,
     checks: checks,
+    mixes: mixes,
   ),
 );
 
@@ -75,6 +78,7 @@ class _RecorderTakes extends StatefulWidget {
     required this.snapshots,
     required this.recovers,
     required this.checks,
+    required this.mixes,
   });
   final RecorderStore store;
   final String? currentId;
@@ -86,6 +90,9 @@ class _RecorderTakes extends StatefulWidget {
 
   /// Whether the recorder can listen for problems.
   final bool checks;
+
+  /// Whether it can work out a mix.
+  final bool mixes;
 
   @override
   State<_RecorderTakes> createState() => _RecorderTakesState();
@@ -140,6 +147,13 @@ class _RecorderTakesState extends State<_RecorderTakes> {
           'Check channels',
           Icons.troubleshoot,
           RecorderTakeAction.check,
+          reasons.check,
+        ),
+      if (widget.mixes)
+        action(
+          'Build my mix',
+          Icons.tune,
+          RecorderTakeAction.mix,
           reasons.check,
         ),
       if (widget.store.canOperate)
@@ -291,6 +305,7 @@ class _RecorderTakesState extends State<_RecorderTakes> {
           if (selected != null &&
               (widget.store.canOperate ||
                   widget.checks ||
+                  widget.mixes ||
                   widget.snapshots ||
                   widget.transfers))
             ConsoleSectionRow(
@@ -304,6 +319,21 @@ class _RecorderTakesState extends State<_RecorderTakes> {
                       onPressed: reasons.check == null
                           ? () => _pop(
                               RecorderTakeAction.check,
+                              selected['id'] as String,
+                            )
+                          : null,
+                      unavailableReason: reasons.check,
+                    ),
+                  ),
+                if (widget.mixes)
+                  Expanded(
+                    child: ConsoleKey(
+                      label: 'Mix',
+                      semanticLabel: 'Build my mix',
+                      section: true,
+                      onPressed: reasons.check == null
+                          ? () => _pop(
+                              RecorderTakeAction.mix,
                               selected['id'] as String,
                             )
                           : null,
@@ -327,7 +357,8 @@ class _RecorderTakesState extends State<_RecorderTakes> {
                 if (widget.snapshots)
                   Expanded(
                     child: ConsoleKey(
-                      label: 'Link snapshot',
+                      label: widget.mixes ? 'Snapshot' : 'Link snapshot',
+                      semanticLabel: 'Link snapshot',
                       section: true,
                       onPressed: reasons.linkSnapshot == null
                           ? () => _pop(

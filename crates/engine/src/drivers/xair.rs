@@ -1051,6 +1051,8 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
             capture_sources: inventory.capture_sources,
             channel_names: vec![String::new(); usize::from(USB_CHANNELS)],
             capture_strip_ids: inventory.capture_strip_ids,
+            // The trim belongs to the USB returns. Preamp signals pass none.
+            capture_gains: vec![Some(Vec::new()); usize::from(USB_CHANNELS)],
             input_channel_names: BTreeMap::new(),
         }))
     }

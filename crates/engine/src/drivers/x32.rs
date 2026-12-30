@@ -826,6 +826,10 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
     // ---- Recording and soundcheck ----
     async fn recorder_descriptor(&self) -> anyhow::Result<Option<RecorderDescriptor>> {
         let inventory = self.recorder_inventory().await?;
+        // Inputs go to the card before the trim. Other banks can be any tap.
+        let capture_gains = inventory.capture_sources.iter()
+            .map(|source| (source.ends_with(":preamp") || source.ends_with(":input")).then(|| vec!["trim"]))
+            .collect();
         Ok(Some(RecorderDescriptor {
             interface_names: inventory.interface_names,
             capture_asio_driver: None,
@@ -833,6 +837,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
             capture_sources: inventory.capture_sources,
             channel_names: inventory.channel_names,
             capture_strip_ids: inventory.capture_strip_ids,
+            capture_gains,
             input_channel_names: inventory.input_channel_names,
         }))
     }

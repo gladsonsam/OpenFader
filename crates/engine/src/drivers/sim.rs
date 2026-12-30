@@ -197,6 +197,7 @@ impl_dyn_driver!(openfader_sim::SimDriver {
             capture_sources: profile.capture_sources.clone(),
             channel_names: names,
             capture_strip_ids: Vec::new(),
+            capture_gains: Vec::new(),
             input_channel_names: BTreeMap::new(),
         }))
     }

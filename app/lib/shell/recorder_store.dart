@@ -7,6 +7,7 @@ import '../core/plain_error.dart';
 import '../core/recorder_error.dart';
 import '../core/steady_clock.dart';
 import '../core/take_check.dart';
+import '../core/take_mix.dart';
 import '../boot/desktop_host.dart';
 import 'dart:math';
 import 'dart:typed_data';
@@ -980,6 +981,23 @@ class ShellRecorderStore extends RecorderStore {
         body: {'take_id': takeId}, timeout: const Duration(minutes: 3));
     if (result['error'] != null) throw StateError('${result['error']}');
     return TakeCheck.read(result);
+  }
+
+  @override
+  Future<TakeMix> buildMix(
+      String takeId, List<int> skip, Map<int, MixRole> roles) async {
+    final result = await _request('mix',
+        body: {
+          'take_id': takeId,
+          'skip': skip,
+          'roles': {
+            for (final MapEntry(:key, :value) in roles.entries)
+              '$key': value.id,
+          },
+        },
+        timeout: const Duration(minutes: 3));
+    if (result['error'] != null) throw StateError('${result['error']}');
+    return TakeMix.read(result);
   }
 
   /// Enough for two views of the widest window.

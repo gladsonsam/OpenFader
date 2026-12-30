@@ -1,5 +1,7 @@
 part of 'app_store.dart';
 
+typedef _FixBand = ({int band, double gain, double hz, EqFilterShape? shape});
+
 /// Suggestions of a take check on channels that need not be open. Each value
 /// goes the way of a shared setting, so the mixer confirms one after the other.
 mixin _AppStoreChannelFix on _AppStoreContext, _AppStoreSharedSettings
@@ -19,8 +21,9 @@ mixin _AppStoreChannelFix on _AppStoreContext, _AppStoreSharedSettings
       parameterRange(_settingPresentation(ch, field));
 
   /// The nearest value the mixer can hold.
-  double _fixStep(int ch, String field, double value) {
-    final shown = _settingPresentation(ch, field);
+  double _fixStep(int ch, String field, double value,
+      [Map<String, dynamic>? shown]) {
+    shown ??= _settingPresentation(ch, field);
     final range = parameterRange(shown);
     final wanted = range == null ? value : value.clamp(range.first, range.last);
     final choices = parameterChoices(shown);
@@ -114,43 +117,61 @@ mixin _AppStoreChannelFix on _AppStoreContext, _AppStoreSharedSettings
     ]);
   }
 
-  FixView _bellFix(int ch, double hz, double db, double q) {
-    if (_fixRefused(ch, 'eq1_gain') case final reason?) {
-      return FixBlocked(reason);
-    }
+  static double _octaves(double a, double b) =>
+      (math.log(a / b) / math.ln2).abs();
+
+  int _fixBandCount(int ch) {
     final policy = mixerProviderPolicy(engine.driver);
-    final countLeaf = policy.eqBandCountLeaf;
-    final counted = countLeaf != null && _stripParamApplies(ch, countLeaf)
-        ? _fixNumber(ch, countLeaf)
-        : null;
-    final count = policy.eqBandCount(
-      counted,
+    final leaf = policy.eqBandCountLeaf;
+    return policy.eqBandCount(
+      leaf != null && _stripParamApplies(ch, leaf)
+          ? _fixNumber(ch, leaf)
+          : null,
       _stripParamApplies(ch, 'eq6_gain'),
     );
-    final switched = _stripParamApplies(ch, 'eq_on');
-    final on = switched ? settingOf(ch, 'eq_on') : true;
-    if (on is! bool) return const FixWaits();
-    double octaves(double f) => (math.log(f / hz) / math.ln2).abs();
-    final free = <({int band, double away})>[];
-    ({int band, double gain})? there;
-    var bells = 0, used = false;
+  }
+
+  /// The EQ bands of a channel, or null while they are read.
+  List<_FixBand>? _fixBands(int ch, int count) {
+    final policy = mixerProviderPolicy(engine.driver);
+    final bands = <_FixBand>[];
     for (var band = 1; band <= count; band++) {
       if (!_stripParamApplies(ch, 'eq${band}_gain') ||
           !_stripParamApplies(ch, 'eq${band}_freq')) {
         continue;
       }
       final gain = _fixNumber(ch, 'eq${band}_gain');
-      final f = _fixNumber(ch, 'eq${band}_freq');
+      final hz = _fixNumber(ch, 'eq${band}_freq');
       final typed = _stripParamApplies(ch, 'eq${band}_type');
       final type = typed ? _fixNumber(ch, 'eq${band}_type')?.toInt() : null;
-      if (gain == null || f == null || typed && type == null) {
-        return const FixWaits();
-      }
+      if (gain == null || hz == null || typed && type == null) return null;
+      bands.add((
+        band: band,
+        gain: gain,
+        hz: hz,
+        shape: EqFilterShape.fromValue(policy.eqPresentationType(type)),
+      ));
+    }
+    return bands;
+  }
+
+  FixView _bellFix(int ch, double hz, double db, double q) {
+    if (_fixRefused(ch, 'eq1_gain') case final reason?) {
+      return FixBlocked(reason);
+    }
+    final count = _fixBandCount(ch);
+    final switched = _stripParamApplies(ch, 'eq_on');
+    final on = switched ? settingOf(ch, 'eq_on') : true;
+    if (on is! bool) return const FixWaits();
+    double octaves(double f) => _octaves(f, hz);
+    final bands = _fixBands(ch, count);
+    if (bands == null) return const FixWaits();
+    final free = <({int band, double away})>[];
+    ({int band, double gain})? there;
+    var bells = 0, used = false;
+    for (final (:band, :gain, hz: f, :shape) in bands) {
       if (gain.abs() > .25) used = true;
-      if (EqFilterShape.fromValue(policy.eqPresentationType(type)) !=
-          EqFilterShape.bell) {
-        continue;
-      }
+      if (shape != EqFilterShape.bell) continue;
       final range = _fixRange(ch, 'eq${band}_freq');
       if (range == null || hz < range.first || hz > range.last) continue;
       bells++;
@@ -195,6 +216,18 @@ mixin _AppStoreChannelFix on _AppStoreContext, _AppStoreSharedSettings
     ]);
   }
 
+  /// What the mixer has, as soon as it told.
+  Future<Object?> _fixRead(int ch, String field, int session) async {
+    for (
+      var tries = 0;
+      tries < 60 && engine.session == session && settingOf(ch, field) == null;
+      tries++
+    ) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    return engine.session == session ? settingOf(ch, field) : null;
+  }
+
   @override
   Future<({FixReceipt? receipt, String? error})> applyFix(
     int channel,
@@ -206,11 +239,18 @@ mixin _AppStoreChannelFix on _AppStoreContext, _AppStoreSharedSettings
       if (engine.session != session) {
         return (receipt: null, error: _fixOtherSession);
       }
-      final before = settingOf(channel, field);
+      // A value set just before can make the mixer send this one again.
+      final read = await _fixRead(channel, field, session);
+      if (engine.session != session) {
+        return (receipt: null, error: _fixOtherSession);
+      }
       final result = await applySetting(channel, field, value);
       if (engine.session != session) {
         return (receipt: null, error: _fixOtherSession);
       }
+      // Without an error it tells what was there when it was sent, and nothing
+      // where somebody else had set the same.
+      final before = result.error == null ? result.before : read;
       final now = settingOf(channel, field);
       // Only a value that was sent can have been rounded. Any other is from
       // somebody else, and stays.
@@ -227,10 +267,10 @@ mixin _AppStoreChannelFix on _AppStoreContext, _AppStoreSharedSettings
           values: done,
         ));
         return (
-          receipt: null,
+          receipt: undone.left,
           error:
               undone.error == null &&
-                  sameSetting(settingOf(channel, field), before)
+                  sameSetting(settingOf(channel, field), read)
               ? '$error. Nothing was changed.'
               : '$error. Check this channel on the mixer.',
         );
@@ -249,11 +289,17 @@ mixin _AppStoreChannelFix on _AppStoreContext, _AppStoreSharedSettings
     String? problem;
     final left = <({String field, Object before, Object after})>[];
     for (final (:field, :before, :after) in receipt.values.reversed) {
+      // What is read again right now is not a change of somebody else.
+      final now = await _fixRead(receipt.channel, field, receipt.session);
       // Another mixer can have come while the last value was confirmed.
       if (engine.session != receipt.session) {
         return (error: _fixOtherSession, left: null);
       }
-      final now = settingOf(receipt.channel, field);
+      if (now == null) {
+        problem = 'Not read';
+        left.insert(0, (field: field, before: before, after: after));
+        continue;
+      }
       if (sameSetting(now, before)) continue;
       if (!sameSetting(now, after)) {
         problem = 'Changed since, so it stays';
@@ -264,6 +310,9 @@ mixin _AppStoreChannelFix on _AppStoreContext, _AppStoreSharedSettings
         problem = error;
         left.insert(0, (field: field, before: before, after: after));
       }
+    }
+    if (engine.session != receipt.session) {
+      return (error: _fixOtherSession, left: null);
     }
     return (
       error: problem,

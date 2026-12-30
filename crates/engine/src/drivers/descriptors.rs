@@ -116,6 +116,9 @@ pub struct RecorderDescriptor {
     pub output_channels: u16,
     pub channel_names: Vec<String>,
     pub capture_strip_ids: Vec<Vec<u16>>,
+    /// Channel gains between each recorded signal and the dynamics of its
+    /// channel; None when it is recorded at an unknown place.
+    pub capture_gains: Vec<Option<Vec<&'static str>>>,
     pub input_channel_names: BTreeMap<u16, String>,
 }
 
