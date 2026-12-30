@@ -13,9 +13,9 @@ use std::collections::BTreeMap;
 /// The lead against everything else together while it sings, in LU. In mixes of
 /// engineers a voice is about as loud as the rest (De Man 2017), and listeners
 /// like it a little louder (Knoll and Siedenburg 2022).
-const LEAD_OVER_REST: f64 = 1.5;
+const LEAD_OVER_REST: f64 = 0.0;
 /// The same where the words are.
-const WORDS_OVER_REST: f64 = 3.5;
+const WORDS_OVER_REST: f64 = 2.0;
 const WORDS: std::ops::Range<f64> = 500.0..5_500.0;
 /// What it costs that a kind of track leaves its place, against a lead that is
 /// covered by as much.
@@ -24,6 +24,12 @@ const MOVE: f64 = 0.03;
 const LOW_ROOM: f64 = 5.0;
 /// How much of the distance to the other singers a faint one keeps.
 const FAINT: f64 = 0.6;
+/// How far an acoustic guitar goes back where keys and electric guitars carry
+/// the song all the time. It adds only its strokes then.
+const BEHIND: f64 = 10.0;
+/// From here on a covered lead costs in proportion only, so that one place
+/// where the lead is far away does not set the levels of all songs.
+const ODD: f64 = 3.0;
 /// Moments that say enough about a track.
 const ENOUGH: usize = 5;
 
@@ -47,7 +53,7 @@ impl Kind {
             Role::Cymbals => (Self::Drums, -8.0),
             Role::Bass => (Self::Bass, 0.0),
             Role::Keys | Role::ElectricGuitar => (Self::Harmony, 0.0),
-            Role::AcousticGuitar => (Self::Harmony, -10.0),
+            Role::AcousticGuitar => (Self::Harmony, 0.0),
             Role::Other | Role::MainMix => (Self::Harmony, -4.0),
         }
     }
@@ -58,9 +64,9 @@ impl Kind {
             Self::Lead => 0.0,
             // Close enough to blend, so that the lead is the first of them.
             Self::Backing => -5.0,
-            Self::Drums => -5.0,
-            Self::Bass => -5.5,
-            Self::Harmony => -4.0,
+            Self::Drums => -4.0,
+            Self::Bass => -4.5,
+            Self::Harmony => -2.0,
         }
     }
 }
@@ -138,6 +144,19 @@ impl Heard {
         let led: Vec<usize> = led.collect();
         of(if led.len() < ENOUGH { all } else { led })
     }
+    /// How much keys and electric guitars play while a track does: 0 when it is
+    /// alone, 1 for one of them all the time or both for half of it, 2 at most.
+    fn carried(&self, tracks: &[TrackMix], n: usize) -> f64 {
+        let plays: Vec<usize> = (0..self.leads.len()).filter(|at| self.plays[&n][*at]).collect();
+        let with = |role: Role| {
+            let same = self.plays.iter().filter(|(m, _)| tracks[**m].role == role);
+            let part = same.map(|(_, other)| {
+                plays.iter().filter(|at| other[**at]).count() as f64 / plays.len().max(1) as f64
+            });
+            part.fold(0.0, f64::max)
+        };
+        with(Role::Keys) + with(Role::ElectricGuitar)
+    }
     /// The part of its singing in which a track leads.
     fn led(&self, n: usize) -> f64 {
         let sung = || (0..self.leads.len()).filter(|at| self.plays[&n][*at]);
@@ -211,7 +230,9 @@ impl Heard {
                     let over = db(song.own[k] * power(lead) / rest.sum::<f64>().max(1e-20));
                     let miss = wanted[k] - over;
                     // More than enough is a small fault too.
-                    if miss > 0.0 {
+                    if miss > ODD {
+                        ODD * (2.0 * miss - ODD)
+                    } else if miss > 0.0 {
                         miss * miss
                     } else {
                         0.1 * miss * miss
@@ -282,7 +303,12 @@ pub(super) fn balance(
         } else {
             0.0
         };
-        gains.insert(*n, kind(*n).1 - own - quiet);
+        let carried = if tracks[*n].role == Role::AcousticGuitar {
+            BEHIND * ((heard.carried(tracks, *n) - 1.4) / 0.6).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        gains.insert(*n, kind(*n).1 - own - quiet - carried);
     }
     for of in [Kind::Backing, Kind::Drums, Kind::Bass, Kind::Harmony] {
         let same: Vec<usize> = gains.keys().copied().filter(|n| kind(*n).0 == of).collect();
@@ -306,11 +332,10 @@ pub(super) fn balance(
             let faint = lead.is_some_and(|l| recorded(*n) < recorded(l) - 15.0);
             let room = match tracks[*n].role {
                 _ if tracks[*n].low == Some(Low::Noise) => -26.0,
-                _ if tracks[*n].low == Some(Low::LeftOut) => -38.0,
-                _ if tracks[*n].low.is_some() => -12.0,
-                role if is_vocal(role) && faint => -6.0,
+                role if is_vocal(role) && faint => voices.room(*n).min(-6.0),
                 role if is_low(role) => 14.0,
-                _ => 6.0,
+                _ if Some(*n) == lead => 6.0,
+                _ => voices.room(*n),
             };
             *gain = gain.min(most + room - made_up(*n));
         }

@@ -6,9 +6,9 @@ use super::{
     tone::power,
     Led, Low, Skipped, Studio, TrackMix, SETTLE,
 };
-use crate::take_check::{Bins, Fft};
+use crate::take_check::{db, Bins, Fft};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     io,
 };
 
@@ -260,8 +260,9 @@ pub(super) struct Voices {
     pub(super) leads: Vec<Option<usize>>,
     /// Whether somebody is far more often alone than all others.
     pub(super) told: bool,
-    /// Mics that whoever mixed kept down although somebody was heard in them.
-    pub(super) kept_down: BTreeSet<usize>,
+    /// Mics that whoever mixed kept down although somebody was heard in them,
+    /// and how sure that is.
+    kept_down: BTreeMap<usize, f64>,
     /// The part of the time with music that a voice is there.
     pub(super) sings: BTreeMap<usize, f64>,
     /// The same without music.
@@ -377,8 +378,9 @@ impl Voices {
         let all: f64 = brings.iter().sum();
         for (n, singer) in singers.iter().enumerate() {
             let sings = self.share(*singer, loud);
-            if sings > 0.2 && usual[n] < most * power(-15.0) && brings[n] < all * 0.05 {
-                self.kept_down.insert(*singer);
+            let down = ((-10.0 - db(usual[n] / most.max(1e-20))) / 6.0).clamp(0.0, 1.0);
+            if sings > 0.2 && down > 0.0 && brings[n] < all * 0.1 {
+                self.kept_down.insert(*singer, down);
             }
         }
     }
@@ -403,7 +405,9 @@ impl Voices {
         let trust: Vec<f64> = (0..singers.len())
             .map(|n| {
                 let sum: f64 = alone.iter().map(|a| a[n]).sum();
-                (sum / count as f64 + 0.01) * (times[n] / often)
+                // What is half bleed can be anybody.
+                let clear = (self.clear[&singers[n]] / 0.85).min(1.0).powi(2);
+                (sum / count as f64 + 0.01) * (times[n] / often) * clear
             })
             .collect();
         let mut order = trust.clone();
@@ -414,7 +418,8 @@ impl Voices {
             for (n, track) in singers.iter().enumerate() {
                 let sings = self.share(*track, &[*place]);
                 let usual = 0.4 * trust[n] / order[0];
-                scores[*place][n] = sings * usual + alone[*place][n];
+                let clear = (self.clear[track] / 0.85).min(1.0).powi(2);
+                scores[*place][n] = sings * usual + alone[*place][n] * clear;
             }
         }
         scores
@@ -462,17 +467,35 @@ impl Voices {
         }
         out
     }
+    fn of(all: &BTreeMap<usize, f64>, track: usize) -> f64 {
+        all.get(&track).copied().unwrap_or(1.0)
+    }
+    /// The part of the time that a voice is heard for itself in a mic.
+    fn used(&self, track: usize) -> f64 {
+        let heard = Self::of(&self.sings, track).max(Self::of(&self.speaks, track));
+        let clear = Self::of(&self.clear, track);
+        if clear < 0.8 || heard < 0.03 {
+            heard * clear
+        } else {
+            1.0
+        }
+    }
     /// Why a mic should not be brought up, if so.
     pub(super) fn low(&self, track: usize) -> Option<Low> {
-        let of = |all: &BTreeMap<usize, f64>| all.get(&track).copied().unwrap_or(1.0);
-        let heard = of(&self.sings).max(of(&self.speaks));
-        if self.kept_down.contains(&track) {
+        if self.kept_down.get(&track).is_some_and(|down| *down > 0.5) {
             Some(Low::LeftOut)
-        } else if heard < 0.03 || of(&self.clear) < 0.8 && heard * of(&self.clear) < 0.25 {
+        } else if self.used(track) < 0.25 {
             Some(Low::HardlyUsed)
         } else {
             None
         }
+    }
+    /// How far over the lead a mic may be brought up, in dB. It gets less bit by
+    /// bit, so that a doubt never turns a mic from loud to silent.
+    pub(super) fn room(&self, track: usize) -> f64 {
+        let down = self.kept_down.get(&track).copied().unwrap_or(0.0);
+        let unused = ((0.35 - self.used(track)) / 0.2).clamp(0.0, 1.0);
+        (6.0 - 18.0 * unused).min(6.0 - 44.0 * down)
     }
     /// How much a track sings in a place.
     pub(super) fn sings_in(&self, track: usize, place: usize) -> f64 {

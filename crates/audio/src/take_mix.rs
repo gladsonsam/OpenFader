@@ -138,7 +138,7 @@ pub struct MixRequest {
 }
 
 /// Places with music that are listened to closely.
-const PLACES: usize = 12;
+const PLACES: usize = 16;
 /// Spectra that are not measured at the start of a place, about 1.4 seconds:
 /// filters and effects settle.
 const SETTLE: usize = 4;

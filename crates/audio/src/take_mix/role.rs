@@ -89,6 +89,8 @@ pub(super) fn from_name(name: &str) -> Named {
         } else if any(&[
             "bg", "bgs", "bgd", "bgv", "bgvs", "bv", "bvs", "choir", "gang", "back", "backing", "bk",
             "harmony", "harm", "alto", "tenor", "soprano",
+            // The effects of a voice follow it and never lead.
+            "fx", "wet", "verb", "reverb", "delay",
         ]) {
             Named::Role(Role::BackingVocal)
         } else {
@@ -120,7 +122,7 @@ pub(super) fn from_name(name: &str) -> Named {
         || any(&[
             "kit", "tom", "toms", "perc", "percussion", "cajon", "bongo", "bongos", "conga",
             "congas", "djembe", "tabla", "loop", "loops", "floor", "rack", "shaker", "tamb", "claps",
-            "clap", "snaps", "cowbell", "beat", "beats",
+            "clap", "snaps", "cowbell", "spd", "spds", "beat", "beats",
         ])
         || begins(&["drum", "tambour", "percu"])
     {
@@ -226,6 +228,11 @@ fn contradicts(role: Role, sound: &Sound) -> bool {
 fn sounds_noisy(sound: &Sound) -> bool {
     sound.share(2_000.0, 20_000.0) > 0.45
 }
+/// Whether the highs of a guitar go on to the top. The speaker of an amplifier
+/// ends at about 5 kHz, however bright it is.
+fn sounds_acoustic(sound: &Sound) -> bool {
+    db(sound.share(2_000.0, 20_000.0) / sound.share(5_000.0, 20_000.0).max(1e-12)) < 6.0
+}
 /// Whether there is hardly a doubt that somebody sings.
 fn sounds_sung(sound: &Sound) -> bool {
     from_sound(sound) == Role::BackingVocal && sound.tones > 0.9 && sound.crest < 14.0
@@ -328,9 +335,10 @@ impl Studio<'_> {
                     (Role::BackingVocal, true)
                 }
                 Named::Guitar => (
-                    match db(self.sound(track).share(2_000.0, 20_000.0)) {
-                        high if high > -14.0 => Role::AcousticGuitar,
-                        _ => Role::ElectricGuitar,
+                    if sounds_acoustic(&self.sound(track)) {
+                        Role::AcousticGuitar
+                    } else {
+                        Role::ElectricGuitar
                     },
                     false,
                 ),
@@ -684,6 +692,7 @@ mod tests {
             ("iPad", Named::Role(Role::Other)),
             ("Main Vox", Named::Role(Role::LeadVocal)),
             ("BassDI", Named::Role(Role::Bass)),
+            ("Vocal FX", Named::Role(Role::BackingVocal)),
             ("LDC2", Named::Role(Role::LeadVocal)),
             ("BGD1", Named::Role(Role::BackingVocal)),
             ("EGtr1a", Named::Role(Role::ElectricGuitar)),
