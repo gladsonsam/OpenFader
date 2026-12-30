@@ -1327,27 +1327,66 @@ async fn recorder_inspect(
         Err(reply) => reply,
     }
 }
+/// The reply for whoever may not listen to whole takes.
+fn refused(
+    app: &AppState,
+    headers: &axum::http::HeaderMap,
+) -> Option<(StatusCode, Json<serde_json::Value>)> {
+    if !recorder_authorized(app, headers) {
+        return Some(error_reply(StatusCode::UNAUTHORIZED, "unauthorized"));
+    }
+    sees_part(app, headers).then(part_reply)
+}
 /// Listens to a take and says what is wrong with its channels.
 async fn recorder_check(
     AxumState(app): AxumState<AppState>,
     headers: axum::http::HeaderMap,
     Json(request): Json<serde_json::Value>,
 ) -> (StatusCode, Json<serde_json::Value>) {
-    if !recorder_authorized(&app, &headers) {
-        return error_reply(StatusCode::UNAUTHORIZED, "unauthorized");
+    if let Some(reply) = refused(&app, &headers) {
+        return reply;
     }
-    if sees_part(&app, &headers) {
-        return part_reply();
-    }
-    let (Some(root), Some(id), Some(recorder)) = (
-        recorder::data_dir(),
-        request["take_id"].as_str(),
-        app.recorder.clone(),
-    ) else {
+    let Some(id) = request["take_id"].as_str().map(str::to_owned) else {
         return error_reply(StatusCode::BAD_REQUEST, "invalid check request");
     };
+    listen_closely(app, "check", id.clone(), move |folder, keep_on| {
+        openfader_audio::take_check::check_take(folder, &id, keep_on)
+    })
+    .await
+}
+/// Listens to a take and makes a mix of it.
+async fn recorder_mix(
+    AxumState(app): AxumState<AppState>,
+    headers: axum::http::HeaderMap,
+    Json(request): Json<serde_json::Value>,
+) -> (StatusCode, Json<serde_json::Value>) {
+    if let Some(reply) = refused(&app, &headers) {
+        return reply;
+    }
+    let request: openfader_audio::take_mix::MixRequest = match serde_json::from_value(request) {
+        Ok(request) => request,
+        Err(_) => return error_reply(StatusCode::BAD_REQUEST, "invalid mix request"),
+    };
+    let id = request.take_id.clone();
+    listen_closely(app, "mix", id, move |folder, keep_on| {
+        openfader_audio::take_mix::make_mix(folder, &request, keep_on)
+    })
+    .await
+}
+/// Runs `work` on the folder of a take, one at a time, until a recording needs
+/// the disk.
+async fn listen_closely<T: serde::Serialize + Send + 'static>(
+    app: AppState,
+    name: &'static str,
+    id: String,
+    work: impl FnOnce(&std::path::Path, &(dyn Fn() -> bool + Sync)) -> std::io::Result<T>
+        + Send
+        + 'static,
+) -> (StatusCode, Json<serde_json::Value>) {
+    let (Some(root), Some(recorder)) = (recorder::data_dir(), app.recorder.clone()) else {
+        return error_reply(StatusCode::BAD_REQUEST, "invalid request");
+    };
     static LIMIT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
-    let id = id.to_owned();
     let disk_free = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
     // A recording has the disk for itself, also one that begins meanwhile.
     let watch = {
@@ -1362,9 +1401,9 @@ async fn recorder_check(
             }
         }
     };
-    let work = take_worker(&LIMIT, "check", move || {
+    let work = take_worker(&LIMIT, name, move || {
         let folders = take_folders::TakeFolders::read(&root);
-        openfader_audio::take_check::check_take(folders.of(&id), &id, || {
+        work(folders.of(&id), &|| {
             disk_free.load(std::sync::atomic::Ordering::Acquire)
         })
     });
@@ -1373,7 +1412,7 @@ async fn recorder_check(
         () = watch => unreachable!("the watch never ends"),
     };
     match result {
-        Ok(check) => (StatusCode::OK, Json(serde_json::json!(check))),
+        Ok(found) => (StatusCode::OK, Json(serde_json::json!(found))),
         Err(reply) => reply,
     }
 }
@@ -1932,6 +1971,7 @@ fn client_routes() -> Router<AppState> {
             "/api/recorder/v1/check",
             axum::routing::post(recorder_check),
         )
+        .route("/api/recorder/v1/mix", axum::routing::post(recorder_mix))
         .route(
             "/api/recorder/v1/report",
             axum::routing::post(take_reports::recorder_report),

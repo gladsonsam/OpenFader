@@ -356,6 +356,11 @@ impl CoordinatorBackend {
             anyhow::ensure!(eq.track < tracks, "This take has no such track");
             Some((0..tracks).map(|track| track == eq.track).collect())
         };
+        let mix = args["mix"].clone();
+        if !mix.is_null() {
+            anyhow::ensure!(track_eq.is_null(), "Try one suggestion at a time");
+            let _: openfader_audio::take_mix::MixPlan = serde_json::from_value(mix.clone())?;
+        }
         let (cancellation, started) = operation.expect("listening has an operation");
         anyhow::ensure!(!cancellation.cancellation_requested(), "playback cancelled");
         self.generation = self.generation.wrapping_add(1);
@@ -369,7 +374,7 @@ impl CoordinatorBackend {
             generation,
             Instant::now() + Duration::from_secs(10),
             cancellation,
-            track_eq,
+            (track_eq, mix),
         )
         .ready()
         .await
@@ -417,7 +422,7 @@ impl CoordinatorBackend {
             }
             return Ok(());
         }
-        if action == "set_track_eq" {
+        if action == "set_track_eq" || action == "set_mix" {
             let on = args["on"]
                 .as_bool()
                 .ok_or_else(|| anyhow::anyhow!("on required"))?;
@@ -426,9 +431,12 @@ impl CoordinatorBackend {
                 .as_ref()
                 .filter(|_| self.listening)
                 .ok_or_else(|| anyhow::anyhow!("nothing is played"))?;
-            c.set_track_eq_on(self.generation, on)
-                .await
-                .map_err(anyhow::Error::msg)?;
+            let set = if action == "set_mix" {
+                c.set_mix_on(self.generation, on).await
+            } else {
+                c.set_track_eq_on(self.generation, on).await
+            };
+            set.map_err(anyhow::Error::msg)?;
             return Ok(());
         }
         if action == "prepare_soundcheck" {

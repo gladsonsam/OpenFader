@@ -11,7 +11,7 @@ use std::{
     f64::consts::TAU,
     fs::File,
     io::{self, Read, Seek, SeekFrom},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 /// Places in the take that are listened to, and how long each is. A service of
@@ -20,7 +20,7 @@ const PLACES: u64 = 48;
 const PLACE_SECONDS: u64 = 5;
 
 /// Nothing louder than this is no sound at all.
-const SILENT_DB: f64 = -60.0;
+pub(crate) const SILENT_DB: f64 = -60.0;
 const WEAK_DB: f64 = -30.0;
 const HOT_DB: f64 = -3.0;
 /// Where a loud signal should peak, with room for a louder day.
@@ -138,7 +138,7 @@ impl Fft {
         }
     }
     /// The power in each bin. Their sum is the mean square of `samples`.
-    fn power(&self, samples: &[f32], work: &mut Vec<(f64, f64)>) -> Vec<f64> {
+    pub(crate) fn power(&self, samples: &[f32], work: &mut Vec<(f64, f64)>) -> Vec<f64> {
         let n = self.size;
         self.transform(samples, work);
         // Two sides, and three eighths of the power behind the window.
@@ -151,11 +151,13 @@ impl Fft {
 }
 
 /// One stretch of sound of one channel, about a third of a second.
-struct Moment {
-    level: f64,
-    place: usize,
+pub(crate) struct Moment {
+    pub(crate) level: f64,
+    /// The highest sample, as a power.
+    peak: f64,
+    pub(crate) place: usize,
     /// The lowest tone that is really played.
-    lowest: Option<f64>,
+    pub(crate) lowest: Option<f64>,
     /// The strongest high tone, and how far it stands out.
     high: Option<(f64, f64)>,
 }
@@ -163,14 +165,25 @@ struct Moment {
 /// Everything heard of one channel. The spectra are kept as sums for each
 /// [`STEP_DB`] of level: all of them would take over a gigabyte.
 #[derive(Default)]
-struct Heard {
-    peak: f64,
+pub(crate) struct Heard {
+    pub(crate) peak: f64,
     clipped: Vec<usize>,
-    moments: Vec<Moment>,
+    pub(crate) moments: Vec<Moment>,
     spectra: BTreeMap<i32, (usize, Vec<f64>)>,
 }
 const STEP_DB: f64 = 3.0;
 impl Heard {
+    pub(crate) fn loud(&self, over: f64, count: usize) -> Vec<f64> {
+        self.mean(count, |step| step >= step_of(over))
+    }
+    /// How far the peaks of the moments over `over` stand above their level.
+    pub(crate) fn crest(&self, over: f64) -> f64 {
+        let loud = self.moments.iter().filter(|m| m.level >= over);
+        let (sum, count) = loud.fold((0.0, 0.0), |(sum, count), m| {
+            (sum + db(m.peak) - m.level, count + 1.0)
+        });
+        sum / f64::max(count, 1.0)
+    }
     /// The mean spectrum of the steps that `takes` accepts.
     fn mean(&self, count: usize, takes: impl Fn(i32) -> bool) -> Vec<f64> {
         let mut sum = vec![0.0; count];
@@ -189,10 +202,10 @@ fn step_of(level: f64) -> i32 {
     (level / STEP_DB).floor() as i32
 }
 
-struct Bins {
-    step: f64,
-    count: usize,
-    rate: u32,
+pub(crate) struct Bins {
+    pub(crate) step: f64,
+    pub(crate) count: usize,
+    pub(crate) rate: u32,
 }
 impl Bins {
     fn at(&self, hz: f64) -> usize {
@@ -344,6 +357,19 @@ fn ring(moments: &[&Moment]) -> Option<(f64, f64, usize)> {
     Some((hz, out, place))
 }
 
+fn ring_filter(hz: f64, out: f64) -> Filter {
+    Filter::Bell {
+        hz: (hz / 10.0).round() * 10.0,
+        db: -(out / 3.0).clamp(4.0, 8.0).round(),
+        q: 3.0,
+    }
+}
+/// What takes a tone out that rings, if there is one.
+pub(crate) fn without_ring(heard: &Heard) -> Option<Filter> {
+    let sounding: Vec<&Moment> = heard.moments.iter().collect();
+    ring(&sounding).map(|(hz, out, _)| ring_filter(hz, out))
+}
+
 fn judge(channel: usize, heard: &Heard, starts: &[u64], bins: &Bins) -> ChannelCheck {
     let peak_db = db(heard.peak * heard.peak);
     let mut check = ChannelCheck {
@@ -400,11 +426,7 @@ fn judge(channel: usize, heard: &Heard, starts: &[u64], bins: &Bins) -> ChannelC
 
     let sounding: Vec<&Moment> = above(loud_level - 35.0).collect();
     if let Some((hz, out, place)) = ring(&sounding) {
-        let filter = Filter::Bell {
-            hz: (hz / 10.0).round() * 10.0,
-            db: -(out / 3.0).clamp(4.0, 8.0).round(),
-            q: 3.0,
-        };
+        let filter = ring_filter(hz, out);
         let problem = Problem::Ring {
             hz: (hz / 10.0).round() * 10.0,
             stands_out_db: out.round(),
@@ -460,9 +482,29 @@ pub(crate) fn read_place(
     Ok(out)
 }
 
+/// A finished take, what was heard of each track and where.
+pub(crate) struct Listened {
+    pub(crate) dir: PathBuf,
+    pub(crate) manifest: TakeManifest,
+    pub(crate) heard: Vec<Heard>,
+    /// Where each place begins, and the frames of one.
+    pub(crate) starts: Vec<u64>,
+    pub(crate) length: u64,
+    pub(crate) bins: Bins,
+    pub(crate) fft: Fft,
+}
+
+pub(crate) fn stopped() -> io::Error {
+    io::Error::other("The recorder needs the disk. Try again after.")
+}
+
 /// Listens to places all over a finished take. `keep_on` is asked between them
 /// and ends it when the disk is needed for something else.
-pub fn check_take(root: &Path, id: &str, keep_on: impl Fn() -> bool) -> io::Result<TakeCheck> {
+pub(crate) fn listen_to(
+    root: &Path,
+    id: &str,
+    keep_on: impl Fn() -> bool,
+) -> io::Result<Listened> {
     crate::check_take_id(id)?;
     let dir = root.join(id);
     let manifest = read_manifest(&dir)?;
@@ -494,9 +536,7 @@ pub fn check_take(root: &Path, id: &str, keep_on: impl Fn() -> bool) -> io::Resu
         .clamp(1, 4);
     for (place, start) in starts.iter().enumerate() {
         if !keep_on() {
-            return Err(io::Error::other(
-                "The recorder needs the disk. Try again after.",
-            ));
+            return Err(stopped());
         }
         let share = channels.div_ceil(workers);
         // One spectrum at a time, as many channels at a high rate are big.
@@ -516,14 +556,30 @@ pub fn check_take(root: &Path, id: &str, keep_on: impl Fn() -> bool) -> io::Resu
             });
         }
     }
+    Ok(Listened {
+        dir,
+        manifest,
+        heard,
+        starts,
+        length,
+        bins,
+        fft,
+    })
+}
+
+/// Says what is wrong with the channels of a finished take.
+pub fn check_take(root: &Path, id: &str, keep_on: impl Fn() -> bool) -> io::Result<TakeCheck> {
+    let take = listen_to(root, id, keep_on)?;
+    let rate = f64::from(take.manifest.sample_rate);
     Ok(TakeCheck {
-        channels: heard
+        channels: take
+            .heard
             .iter()
             .enumerate()
-            .map(|(channel, heard)| judge(channel, heard, &starts, &bins))
+            .map(|(channel, heard)| judge(channel, heard, &take.starts, &take.bins))
             .collect(),
-        checked_seconds: tenth((places * length) as f64 / rate as f64),
-        take_seconds: tenth(manifest.frames as f64 / rate as f64),
+        checked_seconds: tenth((take.starts.len() as u64 * take.length) as f64 / rate),
+        take_seconds: tenth(take.manifest.frames as f64 / rate),
     })
 }
 
@@ -547,8 +603,10 @@ fn listen(
     for samples in samples.windows(fft.size).step_by(fft.size) {
         let power = fft.power(samples, work);
         let level = db(power.iter().skip(1).sum());
+        let peak = samples.iter().fold(0f32, |a, v| a.max(v.abs()));
         heard.moments.push(Moment {
             level,
+            peak: f64::from(peak).powi(2),
             place,
             lowest: lowest_tone(&power, bins),
             high: high_tone(&power, bins),
