@@ -428,6 +428,9 @@ impl WingDriver {
                     "NEXT" | "PREV" => true,
                     "GONEXT" | "GOPREV" | "GOTAG" => !same("$actidx"),
                     "NEWFILE" => state == Some("REC") && !same("$actfile"),
+                    "PLAYFILE" => {
+                        state == Some("PLAY") && !(same("$actfile") && same("$actstate"))
+                    }
                     _ => {
                         ensure!(
                             state == Some(command),
@@ -468,7 +471,7 @@ impl WingDriver {
                     if scene {
                         "Scene recall sent but not confirmed."
                     } else {
-                        "New file asked for but not confirmed."
+                        "Sent to the mixer but not confirmed."
                     }
                     .into(),
                 ),

@@ -317,7 +317,7 @@ pub(crate) fn descriptor(path: String, def: &Definition) -> ConsoleControl {
             ),
             "/play/$action" => matches!(
                 choice.value.as_str(),
-                Some("PLAY" | "PAUSE" | "STOP" | "NEXT" | "PREV")
+                Some("PLAY" | "PAUSE" | "STOP" | "NEXT" | "PREV" | "PLAYFILE")
             ),
             "/rec/$action" => {
                 matches!(choice.value.as_str(), Some("REC" | "PAUSE" | "STOP" | "NEWFILE"))
@@ -333,8 +333,9 @@ pub(crate) fn descriptor(path: String, def: &Definition) -> ConsoleControl {
     if c.path == "/$ctl/lib/$actionidx" {
         return c;
     }
-    // The recorder destination is a plain setting below the action tree.
-    if c.path == "/rec/$path" {
+    // The recorder destination and player file are plain settings below the
+    // action trees.
+    if matches!(c.path.as_str(), "/rec/$path" | "/play/$playfile") {
         return c;
     }
     // $ commands can be actions despite their reported DD access flag. The
