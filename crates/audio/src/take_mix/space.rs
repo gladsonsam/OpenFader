@@ -5,9 +5,8 @@ use super::{
 };
 use std::{collections::BTreeMap, f64::consts::PI, io};
 
-/// The reverb below the mix. Louder than any one instrument, it would be what
-/// covers the words most.
-const REVERB_BELOW: f64 = 10.5;
+/// Reverb and delay below the mix: heard around the voices, not over them.
+const EFFECTS_BELOW: f64 = 14.0;
 
 /// The parts of the sound that are weighed against each other on both sides:
 /// body, words and shine.
@@ -244,8 +243,8 @@ impl Studio<'_> {
             .filter(|(ms, _)| found.len() > 1 && backed(*ms) > all * 0.5)
             .map(|(ms, _)| *ms))
     }
-    /// The reverb and the delay, in time with the songs: the tail is about a
-    /// bar long and the delay an eighth or a quarter.
+    /// The reverb and the delay, in time with the songs: the tail is a bar
+    /// long at most and the delay an eighth or a quarter.
     pub(super) fn effects(&self, tracks: &[TrackMix]) -> io::Result<(Reverb, Delay)> {
         let drums = tracks.iter().any(|t| {
             t.skipped.is_none() && matches!(t.role, Role::Drums | Role::Kick | Role::Snare)
@@ -254,10 +253,10 @@ impl Studio<'_> {
         // A bar of four, for a beat between 60 and 120 in a minute.
         let bar = beat.map(|ms| 4.0 * if ms < 500.0 { ms * 2.0 } else { ms } / 1_000.0);
         // Less of it where drums keep the time.
-        let (usual, most) = if drums { (2.8, 3.0) } else { (3.4, 3.6) };
+        let (usual, most) = if drums { (2.0, 2.2) } else { (2.2, 2.4) };
         Ok((
             Reverb {
-                seconds: tenth(bar.unwrap_or(usual).clamp(2.2, most)),
+                seconds: tenth(bar.unwrap_or(usual).clamp(1.8, most)),
                 predelay_ms: beat.map_or(40.0, |ms| (ms / 10.0).clamp(30.0, 55.0).round()),
                 // Its low half is only mud.
                 low_cut_hz: 400.0,
@@ -275,21 +274,14 @@ impl Studio<'_> {
 }
 
 /// Reverb and delay as loud as they should be, whatever is sent there.
-pub(super) fn settle_sends(plan: &mut MixPlan, studio: &Studio, whole: &Whole) -> io::Result<()> {
-    let full = lufs(&whole.mix);
-    let mut dry = plan.clone();
-    for track in &mut dry.tracks {
-        track.reverb_db = None;
-    }
-    let dry = lufs(&studio.whole(&dry)?.mix);
-    let wet = db((power(full) - power(dry)).max(power(full) * 1e-3));
-    let more = half((full - REVERB_BELOW - wet).clamp(-6.0, 6.0));
+pub(super) fn settle_sends(plan: &mut MixPlan, whole: &Whole) {
+    let over = lufs(&whole.effects) - lufs(&whole.mix);
+    let more = half((-EFFECTS_BELOW - over).clamp(-8.0, 8.0));
     for track in &mut plan.tracks {
-        if let Some(send) = &mut track.reverb_db {
+        for send in [&mut track.reverb_db, &mut track.delay_db].into_iter().flatten() {
             *send = (*send + more).clamp(-40.0, 0.0);
         }
     }
-    Ok(())
 }
 
 #[cfg(test)]

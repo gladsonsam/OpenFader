@@ -144,15 +144,15 @@ fn habit(role: Role) -> Habit {
         level: 0.0,
         low_cut: (90.0, 150.0),
         limits: limits(7.0, 4.0, 6.0),
-        reverb: Some(-8.0),
-        delay: Some(-14.0),
+        reverb: Some(-14.5),
+        delay: Some(-22.0),
     };
     match role {
         Role::LeadVocal => voice,
         Role::BackingVocal => Habit {
             level: -4.0,
             low_cut: (110.0, 170.0),
-            reverb: Some(-6.0),
+            reverb: Some(-11.0),
             delay: None,
             ..voice
         },
@@ -166,7 +166,7 @@ fn habit(role: Role) -> Habit {
             level: -4.0,
             low_cut: (28.0, 40.0),
             limits: limits(7.0, 4.0, 5.0),
-            reverb: Some(-14.0),
+            reverb: Some(-20.0),
             delay: None,
         },
         Role::Kick => Habit {
@@ -180,14 +180,14 @@ fn habit(role: Role) -> Habit {
             level: -6.0,
             low_cut: (80.0, 130.0),
             limits: limits(7.0, 4.0, 5.0),
-            reverb: Some(-10.0),
+            reverb: Some(-17.0),
             delay: None,
         },
         Role::Cymbals => Habit {
             level: -14.0,
             low_cut: (200.0, 350.0),
             limits: limits(6.0, 3.0, 3.0),
-            reverb: Some(-14.0),
+            reverb: Some(-20.0),
             delay: None,
         },
         Role::Bass => Habit {
@@ -200,29 +200,29 @@ fn habit(role: Role) -> Habit {
         Role::AcousticGuitar => Habit {
             level: -9.0,
             low_cut: (80.0, 130.0),
-            limits: limits(7.0, 4.0, 6.0),
-            reverb: Some(-10.0),
+            limits: limits(7.0, 3.0, 3.0),
+            reverb: Some(-17.0),
             delay: None,
         },
         Role::ElectricGuitar => Habit {
             level: -6.0,
             low_cut: (80.0, 120.0),
             limits: limits(6.0, 4.0, 4.0),
-            reverb: Some(-7.0),
-            delay: Some(-14.0),
+            reverb: Some(-13.0),
+            delay: Some(-22.0),
         },
         Role::Keys => Habit {
             level: -5.5,
             low_cut: (30.0, 60.0),
             limits: limits(6.0, 4.0, 6.0),
-            reverb: Some(-10.0),
+            reverb: Some(-17.0),
             delay: None,
         },
         Role::Other | Role::MainMix => Habit {
             level: -9.0,
             low_cut: (30.0, 80.0),
             limits: limits(5.0, 3.0, 4.0),
-            reverb: Some(-12.0),
+            reverb: Some(-18.0),
             delay: None,
         },
     }
@@ -537,6 +537,8 @@ fn loud_level(moments: &[(f64, Bands)], part: f64) -> f64 {
 struct Whole {
     mix: Vec<f64>,
     before: Vec<f64>,
+    /// Reverb and delay alone.
+    effects: Vec<f64>,
     tone: Bands,
     peak: f64,
     before_peak: f64,
@@ -588,7 +590,7 @@ pub fn make_mix(
         balance(&mut plan.tracks, &parts);
         place_in_room(&mut plan.tracks, &parts, &take.manifest.channel_names);
         let whole = studio.whole(&plan)?;
-        settle_sends(&mut plan, &studio, &whole)?;
+        settle_sends(&mut plan, &whole);
         if round < 2 {
             make_room(&plan.tracks, &parts, &mut room);
             lean(&plan.tracks, &parts, &whole.tone, &mut bias);
@@ -651,6 +653,7 @@ impl Studio<'_> {
             let player = || MixPlayer::new(&plan, channels, rate, 1.0, limited.clone());
             let mut players = [player()?, player()?];
             let mut loudness = [Loudness::new(rate), Loudness::new(rate)];
+            let mut effects = Loudness::new(rate);
             let mut peaks = [0f64; 2];
             let mut tone = [0.0; BANDS];
             let mut work = Vec::new();
@@ -672,6 +675,7 @@ impl Studio<'_> {
                             peaks[which] = peaks[which].max(out[0].abs()).max(out[1].abs());
                         }
                         if on {
+                            effects.hear(player.effects().map(|v| f64::from(v) * back), settled);
                             sides[0].push(out[0] as f32);
                             sides[1].push(out[1] as f32);
                         }
@@ -687,17 +691,19 @@ impl Studio<'_> {
                 }
             }
             let [mix, before] = loudness.map(|l| l.blocks);
-            Ok((mix, before, tone, peaks[0], peaks[1]))
+            Ok((mix, before, effects.blocks, tone, peaks))
         })?;
         let mut whole = Whole {
             mix: Vec::new(),
             before: Vec::new(),
+            effects: Vec::new(),
             tone: [0.0; BANDS],
             peak: 0.0,
             before_peak: 0.0,
         };
-        for (mix, before, tone, peak, before_peak) in found {
+        for (mix, before, effects, tone, [peak, before_peak]) in found {
             whole.mix.extend(mix);
+            whole.effects.extend(effects);
             whole.before.extend(before);
             for (sum, v) in whole.tone.iter_mut().zip(tone) {
                 *sum += v;

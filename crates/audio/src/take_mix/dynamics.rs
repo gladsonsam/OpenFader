@@ -143,7 +143,12 @@ fn comp_for(role: Role, crest: f64, parts: &[Part]) -> Option<Comp> {
     let from = levels.part(0.99, -100.0) - ACTIVE;
     let spread = levels.part(0.95, from) - levels.part(0.25, from);
     // A steady track needs less.
-    let loudest = press.loudest * (spread / 11.0).clamp(0.4, 1.15);
+    let mut loudest = press.loudest * (spread / 11.0).clamp(0.4, 1.15);
+    if is_vocal(role) {
+        // What evens out a voice also lifts what else its microphone hears.
+        let over = levels.part(0.95, from) - levels.part(0.15, -200.0);
+        loudest *= (over / 22.0).clamp(0.3, 1.0);
+    }
     // Quick where the sound is made of strokes, slow where it is held: Ma et
     // al., Intelligent Multitrack Dynamic Range Compression, JAES 2015.
     let strokes = power(crest);
