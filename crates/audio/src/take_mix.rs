@@ -28,7 +28,7 @@ use std::{
     },
 };
 use space::{place_in_room, settle_sends};
-use tone::{bands, lean, power, Bands, Limits, BANDS};
+use tone::{bands, lean, make_room, power, Bands, Limits, BANDS};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -305,6 +305,8 @@ struct Part {
     blocks: Vec<f64>,
     /// The level, [`dynamics::STEPS`] times a second.
     trace: Vec<f32>,
+    /// The level of the sharp sounds of a voice, where that was asked for.
+    hiss: Option<Levels>,
 }
 
 struct Studio<'a> {
@@ -371,9 +373,17 @@ impl Studio<'_> {
                 moments: Vec::new(),
                 loudness: Loudness::new(rate),
                 trace: Vec::new(),
+                hiss: None,
             };
             let step = (f64::from(rate) / dynamics::STEPS).round() as usize;
             let mut ears: Vec<Ears> = tracks.iter().map(|_| new()).collect();
+            for (ears, track) in ears.iter_mut().zip(&tracks) {
+                if ms < COMP_MS && (is_vocal(track.role) || track.role == Role::Speech) {
+                    let low = Section::new(Filter::LowCut { hz: 5_000.0 }, rate)?;
+                    let band = [low, Section::high_cut(10_000.0, rate)?];
+                    ears.hiss = Some((band, Meter::new(10.0, f64::from(rate)), Levels::new()));
+                }
+            }
             let mut work = Vec::new();
             while let Some(mut audio) = place.next()? {
                 let settled = place.settles == 0;
@@ -384,10 +394,16 @@ impl Studio<'_> {
                         *sample = y as f32;
                         ears.meter.hear(y);
                         ears.loudness.hear([y; 2], settled);
+                        if let Some(([low, high], meter, _)) = &mut ears.hiss {
+                            meter.hear(high.next(low.next(y)));
+                        }
                         if settled && n % step == 0 {
                             let level = ears.meter.db();
                             ears.levels.add(level);
                             ears.trace.push(level as f32);
+                            if let Some((_, meter, levels)) = &mut ears.hiss {
+                                levels.add(meter.db());
+                            }
                         }
                     }
                     if settled {
@@ -402,6 +418,7 @@ impl Studio<'_> {
                     moments: e.moments,
                     blocks: e.loudness.blocks,
                     trace: e.trace,
+                    hiss: e.hiss.map(|h| h.2),
                 })
                 .collect::<Vec<Part>>())
         })?;
@@ -442,6 +459,7 @@ struct Ears {
     moments: Vec<(f64, Bands)>,
     loudness: Loudness,
     trace: Vec<f32>,
+    hiss: Option<([Section; 2], Meter, Levels)>,
 }
 fn moment(samples: &[f32], fft: &Fft, bins: &Bins, work: &mut Vec<(f64, f64)>) -> (f64, Bands) {
     let power = fft.power(samples, work);
@@ -578,15 +596,17 @@ pub fn make_mix(
     let raw = studio.clean(&mut tracks)?;
     studio.close(&mut tracks, &raw);
     let mut bias = vec![[0.0; BANDS]; channels];
+    let mut room = bias.clone();
     plan.tracks = tracks;
     for round in 0..3 {
-        studio.equalise(&mut plan.tracks, &raw, &bias);
+        studio.equalise(&mut plan.tracks, &raw, &room, &bias);
         studio.press(&mut plan.tracks)?;
         let parts = studio.parts(&plan.tracks, COMP_MS)?;
         balance(&mut plan.tracks, &parts);
         let whole = studio.whole(&plan)?;
         settle_sends(&mut plan, &studio, &whole)?;
         if round < 2 {
+            make_room(&plan.tracks, &parts, &mut room);
             lean(&plan.tracks, &parts, &whole.tone, &mut bias);
         }
     }

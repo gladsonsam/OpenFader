@@ -1,7 +1,8 @@
 //! Thirds of an octave: what a track of each kind sounds like in a finished
 //! mix, and the few filters that bring a recorded one there.
 use super::{
-    db, habit, is_vocal, loud_level, mean_bands, pairs, role::Role, Part, Studio, TrackMix,
+    db, habit, is_vocal, joined, loud_level, mean_bands, pairs, role::Role, Levels, Part, Studio,
+    TrackMix,
 };
 use crate::{
     take_check::without_ring,
@@ -217,152 +218,373 @@ pub(super) struct Limits {
 }
 
 const OFFER: f64 = 6.0;
+const QS: [f64; 6] = [0.7, 1.0, 1.4, 2.0, 2.8, 4.0];
 
-/// The filters, `count` at most, that change the sound by about `error` dB
+fn with(filter: Filter, hz: f64, db: f64) -> Filter {
+    match filter {
+        Filter::Bell { q, .. } => Filter::Bell { hz, db, q },
+        Filter::LowShelf { .. } => Filter::LowShelf { hz, db },
+        Filter::HighShelf { .. } => Filter::HighShelf { hz, db },
+        Filter::LowCut { .. } => Filter::LowCut { hz },
+    }
+}
+fn db_of(filter: &Filter) -> f64 {
+    match filter {
+        Filter::Bell { db, .. } | Filter::LowShelf { db, .. } | Filter::HighShelf { db, .. } => *db,
+        Filter::LowCut { .. } => 0.0,
+    }
+}
+
+/// What the filters of one track are for: to change the sound by `error` dB
 /// where `weight` says that it matters. The level is left to the fader.
-pub(super) fn fit(
-    error: &Bands,
-    weight: &Bands,
-    count: usize,
-    limits: &Limits,
-    rate: u32,
-) -> Vec<Filter> {
-    let total: f64 = weight.iter().sum();
-    if total <= 0.0 {
-        return Vec::new();
+pub(super) struct Wish<'a> {
+    pub(super) error: Bands,
+    pub(super) weight: Bands,
+    pub(super) limits: &'a Limits,
+    pub(super) rate: u32,
+}
+impl Wish<'_> {
+    fn total(&self) -> f64 {
+        self.weight.iter().sum()
     }
-    let centred = |values: &Bands| -> Bands {
-        let middle = values.iter().zip(weight).map(|(v, w)| v * w).sum::<f64>() / total;
+    fn centred(&self, values: &Bands) -> Bands {
+        let sum: f64 = values.iter().zip(&self.weight).map(|(v, w)| v * w).sum();
+        let middle = sum / self.total();
         values.map(|v| v - middle)
-    };
-    let mut offers: Vec<Filter> = Vec::new();
-    for hz in [80.0, 120.0, 180.0, 260.0] {
-        offers.push(Filter::LowShelf { hz, db: OFFER });
     }
-    for hz in [2_500.0, 3_500.0, 5_000.0, 7_000.0] {
-        offers.push(Filter::HighShelf { hz, db: OFFER });
+    /// The least and the most dB of a filter.
+    fn range(&self, filter: &Filter) -> (f64, f64) {
+        let limits = self.limits;
+        match filter {
+            Filter::Bell { hz, q, .. } => {
+                let near = CENTRES.iter().position(|c| *c >= hz * 0.95);
+                let there = near.is_some_and(|n| self.weight[n] > 0.25);
+                // Nor does one add mud where a track is not at home.
+                let mud = limits.low == 0.0 && *hz < 350.0;
+                // Narrow filters take away, and wide ones leave no hole.
+                (
+                    -limits.cut * if *q < 1.2 { 0.7 } else { 1.0 },
+                    if *q > 1.2 || mud || !there { 0.0 } else { limits.boost },
+                )
+            }
+            Filter::LowShelf { .. } => (-limits.cut, limits.low),
+            _ => (-limits.cut, limits.shelf),
+        }
     }
-    for hz in &CENTRES[1..23] {
-        for q in [0.7, 1.0, 1.5, 2.5] {
-            offers.push(Filter::Bell {
+    /// How far away the sound still is, and how much was done to it. None for
+    /// filters that nobody would set.
+    fn cost(&self, filters: &[Filter]) -> Option<f64> {
+        for (n, filter) in filters.iter().enumerate() {
+            let (least, most) = self.range(filter);
+            let db = db_of(filter);
+            if !(least..=most).contains(&db) || !filters[..n].iter().all(|f| apart(f, filter)) {
+                return None;
+            }
+        }
+        let done = change(filters, self.rate);
+        let most = self.limits.shelf.max(self.limits.boost) + 1.5;
+        let least = -self.limits.cut - 2.0;
+        // The low cut is not part of this.
+        if done.iter().zip(CENTRES).any(|(v, hz)| *v > most || *v < least && hz > 60.0) {
+            return None;
+        }
+        let left: Bands = std::array::from_fn(|n| self.error[n] - done[n]);
+        let left = self.centred(&left);
+        let away: f64 = left.iter().zip(&self.weight).map(|(e, w)| e * e * w).sum();
+        // A small move that does nearly as much is better, and a cut is
+        // better than a boost.
+        let moves = filters.iter().map(|f| {
+            let db = db_of(f);
+            (db / OFFER).powi(2) * if db > 0.0 { 0.8 } else { 0.6 }
+        });
+        Some(away + self.total() * moves.sum::<f64>())
+    }
+    /// The filter that helps most next to `others`.
+    fn next(&self, others: &[Filter]) -> Option<Filter> {
+        let done = change(others, self.rate);
+        let left = self.centred(&std::array::from_fn(|n| self.error[n] - done[n]));
+        let mut offers: Vec<Filter> = Vec::new();
+        for hz in [80.0, 120.0, 180.0, 260.0] {
+            offers.push(Filter::LowShelf { hz, db: OFFER });
+        }
+        for hz in [2_500.0, 3_500.0, 5_000.0, 7_000.0] {
+            offers.push(Filter::HighShelf { hz, db: OFFER });
+        }
+        for hz in &CENTRES[1..23] {
+            offers.extend(QS.map(|q| Filter::Bell {
                 hz: *hz,
                 db: OFFER,
                 q,
-            });
+            }));
         }
-    }
-    // Whether there is anything to make louder.
-    let matters: Vec<bool> = offers
-        .iter()
-        .map(|f| {
-            let near = CENTRES.iter().position(|hz| *hz >= hz_of(f) * 0.95);
-            near.is_some_and(|n| weight[n] > 0.25)
-        })
-        .collect();
-    let shapes: Vec<Bands> = offers
-        .iter()
-        .map(|f| centred(&change(&[*f], rate)))
-        .collect();
-    let with = |filter: Filter, gain: f64| match filter {
-        Filter::Bell { hz, q, .. } => Filter::Bell { hz, db: gain, q },
-        Filter::LowShelf { hz, .. } => Filter::LowShelf { hz, db: gain },
-        Filter::HighShelf { hz, .. } => Filter::HighShelf { hz, db: gain },
-        Filter::LowCut { hz } => Filter::LowCut { hz },
-    };
-    let cost = |left: &Bands| -> f64 { left.iter().zip(weight).map(|(e, w)| e * e * w).sum() };
-    // Two at the same place would only fight or add up.
-    let apart = |a: &Filter, b: &Filter| match (a, b) {
-        (Filter::LowShelf { .. }, Filter::LowShelf { .. })
-        | (Filter::HighShelf { .. }, Filter::HighShelf { .. }) => false,
-        _ => (hz_of(a) / hz_of(b)).log2().abs() > 0.8,
-    };
-    let best = |left: &Bands, others: &[Filter]| -> Option<(Filter, f64)> {
+        // Each further band has to be worth its place.
+        let mut least = self.cost(others)? - self.total() * 0.12;
         let mut best = None;
-        let mut least = cost(left) - total * 0.12;
-        let there = change(others, rate);
-        for ((offer, shape), matters) in offers.iter().zip(&shapes).zip(&matters) {
-            if !others.iter().all(|other| apart(offer, other)) {
-                continue;
-            }
+        for offer in offers {
+            let shape = self.centred(&change(&[offer], self.rate));
             let (mut up, mut down) = (0.0, 0.0);
-            for ((e, h), w) in left.iter().zip(shape).zip(weight) {
+            for ((e, h), w) in left.iter().zip(&shape).zip(&self.weight) {
                 up += e * h * w;
                 down += h * h * w;
             }
-            // Small moves are preferred to large ones that hardly help more.
-            let gain = OFFER * up / (down + total * 0.6);
-            let gain = match offer {
-                Filter::Bell { hz, q, .. } => {
-                    // Narrow filters take away. They do not add. Nor does one
-                    // add mud where a track is not at home.
-                    let mud = limits.low == 0.0 && *hz < 350.0;
-                    let most = if *q > 1.2 || mud || !matters {
-                        0.0
-                    } else {
-                        limits.boost
-                    };
-                    // And a wide one leaves no hole.
-                    let least = if *q < 1.2 { limits.cut * 0.7 } else { limits.cut };
-                    gain.clamp(-least, most)
-                }
-                Filter::LowShelf { .. } => gain.clamp(-limits.cut, limits.low),
-                _ => gain.clamp(-limits.cut, limits.shelf),
-            };
+            let (low, high) = self.range(&offer);
+            let gain = (OFFER * up / (down + self.total() * 0.6)).clamp(low, high);
             let gain = (gain * 2.0).round() / 2.0;
             if gain.abs() < 1.0 {
                 continue;
             }
-            let filter = with(*offer, gain);
-            let done = change(&[filter], rate);
-            let most = limits.shelf.max(limits.boost) + 1.5;
-            let sums = there.iter().zip(&done).map(|(a, b)| a + b);
-            if sums.clone().any(|v| v > most) || sums.zip(CENTRES).any(|(v, hz)| {
-                // The low cut is not part of this.
-                v < -limits.cut - 2.0 && hz > 60.0
-            }) {
-                continue;
-            }
-            let done = centred(&done);
-            let rest = cost(&std::array::from_fn(|n| left[n] - done[n]));
-            if rest < least {
-                least = rest;
-                best = Some((filter, rest));
+            let mut all = others.to_vec();
+            all.push(with(offer, hz_of(&offer), gain));
+            if let Some(cost) = self.cost(&all).filter(|cost| *cost < least) {
+                least = cost;
+                best = all.pop();
             }
         }
         best
-    };
-    let left = |filters: &[Filter]| -> Bands {
-        let done = centred(&change(filters, rate));
-        let error = centred(error);
-        std::array::from_fn(|n| error[n] - done[n])
-    };
-    let mut filters: Vec<Filter> = Vec::new();
-    while filters.len() < count {
-        match best(&left(&filters), &filters) {
-            Some((filter, _)) => filters.push(filter),
-            None => break,
-        }
     }
-    // Each one again, now that the others are there.
-    for _ in 0..2 {
-        for n in 0..filters.len() {
-            let old = filters[n];
-            let before = cost(&left(&filters));
-            filters.remove(n);
-            match best(&left(&filters), &filters) {
-                Some((new, rest)) if rest < before => filters.insert(n, new),
-                _ => filters.insert(n, old),
+    /// Moves all filters together, a small step at a time, as long as it helps.
+    fn settle(&self, filters: &mut [Filter]) {
+        let Some(mut least) = self.cost(filters) else {
+            return;
+        };
+        let step = 2f64.powf(1.0 / 6.0);
+        for _ in 0..40 {
+            let mut better = false;
+            for n in 0..filters.len() {
+                let old = filters[n];
+                let (hz, db) = (hz_of(&old), db_of(&old));
+                let mut tries = vec![
+                    with(old, hz, db + 0.5),
+                    with(old, hz, db - 0.5),
+                    with(old, hz * step, db),
+                    with(old, hz / step, db),
+                ];
+                if let Filter::Bell { q, .. } = old {
+                    let at = QS.iter().position(|v| *v >= q).unwrap_or(0);
+                    for q in [QS.get(at + 1), QS.get(at.wrapping_sub(1))] {
+                        tries.extend(q.map(|q| Filter::Bell { hz, db, q: *q }));
+                    }
+                }
+                for one in tries {
+                    let range = match one {
+                        Filter::LowShelf { .. } => 60.0..400.0,
+                        Filter::HighShelf { .. } => 1_800.0..9_000.0,
+                        _ => 45.0..9_000.0,
+                    };
+                    if !range.contains(&hz_of(&one)) {
+                        continue;
+                    }
+                    let kept = std::mem::replace(&mut filters[n], one);
+                    match self.cost(filters) {
+                        Some(cost) if cost < least - 1e-9 => {
+                            least = cost;
+                            better = true;
+                        }
+                        _ => filters[n] = kept,
+                    }
+                }
+            }
+            if !better {
+                break;
             }
         }
     }
-    filters.sort_by(|a, b| hz_of(a).total_cmp(&hz_of(b)));
-    for filter in &mut filters {
-        if let Filter::Bell { hz, .. } = filter {
-            let digit = if *hz < 1_000.0 { 10.0 } else { 100.0 };
-            *hz = (*hz / digit).round() * digit;
+}
+/// Two at the same place would only fight or add up.
+fn apart(a: &Filter, b: &Filter) -> bool {
+    match (a, b) {
+        (Filter::LowShelf { .. }, Filter::LowShelf { .. })
+        | (Filter::HighShelf { .. }, Filter::HighShelf { .. }) => false,
+        _ => (hz_of(a) / hz_of(b)).log2().abs() > 0.8,
+    }
+}
+
+/// The filters, `count` at most, that come nearest to the wish together.
+pub(super) fn fit(wish: &Wish, count: usize) -> Vec<Filter> {
+    if wish.total() <= 0.0 {
+        return Vec::new();
+    }
+    let mut filters: Vec<Filter> = Vec::new();
+    while filters.len() < count {
+        let Some(filter) = wish.next(&filters) else {
+            break;
+        };
+        filters.push(filter);
+        wish.settle(&mut filters);
+    }
+    // Each one again, now that the others are there.
+    for n in 0..filters.len() {
+        let before = wish.cost(&filters);
+        let mut others = filters.clone();
+        others.remove(n);
+        if let Some(filter) = wish.next(&others) {
+            others.push(filter);
+            wish.settle(&mut others);
+            if wish.cost(&others).zip(before).is_some_and(|(new, old)| new < old) {
+                filters = others;
+            }
         }
     }
+    filters.retain(|f| db_of(f).abs() >= 1.0);
+    filters.sort_by(|a, b| hz_of(a).total_cmp(&hz_of(b)));
+    for filter in &mut filters {
+        let hz = hz_of(filter);
+        let digit = if hz < 1_000.0 { 10.0 } else { 100.0 };
+        *filter = with(*filter, (hz / digit).round() * digit, db_of(filter));
+    }
     filters
+}
+
+/// What is wrong with a sound of this kind: only what lies more than `spare`
+/// dB beside the usual, so that every voice keeps its own colour.
+fn repair(has: &Bands, goal: &Bands, weight: &Bands, spare: f64) -> Bands {
+    let total: f64 = weight.iter().sum::<f64>().max(1e-9);
+    let mut off: Bands = std::array::from_fn(|n| goal[n] - has[n]);
+    // The middle that most of the sound agrees on, whatever sticks out.
+    for _ in 0..4 {
+        let (mut sum, mut count) = (0.0, 0.0);
+        for (v, w) in off.iter().zip(weight) {
+            let w = w / (1.0 + (v / 4.0).powi(2));
+            sum += v * w;
+            count += w;
+        }
+        let middle = sum / f64::max(count, total * 1e-3);
+        off = off.map(|v| v - middle);
+    }
+    off.map(|v| v.signum() * (v.abs() - spare).max(0.0))
+}
+
+/// [`wanted`] for a voice that sings from `lowest` up: the body of the sound
+/// is where its notes are.
+fn wanted_from(role: Role, lowest: Option<f64>) -> Bands {
+    let goal = wanted(role);
+    let (true, Some(lowest)) = (is_vocal(role), lowest) else {
+        return goal;
+    };
+    let shift = (lowest / 200.0).log2().clamp(-0.6, 0.6) * 3.0;
+    std::array::from_fn(|n| {
+        // Up to about 500 Hz. The mouth is the same size for all.
+        let part = ((CENTRES[n] / 250.0).log2()).clamp(0.0, 1.0);
+        let from = (n as f64 - shift * (1.0 - part)).clamp(0.0, (BANDS - 1) as f64);
+        let (at, rest) = (from as usize, from.fract());
+        goal[at] + (goal[(at + 1).min(BANDS - 1)] - goal[at]) * rest
+    })
+}
+
+/// How far a singer stands over all others in each band where it is needed to
+/// be understood, in dB.
+fn over_the_band(hz: f64) -> Option<f64> {
+    match hz {
+        hz if hz < 300.0 => None,
+        hz if hz < 900.0 => Some(0.0),
+        hz if hz < 1_500.0 => Some(2.0),
+        hz if hz < 5_500.0 => Some(5.0),
+        hz if hz < 7_000.0 => Some(4.0),
+        _ => None,
+    }
+}
+/// How far bass and drums stand over the rest in the low end.
+const LOW_OVER_REST: f64 = 9.0;
+
+/// How ready a track is to make room for the lead.
+fn gives_way(role: Role) -> f64 {
+    match role {
+        Role::LeadVocal | Role::Speech => 0.0,
+        Role::Bass | Role::Kick => 0.3,
+        Role::Drums | Role::Snare | Role::Cymbals => 0.5,
+        _ => 1.0,
+    }
+}
+
+/// Who covers whom, from all moments together. What covers the lead gives way
+/// where the lead needs it, and what is not low leaves the low end to bass and
+/// drums, which share it: each has the part where it is stronger.
+pub(super) fn make_room(tracks: &[TrackMix], parts: &[Vec<Part>], room: &mut [Bands]) {
+    let used: Vec<usize> = (0..tracks.len())
+        .filter(|n| tracks[*n].skipped.is_none())
+        .collect();
+    let moments: Vec<Vec<&(f64, Bands)>> = parts
+        .iter()
+        .map(|p| p.iter().flat_map(|p| &p.moments).collect())
+        .collect();
+    let gain: Vec<f64> = tracks.iter().map(|t| power(t.level_db)).collect();
+    let at = |track: usize, moment: usize, band: usize| -> f64 {
+        moments[track].get(moment).map_or(0.0, |m| m.1[band] * gain[track])
+    };
+    let count = used.iter().map(|n| moments[*n].len()).max().unwrap_or(0);
+    // The asked distance less the measured one, and who is in the way.
+    let mut give = |over: &[usize], under: &[usize], when: &[usize], band: usize, want: f64| {
+        let (mut far, mut others) = (0.0, vec![0.0; under.len()]);
+        for moment in when {
+            let near = |track: usize| {
+                // Low sound covers what is over it, and a little below.
+                at(track, *moment, band)
+                    + band.checked_sub(1).map_or(0.0, |b| at(track, *moment, b) * 0.15)
+            };
+            let own: f64 = over.iter().map(|n| at(*n, *moment, band)).sum();
+            let each: Vec<f64> = under.iter().map(|n| near(*n)).collect();
+            let all: f64 = each.iter().sum();
+            far += db(own / all.max(1e-14)).clamp(-20.0, 20.0);
+            for (sum, v) in others.iter_mut().zip(each) {
+                *sum += v / all.max(1e-14);
+            }
+        }
+        let need = (want - far / when.len().max(1) as f64).clamp(0.0, 8.0);
+        for (track, share) in under.iter().zip(others) {
+            let share = (share / when.len().max(1) as f64).sqrt();
+            let value = &mut room[*track][band];
+            *value = (*value - need * share * 0.6).max(-6.0);
+        }
+    };
+    let who = |is: &dyn Fn(Role) -> bool| -> Vec<usize> {
+        used.iter().copied().filter(|n| is(tracks[*n].role)).collect()
+    };
+    let lead = who(&|r| r == Role::LeadVocal);
+    let level = |moment: usize| -> f64 { (0..BANDS).map(|b| at(lead[0], moment, b)).sum() };
+    if !lead.is_empty() {
+        let mut levels: Vec<f64> = (0..count).map(level).collect();
+        levels.sort_by(f64::total_cmp);
+        let sung = levels.get(levels.len() * 9 / 10).copied().unwrap_or(0.0) * power(-12.0);
+        let when: Vec<usize> = (0..count).filter(|m| level(*m) > sung.max(1e-13)).collect();
+        let others = who(&|r| gives_way(r) == 1.0);
+        for (band, hz) in CENTRES.into_iter().enumerate() {
+            if let Some(want) = over_the_band(hz) {
+                give(&lead, &others, &when, band, want);
+            }
+        }
+    }
+    let low = who(&|r| matches!(r, Role::Bass | Role::Kick | Role::Drums));
+    let high = who(&|r| !matches!(r, Role::Bass | Role::Kick | Role::Drums));
+    let all: Vec<usize> = (0..count).collect();
+    if !low.is_empty() {
+        for band in 0..6 {
+            give(&low, &high, &all, band, LOW_OVER_REST);
+        }
+    }
+    let mean = |who: &[usize]| -> Bands {
+        std::array::from_fn(|b| {
+            let sum = all.iter().map(|m| who.iter().map(|n| at(*n, *m, b)).sum::<f64>());
+            db(sum.sum::<f64>().max(1e-14))
+        })
+    };
+    let (bass, strokes) = (
+        who(&|r| r == Role::Bass),
+        who(&|r| matches!(r, Role::Kick | Role::Drums)),
+    );
+    if !bass.is_empty() && !strokes.is_empty() {
+        const LOW: std::ops::Range<usize> = 1..7;
+        let (a, b) = (mean(&bass), mean(&strokes));
+        let middle = LOW.map(|n| a[n] - b[n]).sum::<f64>() / LOW.len() as f64;
+        for n in LOW {
+            let more = (a[n] - b[n] - middle) * 0.4;
+            for track in &bass {
+                room[*track][n] = more.clamp(-2.5, 0.0);
+            }
+            for track in &strokes {
+                room[*track][n] = (-more).clamp(-2.5, 0.0);
+            }
+        }
+    }
 }
 
 impl Studio<'_> {
@@ -391,8 +613,15 @@ impl Studio<'_> {
         self.parts(tracks, 5.0)
     }
 
-    /// Four bands at most, from what is missing or too much.
-    pub(super) fn equalise(&self, tracks: &mut [TrackMix], raw: &[Vec<Part>], bias: &[Bands]) {
+    /// Four bands at most: first what is wrong with the sound itself, then room
+    /// for the others and what the whole mix needs, all in one curve.
+    pub(super) fn equalise(
+        &self,
+        tracks: &mut [TrackMix],
+        raw: &[Vec<Part>],
+        room: &[Bands],
+        bias: &[Bands],
+    ) {
         for track in tracks.iter_mut().filter(|t| t.skipped.is_none()) {
             let role = track.role;
             let moments: Vec<(f64, Bands)> = raw[track.track]
@@ -400,12 +629,11 @@ impl Studio<'_> {
                 .flat_map(|p| p.moments.iter().copied())
                 .collect();
             let loud = loud_level(&moments, 0.9);
-            let has = mean_bands(moments.iter(), loud - 12.0).map(db);
+            let has = smooth(&mean_bands(moments.iter(), loud - 12.0).map(db));
             let quiet = loud_level(&moments, 0.1);
             let floor = moments.iter().filter(|m| m.0 <= quiet);
             let floor = mean_bands(floor, -200.0).map(db);
-            let has = smooth(&has);
-            let goal = wanted(role);
+            let goal = wanted_from(role, self.lowest(track.track));
             let most = has.iter().copied().fold(-200.0, f64::max);
             let top = goal.iter().copied().fold(-200.0, f64::max);
             let mut weight: Bands = std::array::from_fn(|n| {
@@ -413,12 +641,7 @@ impl Studio<'_> {
                 // made louder that is not there.
                 let wanted = ((goal[n] - top + 30.0) / 30.0).clamp(0.0, 1.0);
                 let there = ((has[n] - most + 50.0) / 12.0).clamp(0.0, 1.0);
-                let clear = if track.gate.is_some() && goal[n] > has[n] {
-                    ((has[n] - floor[n]) / 10.0).clamp(0.2, 1.0)
-                } else {
-                    1.0
-                };
-                wanted * there * clear
+                wanted * there
             });
             if let Some(Filter::LowCut { hz }) = track.filters.first() {
                 for (weight, centre) in weight.iter_mut().zip(CENTRES) {
@@ -427,25 +650,67 @@ impl Studio<'_> {
                     }
                 }
             }
+            let own = repair(&has, &goal, &weight, 1.5);
+            let n = track.track;
             let error: Bands =
-                std::array::from_fn(|n| 0.8 * (goal[n] - has[n]) + bias[track.track][n]);
+                std::array::from_fn(|b| 0.85 * own[b] + room[n][b] + bias[n][b]);
+            let mut limits = habit(role).limits;
+            if is_vocal(role) || role == Role::Speech {
+                // Highs that are hardly over the sound of the others would
+                // only bring those, and sharp ones stay sharp.
+                let high = (BANDS - 9)..(BANDS - 3);
+                let clear = high.clone().map(|b| has[b] - floor[b]).sum::<f64>();
+                let clear = (clear / high.len() as f64 * 0.4).max(1.0);
+                let hiss = hiss(&raw[n]).map_or(limits.shelf, |v| (HISS - v).max(0.0));
+                limits.shelf = limits.shelf.min(clear).min(hiss);
+                limits.boost = limits.boost.min(clear);
+            }
+            if !track.sure {
+                limits.boost *= 0.8;
+            }
             track.filters.truncate(1);
-            let ring = without_ring(&self.take.heard[track.track]);
+            let ring = without_ring(&self.take.heard[n]);
             let count = 4 - usize::from(ring.is_some());
             track.filters.extend(ring);
-            let limits = habit(role).limits;
-            track
-                .filters
-                .extend(fit(&error, &weight, count, &limits, self.rate()));
+            let wish = Wish {
+                error,
+                weight,
+                limits: &limits,
+                rate: self.rate(),
+            };
+            track.filters.extend(fit(&wish, count));
         }
         for (one, other) in pairs(tracks, &self.take.manifest.channel_names) {
             tracks[other].filters = tracks[one].filters.clone();
         }
     }
+    /// The lowest tone in the middle of all moments.
+    fn lowest(&self, track: usize) -> Option<f64> {
+        let moments = &self.take.heard[track].moments;
+        let top = moments.iter().map(|m| m.level).fold(-120.0, f64::max);
+        let loud = moments.iter().filter(|m| m.level > top - 20.0);
+        let mut low: Vec<f64> = loud.filter_map(|m| m.lowest).collect();
+        low.sort_by(f64::total_cmp);
+        low.get(low.len() / 2).copied()
+    }
+}
+
+/// How loud the sharpest sounds of a voice may be against its loud moments,
+/// in dB.
+const HISS: f64 = -12.0;
+/// How loud they are.
+fn hiss(parts: &[Part]) -> Option<f64> {
+    let mut sharp = Levels::new();
+    for part in parts {
+        sharp.join(part.hiss.as_ref()?);
+    }
+    let levels = joined(parts);
+    let loud = levels.part(0.95, levels.part(0.5, -100.0));
+    Some(sharp.part(0.99, -109.0) - loud)
 }
 
 /// Where the mix is still away from a finished one, the tracks that make this
-/// part of the sound go there. What covers the words of the lead makes room.
+/// part of the sound go there.
 pub(super) fn lean(tracks: &[TrackMix], parts: &[Vec<Part>], tone: &Bands, bias: &mut [Bands]) {
     let total: f64 = tone.iter().sum();
     let goal = WHOLE.map(power);
@@ -460,11 +725,6 @@ pub(super) fn lean(tracks: &[TrackMix], parts: &[Vec<Part>], tone: &Bands, bias:
             mean_bands(all, -200.0).map(|v| v * power(t.level_db))
         })
         .collect();
-    let lead: Bands = std::array::from_fn(|n| {
-        let leads = tracks.iter().zip(&own);
-        let leads = leads.filter(|(t, _)| t.role == Role::LeadVocal);
-        leads.map(|(_, b)| b[n]).sum()
-    });
     for (track, bands) in tracks.iter().zip(&own) {
         if track.skipped.is_some() {
             continue;
@@ -473,11 +733,7 @@ pub(super) fn lean(tracks: &[TrackMix], parts: &[Vec<Part>], tone: &Bands, bias:
             let all: f64 = own.iter().map(|b| b[n]).sum();
             let share = (bands[n] / all.max(1e-30)).sqrt();
             let part = if track.role == Role::LeadVocal { 0.5 } else { 0.8 };
-            let mut more = part * share * missing[n].clamp(-8.0, 8.0);
-            let covers = !is_vocal(track.role) && !matches!(track.role, Role::Speech | Role::Bass);
-            if covers && (1_600.0..3_600.0).contains(&CENTRES[n]) && lead[n] > 0.0 {
-                more -= (db(bands[n] / lead[n]) + 7.0).clamp(0.0, 5.0) * 0.7;
-            }
+            let more = part * share * missing[n].clamp(-8.0, 8.0);
             let value = &mut bias[track.track][n];
             *value = (*value + more).clamp(-7.0, 7.0);
         }

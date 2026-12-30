@@ -244,6 +244,7 @@ mod tests {
             moments: Vec::new(),
             blocks: Vec::new(),
             trace,
+            hiss: None,
         }]
     }
 
