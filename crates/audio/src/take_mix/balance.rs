@@ -13,9 +13,9 @@ use std::collections::BTreeMap;
 /// The lead against everything else together while it sings, in LU. In mixes of
 /// engineers a voice is about as loud as the rest (De Man 2017), and listeners
 /// like it a little louder (Knoll and Siedenburg 2022).
-const LEAD_OVER_REST: f64 = 2.5;
+const LEAD_OVER_REST: f64 = 2.0;
 /// The same where the words are.
-const WORDS_OVER_REST: f64 = 5.0;
+const WORDS_OVER_REST: f64 = 4.0;
 const WORDS: std::ops::Range<f64> = 500.0..5_500.0;
 /// What it costs that a kind of track leaves its place, against a lead that is
 /// covered by as much.
