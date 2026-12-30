@@ -1059,6 +1059,9 @@ fn derive(facts: &ModelFacts) -> Derived {
     if facts.editor_connection {
         editor_ranges.extend_from_slice(crate::editor::params::RANGES);
     }
+    if facts.sysex_connection {
+        editor_ranges.extend_from_slice(crate::editor::sysex::RANGES);
+    }
     let mut ids: Vec<&'static str> = Vec::new();
     for row in &model_rows {
         push_new(&mut ids, row.row.id);
@@ -1135,6 +1138,16 @@ fn derive(facts: &ModelFacts) -> Derived {
             kinds.push(ParamKindRange { id, kind, min, max });
         }
     }
+    if facts.sysex_connection {
+        for kind in [StripKind::In, StripKind::Custom("st")] {
+            kinds.push(ParamKindRange {
+                id: "hpf_freq",
+                kind,
+                min: 20.0,
+                max: 20.0 * 2.0_f32.powf(59.0 / 12.0),
+            });
+        }
+    }
     for entry in editor_ranges {
         push_new(&mut ranges, entry);
     }
@@ -1200,6 +1213,14 @@ pub fn scope_restrictions(facts: &ModelFacts) -> Vec<(&'static str, &'static [St
 }
 
 pub fn extra_param_families(id: &str, facts: &ModelFacts) -> &'static [&'static str] {
+    if facts.sysex_connection {
+        if let Some(families) = crate::editor::sysex::families_for(id) {
+            return families;
+        }
+    }
+    if facts.editor_connection && id.starts_with("yamaha:lpf_") {
+        return &["ch"];
+    }
     derived(facts)
         .extras
         .iter()
@@ -1252,7 +1273,7 @@ pub fn presentations(facts: &ModelFacts) -> &'static [ParamPresentation] {
             rows.extend_from_slice(crate::sends::PRESENTATIONS);
             rows.extend_from_slice(crate::sends::extra_presentations(facts));
             rows.extend_from_slice(crate::eq::presentations(facts));
-            if facts.editor_connection {
+            if facts.editor_connection || facts.sysex_connection {
                 rows.extend_from_slice(crate::editor::params::presentations());
             }
             rows
@@ -1261,8 +1282,9 @@ pub fn presentations(facts: &ModelFacts) -> &'static [ParamPresentation] {
 }
 
 /// Whether a parameter still arrives when the connection is ready.
-pub fn loads_later(param: &str) -> bool {
+pub fn loads_later(param: &str, facts: &ModelFacts) -> bool {
     rows().any(|row| row.id == param && row.sync == SyncPart::Later)
+        || facts.sysex_connection && crate::editor::sysex::is_param(param)
 }
 
 pub fn applicable_strips(param: &str, facts: &ModelFacts) -> Vec<u16> {
@@ -1295,7 +1317,7 @@ fn applicable_strips_with_state(
 
 impl YamahaDriver {
     pub fn applicable_strips(&self, param: &str) -> Vec<u16> {
-        if crate::editor::params::is_param(param) {
+        if crate::editor::is_param(param, &self.model_facts()) {
             return self.editor_applicable(param).unwrap_or_default();
         }
         let guard = self.link.read().unwrap();
@@ -1308,7 +1330,7 @@ impl YamahaDriver {
     }
 
     pub(crate) fn param_read(&self, strip: StripId, param: &str) -> anyhow::Result<ParamValue> {
-        if crate::editor::params::is_param(param) {
+        if crate::editor::is_param(param, &self.model_facts()) {
             return self.editor_read(strip, param);
         }
         let guard = self.link.read().unwrap();
@@ -1332,7 +1354,7 @@ impl YamahaDriver {
         param: &str,
         value: ParamValue,
     ) -> anyhow::Result<()> {
-        if crate::editor::params::is_param(param) {
+        if crate::editor::is_param(param, &self.model_facts()) {
             return self.editor_write(strip, param, value);
         }
         let guard = self.link.read().unwrap();

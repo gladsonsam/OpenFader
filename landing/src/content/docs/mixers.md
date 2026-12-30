@@ -71,7 +71,7 @@ Your device and the mixer need to be on the same network and subnet. If your net
 | Allen & Heath Qu | TCP 51325. Qu-SB also TCP and UDP 51326 |
 | Allen & Heath SQ, CQ, Qu-5/6/7 | TCP 51325, UDP 51320 to find an SQ or Qu. SQ-5 and SQ-6 also TCP and UDP 51326 |
 | PreSonus StudioLive | TCP 53000, UDP 47809 to find it, and a UDP port the app picks for meters |
-| Yamaha | TCP 49280. DM7 also TCP 50368 |
+| Yamaha | TCP 49280. DM7 also TCP 50368, CL and QL also TCP 50000 |
 
 ## Notes per mixer
 
@@ -93,4 +93,4 @@ Your device and the mixer need to be on the same network and subnet. If your net
 
 **PreSonus StudioLive.** Effect settings are not there yet. The effect returns are strips.
 
-**Yamaha.** The mixer decides what an app can control over the network. A TF offers no gain, EQ, compressor or solo. Only a DM7 offers its channel EQ, gate and compressor. The [compatibility page](/compatibility) lists every model.
+**Yamaha.** The mixer decides what an app can control over the network. A TF offers no gain, EQ, compressor or solo. CL, QL and DM7 offer their EQ, gate and compressor. On a CL or QL, set the hold and release times on the mixer. The [compatibility page](/compatibility) lists every model.

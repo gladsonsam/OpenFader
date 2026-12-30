@@ -1,6 +1,6 @@
 //! TCP link, state store, sync, heartbeats, end detection and identification.
 
-use crate::editor::link::Editor;
+use crate::editor::Editor;
 use crate::library::{self, Library};
 use crate::meters::{self, MeterPath, Meters};
 use crate::models::{self, ModelFacts};
@@ -478,6 +478,7 @@ pub(crate) struct Shared {
     outbound: Outbound,
     pub(crate) meters: Meters,
     pub(crate) library: Mutex<Library>,
+    editor_refresh: Arc<Notify>,
     updates: broadcast::Sender<ParamUpdate>,
     traffic: Arc<Traffic>,
     stop: watch::Sender<bool>,
@@ -540,6 +541,7 @@ impl Live {
             outbound: Outbound::default(),
             meters: Meters::new(),
             library: Mutex::new(Library::new()),
+            editor_refresh: Arc::new(Notify::new()),
             updates,
             traffic,
             stop,
@@ -617,18 +619,33 @@ impl Live {
             .clone()
             .unwrap_or_default();
         self.facts = facts;
-        let editor_addr = if facts.editor_connection {
+        let binary_addr = if facts.editor_connection {
             crate::editor::link::editor_addr(&self.addr)
         } else {
             None
         };
-        if let Some(addr) = editor_addr {
-            self.editor = Some(Editor::spawn(
+        let sysex_addr = if facts.sysex_connection {
+            crate::editor::sysex::addr(&self.addr)
+        } else {
+            None
+        };
+        let refresh = self.shared.editor_refresh.clone();
+        if let Some(addr) = binary_addr {
+            self.editor = Some(Editor::spawn_binary(
                 addr,
                 facts,
                 self.updates.clone(),
                 self.traffic.clone(),
                 self.stop.subscribe(),
+            ));
+        } else if let Some(addr) = sysex_addr {
+            self.editor = Some(Editor::spawn_sysex(
+                addr,
+                facts,
+                self.updates.clone(),
+                self.traffic.clone(),
+                self.stop.subscribe(),
+                refresh,
             ));
         }
         self.info = MixerInfo {
@@ -1022,6 +1039,7 @@ impl Shared {
     }
 
     fn ask_all(&self, facts: &ModelFacts) {
+        self.editor_refresh.notify_one();
         for part in [SyncPart::Ready, SyncPart::Later] {
             for request in params::sync_requests(facts, part) {
                 let bytes = wire::get(request.resolved.address, request.x, request.y).into_bytes();

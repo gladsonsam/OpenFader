@@ -27,30 +27,34 @@ const MAX_PENDING: usize = 128;
 
 /// The editor port on the same host as the text connection.
 pub(crate) fn editor_addr(text_addr: &str) -> Option<String> {
+    port_addr(text_addr, wire::PORT)
+}
+
+pub(crate) fn port_addr(text_addr: &str, port: u16) -> Option<String> {
     if let Ok(addr) = text_addr.parse::<std::net::SocketAddr>() {
-        return Some(std::net::SocketAddr::new(addr.ip(), wire::PORT).to_string());
+        return Some(std::net::SocketAddr::new(addr.ip(), port).to_string());
     }
     let (host, _) = text_addr.rsplit_once(':')?;
     if host.is_empty() {
         return None;
     }
-    Some(format!("{host}:{}", wire::PORT))
+    Some(format!("{host}:{port}"))
 }
 
-struct Outbound {
+pub(crate) struct Outbound {
     queue: Mutex<VecDeque<(Option<u32>, Vec<u8>)>>,
-    wake: Notify,
+    pub(crate) wake: Notify,
 }
 
 impl Outbound {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             queue: Mutex::new(VecDeque::new()),
             wake: Notify::new(),
         }
     }
 
-    fn queue(&self, key: Option<u32>, bytes: Vec<u8>) -> bool {
+    pub(crate) fn queue(&self, key: Option<u32>, bytes: Vec<u8>) -> bool {
         let mut queue = self.queue.lock().unwrap();
         if let Some(index) =
             key.and_then(|key| queue.iter_mut().position(|(known, _)| *known == Some(key)))
@@ -67,7 +71,7 @@ impl Outbound {
         true
     }
 
-    fn take(&self) -> Option<Vec<u8>> {
+    pub(crate) fn take(&self) -> Option<Vec<u8>> {
         self.queue
             .lock()
             .unwrap()
@@ -75,7 +79,7 @@ impl Outbound {
             .map(|(_, bytes)| bytes)
     }
 
-    fn clear(&self) {
+    pub(crate) fn clear(&self) {
         self.queue.lock().unwrap().clear();
     }
 }
@@ -84,21 +88,21 @@ struct Shared {
     store: Mutex<Store>,
     out: Mutex<Option<Arc<Outbound>>>,
     traffic: Arc<Traffic>,
-    ready: Notify,
+    ready: Arc<Notify>,
 }
 
-pub(crate) struct Editor {
+pub(crate) struct BinaryEditor {
     shared: Arc<Shared>,
     task: JoinHandle<()>,
 }
 
-impl Drop for Editor {
+impl Drop for BinaryEditor {
     fn drop(&mut self) {
         self.task.abort();
     }
 }
 
-impl Editor {
+impl BinaryEditor {
     pub fn spawn(
         addr: String,
         facts: ModelFacts,
@@ -110,11 +114,26 @@ impl Editor {
             store: Mutex::new(Store::new(facts, updates)),
             out: Mutex::new(None),
             traffic,
-            ready: Notify::new(),
+            ready: Arc::new(Notify::new()),
         });
         let task_shared = shared.clone();
+        let wake = shared.ready.clone();
         let task = tokio::spawn(async move {
-            supervisor(addr, task_shared, stop).await;
+            let connect_shared = task_shared.clone();
+            let ready_shared = task_shared.clone();
+            let clear_shared = task_shared.clone();
+            supervise(
+                stop,
+                move |session_stop| {
+                    let addr = addr.clone();
+                    let shared = connect_shared.clone();
+                    async move { connect_session(&addr, &shared, &session_stop).await }
+                },
+                move || ready_shared.store.lock().unwrap().ready(),
+                wake,
+                move || clear_session(&clear_shared),
+            )
+            .await;
         });
         Self { shared, task }
     }
@@ -166,47 +185,71 @@ impl Editor {
     }
 }
 
-struct Session {
-    writer: JoinHandle<()>,
-    reader: JoinHandle<()>,
+pub(crate) struct Session {
+    tasks: Vec<JoinHandle<()>>,
     cancel: watch::Sender<bool>,
     lost: Arc<Notify>,
 }
 
 impl Session {
+    pub(crate) fn new(
+        tasks: Vec<JoinHandle<()>>,
+        cancel: watch::Sender<bool>,
+        lost: Arc<Notify>,
+    ) -> Self {
+        Self {
+            tasks,
+            cancel,
+            lost,
+        }
+    }
+
     async fn stop(self) {
         let _ = self.cancel.send(true);
-        self.writer.abort();
-        self.reader.abort();
-        let _ = self.writer.await;
-        let _ = self.reader.await;
+        for task in &self.tasks {
+            task.abort();
+        }
+        for task in self.tasks {
+            let _ = task.await;
+        }
     }
 }
 
-async fn supervisor(addr: String, shared: Arc<Shared>, mut stop: watch::Receiver<bool>) {
+pub(crate) async fn supervise<C, Fut, R, L>(
+    mut stop: watch::Receiver<bool>,
+    mut connect: C,
+    ready: R,
+    wake: Arc<Notify>,
+    clear: L,
+) where
+    C: FnMut(watch::Receiver<bool>) -> Fut,
+    Fut: std::future::Future<Output = Result<Session, ()>>,
+    R: Fn() -> bool,
+    L: Fn(),
+{
     let mut attempt = 0usize;
     loop {
         if *stop.borrow() {
             break;
         }
-        let session = match connect_session(&addr, &shared, &stop).await {
+        let session = match connect(stop.clone()).await {
             Ok(session) => session,
             Err(()) => {
-                clear_session(&shared);
+                clear();
                 let wait = BACKOFF[attempt.min(BACKOFF.len() - 1)];
                 wait_backoff(&mut stop, wait).await;
                 attempt = (attempt + 1).min(BACKOFF.len() - 1);
                 continue;
             }
         };
-        let mut ready = false;
+        let mut is_ready = false;
         let deadline = tokio::time::Instant::now() + READY_LIMIT;
         loop {
             if *stop.borrow() {
                 break;
             }
-            if shared.store.lock().unwrap().ready() {
-                ready = true;
+            if ready() {
+                is_ready = true;
                 break;
             }
             let left = deadline.saturating_duration_since(tokio::time::Instant::now());
@@ -216,11 +259,11 @@ async fn supervisor(addr: String, shared: Arc<Shared>, mut stop: watch::Receiver
             tokio::select! {
                 _ = stop.changed() => break,
                 _ = session.lost.notified() => break,
-                _ = shared.ready.notified() => {}
+                _ = wake.notified() => {}
                 _ = tokio::time::sleep(left) => break,
             }
         }
-        if ready {
+        if is_ready {
             attempt = 0;
             tokio::select! {
                 _ = stop.changed() => {}
@@ -228,7 +271,7 @@ async fn supervisor(addr: String, shared: Arc<Shared>, mut stop: watch::Receiver
             }
         }
         session.stop().await;
-        clear_session(&shared);
+        clear();
         if *stop.borrow() {
             break;
         }
@@ -236,7 +279,7 @@ async fn supervisor(addr: String, shared: Arc<Shared>, mut stop: watch::Receiver
         wait_backoff(&mut stop, wait).await;
         attempt = (attempt + 1).min(BACKOFF.len() - 1);
     }
-    clear_session(&shared);
+    clear();
 }
 
 async fn wait_backoff(stop: &mut watch::Receiver<bool>, seconds: u64) {
@@ -294,15 +337,10 @@ async fn connect_session(
         stop.clone(),
         lost.clone(),
     ));
-    Ok(Session {
-        writer,
-        reader,
-        cancel,
-        lost,
-    })
+    Ok(Session::new(vec![writer, reader], cancel, lost))
 }
 
-async fn wait_stop(stop: &mut watch::Receiver<bool>, cancel: &mut watch::Receiver<bool>) {
+pub(crate) async fn wait_stop(stop: &mut watch::Receiver<bool>, cancel: &mut watch::Receiver<bool>) {
     if *stop.borrow() || *cancel.borrow() {
         return;
     }
@@ -434,7 +472,7 @@ impl YamahaDriver {
         guard
             .as_ref()
             .and_then(|live| live.editor.as_ref())
-            .map_or(0, Editor::revision)
+            .map_or(0, |editor| editor.revision())
     }
 
     pub(crate) fn editor_capabilities(&self) -> Option<&'static [&'static str]> {
@@ -456,7 +494,7 @@ impl YamahaDriver {
         let live = guard
             .as_ref()
             .ok_or_else(|| anyhow!("yamaha: not connected"))?;
-        if !live.facts.editor_connection {
+        if !live.facts.editor_connection && !live.facts.sysex_connection {
             bail!("yamaha: {param} is not available on this model");
         }
         let editor = live
@@ -476,7 +514,7 @@ impl YamahaDriver {
         let live = guard
             .as_ref()
             .ok_or_else(|| anyhow!("yamaha: not connected"))?;
-        if !live.facts.editor_connection {
+        if !live.facts.editor_connection && !live.facts.sysex_connection {
             bail!("yamaha: {param} is not available on this model");
         }
         live.admit_write()?;

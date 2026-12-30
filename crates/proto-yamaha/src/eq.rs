@@ -124,9 +124,36 @@ static DM7_DEFS: &[ParamDef] = &[
     },
 ];
 
+static CLQL_DEFS: &[ParamDef] = &[
+    ParamDef {
+        id: "yamaha:lpf_on",
+        kind: ParamKind::Bool,
+        scope: ParamScope::Channel,
+        scopes: &[],
+        min: 0.0,
+        max: 0.0,
+        unit: "",
+        default: ParamDefault::Bool(false),
+        label: "low-pass on",
+    },
+    ParamDef {
+        id: "yamaha:lpf_freq",
+        kind: ParamKind::Float,
+        scope: ParamScope::Channel,
+        scopes: &[],
+        min: 20.0,
+        max: 20480.0,
+        unit: "Hz",
+        default: ParamDefault::Float(16000.0),
+        label: "low-pass",
+    },
+];
+
 pub fn defs(facts: &ModelFacts) -> &'static [ParamDef] {
     if facts.model.bit() & models::DM7_MODELS != 0 {
         DM7_DEFS
+    } else if facts.sysex_connection {
+        CLQL_DEFS
     } else {
         &[]
     }
