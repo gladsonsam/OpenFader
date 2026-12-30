@@ -180,6 +180,10 @@ enum Pending {
     },
 }
 
+fn scene_bank(facts: &ModelFacts, name: &str) -> Option<usize> {
+    facts.scene_names.iter().position(|known| *known == name)
+}
+
 fn scene_number_matches(token: &str, number: u16, text: bool) -> bool {
     if text {
         token
@@ -1139,12 +1143,21 @@ impl Shared {
                     self.take_value(facts, &fields);
                 } else if let Some(facts) = facts {
                     if action == facts.scene_current {
-                        let slot = library::parse_scene_ref(facts, &fields)
-                            .and_then(|scene| facts.scene_slot(scene));
+                        let place = library::parse_scene_ref(facts, &fields);
+                        let bank = place
+                            .map(|scene| usize::from(scene.bank))
+                            .or_else(|| {
+                                fields
+                                    .first()
+                                    .and_then(|word| scene_bank(facts, word.as_str()))
+                            });
+                        let slot = place.and_then(|scene| facts.scene_slot(scene));
                         {
                             let mut library = self.library.lock().unwrap();
-                            if slot.is_some() || facts.scene_text {
-                                library.scene_current(slot.map(u32::from));
+                            if let Some(bank) = bank {
+                                if slot.is_some() || facts.scene_text {
+                                    library.scene_loaded(bank, slot.map(u32::from));
+                                }
                             }
                             if let Some(slot) = slot {
                                 library.scene_named(facts, slot);
@@ -1171,7 +1184,7 @@ impl Shared {
                     } else if facts.scene_store_notice && action == facts.scene_store {
                         let before = {
                             let mut library = self.library.lock().unwrap();
-                            let before = library.current;
+                            let before = library.shown_current();
                             library.begin_refresh();
                             before
                         };
@@ -1218,18 +1231,35 @@ impl Shared {
                 self.library.lock().unwrap().name_received(slot, name);
                 self.dispatch_scene_names();
             }
-            Some(Pending::SceneCurrent { read, .. }) => {
+            Some(Pending::SceneCurrent { name, read, .. }) => {
                 if let Some(facts) = facts {
+                    let bank = scene_bank(facts, name);
                     let slot = library::parse_scene_ref(facts, fields)
                         .and_then(|scene| facts.scene_slot(scene));
                     let current = {
                         let mut library = self.library.lock().unwrap();
-                        if let Some(slot) = slot {
-                            library.scene_current(Some(u32::from(slot)));
-                        } else if facts.scene_text {
-                            library.scene_current(None);
+                        if let Some(bank) = bank {
+                            let slot = slot.map(u32::from);
+                            let updated = slot.is_some() || facts.scene_text;
+                            match read {
+                                SceneCurrentRead::Quiet => {
+                                    if updated {
+                                        library.scene_current(bank, slot);
+                                    }
+                                }
+                                SceneCurrentRead::Always => {
+                                    if updated {
+                                        library.scene_loaded(bank, slot);
+                                    }
+                                }
+                                SceneCurrentRead::IfChanged(_) => {
+                                    if updated && library.scene_current(bank, slot) {
+                                        library.scene_loaded(bank, slot);
+                                    }
+                                }
+                            }
                         }
-                        library.current
+                        library.shown_current()
                     };
                     match read {
                         SceneCurrentRead::Quiet => {}

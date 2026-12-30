@@ -43,7 +43,9 @@ struct StoreWait {
 /// What this connection heard about the scenes.
 pub(crate) struct Library {
     pub generation: u64,
-    pub current: Option<u32>,
+    /// One current scene per bank; the bank the mixer loaded last is shown.
+    current: Vec<Option<u32>>,
+    loaded_bank: Option<usize>,
     names: Vec<Option<String>>,
     name_queue: VecDeque<u16>,
     name_queued: HashSet<u16>,
@@ -62,7 +64,8 @@ impl Library {
     pub(crate) fn new() -> Self {
         Self {
             generation: NEXT_GENERATION.fetch_add(1, Ordering::Relaxed),
-            current: None,
+            current: Vec::new(),
+            loaded_bank: None,
             names: Vec::new(),
             name_queue: VecDeque::new(),
             name_queued: HashSet::new(),
@@ -79,6 +82,8 @@ impl Library {
     }
 
     pub(crate) fn start_names(&mut self, facts: &ModelFacts) {
+        self.current = vec![None; facts.scene_names.len()];
+        self.loaded_bank = None;
         self.names = vec![None; usize::from(facts.scene_count())];
         self.name_queue.clear();
         self.name_queued.clear();
@@ -204,9 +209,39 @@ impl Library {
         Ok(())
     }
 
-    pub(crate) fn scene_current(&mut self, slot: Option<u32>) {
-        if self.current != slot {
-            self.current = slot;
+    /// The scene shown in the library: the bank the mixer loaded last.
+    pub(crate) fn shown_current(&self) -> Option<u32> {
+        let bank = self.loaded_bank.unwrap_or_else(|| {
+            self.current
+                .iter()
+                .position(|slot| slot.is_some())
+                .unwrap_or(0)
+        });
+        self.current.get(bank).copied().flatten()
+    }
+
+    /// Answer to a current query for one bank. Returns whether that bank changed.
+    pub(crate) fn scene_current(&mut self, bank: usize, slot: Option<u32>) -> bool {
+        if bank >= self.current.len() || self.current[bank] == slot {
+            return false;
+        }
+        let shown = self.shown_current();
+        self.current[bank] = slot;
+        if self.shown_current() != shown {
+            self.revision += 1;
+        }
+        true
+    }
+
+    /// The mixer loaded a scene in this bank.
+    pub(crate) fn scene_loaded(&mut self, bank: usize, slot: Option<u32>) {
+        if bank >= self.current.len() {
+            return;
+        }
+        let shown = self.shown_current();
+        self.current[bank] = slot;
+        self.loaded_bank = Some(bank);
+        if self.shown_current() != shown {
             self.revision += 1;
         }
     }
@@ -229,7 +264,11 @@ impl Library {
             true
         };
         if newly {
-            self.scene_current(Some(u32::from(slot)));
+            let bank = facts
+                .scene_ref(slot)
+                .map(|place| usize::from(place.bank))
+                .unwrap_or(0);
+            self.scene_loaded(bank, Some(u32::from(slot)));
         }
         newly
     }
@@ -332,7 +371,7 @@ impl View {
             connected: true,
             generation: library.generation,
             revision: library.revision,
-            current: library.current,
+            current: library.shown_current(),
             loaded: library.loaded,
             stored: library.stored,
             refreshed: library.refreshed,
