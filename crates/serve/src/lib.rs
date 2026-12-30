@@ -35,6 +35,7 @@ mod recorder;
 pub mod recording_annotations;
 mod session_shutdown;
 mod take_folders;
+mod take_reports;
 pub use recorder::data_dir as recorder_data_dir;
 pub use take_folders::VARIABLE as RECORDINGS_VARIABLE;
 pub use recorder::soundcheck_backend;
@@ -1932,6 +1933,10 @@ fn client_routes() -> Router<AppState> {
             axum::routing::post(recorder_check),
         )
         .route(
+            "/api/recorder/v1/report",
+            axum::routing::post(take_reports::recorder_report),
+        )
+        .route(
             "/api/recorder/v1/waveform",
             axum::routing::post(recorder_waveform),
         )
@@ -2301,6 +2306,8 @@ pub async fn run_with_full(
         }
     });
     let _awake = awake::watch(&state.engine, &remote);
+    let reports = (state.recorder.clone())
+        .map(|recorder| tokio::spawn(take_reports::keep_prepared(recorder)));
     let app = app.with_state(state.clone());
 
     eprintln!("openfader-serve: listening on http://{local} (ws://{local}/ws)");
@@ -2310,6 +2317,9 @@ pub async fn run_with_full(
         let _ = restoring.await;
     }
     saving.abort();
+    if let Some(reports) = reports {
+        reports.abort();
+    }
     state.engine.save_prepared();
     remote.access.close();
     stop_listener(remote.web_listener.lock().await.take()).await;
