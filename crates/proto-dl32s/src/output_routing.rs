@@ -191,7 +191,12 @@ impl Dl32sDriver {
                                 "Input {channel}: unknown source selection {selected}"
                             ),
                         };
-                        if values[&table.address(channel, leaf)?] == raw {
+                        let mut live = values[&table.address(channel, leaf)?];
+                        if selected == 0 && (2000..=2031).contains(&live) {
+                            // It hears its own input by way of the computer.
+                            live = values[&table.address(channel, "source_a")?];
+                        }
+                        if live == raw {
                             ids.push((channel - 1) as u16);
                         }
                     }

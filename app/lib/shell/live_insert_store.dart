@@ -224,6 +224,17 @@ class ShellLiveInserts extends LiveInserts {
     InsertInterface device,
     Map<int, int> outputs,
     double level,
+  ) => _turnOn(device, outputs, level);
+
+  @override
+  Future<void> turnOnMixer(InsertInterface device, List<int> inputs) =>
+      _turnOn(device, {for (final input in inputs) input: null}, 0);
+
+  /// Without an output it is on the mixer.
+  Future<void> _turnOn(
+    InsertInterface device,
+    Map<int, int?> outputs,
+    double level,
   ) async {
     if (outputs.keys.any(_starting.contains)) return;
     final offs = _offs;
@@ -248,7 +259,7 @@ class ShellLiveInserts extends LiveInserts {
           }
           await _command('arm_insert', {
             'input': input,
-            'output': output,
+            if (output == null) 'mixer': true else 'output': output,
             'level_db': level,
             'confirmed': true,
           }, _startLimit);

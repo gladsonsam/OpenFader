@@ -33,6 +33,7 @@ pub mod playback_client;
 mod plugins;
 mod recorder;
 pub mod recording_annotations;
+mod insert_routes;
 mod session_shutdown;
 mod take_folders;
 mod take_reports;
@@ -1063,12 +1064,38 @@ async fn recorder_request(
     if let Some((plugins, recorder)) = &live {
         plugins.prepare_live(recorder).await;
     }
-    let mut value = app
-        .recorder
-        .as_ref()
-        .unwrap()
-        .request_with_permit(request, automatic_permit)
-        .await;
+    let recorder = app.recorder.clone().unwrap();
+    let routes = recorder.insert_routes().cloned();
+    let action = request["command"]["action"].as_str().unwrap_or("");
+    let mut value = match &routes {
+        Some(routes) if arms && request["command"]["args"]["mixer"] == true => {
+            let (routes, recorder) = (routes.clone(), recorder.clone());
+            // Goes on when the client is gone, so that nothing stays half done.
+            tokio::spawn(async move { routes.turn_on(&recorder, request).await })
+                .await
+                .unwrap_or_else(|_| serde_json::json!({"ok":false,"error":"The live insert was not turned on."}))
+        }
+        Some(routes) if action.starts_with("enter_") && routes.pending() => {
+            serde_json::json!({"ok":false, "request_id":request["command"]["request_id"],
+                "error":"Turn off the live inserts first."})
+        }
+        Some(routes) if action == "disarm_insert" => {
+            let (routes, recorder) = (routes.clone(), recorder.clone());
+            tokio::spawn(async move {
+                match routes.before_off(request["command"]["args"]["input"].as_u64()).await {
+                    Ok(()) => recorder.request_with_permit(request, automatic_permit).await,
+                    Err(error) => serde_json::json!({"ok":false,
+                        "request_id":request["command"]["request_id"], "error":error}),
+                }
+            })
+            .await
+            .unwrap_or_else(|_| serde_json::json!({"ok":false,"error":"The live insert was not turned off."}))
+        }
+        _ => recorder.request_with_permit(request, automatic_permit).await,
+    };
+    if let Some(routes) = routes.filter(|_| is_state) {
+        routes.describe(&mut value);
+    }
     if let Some((plugins, recorder)) = live.filter(|_| value["ok"] == true) {
         // The outputs run now, so the block size is known. The return is silent
         // until its plugins are open for it.
@@ -1153,6 +1180,10 @@ async fn desktop_shutdown(
             Json(serde_json::json!({"ok":false,"error":"recorder unavailable"})),
         );
     };
+    if let Some(routes) = recorder.insert_routes() {
+        // No channel may be left without sound.
+        routes.release_all().await;
+    }
     // Before anything that takes time or can refuse to end.
     capture_client::inserts_off_now();
     if let Some(automation) = &app.automation {

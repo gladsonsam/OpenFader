@@ -137,6 +137,17 @@ pub struct SoundcheckProfile {
     pub driver_state: serde_json::Value,
 }
 
+/// The channels that hear one captured input, sent to a USB return instead.
+/// The keys and the state are those of the soundcheck routes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct InsertRoute {
+    /// The output of the interface that belongs to the return, from zero.
+    pub output: usize,
+    /// In the order to write them. The last one switches the channel.
+    pub changes: Vec<(String, i32)>,
+    pub driver_state: serde_json::Value,
+}
+
 impl SoundcheckProfile {
     pub fn validate(&self) -> anyhow::Result<()> {
         anyhow::ensure!(

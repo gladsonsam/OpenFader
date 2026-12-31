@@ -224,6 +224,21 @@ impl_dyn_driver!(openfader_sim::SimDriver {
         profile.validate()?;
         Ok(Some(profile))
     }
+    fn routes_inserts(&self) -> bool { true }
+    async fn insert_route(&self, capture: usize, taken: &[usize]) -> anyhow::Result<InsertRoute> {
+        let profile = self.soundcheck_profile().await?.ok_or_else(|| anyhow::anyhow!("simulation profile unavailable"))?;
+        let output = profile.output_mapping.get(capture).copied().flatten().filter(|output| !taken.contains(output))
+            .ok_or_else(|| anyhow::anyhow!("No channel uses this input."))?;
+        let mut changes = Vec::new();
+        for channel in 0..profile.capture_channels {
+            let [analog, _, bank] = self.selector_read(channel)?;
+            if bank == 0 && usize::try_from(analog) == Ok(capture) {
+                changes.push((format!("input/{channel}/usb"), output as i32));
+                changes.push((format!("input/{channel}/bank"), 1));
+            }
+        }
+        Ok(InsertRoute { output, changes, driver_state: profile.driver_state })
+    }
     async fn soundcheck_route_read(&self, key: &str, state: &serde_json::Value, check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync)) -> anyhow::Result<i32> {
         let (channel, index) = soundcheck_selectors::parse_key(key, 32)?;
         check(&[StripId(channel)])?;

@@ -9,6 +9,8 @@ import 'plugins_parts.dart';
 
 String _decibels(double level) => '${level.toStringAsFixed(1)} dB';
 
+enum _Way { mixer, output }
+
 /// The end of the way of an input, or of both of a pair: whether it goes
 /// through its plugins to an output now, how loud and how late. One row like
 /// those of the plugins above it.
@@ -57,6 +59,40 @@ class _LiveInsertLineState extends State<LiveInsertLine> {
   Future<void> _turnOn() async {
     final device = inserts.device;
     if (device == null) return;
+    if (inserts.state?.byMixer == true) {
+      final way = await showConsoleDialog<_Way>(
+        context,
+        builder: (context) => ConsoleDialog(
+          title: 'Turn on plugins?',
+          message: widget.inputs.length == 1
+              ? 'The mixer channel then plays through this computer.'
+              : 'These mixer channels then play through this computer.',
+          actions: [
+            ConsoleButton(
+              label: 'Other output',
+              onPressed: () => Navigator.pop(context, _Way.output),
+            ),
+            ConsoleButton(
+              label: 'Cancel',
+              onPressed: () => Navigator.pop(context),
+            ),
+            ConsoleButton(
+              label: 'Turn on',
+              variant: ConsoleButtonVariant.primary,
+              onPressed: () => Navigator.pop(context, _Way.mixer),
+            ),
+          ],
+        ),
+      );
+      if (way == null || !mounted) return;
+      if (way == _Way.mixer) {
+        await changePlugins(
+          context,
+          () => inserts.turnOnMixer(device, widget.inputs),
+        );
+        return;
+      }
+    }
     final setup = await showConsoleDialog<_Setup>(
       context,
       builder: (_) => _InsertSetup(
@@ -192,10 +228,14 @@ class _LiveInsertLineState extends State<LiveInsertLine> {
       [
         // The first words are the ones that a narrow place keeps.
         if (waits) 'Waiting for the plugins',
-        '${on.length == 1 ? 'Output' : 'Outputs'} '
-            '${on.map((insert) => insert.output + 1).join(' and ')}',
+        if (on.every((insert) => insert.onMixer))
+          'On the mixer'
+        else
+          '${on.length == 1 ? 'Output' : 'Outputs'} '
+              '${on.map((insert) => insert.output + 1).join(' and ')}',
         if (delay != null) _delayText(delay),
-        {
+        // At 0 dB the mixer alone sets the level.
+        if (!on.every((insert) => insert.onMixer)) {
           for (final insert in on)
             _decibels(inserts.levelOf(insert.input).value),
         }.join(' and '),

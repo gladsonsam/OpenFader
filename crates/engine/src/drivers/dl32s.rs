@@ -239,6 +239,11 @@ impl_dyn_driver!(openfader_proto_dl32s::Dl32sDriver {
         profile.validate()?;
         Ok(Some(profile))
     }
+    fn routes_inserts(&self) -> bool { true }
+    async fn insert_route(&self, capture: usize, taken: &[usize]) -> anyhow::Result<InsertRoute> {
+        let (output, changes, driver_state) = self.insert_plan(capture, taken).await?;
+        Ok(InsertRoute { output, changes, driver_state })
+    }
     async fn soundcheck_route_read(&self, key: &str, state: &serde_json::Value, check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync)) -> anyhow::Result<i32> {
         self.soundcheck_route_read(key, state, check).await
     }

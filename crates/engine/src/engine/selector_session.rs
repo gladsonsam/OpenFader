@@ -45,6 +45,13 @@ impl Engine {
         self.connection_gen.load(Ordering::Acquire)
     }
 
+    /// Whether the connected mixer can be switched to live inserts from here.
+    pub fn routes_inserts(&self) -> bool {
+        let (_, driver, suspended, _) = self.sample_capture_pin();
+        let online = driver == "sim" || self.link.read().unwrap().state == "connected";
+        !suspended && online && self.drv(&driver).routes_inserts()
+    }
+
     pub async fn selector_session(self: &Arc<Self>) -> anyhow::Result<SelectorSession> {
         let guard = self.routing_mutation_guard().await;
         let (generation, driver_name, suspended, _) = self.sample_capture_pin();
@@ -114,6 +121,18 @@ impl SelectorSession {
             profile.validate()?;
         }
         Ok(profile)
+    }
+
+    /// See [`crate::drivers::DynDriver::insert_route`].
+    pub async fn insert_route(
+        &self,
+        capture: usize,
+        taken: &[usize],
+    ) -> anyhow::Result<crate::drivers::InsertRoute> {
+        self.check()?;
+        let result = self.driver.insert_route(capture, taken).await;
+        self.check()?;
+        result
     }
 
     pub async fn recorder_descriptor(

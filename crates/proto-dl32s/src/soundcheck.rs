@@ -320,6 +320,73 @@ impl crate::Dl32sDriver {
         })
     }
 
+    /// The USB return for a live insert, and the writes that make the channels
+    /// with this input hear it: Input B is patched to it, then selected.
+    pub async fn insert_plan(
+        &self,
+        capture: usize,
+        taken: &[usize],
+    ) -> anyhow::Result<(usize, Vec<(String, i32)>, Value)> {
+        let snapshot = self
+            .fresh_routing_snapshot(std::time::Duration::from_millis(800))
+            .await?;
+        let values: BTreeMap<_, _> = snapshot
+            .second_pass
+            .iter()
+            .map(|r| (r.pid, r.value))
+            .collect();
+        let slot = u32::try_from(capture + 1)?;
+        let source = values[&crate::output_routing::usb_send_address(slot)?];
+        // Everything after the preamp would go through its channel twice.
+        anyhow::ensure!(
+            (1000..=1031).contains(&source),
+            "USB send {slot} of the mixer must carry Mic Pre, before the channel."
+        );
+        let table = crate::addrs::dl32s_inputs();
+        let mut in_use = [false; 32];
+        let mut channels = Vec::new();
+        for channel in 1..=crate::addrs::INPUT_COUNT {
+            let a = values[&table.address(channel, "source_a")?];
+            let b = values[&table.address(channel, "source_b")?];
+            let selected = values[&table.address(channel, "source_select")?];
+            anyhow::ensure!(selected <= 1, "Input {channel}: unknown A/B selector");
+            let live = if selected == 1 { a } else { b };
+            if (2000..=2031).contains(&live) {
+                in_use[(live - 2000) as usize] = true;
+            }
+            if live == source {
+                anyhow::ensure!(
+                    i32::try_from(b).is_ok_and(valid_input_source),
+                    "Input {channel}: Input B source {b} cannot be restored"
+                );
+                channels.push((channel, b, selected));
+            }
+        }
+        anyhow::ensure!(!channels.is_empty(), "No channel of the mixer uses this input.");
+        let free = |output: &usize| *output < 32 && !in_use[*output] && !taken.contains(output);
+        let patched = channels
+            .iter()
+            .filter_map(|(_, b, _)| b.checked_sub(2000).map(|b| b as usize));
+        let output = patched
+            .chain([capture])
+            .chain(0..32)
+            .find(free)
+            .ok_or_else(|| anyhow::anyhow!("All USB returns of the mixer are in use."))?;
+        let mut changes = Vec::new();
+        for (channel, b, selected) in channels {
+            if b != 2000 + output as u32 {
+                changes.push((
+                    key(table.address(channel, "source_b")?),
+                    2000 + output as i32,
+                ));
+            }
+            if selected != 0 {
+                changes.push((key(table.address(channel, "source_select")?), 0));
+            }
+        }
+        Ok((output, changes, snapshot.state()))
+    }
+
     pub async fn soundcheck_route_read(
         &self,
         key: &str,

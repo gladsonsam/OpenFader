@@ -40,6 +40,9 @@ async fn finalize_with_annotations(
     recorder: &crate::recorder::Recorder,
     annotations: Option<&crate::recording_annotations::AnnotationService>,
 ) -> Result<(), String> {
+    if let Some(routes) = recorder.insert_routes() {
+        routes.release_all().await;
+    }
     let mut response = stop(recorder).await?;
     // A change of the inputs that runs is only told to end, and puts the live
     // ones back by itself.

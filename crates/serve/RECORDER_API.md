@@ -78,6 +78,11 @@ its plugins, to an output of the same interface. These are actions of
   `confirmed: true`, which means that a person has just agreed to this routing.
   The host does not check the routing of the mixer. The first one cannot be
   turned on during a recording. Refused for remote devices.
+  With `mixer: true` instead of `output` and `level_db`, the mixer is switched
+  too: the channels with this input play the return, where the driver knows how.
+  `inserts.mixer` says whether it is `available`, which `inputs` are switched
+  and what went wrong. They get their own input back before the insert is turned
+  off, when it stops by itself, and at the next start after a crash.
 - `set_insert_level` with `input` and `level_db`.
 - `disarm_insert` with `input`.
 - `inserts_off` turns all off at once. Every connected device may send it; the

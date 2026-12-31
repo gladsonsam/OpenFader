@@ -1,6 +1,7 @@
 //! Serialized desktop audio worker. The service and streams remain on its thread.
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 use crate::disk_look::{self, DiskLook, DiskWatch};
+use crate::insert_routes::InsertRoutes;
 use crate::plugins::Plugins;
 use crate::remote_access::RecorderPermit;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
@@ -122,7 +123,7 @@ fn matches_interface_name(
     })
 }
 
-fn recorder_capture_matches(
+pub(crate) fn recorder_capture_matches(
     descriptor: &openfader_engine::drivers::RecorderDescriptor,
     device: &openfader_audio::DeviceInfo,
 ) -> bool {
@@ -201,6 +202,8 @@ impl RequestCache {
 #[derive(Clone)]
 pub struct Recorder {
     tx: tokio::sync::mpsc::UnboundedSender<Message>,
+    /// The channels of the mixer that hear a live insert.
+    routes: Option<InsertRoutes>,
 }
 
 impl Recorder {
@@ -216,7 +219,7 @@ impl Recorder {
                 }
             }
         });
-        Self { tx }
+        Self { tx, routes: None }
     }
     pub(crate) fn start(
         root: PathBuf,
@@ -228,7 +231,16 @@ impl Recorder {
             root.clone(),
         );
         let backend = crate::coordinator_backend::CoordinatorBackend::new(engine.clone(), config);
-        Self::start_with_backend(root, engine, Some(Box::new(backend)), plugins)
+        let routes = InsertRoutes::new(root.clone(), engine.clone());
+        let recorder = Self {
+            routes: Some(routes.clone()),
+            ..Self::start_with_backend(root, engine, Some(Box::new(backend)), plugins)
+        };
+        routes.watch(&recorder);
+        recorder
+    }
+    pub(crate) fn insert_routes(&self) -> Option<&InsertRoutes> {
+        self.routes.as_ref()
     }
     /// Inject a backend for the serialized recorder worker.
     pub(crate) fn start_with_backend(
@@ -246,7 +258,10 @@ impl Recorder {
                 .unwrap()
                 .block_on(worker(root, rx, engine, backend, worker_tx, plugins));
         });
-        Self { tx }
+        Self { tx, routes: None }
+    }
+    pub(crate) fn downgrade(&self) -> WeakRecorder {
+        WeakRecorder(self.tx.downgrade())
     }
     pub async fn request(&self, value: Value) -> Value {
         self.enqueue(value)
@@ -278,6 +293,14 @@ impl Recorder {
         rx
     }
 }
+/// Does not keep the recorder running.
+pub(crate) struct WeakRecorder(tokio::sync::mpsc::WeakUnboundedSender<Message>);
+impl WeakRecorder {
+    pub(crate) fn upgrade(&self) -> Option<Recorder> {
+        self.0.upgrade().map(|tx| Recorder { tx, routes: None })
+    }
+}
+
 /// The worker may be busy for seconds. Turning live inserts off does not wait
 /// for it, and a request to turn one on is void when that came after it.
 fn ahead_of_the_queue(mut request: Value) -> Value {
@@ -2072,6 +2095,8 @@ async fn worker_with_config(
                             json!({"ok":true})
                         };
                         settle_inserts!();
+                        let mut checked = checked;
+                        checked["inserts"] = json!(insert_status);
                         checked
                     }
                     "state" => {
@@ -4598,7 +4623,7 @@ mod tests {
             Some(tx.downgrade()),
             None,
         ));
-        (Recorder { tx }, root)
+        (Recorder { tx, routes: None }, root)
     }
     #[cfg(unix)]
     fn command(id: &str, action: &str) -> Value {
@@ -4674,7 +4699,7 @@ done"#,
             Some(tx.downgrade()),
             None,
         ));
-        let recorder = Recorder { tx };
+        let recorder = Recorder { tx, routes: None };
         let shutdown = std::sync::Arc::new(tokio::sync::Notify::new());
         let window =
             crate::session_shutdown::SessionWindow::start(recorder.clone(), shutdown.clone())
@@ -4928,7 +4953,7 @@ done"#,
             Some(tx.downgrade()),
             None,
         ));
-        let recorder = Recorder { tx };
+        let recorder = Recorder { tx, routes: None };
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             let state = recorder.request(json!({"op":"state"})).await;
@@ -5823,7 +5848,7 @@ done"#,
             Some(tx.downgrade()),
             None,
         ));
-        let recorder = Recorder { tx };
+        let recorder = Recorder { tx, routes: None };
         let cmd =
             json!({"op":"command","command":{"request_id":"test-1","action":"stop","args":{}}});
         let first = recorder.request(cmd.clone()).await;

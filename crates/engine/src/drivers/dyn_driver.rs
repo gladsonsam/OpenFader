@@ -1981,6 +1981,19 @@ pub trait DynDriver: Send + Sync {
     async fn soundcheck_profile(&self) -> anyhow::Result<Option<SoundcheckProfile>> {
         Ok(None)
     }
+    /// Whether [`Self::insert_route`] can send channels through the computer.
+    fn routes_inserts(&self) -> bool {
+        false
+    }
+    /// How the channels with the source of capture lane `capture` can hear a
+    /// return instead, from a fresh readback. It is not one of `taken`.
+    async fn insert_route(
+        &self,
+        _capture: usize,
+        _taken: &[usize],
+    ) -> anyhow::Result<InsertRoute> {
+        anyhow::bail!("This mixer cannot be switched to the plugins from here.")
+    }
     /// A provider may pin the confirmed input state after switching routes,
     /// then revalidate it without network traffic while output is active.
     async fn check_soundcheck_playback(

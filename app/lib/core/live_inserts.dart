@@ -30,6 +30,9 @@ class LiveInsert {
 
   /// What it had when this was read. It changes without a new [LiveInsert].
   final double level;
+
+  /// Its channels on the mixer hear the output instead of their own input.
+  final bool onMixer;
   const LiveInsert({
     required this.input,
     required this.output,
@@ -38,9 +41,10 @@ class LiveInsert {
     required this.plugins,
     required this.pluginDelay,
     required this.level,
+    this.onMixer = false,
   });
 
-  static LiveInsert? read(Object? value) {
+  static LiveInsert? read(Object? value, [Object? mixer]) {
     if (value is! Map) return null;
     final input = value['input'], output = value['output'];
     if (input is! int || output is! int || input < 0 || output < 0) return null;
@@ -55,6 +59,7 @@ class LiveInsert {
       level: level is num && level.isFinite
           ? level.toDouble().clamp(LiveInserts.lowest, 0.0)
           : LiveInserts.lowest,
+      onMixer: mixer is List && mixer.contains(input),
     );
   }
 
@@ -67,10 +72,11 @@ class LiveInsert {
       other.on == on &&
       other.muted == muted &&
       other.plugins == plugins &&
-      other.pluginDelay == pluginDelay;
+      other.pluginDelay == pluginDelay &&
+      other.onMixer == onMixer;
   @override
   int get hashCode =>
-      Object.hash(input, output, on, muted, plugins, pluginDelay);
+      Object.hash(input, output, on, muted, plugins, pluginDelay, onMixer);
 }
 
 /// How long the sound of one input takes to its output, in milliseconds.
@@ -101,6 +107,9 @@ class LiveInsertState {
 
   /// Why all of them ended.
   final String? error;
+
+  /// The channels of the mixer can be switched to the output and back.
+  final bool byMixer;
   final int sampleRate, delay;
 
   /// Of the interface itself, in samples. 0 is unknown.
@@ -111,6 +120,7 @@ class LiveInsertState {
     this.reason,
     this.pending = false,
     this.error,
+    this.byMixer = false,
     this.sampleRate = 0,
     this.delay = 0,
     this.inputDelay = 0,
@@ -120,19 +130,23 @@ class LiveInsertState {
 
   static LiveInsertState? read(Object? value) {
     if (value is! Map || value['available'] is! bool) return null;
-    final returns = value['returns'];
+    final returns = value['returns'], mixer = value['mixer'];
+    final routed = mixer is Map ? mixer['inputs'] : null;
     return LiveInsertState(
       available: value['available'] == true,
       reason: _sentence(value['reason']),
       pending: value['pending'] == true,
-      error: _sentence(value['error']),
+      error:
+          _sentence(mixer is Map ? mixer['error'] : null) ??
+          _sentence(value['error']),
+      byMixer: mixer is Map && mixer['available'] == true,
       sampleRate: _frames(value['sample_rate']),
       delay: _frames(value['delay_frames']),
       inputDelay: _frames(value['input_frames']),
       outputDelay: _frames(value['output_frames']),
       inserts: [
         if (returns is List)
-          for (final entry in returns) ?LiveInsert.read(entry),
+          for (final entry in returns) ?LiveInsert.read(entry, routed),
       ],
     );
   }
@@ -166,6 +180,7 @@ class LiveInsertState {
       other.reason == reason &&
       other.pending == pending &&
       other.error == error &&
+      other.byMixer == byMixer &&
       other.sampleRate == sampleRate &&
       other.delay == delay &&
       other.inputDelay == inputDelay &&
@@ -177,6 +192,7 @@ class LiveInsertState {
     reason,
     pending,
     error,
+    byMixer,
     sampleRate,
     delay,
     inputDelay,
@@ -225,6 +241,10 @@ abstract class LiveInserts extends ChangeNotifier {
     Map<int, int> outputs,
     double level,
   );
+
+  /// The same with the outputs that the mixer has for [inputs]. It switches
+  /// their channels to them, and back when they are turned off or stop.
+  Future<void> turnOnMixer(InsertInterface device, List<int> inputs);
 
   /// Also removes the note of one that ended.
   Future<void> turnOff(int input);
