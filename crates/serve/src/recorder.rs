@@ -1408,8 +1408,18 @@ async fn worker_with_config(
                 .is_some_and(|p| p.1["action"] == "arm_insert")
             {
                 Some("Another live insert is starting. Try again in a moment.")
-            } else if monitor_pending.is_some() || monitor_runs(&monitor_status) {
-                Some("Stop input monitoring before you turn on live inserts.")
+            } else if monitor_pending.is_some() {
+                Some("Input monitoring is starting. Try again in a moment.")
+            } else if monitor_runs(&monitor_status)
+                && !selected.as_ref().is_some_and(|device| {
+                    let output = monitor_status.as_ref().map(|m| &m["output_name"]);
+                    openfader_audio::monitor::apart(
+                        &device.name,
+                        output.and_then(Value::as_str).unwrap_or_default(),
+                    )
+                })
+            {
+                Some(openfader_audio::monitor::ON_INTERFACE)
             } else if insert_client.is_none()
                 && capture_status
                     .as_ref()
@@ -2996,7 +3006,7 @@ async fn worker_with_config(
                             let excluded = enters_playback(action)
                                 || matches!(
                                     action,
-                                    "start_monitor" | "play" | "select_device" | "probe_output"
+                                    "play" | "select_device" | "probe_output"
                                 );
                             let needs_stop = matches!(
                                 action,

@@ -1277,9 +1277,11 @@ impl RecorderService {
             "capture input failed; recover the take before starting monitoring",
         )?;
         if self.inserts.as_ref().is_some_and(|i| i.live.armed()) {
-            return Err(error(
-                "Turn off the live inserts before you start monitoring.",
-            ));
+            // It must not play into what a live insert sends to the mixer.
+            let output = crate::monitor::output_name(&config.output_device_id)?;
+            if !crate::monitor::apart(&self.selected_info()?.name, &output) {
+                return Err(error(crate::monitor::ON_INTERFACE));
+            }
         }
         if let Some(runtime) = &self.monitor {
             // In-place gain/mute/routing changes must not reset the output or
@@ -1363,12 +1365,13 @@ impl RecorderService {
         if self.playback.is_some() {
             return Err(error("Stop playback before you turn on live inserts."));
         }
-        if self.monitor.is_some() {
-            return Err(error(
-                "Stop input monitoring before you turn on live inserts.",
-            ));
-        }
         let info = self.selected_info()?;
+        if let Some(monitor) = &self.monitor {
+            let output = monitor.status().output_name.unwrap_or_default();
+            if !crate::monitor::apart(&info.name, &output) {
+                return Err(error(crate::monitor::ON_INTERFACE));
+            }
+        }
         let (inputs, outputs) = (info.input_channels, info.output_channels);
         request.check(usize::from(inputs), usize::from(outputs))?;
         self.reopen_failed_session("The audio input failed. Stop the recording first.")?;

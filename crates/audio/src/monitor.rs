@@ -61,6 +61,9 @@ pub struct MonitorOutput {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct MonitorStatus {
     pub active: bool,
+    /// The output it plays to, while it plays.
+    #[serde(default)]
+    pub output_name: Option<String>,
     pub error: Option<String>,
     pub peak_left: f32,
     pub peak_right: f32,
@@ -153,6 +156,7 @@ fn channel_gains(config: &MonitorConfig) -> impl Iterator<Item = [f32; 2]> + '_ 
 pub struct MonitorRuntime {
     controls: Arc<Controls>,
     output_device_id: String,
+    output_name: Option<String>,
     stop: Arc<AtomicBool>,
     metrics: Arc<Metrics>,
     worker: Option<JoinHandle<()>>,
@@ -197,6 +201,7 @@ impl MonitorRuntime {
                     "Previous monitor endpoint is still closing; retry shortly",
                 ));
             }
+            let output_name = output_name(&config.output_device_id)?;
             let controls = Arc::new(Controls::new(&config));
             let worker_controls = controls.clone();
             let output_device_id = config.output_device_id.clone();
@@ -256,6 +261,7 @@ impl MonitorRuntime {
             let runtime = Self {
                 controls,
                 output_device_id,
+                output_name: Some(output_name),
                 stop,
                 metrics,
                 worker: Some(worker),
@@ -283,6 +289,7 @@ impl MonitorRuntime {
         let failed = m.failed.load(Ordering::Acquire);
         MonitorStatus {
             active: !failed,
+            output_name: self.output_name.clone(),
             error: failed.then(|| {
                 "Monitor endpoint stopped; reconnecting requires reopening the saved output".into()
             }),
@@ -308,6 +315,40 @@ impl Drop for MonitorRuntime {
         }
     }
 }
+/// Why monitoring and live inserts exclude each other.
+pub const ON_INTERFACE: &str =
+    "Input monitoring plays to this interface. Choose another output for it, or stop it.";
+
+/// The name of an output, by its id.
+pub fn output_name(id: &str) -> io::Result<String> {
+    output_devices()?
+        .into_iter()
+        .find(|output| output.id == id)
+        .map(|output| output.name)
+        .ok_or_else(|| io::Error::other("Saved monitor playback endpoint is unavailable"))
+}
+
+/// Whether an output certainly belongs to another device than the interface.
+/// The two come from different driver systems, so only the names can tell: a
+/// name in common, or an interface without a name of its own, counts as the
+/// same device.
+pub fn apart(interface: &str, output: &str) -> bool {
+    const COMMON: [&str; 14] = [
+        "asio", "audio", "class", "device", "driver", "generic", "high", "interface", "line",
+        "output", "speakers", "stream", "universal", "windows",
+    ];
+    let words = |name: &str| -> Vec<String> {
+        name.to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|word| word.len() > 3 || word.chars().any(|c| c.is_ascii_digit()))
+            .filter(|word| !COMMON.contains(word))
+            .map(str::to_owned)
+            .collect()
+    };
+    let (interface, output) = (words(interface), words(output));
+    !interface.is_empty() && !output.is_empty() && !interface.iter().any(|w| output.contains(w))
+}
+
 pub fn output_devices() -> io::Result<Vec<MonitorOutput>> {
     #[cfg(windows)]
     {
@@ -640,6 +681,16 @@ mod windows_output {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_output_with_another_name_is_apart_from_the_interface() {
+        let cable = "Speakers (VB-Audio Virtual Cable)";
+        assert!(apart("Mackie ASIO Driver", cable));
+        assert!(!apart("Mackie ASIO Driver", "Line (Mackie DL32S)"));
+        assert!(!apart("XR18 ASIO Driver", "Speakers (XR18)"));
+        assert!(!apart("USB Audio ASIO Driver", cable));
+        assert!(!apart("Mackie ASIO Driver", ""));
+    }
     fn config(n: usize) -> MonitorConfig {
         MonitorConfig {
             schema: 1,
